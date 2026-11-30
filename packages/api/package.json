@@ -43,7 +43,7 @@
     "passport-local": "^1.0.0",
     "pg": "^8.23.1",
     "postgres": "^3.4.9",
-    "resend": "^4.8.0",
+    "resend": "^6.40.1",
     "sharp": "^0.35.4",
     "tesseract.js": "^6.0.1",
     "web-push": "^4.0.0",
