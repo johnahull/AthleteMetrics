@@ -13,7 +13,7 @@ process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
 process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
@@ -29,7 +29,7 @@ import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { buildAthleteLlmExport } from '../../packages/api/services/llm-export-service';
-import { createFormReview } from '../../packages/api/services/athlete-form-review-service';
+import { createFormReview, resetFormReviewNotificationThrottle } from '../../packages/api/services/athlete-form-review-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 const mocks = vi.hoisted(() => ({
@@ -156,6 +156,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  resetFormReviewNotificationThrottle();
   mocks.sendToUser.mockReset().mockResolvedValue({ successful: 1, failed: 0 });
   mocks.sendFormReviewNotification.mockReset().mockResolvedValue(true);
 });
@@ -375,6 +376,7 @@ describe('createFormReview service: items[]', () => {
   it('partial duplicates: new rows are created, the duplicate is skipped, one notification per athlete', async () => {
     const dupUrl = ytUrl(vid());
     await createFormReview([item(u.athlete.id, { videoUrl: dupUrl })] as any, actorOf(u.coach));
+    resetFormReviewNotificationThrottle();
     mocks.sendToUser.mockClear();
     mocks.sendFormReviewNotification.mockClear();
 
@@ -452,12 +454,14 @@ describe('notifications to the athlete', () => {
     expect(mocks.sendFormReviewNotification).toHaveBeenCalledTimes(1);
 
     mocks.sendFormReviewNotification.mockClear();
+    resetFormReviewNotificationThrottle();
     await db.update(notificationPreferences).set({ pushFormReviews: true, emailFormReviews: false } as any).where(eq(notificationPreferences.userId, athlete.id));
     await post(u.coach, athlete.id, valid());
     expect(mocks.sendToUser).toHaveBeenCalledTimes(1);
     expect(mocks.sendFormReviewNotification).not.toHaveBeenCalled();
 
     mocks.sendToUser.mockClear();
+    resetFormReviewNotificationThrottle();
     await db.update(notificationPreferences).set({ pushEnabled: false, emailEnabled: false, pushFormReviews: true, emailFormReviews: true } as any).where(eq(notificationPreferences.userId, athlete.id));
     await post(u.coach, athlete.id, valid());
     expect(mocks.sendToUser).not.toHaveBeenCalled();
@@ -503,6 +507,64 @@ describe('notifications to the athlete', () => {
     expect((await post(u.coach, noEmail.id, valid())).status).toBe(201);
     expect(mocks.sendToUser).toHaveBeenCalledTimes(1);
     expect(mocks.sendFormReviewNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('notification throttle: one per athlete per 10 minutes', () => {
+  const sent = () => [mocks.sendToUser.mock.calls.length, mocks.sendFormReviewNotification.mock.calls.length];
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a second create inside the window saves but sends nothing; after the window it sends again', async () => {
+    const t0 = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(t0);
+    expect((await post(u.coach, u.athlete.id, valid())).status).toBe(201);
+    expect(sent()).toEqual([1, 1]);
+
+    now.mockReturnValue(t0 + 9 * 60_000);
+    const second = await post(u.coach, u.athlete.id, valid());
+    expect(second.status).toBe(201);
+    expect(await stored(second.body.review.id)).toBeDefined();
+    expect(sent()).toEqual([1, 1]);
+
+    now.mockReturnValue(t0 + 10 * 60_000 + 1);
+    expect((await post(u.coach, u.athlete.id, valid())).status).toBe(201);
+    expect(sent()).toEqual([2, 2]);
+  });
+
+  it('athletes are throttled independently', async () => {
+    await post(u.coach, u.athlete.id, valid());
+    await post(u.coach, u.athlete2.id, valid());
+    expect(mocks.sendToUser.mock.calls.map((c) => c[0]).sort()).toEqual([u.athlete.id, u.athlete2.id].sort());
+  });
+
+  it('delete then recreate inside the window sends nothing', async () => {
+    const url = ytUrl(vid());
+    const first = await post(u.coach, u.athlete.id, valid({ videoUrl: url }));
+    expect((await del(u.coach, first.body.review.id)).status).toBe(204);
+    expect((await post(u.coach, u.athlete.id, valid({ videoUrl: url }))).status).toBe(201);
+    expect(sent()).toEqual([1, 1]);
+  });
+
+  it('several items for one athlete in one call still send one notification', async () => {
+    await createFormReview([{ athleteId: u.athlete.id, ...valid() }, { athleteId: u.athlete.id, ...valid() }] as any, { id: u.coach.id, isSiteAdmin: false, role: 'coach' });
+    expect(sent()).toEqual([1, 1]);
+  });
+});
+
+describe('the target must be an athlete in the row organization', () => {
+  it('a coach, an org_admin and a non-member are rejected identically; an athlete works', async () => {
+    const actor = { id: u.coach.id, isSiteAdmin: false, role: 'coach' };
+    const outs = [];
+    for (const target of [u.coach2, u.orgadmin, u.otherCoach, u.parent]) {
+      outs.push((await createFormReview([{ athleteId: target.id, ...valid() }] as any, actor)).results[0]);
+    }
+    for (const o of outs) expect(o).toEqual({ status: 'rejected', reason: 'not_found' });
+    expect(mocks.sendToUser).not.toHaveBeenCalled();
+    expect((await createFormReview([{ athleteId: u.athlete.id, ...valid() }] as any, actor)).results[0].status).toBe('created');
+  });
+
+  it('the route answers 404 for a coach target', async () => {
+    expect((await post(u.coach, u.coach2.id, valid())).status).toBe(404);
   });
 });
 
