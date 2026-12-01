@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.40.0] - 2026-11-29
+## [0.40.0] - 2026-12-01
 
 ### Added
 - Athlete metric cards (progress, peer comparison and the My Measurements header) state "Lower is better" or "Higher is better", taken from the metric's configured type. Tracking metrics show nothing (#804)
