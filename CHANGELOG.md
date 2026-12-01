@@ -17,14 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Leaderboard and Most Improved no longer offer tracking, Movement Quality or custom metrics, and the API returns 400 for a tracking metric. The publish page and the report wizard's composite weights no longer offer tracking or Movement Quality metrics (#809)
 - Reports list a tracking metric by name only. This also applies to old snapshots and public links, because ranking data is removed when a report is served (#809)
 - An athlete with no percentile on any weighted metric has no composite score and no rank, instead of 0. Scores stored in old snapshots are unchanged (#809)
+- Dependencies: `resend` 6, `tesseract.js` 7, `@radix-ui/react-tabs` 1.2, `eslint` 10.15 and `terser` 5.51.4 (#811, #812, #813, #815, #816)
 
 ### Fixed
 - Peer comparison ranks only metrics that have a lower-is-better or higher-is-better direction; tracking and custom metrics get no percentile, and their distribution request returns 400. A custom metric with 10 or more peers no longer fails the whole request (#806)
 - The percentile radar no longer plots a missing percentile as the 50th (#809)
 - Device (Dashr CSV) imports are dated by the run date, not the upload date. One-digit months and days are read, and a new file no longer inherits the previous file's session date (#808)
 
+### Security
+- Lockfile updates for `cross-spawn` 7.1.2 (critical), `ws` 8.23.1 (high) and `qs` 6.17.1 (moderate) clear the Security Audit check (#818)
+
 ### Deployment notes
-- No migrations, dependency changes or new environment variables.
+- No migrations or new environment variables.
+- Major dependency bumps (`resend` 6, `tesseract.js` 7) ship in this release: after the deploy, check that an email send and an OCR photo upload still work.
 - Device imports: rows with an unreadable date are now skipped with a warning. A one-date import parsed before the deploy and committed after it asks for the file to be uploaded again.
 - Rows already imported with the wrong date are not backfilled. After the deploy, for each wrong import, first roll it back in Import History, then upload the original file again. Re-uploading without rolling back leaves the wrong rows. A rollback drops hand edits made to those rows and does not restore rows that an earlier "replace" deleted. History lists only the 50 latest imports.
 
