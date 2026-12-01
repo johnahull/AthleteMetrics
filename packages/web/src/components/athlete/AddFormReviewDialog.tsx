@@ -85,7 +85,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
     const input = editing ? rest : { ...rest, mediaReleaseConfirmed };
     return zodResolver(editing ? editFields : createFields)(input as any, context, options as any) as any;
   };
-  const { register, control, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm<FormValues>({
+  const { register, control, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm<FormValues>({
     defaultValues: emptyValues(),
     resolver,
   });
@@ -123,7 +123,8 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
 
   const videoId = youtubeVideoId(watch("videoUrl"));
   const saving = create.isPending || update.isPending;
-  const canSave = !!organizationId && !saving;
+  // isSubmitting covers the async validation, before the mutation is pending
+  const canSave = !!organizationId && !isSubmitting && !saving;
 
   const onSubmit = handleSubmit(async (values) => {
     if (!organizationId) return;

@@ -37,7 +37,8 @@ async function createAthlete(page: Page) {
   return response.json();
 }
 
-async function addReview(page: Page, title: string) {
+/** Adds a review through the dialog and returns its id (for cleanup) */
+async function addReview(page: Page, title: string): Promise<string> {
   await page.getByTestId('add-form-review-button').click();
   await expect(dialog(page)).toBeVisible();
   await dialog(page).getByLabel('YouTube link').fill(VIDEO);
@@ -48,43 +49,52 @@ async function addReview(page: Page, title: string) {
   // The release checkbox is required
   await expect(dialog(page).getByText(/confirm you have a parent media release/i)).toBeVisible();
   await dialog(page).getByRole('checkbox', { name: /parent media release/i }).click();
+  const created = page.waitForResponse((r) => r.request().method() === 'POST' && /\/form-reviews$/.test(r.url()) && r.ok());
   await dialog(page).getByTestId('save-form-review').click();
+  const { review } = await (await created).json();
   await expect(dialog(page)).toBeHidden();
+  return review.id;
 }
 
 test.describe('Sprint form reviews', () => {
   test('coach adds, edits and deletes a form review on the athlete profile', async ({ page }) => {
     await loginAsDefaultUser(page);
     const athlete = await createAthlete(page);
+    let reviewId: string | undefined;
+    try {
+      await page.goto(`${BASE_URL}/athletes/${athlete.id}`);
+      await expect(card(page)).toBeVisible();
+      await expect(page.getByTestId('no-form-reviews')).toBeVisible();
 
-    await page.goto(`${BASE_URL}/athletes/${athlete.id}`);
-    await expect(card(page)).toBeVisible();
-    await expect(page.getByTestId('no-form-reviews')).toBeVisible();
+      reviewId = await addReview(page, '30m acceleration, rep 3');
+      const rows = card(page).getByTestId('form-review');
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toContainText('30m acceleration, rep 3');
+      await expect(rows.first().getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
-    await addReview(page, '30m acceleration, rep 3');
-    const rows = card(page).getByTestId('form-review');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('30m acceleration, rep 3');
-    await expect(rows.first().getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      // The same video cannot be added twice
+      await page.getByTestId('add-form-review-button').click();
+      await dialog(page).getByLabel('YouTube link').fill(VIDEO);
+      await dialog(page).getByLabel('Title').fill('Again');
+      await dialog(page).getByRole('checkbox', { name: /parent media release/i }).click();
+      await dialog(page).getByTestId('save-form-review').click();
+      await expect(page.getByText('This video is already added for this athlete.')).toBeVisible();
+      await dialog(page).getByRole('button', { name: 'Cancel' }).click();
 
-    // The same video cannot be added twice
-    await page.getByTestId('add-form-review-button').click();
-    await dialog(page).getByLabel('YouTube link').fill(VIDEO);
-    await dialog(page).getByLabel('Title').fill('Again');
-    await dialog(page).getByRole('checkbox', { name: /parent media release/i }).click();
-    await dialog(page).getByTestId('save-form-review').click();
-    await expect(page.getByText('This video is already added for this athlete.')).toBeVisible();
-    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+      await rows.first().getByRole('button', { name: 'Edit form review' }).click();
+      await dialog(page).getByLabel('Title').fill('30m acceleration, rep 4');
+      await dialog(page).getByTestId('save-form-review').click();
+      await expect(dialog(page)).toBeHidden();
+      await expect(card(page)).toContainText('30m acceleration, rep 4');
 
-    await rows.first().getByRole('button', { name: 'Edit form review' }).click();
-    await dialog(page).getByLabel('Title').fill('30m acceleration, rep 4');
-    await dialog(page).getByTestId('save-form-review').click();
-    await expect(dialog(page)).toBeHidden();
-    await expect(card(page)).toContainText('30m acceleration, rep 4');
-
-    await rows.first().getByRole('button', { name: 'Delete form review' }).click();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page.getByTestId('no-form-reviews')).toBeVisible();
+      await rows.first().getByRole('button', { name: 'Delete form review' }).click();
+      await page.getByRole('button', { name: 'Delete', exact: true }).click();
+      await expect(page.getByTestId('no-form-reviews')).toBeVisible();
+    } finally {
+      // Delete only what this test created: its review, then its athlete
+      if (reviewId) await page.request.delete(`${BASE_URL}/api/athlete-form-reviews/${reviewId}`);
+      await page.request.delete(`${BASE_URL}/api/athletes/${athlete.id}`);
+    }
   });
 
   test('the athlete sees the review read-only on the dashboard', async ({ browser }) => {
@@ -99,22 +109,17 @@ test.describe('Sprint form reviews', () => {
     await loginAsDefaultUser(adminPage);
     await adminPage.goto(`${BASE_URL}/athletes/${athleteId}`);
     await expect(card(adminPage)).toBeVisible();
-    await addReview(adminPage, `Athlete-visible ${Date.now().toString(36)}`);
-
-    await athletePage.goto(`${BASE_URL}/my-dashboard`);
-    await expect(card(athletePage)).toBeVisible();
-    await expect(card(athletePage).getByTestId('form-review').first()).toContainText('Athlete-visible');
-    await expect(card(athletePage).getByTestId('add-form-review-button')).toHaveCount(0);
-    await expect(card(athletePage).getByRole('button', { name: 'Edit form review' })).toHaveCount(0);
-    await expect(card(athletePage).getByRole('button', { name: 'Delete form review' })).toHaveCount(0);
-
-    // Clean up so the athlete's list does not grow on every run
-    await adminPage.reload();
-    const rows = card(adminPage).getByTestId('form-review');
-    for (let n = await rows.count(); n > 0; n--) {
-      await rows.first().getByRole('button', { name: 'Delete form review' }).click();
-      await adminPage.getByRole('button', { name: 'Delete', exact: true }).click();
-      await expect(rows).toHaveCount(n - 1);
+    const reviewId = await addReview(adminPage, `Athlete-visible ${Date.now().toString(36)}`);
+    try {
+      await athletePage.goto(`${BASE_URL}/my-dashboard`);
+      await expect(card(athletePage)).toBeVisible();
+      await expect(card(athletePage).getByTestId('form-review').first()).toContainText('Athlete-visible');
+      await expect(card(athletePage).getByTestId('add-form-review-button')).toHaveCount(0);
+      await expect(card(athletePage).getByRole('button', { name: 'Edit form review' })).toHaveCount(0);
+      await expect(card(athletePage).getByRole('button', { name: 'Delete form review' })).toHaveCount(0);
+    } finally {
+      // Delete only the review this test added
+      await adminPage.request.delete(`${BASE_URL}/api/athlete-form-reviews/${reviewId}`);
     }
   });
 });

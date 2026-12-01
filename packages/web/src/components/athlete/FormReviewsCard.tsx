@@ -45,7 +45,8 @@ function Thumbnail({ review }: { review: FormReviewRow }) {
       href={review.videoUrl}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Watch ${review.title} on YouTube`}
+      tabIndex={-1}
+      aria-hidden="true"
       className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted sm:w-44"
     >
       {failed ? (
@@ -91,7 +92,7 @@ function ReviewRow({
               <span className="h-2 w-2 rounded-full bg-primary" aria-hidden /> New
             </span>
           )}
-          <h3 className="font-medium">{review.title}</h3>
+          <h4 className="font-medium">{review.title}</h4>
           {review.sprintPhase && <Badge variant="secondary">{PHASE_LABEL[review.sprintPhase]}</Badge>}
           {mode === "coach" && (
             <span className="ml-auto flex gap-1">
@@ -158,7 +159,8 @@ export function FormReviewsCard({ athleteId, athleteName, mode, className }: Pro
     if (athleteMode && isSuccess) writeSeen(athleteId);
   }, [athleteMode, isSuccess, athleteId]);
 
-  if (!isSuccess || !data) return null;
+  // A failed background refetch keeps the last data, so the card stays; no data (404, error) hides it
+  if (!data) return null;
   const { reviews, writableOrganizations } = data;
   const manyOrgs = new Set(reviews.map((r) => r.organizationId)).size > 1;
   // First visit (no record) flags nothing, and neither does unavailable storage

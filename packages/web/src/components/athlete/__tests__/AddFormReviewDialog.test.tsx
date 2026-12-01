@@ -84,6 +84,18 @@ describe("AddFormReviewDialog", () => {
     expect(screen.getByTestId("video-preview")).toHaveAttribute("src", "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
   });
 
+  it("a double click on Add sends exactly one request", async () => {
+    renderDialog();
+    fillValid();
+    fireEvent.click(screen.getByRole("checkbox"));
+    const save = screen.getByTestId("save-form-review");
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await waitFor(() => expect(createReview).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(createReview).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks submit without the release checkbox", async () => {
     renderDialog();
     fillValid();

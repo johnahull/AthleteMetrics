@@ -17,13 +17,13 @@ vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ user: mockUser, userOrganizations: mockOrgs, organizationContext: "org1" }),
 }));
 
-let query: { isSuccess: boolean; data?: FormReviewRow[] };
+let query: { isSuccess: boolean; data?: FormReviewRow[]; refetchFailed?: boolean };
 let writable: Array<{ id: string; name: string }> = [{ id: "org1", name: "Org One" }];
 const removeReview = vi.fn();
 vi.mock("@/lib/athlete-form-reviews-api", () => ({
   useFormReviews: () => ({
     isSuccess: query.isSuccess,
-    data: query.isSuccess ? { reviews: query.data ?? [], writableOrganizations: writable } : undefined,
+    data: query.isSuccess || query.refetchFailed ? { reviews: query.data ?? [], writableOrganizations: writable } : undefined,
   }),
   useDeleteFormReview: () => ({ mutateAsync: removeReview, isPending: false }),
 }));
@@ -86,6 +86,13 @@ describe("FormReviewsCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("stays visible when a background refetch fails after a first success", () => {
+    query = { isSuccess: false, refetchFailed: true, data: [review({})] };
+    render(<FormReviewsCard athleteId="a1" athleteName="Sam" mode="coach" />);
+    expect(screen.getByTestId("form-reviews-card")).toBeInTheDocument();
+    expect(screen.getByTestId("form-review")).toBeInTheDocument();
+  });
+
   it("coach empty state", () => {
     renderCard();
     expect(screen.getByTestId("no-form-reviews")).toBeInTheDocument();
@@ -102,7 +109,7 @@ describe("FormReviewsCard", () => {
     query = { isSuccess: true, data: [review({})] };
     renderCard();
     const row = screen.getByTestId("form-review");
-    const img = within(row).getByRole("img", { name: /30m acceleration, rep 3/ });
+    const img = within(row).getByRole("img", { name: /30m acceleration, rep 3/, hidden: true });
     expect(img).toHaveAttribute("src", "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg");
     expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(row).getByText("30m acceleration, rep 3")).toBeInTheDocument();
@@ -116,8 +123,11 @@ describe("FormReviewsCard", () => {
   it("opens YouTube safely from the Watch link and the thumbnail", () => {
     query = { isSuccess: true, data: [review({})] };
     renderCard();
-    const links = within(screen.getByTestId("form-review")).getAllByRole("link");
+    const links = within(screen.getByTestId("form-review")).getAllByRole("link", { hidden: true });
     expect(links.length).toBeGreaterThanOrEqual(2);
+    // The thumbnail link is out of the tab order and the a11y tree: the text link is the accessible one
+    expect(links[0]).toHaveAttribute("aria-hidden", "true");
+    expect(links[0]).toHaveAttribute("tabindex", "-1");
     links.forEach((l) => {
       expect(l).toHaveAttribute("href", "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
       expect(l).toHaveAttribute("target", "_blank");
@@ -129,8 +139,8 @@ describe("FormReviewsCard", () => {
   it("swaps the thumbnail for a fallback tile when it fails to load", () => {
     query = { isSuccess: true, data: [review({})] };
     renderCard();
-    fireEvent.error(screen.getByRole("img", { name: /30m acceleration/ }));
-    expect(screen.queryByRole("img", { name: /30m acceleration/ })).toBeNull();
+    fireEvent.error(screen.getByRole("img", { name: /30m acceleration/, hidden: true }));
+    expect(screen.queryByRole("img", { name: /30m acceleration/, hidden: true })).toBeNull();
     expect(screen.getByTestId("thumb-fallback")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Watch on YouTube" })).toBeInTheDocument();
   });

@@ -664,7 +664,7 @@ A coach posts a YouTube video review for one athlete (`athlete_form_reviews`): t
 - `packages/api/routes/athlete-form-review-routes.ts` (GET also returns `writableOrganizations`), `services/athlete-form-review-service.ts`
 - Child privacy: `coppa-deletion-service.ts`, `coppa-export-service.ts`, `profile-merge-service.ts`; the table cascades on athlete and organization delete
 - Web: `components/athlete/FormReviewsCard.tsx` (`mode="coach"` on the athlete profile, `mode="athlete"` read-only first on `/my-dashboard`, "New" dot via localStorage), `AddFormReviewDialog.tsx`, `lib/athlete-form-reviews-api.ts`, toggles in `components/notifications/notification-preferences-card.tsx`
-- Tests: `tests/integration/athlete-form-reviews.test.ts`, `components/athlete/__tests__/FormReviewsCard.test.tsx`, `tests/e2e/form-reviews-crud.spec.ts` (run locally until the E2E suite is green, #490)
+- Tests: `tests/integration/athlete-form-reviews.test.ts`, `components/athlete/__tests__/FormReviewsCard.test.tsx`, `components/athlete/__tests__/AddFormReviewDialog.test.tsx`, `lib/__tests__/athlete-form-reviews-api.test.tsx`, `tests/e2e/form-reviews-crud.spec.ts` (run locally until the E2E suite is green, #490)
 
 **Docs:** `docs/FORM_REVIEWS.md`.
 
