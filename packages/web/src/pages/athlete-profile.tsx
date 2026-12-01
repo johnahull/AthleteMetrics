@@ -31,6 +31,7 @@ import { WellnessStatusCard } from "@/components/athlete/WellnessStatusCard";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
 import { CoachingNotesCard } from "@/components/athlete/CoachingNotesCard";
+import { FormReviewsCard } from "@/components/athlete/FormReviewsCard";
 import {
   calculateMonthlyMeasurementCount,
   getLastMeasurementDate,
@@ -443,6 +444,8 @@ export default function AthleteProfile() {
       )}
 
       <SprintRunsCard measurements={measurements} className="mb-8" />
+
+      {athleteId && <FormReviewsCard key={`reviews-${athleteId}`} athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} mode="coach" />}
 
       {athleteId && <CoachingNotesCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} />}
 

@@ -55,6 +55,8 @@
 
 > 0188 (`email_verification_tokens.identity_proof_at` timestamp, nullable, no default: set when the token's own user redeemed it while signed in; automatic global athlete links share data only with such a proof, so tokens redeemed earlier prove nothing; `_down` drops the column) is provisional: renumber at merge if another branch lands 0188 first (file, `_down`, test `migration-0188-email-verification-identity-proof`, tracking row, this line).
 
+> 0189 (athlete_form_reviews table, AM-FEAT-028 sprint form reviews: athlete_id and organization_id ON DELETE CASCADE, author_id and event_id ON DELETE SET NULL, unique (organization, athlete, video); plus the `push_form_reviews` / `email_form_reviews` notification preference columns; `_down` drops the table and the columns) is provisional: renumber at merge if another branch lands 0189 first (file, `_down`, test `migration-0189-athlete-form-reviews`, tracking row, this line). Needs `users`, `organizations` and `events`.
+
 ## Current State (2025-10-30)
 
 ### Overview
