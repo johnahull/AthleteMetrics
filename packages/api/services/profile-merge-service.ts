@@ -33,6 +33,7 @@ import {
   reports,
   athleteProfiles,
   athleteNotes,
+  athleteFormReviews,
   userGlobalAthleteLinks,
   pushSubscriptions,
   notificationPreferences,
@@ -113,6 +114,7 @@ export interface MergeResult {
     evalReportsTransferred?: number;
     individualReportsTransferred?: number;
     athleteNotesTransferred?: number;
+    formReviewsTransferred?: number;
     emailsMerged: number;
     sessionsInvalidated: number;
   };
@@ -321,6 +323,7 @@ export class ProfileMergeService extends BaseService {
         evalReportsTransferred: 0,
         individualReportsTransferred: 0,
         athleteNotesTransferred: 0,
+        formReviewsTransferred: 0,
         emailsMerged: 0,
         sessionsInvalidated: 0,
       };
@@ -546,6 +549,20 @@ export class ProfileMergeService extends BaseService {
         .where(eq(athleteNotes.athleteId, sourceUserId))
         .returning({ id: athleteNotes.id });
       summary.athleteNotesTransferred = athleteNotesResult.length;
+
+      // 8d2. Re-point the source athlete's sprint form reviews in EVERY organization (AM-FEAT-028), like step 8d. A
+      // review of a video the target already has in the same organization would break the unique
+      // (organization_id, athlete_id, video_id) index: the target's row stays and the source's duplicate is dropped.
+      await tx.delete(athleteFormReviews).where(and(
+        eq(athleteFormReviews.athleteId, sourceUserId),
+        sql`EXISTS (SELECT 1 FROM ${athleteFormReviews} t WHERE t.athlete_id = ${targetUserId}
+          AND t.organization_id = ${athleteFormReviews.organizationId} AND t.video_id = ${athleteFormReviews.videoId})`,
+      ));
+      const formReviewsResult = await tx.update(athleteFormReviews)
+        .set({ athleteId: targetUserId })
+        .where(eq(athleteFormReviews.athleteId, sourceUserId))
+        .returning({ id: athleteFormReviews.id });
+      summary.formReviewsTransferred = formReviewsResult.length;
 
       // 8e. Re-point wellness request and schedule targets in EVERY organization and status, like step 8d: the
       // source's responses moved in step 5, so targets must name the surviving athlete for completion rates and
