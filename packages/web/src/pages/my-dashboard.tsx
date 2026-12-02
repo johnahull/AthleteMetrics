@@ -185,7 +185,7 @@ export default function MyDashboardPage() {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
       {/* Coach form reviews: read-only, hides itself when the server says no */}
-      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-white" />}
+      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
 
       {/* Athlete Home Hero */}
       <AthleteHomeHero

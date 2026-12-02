@@ -69,6 +69,7 @@ export {
   canQueryCrossOrganization,
   getOrgRole,
   isMeasurementWriterRole,
+  writerOrgIds,
 } from './measurement-helpers';
 
 export type {

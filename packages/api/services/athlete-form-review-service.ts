@@ -79,7 +79,8 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       results.push({ status: "duplicate" });
       continue;
     }
-    createdByAthlete.set(athleteId, review.organizationId);
+    // One nudge per athlete per call: the first created row's organization (its push settings) applies.
+    if (!createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
     results.push({ status: "created", review });
   }
 

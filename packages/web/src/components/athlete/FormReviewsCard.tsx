@@ -124,7 +124,7 @@ function ReviewRow({
         </p>
         {review.cue && <p className="text-sm"><span className="font-medium">Focus: </span>{review.cue}</p>}
         {review.drill && <p className="text-sm"><span className="font-medium">Drill: </span>{review.drill}</p>}
-        {review.summary && <p className="whitespace-pre-wrap text-sm text-gray-800">{review.summary}</p>}
+        {review.summary && <p className="whitespace-pre-wrap text-sm text-foreground">{review.summary}</p>}
         <a
           href={review.videoUrl}
           target="_blank"
@@ -176,7 +176,7 @@ export function FormReviewsCard({ athleteId, athleteName, mode, className }: Pro
   };
 
   return (
-    <Card className={className ?? "bg-white mb-8"} data-testid="form-reviews-card">
+    <Card className={className ?? "bg-card mb-8"} data-testid="form-reviews-card">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <CardTitle>Form Reviews</CardTitle>

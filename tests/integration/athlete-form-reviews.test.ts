@@ -392,7 +392,27 @@ describe('createFormReview service: items[]', () => {
     expect(targets).toEqual([u.athlete.id, u.athlete2.id].sort());
   });
 
-  it('mixed orgs: the actor writes in orgB only, the orgA item is rejected, the rest saved', async () => {
+  it('one athlete in two orgs in one call: one push, with the FIRST created row\'s organization (input order)', async () => {
+    const dualCoach = await mkUser('dualcoach');
+    const dualAthlete = await mkUser('dualathlete');
+    for (const org of [orgA, orgB]) {
+      await join(dualCoach.id, org, 'coach');
+      await join(dualAthlete.id, org, 'athlete');
+    }
+    for (const [first, second] of [[orgA, orgB], [orgB, orgA]]) {
+      resetFormReviewNotificationThrottle();
+      mocks.sendToUser.mockClear();
+      const out = await createFormReview([
+        item(dualAthlete.id, { organizationId: first }),
+        item(dualAthlete.id, { organizationId: second }),
+      ] as any, actorOf(dualCoach));
+      expect(out.results.map((r) => r.status)).toEqual(['created', 'created']);
+      expect(mocks.sendToUser).toHaveBeenCalledTimes(1);
+      expect(mocks.sendToUser.mock.calls[0][2]).toBe(first);
+    }
+  });
+
+  it('mixed orgs: the actor writes in orgB only,the orgA item is rejected, the rest saved', async () => {
     const out = await createFormReview([
       item(u.athlete.id),
       item(u.athlete.id, { organizationId: orgA }),

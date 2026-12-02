@@ -16,9 +16,8 @@ import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { athleteFormReviews, events, organizations, users } from "@shared/schema";
 import { formReviewUpdateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
-import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
+import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
-import { writerOrgIds } from "./report-coach-notes-access";
 import { createFormReview, eventInOrganization } from "../services/athlete-form-review-service";
 
 const NOT_FOUND = { message: "Form review not found" };
