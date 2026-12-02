@@ -328,6 +328,7 @@ export class PushNotificationService {
     pushNewMeasurements: boolean;
     pushTeamAnnouncements: boolean;
     pushReportShared: boolean;
+    pushFormReviews: boolean;
     quietHoursEnabled: boolean;
     quietHoursStart: string | null;
     quietHoursEnd: string | null;
@@ -347,6 +348,7 @@ export class PushNotificationService {
         pushNewMeasurements: true,
         pushTeamAnnouncements: true,
         pushReportShared: true,
+        pushFormReviews: true,
         quietHoursEnabled: false,
         quietHoursStart: null,
         quietHoursEnd: null,
@@ -377,6 +379,8 @@ export class PushNotificationService {
         return prefs.pushTeamAnnouncements;
       case 'report_shared':
         return prefs.pushReportShared;
+      case 'form_review':
+        return prefs.pushFormReviews;
       default:
         return true;
     }

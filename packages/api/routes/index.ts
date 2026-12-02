@@ -44,6 +44,7 @@ import { registerEventMeasurementsRoutes } from "./event-measurements-routes";
 import { registerEventResultsRoutes } from "./event-results-routes";
 import { registerEventReportRoutes } from "./event-report-routes";
 import { registerAthleteNoteRoutes } from "./athlete-note-routes";
+import { registerAthleteFormReviewRoutes } from "./athlete-form-review-routes";
 import { registerEvalTemplateRoutes } from "./eval-template-routes";
 import { registerReportTemplateRoutes } from "./report-template-routes";
 import enhancedAuthRoutes from "./enhanced-auth";
@@ -229,6 +230,7 @@ export function registerAllRoutes(app: Express) {
 
   // Athlete coaching notes (AM-FEAT-025)
   registerAthleteNoteRoutes(app);
+  registerAthleteFormReviewRoutes(app);
 
   // LLM export route (athlete → Markdown/JSON for paste-into-LLM program design)
   registerLlmExportRoutes(app);
