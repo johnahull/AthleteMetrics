@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.40.0] - 2026-12-01
+## [0.41.0] - 2026-12-02
+
+Includes everything prepared as 0.40.0, which was never published as a release.
 
 ### Added
+- Sprint form reviews (AM-FEAT-028): a coach stores YouTube sprint-form-review links per athlete, with a title, review date, sprint phase, focus cue, drill, summary, an optional event and a required media-release checkbox. The athlete sees them on `/my-dashboard` and gets a push and an email when one is added (new `form_review` notification type with `push_form_reviews` and `email_form_reviews` toggles). The message carries no title, summary or name, at most one is sent per athlete per 10 minutes, and under-13 or no-DOB athletes get none. Only coaches, org admins and site admins of the review's own organization, and the athlete, can read a review; everyone else gets 404. YouTube links only (watch, shorts, youtu.be), and the stored URL is rebuilt from the video id. COPPA deletion, export and profile merge cover the new table (#817)
 - Athlete metric cards (progress, peer comparison and the My Measurements header) state "Lower is better" or "Higher is better", taken from the metric's configured type. Tracking metrics show nothing (#804)
 
 ### Changed
@@ -28,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lockfile updates for `cross-spawn` 7.1.2 (critical), `ws` 8.23.1 (high) and `qs` 6.17.1 (moderate) clear the Security Audit check (#818)
 
 ### Deployment notes
-- No migrations or new environment variables.
+- Migration 0189 adds the `athlete_form_reviews` table and the `push_form_reviews` and `email_form_reviews` columns on `notification_preferences` (idempotent; applied automatically).
+- No new environment variables.
 - Major dependency bumps (`resend` 6, `tesseract.js` 7) ship in this release: after the deploy, check that an email send and an OCR photo upload still work.
 - Device imports: rows with an unreadable date are now skipped with a warning. A one-date import parsed before the deploy and committed after it asks for the file to be uploaded again.
 - Rows already imported with the wrong date are not backfilled. After the deploy, for each wrong import, first roll it back in Import History, then upload the original file again. Re-uploading without rolling back leaves the wrong rows. A rollback drops hand edits made to those rows and does not restore rows that an earlier "replace" deleted. History lists only the 50 latest imports.

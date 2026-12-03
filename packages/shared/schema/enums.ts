@@ -91,6 +91,7 @@ export const notificationTypeEnum = [
   'team_announcement',    // Coach broadcasts to team
   'report_shared',        // Coach shares performance report with athlete
   'parent_link_request',  // Parent submits a link-a-child request for coach approval
+  'form_review',          // Coach posts a sprint form review for the athlete
 ] as const;
 
 /**

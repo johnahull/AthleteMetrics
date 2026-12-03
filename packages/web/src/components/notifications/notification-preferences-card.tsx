@@ -33,6 +33,7 @@ import {
   Clock,
   Moon,
   Send,
+  Video,
 } from 'lucide-react';
 import { usePushNotifications } from '@/hooks/use-push-notifications';
 import { apiRequest } from '@/lib/queryClient';
@@ -45,10 +46,12 @@ interface NotificationPreferences {
   pushWellnessDigest: boolean;
   pushNewMeasurements: boolean;
   pushTeamAnnouncements: boolean;
+  pushFormReviews: boolean;
   emailWellnessSurveys: boolean;
   emailWellnessDigest: boolean;
   emailNewMeasurements: boolean;
   emailTeamAnnouncements: boolean;
+  emailFormReviews: boolean;
   quietHoursEnabled: boolean;
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
@@ -210,10 +213,12 @@ export function NotificationPreferencesCard() {
     pushWellnessDigest: true,
     pushNewMeasurements: true,
     pushTeamAnnouncements: true,
+    pushFormReviews: true,
     emailWellnessSurveys: true,
     emailWellnessDigest: true,
     emailNewMeasurements: false,
     emailTeamAnnouncements: true,
+    emailFormReviews: true,
     quietHoursEnabled: false,
     quietHoursStart: null,
     quietHoursEnd: null,
@@ -382,6 +387,25 @@ export function NotificationPreferencesCard() {
                       aria-describedby="push-announcements-help"
                     />
                   </div>
+
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <Video className="h-4 w-4 text-purple-500" />
+                      <div>
+                        <Label>Form Reviews</Label>
+                        <p className="text-xs text-muted-foreground" id="push-form-reviews-help">
+                          When a coach posts a video review{!prefs.pushEnabled && ' (Enable push notifications above)'}
+                        </p>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={prefs.pushFormReviews}
+                      onCheckedChange={(checked) => handleToggle('pushFormReviews', checked)}
+                      disabled={!prefs.pushEnabled}
+                      aria-label="Form reviews (push)"
+                      aria-describedby="push-form-reviews-help"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -526,6 +550,22 @@ export function NotificationPreferencesCard() {
                   checked={prefs.emailTeamAnnouncements}
                   onCheckedChange={(checked) => handleToggle('emailTeamAnnouncements', checked)}
                   disabled={!prefs.emailEnabled}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <Video className="h-4 w-4 text-purple-500" />
+                  <div>
+                    <Label>Form Reviews</Label>
+                    <p className="text-xs text-muted-foreground">When a coach posts a video review</p>
+                  </div>
+                </div>
+                <Switch
+                  checked={prefs.emailFormReviews}
+                  onCheckedChange={(checked) => handleToggle('emailFormReviews', checked)}
+                  disabled={!prefs.emailEnabled}
+                  aria-label="Form reviews (email)"
                 />
               </div>
             </div>

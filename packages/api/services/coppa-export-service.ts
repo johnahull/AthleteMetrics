@@ -29,6 +29,7 @@ import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations } from '@shared/schema/tables/events';
 import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
+import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
 
@@ -131,6 +132,23 @@ export interface ExportBundle {
     flagged: boolean;
     observedOn: string;
     body: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }>;
+  /** Sprint form reviews (YouTube links) about this athlete, every organization */
+  formReviews: Array<{
+    id: string;
+    organizationId: string;
+    authorId: string | null;
+    eventId: string | null;
+    videoUrl: string;
+    title: string;
+    sprintPhase: string | null;
+    cue: string | null;
+    drill: string | null;
+    summary: string | null;
+    mediaReleaseConfirmed: boolean;
+    reviewedOn: string;
     createdAt: Date;
     updatedAt: Date;
   }>;
@@ -472,6 +490,25 @@ export class CoppaExportService extends BaseService {
       .from(athleteNotes)
       .where(eq(athleteNotes.athleteId, athleteUserId));
 
+    const formReviewRows = await db.select({
+      id: athleteFormReviews.id,
+      organizationId: athleteFormReviews.organizationId,
+      authorId: athleteFormReviews.authorId,
+      eventId: athleteFormReviews.eventId,
+      videoUrl: athleteFormReviews.videoUrl,
+      title: athleteFormReviews.title,
+      sprintPhase: athleteFormReviews.sprintPhase,
+      cue: athleteFormReviews.cue,
+      drill: athleteFormReviews.drill,
+      summary: athleteFormReviews.summary,
+      mediaReleaseConfirmed: athleteFormReviews.mediaReleaseConfirmed,
+      reviewedOn: athleteFormReviews.reviewedOn,
+      createdAt: athleteFormReviews.createdAt,
+      updatedAt: athleteFormReviews.updatedAt,
+    })
+      .from(athleteFormReviews)
+      .where(eq(athleteFormReviews.athleteId, athleteUserId));
+
     return {
       exportedAt: new Date().toISOString(),
       athlete: {
@@ -494,6 +531,7 @@ export class CoppaExportService extends BaseService {
       evalReports: athleteEvalReports,
       coachNotes: athleteCoachNotes,
       athleteNotes: athleteNoteRows,
+      formReviews: formReviewRows,
     };
   }
 

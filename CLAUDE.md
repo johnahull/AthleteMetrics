@@ -654,6 +654,20 @@ A dated, organization-scoped log a coach keeps about an athlete (`athlete_notes`
 - Web: `components/athlete/CoachingNotesCard.tsx`, `AddCoachingNoteDialog.tsx`, `add-note-dialog-provider.tsx`, `lib/athlete-notes-api.ts`
 - Tests: `tests/integration/athlete-notes.test.ts`, `tests/e2e/athlete-notes-crud.spec.ts` (run locally until the E2E suite is green, #490)
 
+### Sprint Form Reviews (AM-FEAT-028)
+A coach posts a YouTube video review for one athlete (`athlete_form_reviews`): title, review date, optional sprint phase (`start, acceleration, transition, max_velocity, other`), focus cue, drill, summary and event link. The video is an unlisted YouTube link; the client sends a URL and the server derives the video id and rebuilds the stored URL (`youtubeVideoId`). Adding requires the "parent media release on file" checkbox (`mediaReleaseConfirmed`, literally true). The athlete is notified (push / email, toggles `pushFormReviews` / `emailFormReviews`).
+
+**Rule: the athlete (`user.id === athleteId`, never a session athleteId or role) reads all their own reviews; coach / org admin / site admin of a review's own organization read and write them; everyone else, parents and teammates included, gets 404. Roles come from `getOrgRole(user, review.organizationId)`, never `session.user.role`. Edit is author-only; delete is the author, an org admin of that organization, or a site admin. Any new route that reads reviews must apply the same gate.** Reviews are technique-only: no injury, readiness, effort or attitude comments (the athlete sees them).
+
+**Key files:**
+- `packages/shared/schema/tables/athlete-form-reviews.ts`, `packages/shared/athlete-form-reviews.ts` (Zod, `youtubeVideoId`), `migrations/0189_add_athlete_form_reviews.sql` (number provisional; renumber at merge)
+- `packages/api/routes/athlete-form-review-routes.ts` (GET also returns `writableOrganizations`), `services/athlete-form-review-service.ts`
+- Child privacy: `coppa-deletion-service.ts`, `coppa-export-service.ts`, `profile-merge-service.ts`; the table cascades on athlete and organization delete
+- Web: `components/athlete/FormReviewsCard.tsx` (`mode="coach"` on the athlete profile, `mode="athlete"` read-only first on `/my-dashboard`, "New" dot via localStorage), `AddFormReviewDialog.tsx`, `lib/athlete-form-reviews-api.ts`, toggles in `components/notifications/notification-preferences-card.tsx`
+- Tests: `tests/integration/athlete-form-reviews.test.ts`, `components/athlete/__tests__/FormReviewsCard.test.tsx`, `components/athlete/__tests__/AddFormReviewDialog.test.tsx`, `lib/__tests__/athlete-form-reviews-api.test.tsx`, `tests/e2e/form-reviews-crud.spec.ts` (run locally until the E2E suite is green, #490)
+
+**Docs:** `docs/FORM_REVIEWS.md`.
+
 ### Data Import/Export
 - CSV import with comprehensive validation and preview
 - Support for matching existing players or creating new ones

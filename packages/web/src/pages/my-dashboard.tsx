@@ -24,6 +24,7 @@ import { useActiveGoals, GoalStatus, GoalType } from '@/hooks/useGoals';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
 import { useAthleteMetricExplanations } from '@/hooks/useAthleteMetricExplanations';
 import { AthleteHomeHero } from '@/components/athlete/AthleteHomeHero';
+import { FormReviewsCard } from '@/components/athlete/FormReviewsCard';
 import { RecentActivityTimeline } from '@/components/athlete/RecentActivityTimeline';
 import { WellnessStatusCard } from '@/components/athlete/WellnessStatusCard';
 import { PendingTasksBanner } from '@/components/athlete/PendingTasksBanner';
@@ -183,6 +184,9 @@ export default function MyDashboardPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+      {/* Coach form reviews: read-only, hides itself when the server says no */}
+      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
+
       {/* Athlete Home Hero */}
       <AthleteHomeHero
         athlete={heroAthlete}

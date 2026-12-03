@@ -419,6 +419,25 @@ export class EmailService {
   }
 
   /**
+   * Send form review notification email. Deliberately carries no title, summary, cue or names:
+   * an inbox is not the place for a child's details.
+   */
+  async sendFormReviewNotification(email: string, data: { viewUrl: string }): Promise<boolean> {
+    const url = escapeHtml(sanitizeUrl(data.viewUrl));
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>New form review</title></head>
+<body style="margin: 0; padding: 40px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #f5f5f5;">
+  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 8px; padding: 32px;">
+    <h1 style="margin: 0 0 16px; color: #1a202c; font-size: 22px;">New form review</h1>
+    <p style="margin: 0 0 24px; color: #4a5568; font-size: 16px; line-height: 1.6;">Your coach posted a form review. Sign in to watch it.</p>
+    <a href="${url}" style="display: inline-block; padding: 12px 24px; background: #2563eb; color: #ffffff; text-decoration: none; border-radius: 6px;">View form review</a>
+  </div>
+</body></html>`;
+
+    return this.sendEmail({ to: email, subject: 'New form review', html });
+  }
+
+  /**
    * Send event invitation email
    */
   async sendEventInvitation(data: EventInvitationEmailData): Promise<boolean> {

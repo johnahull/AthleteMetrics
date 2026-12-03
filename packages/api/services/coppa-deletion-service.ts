@@ -50,6 +50,7 @@ import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
 import { reportShares, reports } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
+import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
 import { pushSubscriptions, notificationPreferences, notificationHistory } from '@shared/schema/tables/notifications';
 import { userAchievements, goals } from '@shared/schema/tables/gamification';
@@ -440,6 +441,15 @@ export class CoppaDeletionService extends BaseService {
           .returning({ id: athleteNotes.id });
         if (deletedNotes.length > 0) {
           deletedCategories.push(`athlete_notes (${deletedNotes.length})`);
+        }
+
+        // STEP 6e: Delete sprint form reviews of the athlete, in every organization (AM-FEAT-028). The YouTube video
+        // itself is not removed and an exported URL still works.
+        const deletedFormReviews = await tx.delete(athleteFormReviews)
+          .where(eq(athleteFormReviews.athleteId, athleteUserId))
+          .returning({ id: athleteFormReviews.id });
+        if (deletedFormReviews.length > 0) {
+          deletedCategories.push(`athlete_form_reviews (${deletedFormReviews.length})`);
         }
 
         // STEP 7: Delete parent-athlete links
