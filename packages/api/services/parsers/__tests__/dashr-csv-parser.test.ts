@@ -890,6 +890,87 @@ describe('FLY10 run-in variants', () => {
     expect(result.athletes[0].drills.map(d => d.metric)).toEqual([code]);
   });
 
+  it('splits a 20 yd fly zone (Start 20, split at 10) into a 20 yd and a 30 yd run-in 10 yd fly', () => {
+    const result = drills([row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] })]);
+    const byMetric = Object.fromEntries(result.athletes[0].drills.map(d => [d.metric, d.value]));
+    expect(Object.keys(byMetric).sort()).toEqual(['FLY10_TIME', 'FLY10_TIME_RI30']);
+    expect(byMetric.FLY10_TIME).toBeCloseTo(1.12);
+    expect(byMetric.FLY10_TIME_RI30).toBeCloseTo(1.08);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('numbers repeated two-leg fly runs per metric', () => {
+    const result = drills([
+      row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10], date: '01/01/2025' }),
+      row({ type: 'Flying', start: '20', time: 2.27, dist: 20, split1: [1.17, 10], date: '01/02/2025' }),
+    ]);
+    const runs = (m: string) => result.athletes[0].drills.filter(d => d.metric === m).map(d => d.runIndex);
+    expect(runs('FLY10_TIME_RI30')).toEqual([0, 1]);
+    expect(runs('FLY10_TIME')).toEqual([0, 1]);
+  });
+
+  const twoLeg = (start: string | undefined, time = 2.2, split = 1.12) =>
+    drills([row({ type: 'Flying', start, time, dist: 20, split1: [split, 10] })]);
+  const metrics = (r: ReturnType<typeof twoLeg>) => (r.athletes[0]?.drills ?? []).map(d => d.metric).sort();
+
+  it('two-leg fly with Start 10 gives RI10 + FLY10_TIME', () => {
+    expect(metrics(twoLeg('10.000000'))).toEqual(['FLY10_TIME', 'FLY10_TIME_RI10']);
+  });
+
+  it.each(['15.000000', '30.000000'])('two-leg fly with Start %s keeps leg 1 and warns about the dropped leg', (start) => {
+    const r = twoLeg(start);
+    expect(metrics(r)).toHaveLength(1);
+    expect(r.warnings.some(w => /Flying 20: no metric for a \d+ yd run-in/.test(w))).toBe(true);
+  });
+
+  it.each(['25', ''])('two-leg fly with Start "%s" is skipped with a Start Distance warning', (start) => {
+    const r = twoLeg(start);
+    expect(metrics(r)).toEqual([]);
+    expect(r.warnings.some(w => /Flying 20: missing\/unsupported Start Distance/.test(w))).toBe(true);
+    expect(r.warnings.some(w => /Unsupported drill type/.test(w))).toBe(false);
+  });
+
+  it('two-leg fly with Final Time not after Split Time 1 is skipped with a specific warning', () => {
+    const r = twoLeg('20.000000', 1.1, 1.12);
+    expect(metrics(r)).toEqual([]);
+    expect(r.warnings.some(w => /Final Time must be after Split Time 1/.test(w))).toBe(true);
+  });
+
+  it('two-leg fly with Start 0 is still a 20 yd dash', () => {
+    expect(metrics(twoLeg('0'))).toContain('DASH_20YD');
+  });
+
+  it('two-leg fly in Metric is not split', () => {
+    const r = drills([row({ type: 'Flying', start: '20', units: 'Metric', time: 2.2, dist: 20, split1: [1.12, 10] })]);
+    expect(metrics(r)).toEqual([]);
+  });
+
+  it('flags an outlier second leg', () => {
+    const r = twoLeg('20.000000', 4.6, 1.2);
+    expect(r.athletes[0].drills.find(d => d.metric === 'FLY10_TIME_RI30')?.isOutlier).toBe(true);
+  });
+
+  it('a two-leg FLY10_TIME stops a dash-derived FLY10_TIME for the same athlete', () => {
+    const r = drills([
+      row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] }),
+      row({ type: 'Dash', time: 4.9, dist: 40, split1: [1.7, 10], gates: [[2.9, 20], [3.9, 30]] }),
+    ]);
+    expect(r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME')).toHaveLength(1);
+  });
+
+  it('warns once per file when the Start Distance column is missing and only 20 yd flies exist', () => {
+    const header = HEADER.filter(h => h !== 'Start Distance');
+    const f = new Array(header.length).fill('');
+    const set = (h: string, v: string) => (f[header.indexOf(h)] = v);
+    set('Date', '01/01/2025 10:00:00'); set('First Name', 'John'); set('Last Name', 'Doe');
+    set('Type', 'Flying'); set('Units', 'Imperial');
+    set('Split Time 1', '1.12'); set('Split Distance 1', '10');
+    set('Final Time', '2.2'); set('Final Distance', '20');
+    const r = parser.parse(Buffer.from([header.join(','), f.join(',')].join('\n')));
+    expect(r.warnings.filter(w => /Start Distance column is missing/.test(w))).toHaveLength(1);
+    expect(r.warnings.some(w => /Flying 20|Unsupported drill type/.test(w))).toBe(false);
+  });
+
   it('a Start 10 fly never lands in FLY10_TIME', () => {
     const result = drills([row({ type: 'Flying', start: '10', time: 1.4, dist: 10 })]);
     expect(result.athletes[0].drills.some(d => d.metric === 'FLY10_TIME')).toBe(false);
