@@ -69,6 +69,9 @@ interface GoalCreationWizardProps {
   metricTypesError?: boolean;
   onCreateGoal: (goal: GoalCreationData) => void | Promise<void>;
   onCancel: () => void;
+  /** Prefill (e.g. "Set as goal" on the dashboard): a target-value goal for this metric, starting at step 3 */
+  initialMetric?: string;
+  initialTarget?: number;
 }
 
 type WizardStep = 1 | 2 | 3;
@@ -82,6 +85,8 @@ export function GoalCreationWizard({
   metricTypesError,
   onCreateGoal,
   onCancel,
+  initialMetric,
+  initialTarget,
 }: GoalCreationWizardProps) {
   // Once the list has loaded, a code with no type that is not a built-in has no known direction, so no goal for it
   const hasDirection = (metric: string) =>
@@ -89,12 +94,14 @@ export function GoalCreationWizard({
     !!getMetricEducation(metric) || isLowerBetterMetric(metric);
   const pickableMetrics = availableMetrics.filter(hasDirection);
 
-  const [currentStep, setCurrentStep] = useState<WizardStep>(1);
-  const [selectedMetric, setSelectedMetric] = useState<string | null>(null);
+  const prefill = !!initialMetric && initialTarget !== undefined && Number.isFinite(initialTarget)
+    && pickableMetrics.includes(initialMetric);
+  const [currentStep, setCurrentStep] = useState<WizardStep>(prefill ? 3 : 1);
+  const [selectedMetric, setSelectedMetric] = useState<string | null>(prefill ? initialMetric! : null);
   const { getUnit } = useMetricLabels();
   const selectedUnit = selectedMetric ? getUnit(selectedMetric) : '';
-  const [selectedGoalType, setSelectedGoalType] = useState<GoalType | null>(null);
-  const [targetValue, setTargetValue] = useState<string>('');
+  const [selectedGoalType, setSelectedGoalType] = useState<GoalType | null>(prefill ? GoalType.TARGET_VALUE : null);
+  const [targetValue, setTargetValue] = useState<string>(prefill ? String(initialTarget) : '');
   const [targetDate, setTargetDate] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<{ target?: string; date?: string; count?: string }>({});

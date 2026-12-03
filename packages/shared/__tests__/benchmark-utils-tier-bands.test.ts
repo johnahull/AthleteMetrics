@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cutoffTiersToBands, tierRangeLabels } from '../benchmark-utils';
+import { cutoffTiersToBands, nextTierBoundary, tierRangeLabels } from '../benchmark-utils';
 
 type T = { tierName: string; tierOrder: number; minValue: number | null; maxValue: number | null; benchmarkValue?: number | null; comparisonOperator?: string | null };
 const cut = (tierName: string, tierOrder: number, benchmarkValue: number, comparisonOperator = 'lte'): T =>
@@ -118,5 +118,26 @@ describe('tierRangeLabels', () => {
       { tierOrder: 2, minValue: null, maxValue: 29.5 },
     ];
     expect(tierRangeLabels(vjGap)).toEqual(['≥ 30', '≤ 29.5']);
+  });
+});
+
+describe('nextTierBoundary', () => {
+  const vj = [
+    { tierOrder: 1, minValue: 30, maxValue: 50 },
+    { tierOrder: 2, minValue: 25, maxValue: 30 },
+    { tierOrder: 3, minValue: 0, maxValue: 25 },
+  ];
+  it('is the next better tier min when higher is better', () => {
+    expect(nextTierBoundary(vj, 3, false)).toBe(25);
+    expect(nextTierBoundary(vj, 2, false)).toBe(30);
+  });
+  it('is the next better tier max when lower is better, falling back to its min', () => {
+    expect(nextTierBoundary(cutoffTiersToBands(dash40), 3, true)).toBe(4.8);
+    expect(nextTierBoundary([{ tierOrder: 1, minValue: 4, maxValue: null }, { tierOrder: 5, minValue: 5, maxValue: 6 }], 5, true)).toBe(4);
+  });
+  it('is null at the best tier, for an unknown tier, or when the next tier has no bound', () => {
+    expect(nextTierBoundary(vj, 1, false)).toBeNull();
+    expect(nextTierBoundary(vj, undefined, false)).toBeNull();
+    expect(nextTierBoundary([{ tierOrder: 1, minValue: null, maxValue: null }, { tierOrder: 2, minValue: 1, maxValue: 2 }], 2, false)).toBeNull();
   });
 });

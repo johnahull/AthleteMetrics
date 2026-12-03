@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page, Locator } from '@playwright/test';
 import { loginAsAthlete } from './helpers/auth';
 
 /**
@@ -167,6 +167,34 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
       await expect(
         page.locator('[data-testid="four-week-recap-summary"], [data-testid="four-week-recap-empty"]').first(),
       ).toBeVisible();
+    });
+  });
+
+  test.describe('Standing and Set as goal', () => {
+    test('Set as goal opens the goal wizard prefilled with the next tier', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
+
+      // Shown only at 14+, with a tier for a verified result and a next tier further away than the noise band.
+      // Time (m:ss) metrics are skipped: their wizard input shows m:ss, not the raw target in seconds.
+      const cards = page.locator('[data-testid="metric-progress-card"]').filter({ has: page.getByRole('link', { name: 'Set as goal' }) });
+      let card: Locator | null = null;
+      for (let i = 0; i < (await cards.count()); i++) {
+        const current = (await cards.nth(i).getByTestId('current-value').textContent()) ?? '';
+        if (!/^\d+:\d{2}/.test(current.trim())) { card = cards.nth(i); break; }
+      }
+      test.skip(card === null, 'No non-time metric with tier data and a reachable next tier for the seeded athlete');
+
+      const goalLink = card!.getByRole('link', { name: 'Set as goal' });
+      const href = await goalLink.getAttribute('href');
+      const target = new URL(href!, BASE_URL).searchParams.get('target');
+      await expect(card!.getByTestId('standing-line')).toContainText('Based on your best result');
+
+      await goalLink.click();
+      await expect(page).toHaveURL(/\/my-goals\?metric=.+&target=/);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/step 3/i)).toBeVisible();
+      await expect(dialog.getByLabel(/target value/i)).toHaveValue(target!);
     });
   });
 

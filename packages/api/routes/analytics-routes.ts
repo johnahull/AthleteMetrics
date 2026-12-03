@@ -21,19 +21,14 @@ import { hasOrganizationAccess, validateOrganizationAccess } from "../helpers/or
 import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
 import { db } from "../db";
 import {
-  users,
   userTeams,
   teams,
   userOrganizations,
-  measurements,
-  siteBenchmarks,
-  customBenchmarks,
-  organizationBenchmarks,
+  organizations,
 } from "@shared/schema";
-import { eq, and, inArray, isNotNull } from "drizzle-orm";
-import { evaluateTierBenchmark, filterTierRowsForAthlete, selectTierGroup } from "../services/benchmark-tiers";
-import { calculateAge } from "@shared/coppa-utils";
-import { isLowerBetter } from "../utils/metric-type";
+import { eq, and, asc, inArray } from "drizzle-orm";
+import { getAthleteTierStandings } from "../services/athlete-tier-standing";
+import { writerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import {
   getPresetDateRange,
@@ -66,15 +61,8 @@ const analyticsLimiter = rateLimit({
   },
 });
 
-/** Whole-year age, or null when the birth date is missing, malformed or in the future (calculateAge throws). */
-function athleteAge(birthDate: string | null | undefined): number | null {
-  if (!birthDate) return null;
-  try {
-    return calculateAge(birthDate);
-  } catch {
-    return null;
-  }
-}
+/** Most metric codes one benchmark-tiers request may ask for */
+const MAX_TIER_METRICS = 30;
 
 export function registerAnalyticsRoutes(app: Express) {
   const analyticsService = new AnalyticsService();
@@ -809,19 +797,20 @@ export function registerAnalyticsRoutes(app: Express) {
   });
 
   /**
-   * Get tier-comparison data for a single athlete + metric.
+   * Get tier-comparison data for an athlete: one metric (`metric=X`, response `{ comparison }`) or up to
+   * MAX_TIER_METRICS (`metrics=A,B,C`, response `{ comparisons: { [code]: MetricTierStanding } }`).
    *
-   * Evaluates the athlete's best value for `metric` against the organization's
-   * active tier benchmark group (site benchmarks enabled for the org, plus the
-   * org's own custom benchmarks) using the shared `evaluateTierBenchmark` logic.
+   * Evaluates the athlete's best verified value per metric against the organization's active tier benchmark
+   * group (site benchmarks enabled for the org, plus the org's own custom benchmarks) using the shared
+   * `evaluateTierBenchmark` logic (see getAthleteTierStandings).
    *
-   * Org resolution: the athlete's organization is used. Non-site-admin callers
-   * must share that organization with the athlete (mirrors the org access check
-   * on the sibling stats endpoint, but uses org membership since tier benchmarks
-   * are org-scoped and independent athletes may have no team).
+   * Org resolution: `organizationId` when given (the athlete must be a member, else 403), otherwise the first of
+   * the athlete's organizations by name (then id) that the caller may read. Access uses the caller's role in THAT
+   * organization (never session.user.role): the athlete themselves, a coach / org admin there, or a site admin.
+   * An athlete under 14 (or with no birth date) reading their own standing gets no tier comparison.
    *
-   * No-data contract: returns `{ comparison: null }` (HTTP 200) when the athlete
-   * has no measurement for the metric or the org has no tier benchmarks for it.
+   * No-data contract: `comparison: null` (HTTP 200) when the athlete has no measurement for the metric or the
+   * org has no tier benchmarks for it.
    */
   app.get("/api/analytics/benchmark-tiers", analyticsLimiter, requireAuth, async (req, res) => {
     try {
@@ -831,137 +820,52 @@ export function registerAnalyticsRoutes(app: Express) {
       }
 
       const athleteId = req.query.athleteId as string;
-      const metric = req.query.metric as string;
-      if (!athleteId || !metric) {
+      const metric = req.query.metric;
+      const metricsParam = req.query.metrics;
+      const isBatch = metricsParam !== undefined;
+      if (!athleteId || (!isBatch && (typeof metric !== "string" || !metric))) {
         return res.status(400).json({ message: "athleteId and metric are required" });
       }
-
-      // Permission check: athletes can only view their own data
-      const statsPermission = canViewUserStats(user, athleteId);
-      if (!statsPermission.allowed) {
-        return res.status(403).json({ message: statsPermission.reason });
+      let codes = [metric as string];
+      if (isBatch) {
+        codes = typeof metricsParam === "string"
+          ? [...new Set(metricsParam.split(",").map((c) => c.trim()).filter(Boolean))]
+          : [];
+        if (codes.length === 0 || codes.length > MAX_TIER_METRICS) {
+          return res.status(400).json({ message: `metrics must list 1 to ${MAX_TIER_METRICS} metric codes` });
+        }
       }
+      const requestedOrgId = typeof req.query.organizationId === "string" && req.query.organizationId
+        ? req.query.organizationId
+        : null;
 
-      // Resolve the organization whose tier benchmarks apply to this athlete.
+      // Resolve the organization whose tier benchmarks apply to this athlete, in a fixed order.
       // SECURITY: Validate the requester shares the athlete's org via DB membership.
       const athleteOrgs = await db
         .select({ organizationId: userOrganizations.organizationId })
         .from(userOrganizations)
-        .where(eq(userOrganizations.userId, athleteId));
-      const athleteOrgIds = athleteOrgs.map((o) => o.organizationId);
-
-      let organizationId: string | null = null;
-      if (isSiteAdmin(user)) {
-        organizationId = athleteOrgIds[0] ?? null;
-      } else {
-        const requesterOrgs = await storage.getUserOrganizations(user.id);
-        const requesterOrgIds = new Set(requesterOrgs.map((o) => o.organizationId));
-        organizationId = athleteOrgIds.find((id) => requesterOrgIds.has(id)) ?? null;
-        if (!organizationId) {
+        .innerJoin(organizations, eq(organizations.id, userOrganizations.organizationId))
+        .where(eq(userOrganizations.userId, athleteId))
+        .orderBy(asc(organizations.name), asc(organizations.id));
+      let athleteOrgIds = athleteOrgs.map((o) => o.organizationId);
+      if (requestedOrgId) {
+        if (!athleteOrgIds.includes(requestedOrgId)) {
           return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
         }
+        athleteOrgIds = [requestedOrgId];
       }
 
-      // No organization context → no org tier benchmarks apply.
-      if (!organizationId) {
-        return res.json({ comparison: null });
+      // The athlete reads all their own organizations; anyone else needs coach / org admin there (site admins: all)
+      const isSelf = user.id === athleteId;
+      const readable = isSelf ? new Set(athleteOrgIds) : await writerOrgIds(user, athleteOrgIds);
+      const organizationId = athleteOrgIds.find((id) => readable.has(id)) ?? null;
+      if (!organizationId && !isSiteAdmin(user)) {
+        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
-      // Fetch the org's active tier benchmarks for this metric from both sources:
-      // site benchmarks enabled for the org, and the org's own custom benchmarks.
-      const [siteRows, customRows] = await Promise.all([
-        db
-          .select({ b: siteBenchmarks })
-          .from(siteBenchmarks)
-          .innerJoin(
-            organizationBenchmarks,
-            and(
-              eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-              eq(organizationBenchmarks.benchmarkType, "site"),
-              eq(organizationBenchmarks.organizationId, organizationId),
-              eq(organizationBenchmarks.isEnabled, true)
-            )
-          )
-          .where(
-            and(
-              eq(siteBenchmarks.isActive, true),
-              eq(siteBenchmarks.metricCode, metric),
-              isNotNull(siteBenchmarks.tierGroupId)
-            )
-          ),
-        db
-          .select({ b: customBenchmarks })
-          .from(customBenchmarks)
-          .innerJoin(
-            organizationBenchmarks,
-            and(
-              eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-              eq(organizationBenchmarks.benchmarkType, "custom"),
-              eq(organizationBenchmarks.organizationId, organizationId),
-              eq(organizationBenchmarks.isEnabled, true)
-            )
-          )
-          .where(
-            and(
-              eq(customBenchmarks.organizationId, organizationId),
-              eq(customBenchmarks.isActive, true),
-              eq(customBenchmarks.metricCode, metric),
-              isNotNull(customBenchmarks.tierGroupId)
-            )
-          ),
-      ]);
-
-      // Group tiers by source-namespaced tierGroupId (matching report-service).
-      // An org may have multiple tier groups enabled for a metric; pick one
-      // deterministically (lowest displayOrder, then group key) and evaluate it.
-      const allTierRows = [
-        ...siteRows.map(({ b }) => ({ ...b, _source: "site" })),
-        ...customRows.map(({ b }) => ({ ...b, _source: "custom" })),
-      ];
-      // Narrow to the athlete's own sex / age groups first, so age-group sets (e.g. CMJ HOH) pick the right group.
-      const [athleteRow] = await db
-        .select({ gender: users.gender, birthDate: users.birthDate, positions: users.positions, sports: users.sports })
-        .from(users)
-        .where(eq(users.id, athleteId));
-      const tiers = selectTierGroup(
-        filterTierRowsForAthlete(allTierRows, {
-          gender: athleteRow?.gender ?? null,
-          age: athleteAge(athleteRow?.birthDate),
-          positions: athleteRow?.positions ?? null,
-          sports: athleteRow?.sports ?? null,
-        }),
-      );
-
-      // Metric direction from its own row (site metric, else this organization's custom metric).
-      const lowerIsBetter = await isLowerBetter(metric, organizationId);
-
-      // Compute the athlete's best verified value for the metric in this org.
-      // NOTE: This endpoint intentionally filters isVerified = true (consistent with
-      // other analytics queries). The report path does NOT filter by verified, so the
-      // report and this analytics tier-progress may show different tiers for the same athlete.
-      const measurementRows = await db
-        .select({ value: measurements.value })
-        .from(measurements)
-        .where(
-          and(
-            eq(measurements.userId, athleteId),
-            eq(measurements.metric, metric),
-            eq(measurements.isVerified, true),
-            eq(measurements.organizationId, organizationId)
-          )
-        );
-      const values = measurementRows
-        .map((r) => parseFloat(String(r.value)))
-        .filter((v) => !Number.isNaN(v));
-      const bestValue =
-        values.length === 0 ? null : lowerIsBetter ? Math.min(...values) : Math.max(...values);
-
-      const comparison =
-        bestValue == null || tiers.length === 0
-          ? null
-          : evaluateTierBenchmark(bestValue, lowerIsBetter, tiers);
-
-      res.json({ comparison });
+      // No organization context → no org tier benchmarks apply (every code empty).
+      const standings = await getAthleteTierStandings(athleteId, organizationId, codes, { requesterIsAthlete: isSelf });
+      res.json(isBatch ? { comparisons: standings } : { comparison: standings[metric as string].comparison });
     } catch (err) {
       console.error("[GET /api/analytics/benchmark-tiers]", err);
       res.status(500).json({ message: "Failed to compute benchmark tiers" });

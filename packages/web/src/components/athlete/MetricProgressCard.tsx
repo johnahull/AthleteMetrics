@@ -7,6 +7,7 @@
  * - Badge text carries the meaning; color only supports it
  * - Comparison text naming the change and the previous test date
  * - Current value and best value prominently displayed
+ * - Where the best result stands (tier, peer percentile, or above/below average under 14) and "Set as goal"
  */
 
 import React, { useMemo, useEffect, useRef } from 'react';
@@ -22,7 +23,13 @@ import {
   getBestValue,
   type TrendDirection,
 } from '@/utils/metric-trend-utils';
-import { filterBestPerDate } from '@/utils/athlete-dashboard-utils';
+import { filterBestPerDate, formatTestDay, noiseBand } from '@/utils/athlete-dashboard-utils';
+import { nextTierCaption } from '@/components/charts/tier-progress-utils';
+import { getPercentileLabel } from '@/hooks/usePeerComparison';
+import type { MetricStanding } from '@/hooks/useAthleteMetricStanding';
+import { Button } from '@/components/ui/button';
+import { Link } from 'wouter';
+import { format, subMonths } from 'date-fns';
 import { MetricContextTooltip } from './MetricContextTooltip';
 import { AthleteMetricExplanation } from './AthleteMetricExplanation';
 import { isLowerBetter } from '@/constants/metrics';
@@ -72,6 +79,8 @@ interface MetricProgressCardProps {
   metricType?: 'lower_is_better' | 'higher_is_better' | 'tracking';
   /** Under 14 or unknown birth date: a lower result also gets the growth-spurt sentence. */
   isYouth?: boolean;
+  /** Where the best verified result stands; under 14 only an 'average' standing is shown */
+  standing?: MetricStanding;
 }
 
 export function MetricProgressCard({
@@ -87,6 +96,7 @@ export function MetricProgressCard({
   explanation,
   metricType,
   isYouth = false,
+  standing,
 }: MetricProgressCardProps) {
   const confettiTriggered = useRef(false);
   const { getLabel: getMetricLabel, formats } = useMetricLabels();
@@ -203,6 +213,39 @@ export function MetricProgressCard({
           </div>
         </CardContent>
       </Card>
+    );
+  }
+
+  // Under 14 / unknown age: above or below average only, never tier names or percentiles
+  const shownStanding = standing && (isYouth ? standing.kind === 'average' : standing.kind !== 'average') ? standing : undefined;
+
+  function renderStanding() {
+    if (!shownStanding) return null;
+    let text: string;
+    if (shownStanding.kind === 'average') {
+      text = `${shownStanding.status === 'at_or_better' ? 'Above' : 'Below'} average for your age`;
+    } else if (shownStanding.kind === 'peer') {
+      const label = getPercentileLabel(shownStanding.percentile);
+      text = `${label.label}: ${label.message}`;
+    } else {
+      text = `${shownStanding.comparison.tierName}, ${nextTierCaption(shownStanding.comparison, units, durationFormat)}`;
+    }
+    const { bestDate } = shownStanding;
+    const old = bestDate != null && bestDate.slice(0, 10) < format(subMonths(new Date(), 6), 'yyyy-MM-dd');
+    const prefix = bestDate ? `Based on your best result (${formatTestDay(bestDate)}${old ? ', over 6 months old' : ''}): ` : '';
+    // Goal only when the next tier is further away than the test's noise band
+    const target = shownStanding.kind === 'tier' && !shownStanding.comparison.isBestTier ? shownStanding.nextTierBoundary : null;
+    const showGoal = target != null && shownStanding.kind === 'tier'
+      && Math.abs(target - shownStanding.bestValue) > noiseBand(metric, shownStanding.bestValue, units);
+    return (
+      <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+        <p data-testid="standing-line" className="text-sm text-gray-700">{prefix}{text}</p>
+        {showGoal && (
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/my-goals?${new URLSearchParams({ metric, target: String(target) })}`}>Set as goal</Link>
+          </Button>
+        )}
+      </div>
     );
   }
 
@@ -426,6 +469,7 @@ export function MetricProgressCard({
             {trendData.note}
           </p>
         )}
+        {renderStanding()}
       </CardContent>
       {isDerived && dependentMetrics.length > 0 && (
         <CardFooter className="pt-2 pb-3 text-xs text-muted-foreground border-t">
