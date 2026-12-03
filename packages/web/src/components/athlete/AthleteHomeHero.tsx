@@ -20,7 +20,8 @@ interface AthleteHomeHeroProps {
     fullName: string;
   };
   measurementCount: number;
-  lastMeasurementDate: Date | null;
+  /** 'YYYY-MM-DD' calendar day (or a Date at UTC midnight) */
+  lastMeasurementDate: string | Date | null;
 }
 
 export function AthleteHomeHero({

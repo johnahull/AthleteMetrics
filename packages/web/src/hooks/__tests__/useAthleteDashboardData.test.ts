@@ -40,7 +40,7 @@ vi.mock('../use-metric-labels', () => ({
 // Mock the utility functions
 vi.mock('@/utils/athlete-dashboard-utils', () => ({
   calculateMonthlyMeasurementCount: vi.fn(() => 5),
-  getLastMeasurementDate: vi.fn(() => new Date('2024-01-15')),
+  getLastMeasurementDate: vi.fn(() => '2024-01-15'),
   calculatePersonalRecords: vi.fn(() => [
     {
       metric: 'FLY10_TIME',
@@ -51,18 +51,6 @@ vi.mock('@/utils/athlete-dashboard-utils', () => ({
       isRecent: true,
       improvement: 0.03,
       improvementText: '0.03s improvement',
-    },
-  ]),
-  generateActivityTimeline: vi.fn(() => [
-    {
-      id: 'm1',
-      date: '2024-01-15',
-      metric: 'FLY10_TIME',
-      displayName: '10-Yard Fly Time',
-      value: 1.22,
-      units: 's',
-      insight: 'New personal record!',
-      insightType: 'pr',
     },
   ]),
 }));
@@ -189,25 +177,6 @@ describe('useAthleteDashboardData Hook', () => {
       expect(result.current.data?.personalRecords[0].metric).toBe('FLY10_TIME');
     });
 
-    it('should include activity timeline from utility function', async () => {
-      const mockAthlete = createMockAthlete();
-      const mockMeasurements = [createMockMeasurement()];
-
-      setupSuccessfulFetches(mockAthlete, mockMeasurements);
-
-      const { result } = renderHook(
-        () => useAthleteDashboardData('athlete-123'),
-        { wrapper }
-      );
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      expect(result.current.data?.activityTimeline).toHaveLength(1);
-      expect(result.current.data?.activityTimeline[0].insightType).toBe('pr');
-    });
-
     it('should include monthly measurement count', async () => {
       const mockAthlete = createMockAthlete();
       const mockMeasurements = [createMockMeasurement()];
@@ -242,7 +211,7 @@ describe('useAthleteDashboardData Hook', () => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      expect(result.current.data?.lastMeasurementDate).toEqual(new Date('2024-01-15'));
+      expect(result.current.data?.lastMeasurementDate).toBe('2024-01-15');
     });
   });
 
@@ -365,7 +334,6 @@ describe('useAthleteDashboardData Hook', () => {
       expect(result.current.data).not.toBeNull();
       expect(result.current.data?.measurements).toEqual([]);
       expect(result.current.data?.availableMetrics).toEqual([]);
-      expect(result.current.data?.metricProgress).toEqual([]);
     });
   });
 
@@ -430,32 +398,6 @@ describe('useAthleteDashboardData Hook', () => {
 
       expect(result.current.data?.availableMetrics).toContain('FLY10_TIME');
       expect(result.current.data?.availableMetrics).toContain('VERTICAL_JUMP');
-    });
-  });
-
-  describe('metric progress', () => {
-    it('should calculate progress for each metric', async () => {
-      const mockAthlete = createMockAthlete();
-      const mockMeasurements = [
-        createMockMeasurement({ id: 'm1', metric: 'FLY10_TIME', value: 1.30, date: '2024-01-01' }),
-        createMockMeasurement({ id: 'm2', metric: 'FLY10_TIME', value: 1.25, date: '2024-01-15' }),
-      ];
-
-      setupSuccessfulFetches(mockAthlete, mockMeasurements);
-
-      const { result } = renderHook(
-        () => useAthleteDashboardData('athlete-123'),
-        { wrapper }
-      );
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      const flyProgress = result.current.data?.metricProgress.find(p => p.metric === 'FLY10_TIME');
-      expect(flyProgress).toBeDefined();
-      expect(flyProgress?.currentValue).toBe(1.25);
-      expect(flyProgress?.measurements).toHaveLength(2);
     });
   });
 
