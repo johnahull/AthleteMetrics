@@ -375,11 +375,19 @@ describe('decideDuplicate: one value per day (derived fly, RSI)', () => {
     const isSpeed = (code: string) => code === 'TOP_SPEED_MPH';
 
     it('a derived replace never deletes a direct TOP_SPEED_MPH (with a runAt, or a kept run without one)', () => {
-      const direct = [drillRow('TOP_SPEED_MPH', 21.0, T9), row('TOP_SPEED_MPH', 17.0, { runIndex: 0 })];
+      // A direct run as the commit writes it: runId and runIndex, here without a runAt
+      const direct = [
+        drillRow('TOP_SPEED_MPH', 21.0, T9),
+        row('TOP_SPEED_MPH', 17.0, { formula: 'direct_import', runId: 'r-speed', runIndex: 0 }),
+      ];
       const derived = derivedRow('TOP_SPEED_MPH', 18.0, 'DASH_40YD splits');
       expect(decide([...direct, derived], speed(19.0), 'replace', undefined, isSpeed).decision)
         .toEqual({ kind: 'insert', deleteIds: [derived.id] });
       expect(decide(direct, speed(19.0), 'replace', undefined, isSpeed).decision).toEqual({ kind: 'insert', deleteIds: [] });
+      // A legacy row (no runAt, no runId: imported before derived and direct were told apart) is still replaced
+      const legacy = drillRow('TOP_SPEED_MPH', 16.0);
+      expect(decide([...direct, legacy], speed(19.0), 'replace', undefined, isSpeed).decision)
+        .toEqual({ kind: 'insert', deleteIds: [legacy.id] });
     });
 
     it('a slower derived replace keeps the faster earlier row; a faster one replaces it', () => {
