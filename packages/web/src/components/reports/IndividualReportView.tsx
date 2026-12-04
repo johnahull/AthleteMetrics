@@ -30,6 +30,7 @@ import { ResultNote } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups } from "@shared/metric-order";
+import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { ReportMetricsGlossary } from "./ReportMetricsGlossary";
 import { TrendSection } from "@/components/reports/TrendSection";
 import { PercentileRadarSection } from "@/components/reports/PercentileRadarSection";
@@ -339,6 +340,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                 </TableBody>
               ))}
             </Table>
+            <ResultNotesGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}

@@ -17,6 +17,7 @@ import { TierBadge } from "@/components/benchmarks/TierBadge";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement, type MeasurementFormat } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
+import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { format } from "date-fns";
 import { captureTrendCharts } from "@/lib/chartExport";
 import { Lock } from "lucide-react";
@@ -587,6 +588,7 @@ export default function PublicReport() {
                       </TableBody>
                     ))}
                   </Table>
+                  <ResultNotesGrowthLine athlete={athlete} />
                 </CardContent>
               </Card>
             )}

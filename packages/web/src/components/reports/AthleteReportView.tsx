@@ -47,6 +47,7 @@ import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
+import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { MetricGroupRowHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { isLowerBetter, sortAthletesByMetric, sortAthletesByName, getBenchmarkLabel } from "@/lib/report-utils";
@@ -302,6 +303,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                 </TableBody>
               ))}
             </Table>
+            <ResultNotesGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}
