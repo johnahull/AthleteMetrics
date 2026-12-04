@@ -137,80 +137,115 @@ describe('decideDuplicate: a Flying 20 run (FLY20_TIME + FLY10_TIME / FLY10_TIME
 });
 
 describe('decideDuplicate: a Flying 20 run over #831 rows stored without a runAt', () => {
-  // #831 stored each run as two FLY10 drill rows; an unpadded DashR date gave them no runAt (legacy buckets)
-  const legs = (split: number, final: number) => [
-    { metric: 'FLY10_TIME', value: split },
-    { metric: 'FLY10_TIME_RI30', value: parseFloat((final - split).toFixed(3)) },
-  ];
-  const run = (final: number, split: number, runAt = T9): DuplicateDrill =>
-    ({ metric: 'FLY20_TIME', value: final, runAt, splits: legs(split, final) });
-  // As #831 committed them: each leg its own drill row and runId, numbered per code in file order, no runAt
-  const leg = (metric: string, value: number, runIndex: number) =>
-    row(metric, value, { formula: 'direct_import', runId: `${metric}-${runIndex}-${++nextId}`, runIndex });
-  const oldPair = (split: number, final: number, runIndex = 0) =>
-    [leg('FLY10_TIME', split, runIndex), leg('FLY10_TIME_RI30', parseFloat((final - split).toFixed(3)), runIndex)];
-  const events5 = () => [...oldPair(1.12, 2.2, 0), ...oldPair(1.12, 2.22, 1), ...oldPair(1.17, 2.27, 2)];
+  // #831 committed a file as it was parsed: per row a FLY10_TIME drill row and, for a Flying 20, the
+  // FLY10_TIME_RI30 drill row right after it; each drill row its own runId, runIndex counted per code in file
+  // order, calculatedAt the time of its insert, no runAt (unpadded DashR date)
+  type FileRow = ['fly10', number] | ['fly20', number, number];
+  let clock = Date.parse('2026-12-03T20:00:00.000Z');
+  const file831 = (rows: FileRow[], batch = 'b831', tick = 5) => {
+    const counts: Record<string, number> = {};
+    const out: ReturnType<typeof row>[] = [];
+    const insert = (metric: string, value: number) => {
+      const runIndex = counts[metric] = (counts[metric] ?? -1) + 1;
+      clock += tick;
+      out.push({
+        ...row(metric, value, { formula: 'direct_import', runId: `run-${++nextId}`, runIndex, calculatedAt: new Date(clock).toISOString() }),
+        importBatchId: batch,
+      });
+    };
+    for (const r of rows) {
+      insert('FLY10_TIME', r[1]);
+      if (r[0] === 'fly20') insert('FLY10_TIME_RI30', parseFloat((r[2] - r[1]).toFixed(3)));
+    }
+    return out;
+  };
+  const run = (final: number, split: number, runAt = T9): DuplicateDrill => ({
+    metric: 'FLY20_TIME', value: final, runAt,
+    splits: [{ metric: 'FLY10_TIME', value: split }, { metric: 'FLY10_TIME_RI30', value: parseFloat((final - split).toFixed(3)) }],
+  });
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+  const events5 = () => file831([['fly20', 1.12, 2.2], ['fly20', 1.12, 2.22], ['fly20', 1.17, 2.27]]);
 
-  it('replace: deletes the old legacy pair whose values equal the run\'s splits', () => {
-    const rows = oldPair(1.12, 2.2);
-    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: rows.map((r) => r.id) });
+  it('replace: deletes the old pair whose values equal the run\'s splits', () => {
+    const rows = file831([['fly20', 1.12, 2.2]]);
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: ids(rows) });
   });
 
   it('skip: skips the run (drill + 2 splits)', () => {
-    expect(decide(oldPair(1.12, 2.2), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'skip', skipped: 3 });
+    expect(decide(file831([['fly20', 1.12, 2.2]]), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'skip', skipped: 3 });
   });
 
-  it('legacy rows with other values are another session: inserted, nothing deleted', () => {
-    expect(decide(oldPair(1.3, 2.5), run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
-    expect(decide(oldPair(1.3, 2.5), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  it('old rows with other values are another session: inserted, nothing deleted', () => {
+    for (const strategy of ['skip', 'replace'] as const) {
+      expect(decide(file831([['fly20', 1.3, 2.5]]), run(2.2, 1.12), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    }
   });
 
   it('Events (5).csv re-imported with replace: each run deletes its own old pair', () => {
     const rows = events5();
     const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
-    const runs = [run(2.2, 1.12, '2026-12-03T15:29:00'), run(2.22, 1.12, '2026-12-03T15:24:11'), run(2.27, 1.17, '2026-12-03T15:24:11')];
-    runs.forEach((r, i) => {
-      expect(decide([], r, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: [rows[2 * i].id, rows[2 * i + 1].id] });
+    [run(2.2, 1.12), run(2.22, 1.12, T14), run(2.27, 1.17, T14)].forEach((r, i) => {
+      expect(decide([], r, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: ids(rows.slice(2 * i, 2 * i + 2)) });
     });
   });
 
   it('Events (5).csv re-imported with skip: all 3 runs are skipped', () => {
-    const rows = events5();
-    const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
+    const state = { earlierByRun: groupEarlierRuns(events5()), consumedKeys: new Set<string>() };
     for (const r of [run(2.2, 1.12), run(2.22, 1.12, T14), run(2.27, 1.17, T14)]) {
       expect(decide([], r, 'skip', state).decision).toEqual({ kind: 'skip', skipped: 3 });
     }
   });
 
-  it('a derived FLY10_TIME never deletes them, though they share its legacy bucket (they carry a runIndex)', () => {
-    const rows = [row('FLY10_TIME', 1.2, { formula: 'direct_import', runIndex: 0 }), row('FLY10_TIME_RI30', 1.1, { formula: 'direct_import', runIndex: 0 })];
+  it('both legs must match one old run: an RI30 leg alone (1.1 repeats) or legs of two runs do not', () => {
+    const mixed = file831([['fly20', 1.12, 2.2], ['fly20', 1.17, 2.27]]); // 1.12 and 1.10 exist, never in one run
+    for (const strategy of ['skip', 'replace'] as const) {
+      expect(decide(events5(), run(2.25, 1.15), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+      expect(decide(mixed, run(2.22, 1.12), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    }
+  });
+
+  it('a standalone Flying 10 first in the file (leg indices shifted) is never paired; the real pair is', () => {
+    const rows = file831([['fly10', 1.12], ['fly20', 1.12, 2.2]]); // S (FLY10 #0), A (FLY10 #1, RI30 #0)
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: ids(rows.slice(1)) });
+  });
+
+  it('S/A/B: re-importing A deletes only A\'s two rows, never the standalone Flying 10', () => {
+    // S = FLY10 1.12 (#0); A = 1.12 / 1.08 (FLY10 #1, RI30 #0); B = 1.15 / 1.08 (FLY10 #2, RI30 #1)
+    const rows = file831([['fly10', 1.12], ['fly20', 1.12, 2.2], ['fly20', 1.15, 2.23]]);
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: ids(rows.slice(1, 3)) });
+    expect(decide(rows, run(2.23, 1.15), 'replace').decision).toEqual({ kind: 'insert', deleteIds: ids(rows.slice(3, 5)) });
+  });
+
+  it('never pairs legs across import batches', () => {
+    const rows = [...file831([['fly10', 1.12]], 'b1'), ...file831([['fly10', 1.08]], 'b2')]
+      .map((r, i) => (i === 1 ? { ...r, metric: 'FLY10_TIME_RI30' } : r));
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('legs whose insert times tie with another row are not paired (order unknown)', () => {
+    const rows = file831([['fly10', 1.12], ['fly20', 1.12, 2.2]], 'b831', 0);
+    for (const strategy of ['skip', 'replace'] as const) {
+      expect(decide(rows, run(2.2, 1.12), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    }
+  });
+
+  it('a derived FLY10_TIME never deletes them', () => {
+    const rows = file831([['fly20', 1.2, 2.3]]);
     const drill: DuplicateDrill = { metric: 'FLY10_TIME', value: 1.1, derivedFrom: 'DASH_40YD splits' };
     expect(decide(rows, drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
     expect(decide(rows, { ...drill, value: 1.3 }, 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
   });
 
-  it('both legs must match one old run: an RI30 leg alone (1.1 repeats) or legs of two runs do not', () => {
-    // RI30 1.1 matches the runIndex 1 and 2 pairs; their FLY10_TIME legs are 1.12 / 1.17, not 1.15
-    const onlyRi30 = run(2.25, 1.15);
-    // 1.12 (runIndex 0) and 1.10 (runIndex 1, 2) both exist, but never in one old run
-    const mixed = [...oldPair(1.12, 2.2, 0), ...oldPair(1.17, 2.27, 1)];
-    for (const strategy of ['skip', 'replace'] as const) {
-      expect(decide(events5(), onlyRi30, strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
-      expect(decide(mixed, run(2.22, 1.12), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
-    }
-  });
-
-  it('replace never deletes a standalone Flying 10 of the same day (no runAt) whose value equals a split', () => {
-    const fly10 = leg('FLY10_TIME', 1.12, 1);
-    const rows = [...oldPair(1.12, 2.2, 0), fly10];
-    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [rows[0].id, rows[1].id] });
-    // Without its #831 pair, the Flying 10 alone matches nothing
-    expect(decide([fly10], run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
-  });
-
   it('a derived FLY20_TIME never deletes them', () => {
     const drill: DuplicateDrill = { metric: 'FLY20_TIME', value: 2.2, derivedFrom: 'DASH_40YD splits' };
-    expect(decide(oldPair(1.12, 2.2), drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+    expect(decide(file831([['fly20', 1.12, 2.2]]), drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('a row with a runIndex but no runId stays in the legacy bucket (never shares a run bucket across files)', () => {
+    const a = row('DASH_30YD', 4.4, { runIndex: 0 });
+    const b = row('DASH_30YD', 4.6, { runIndex: 0 });
+    expect(groupEarlierRuns([a, b]).get(`${A}|${D}|DASH_30YD|`)?.ids).toEqual([a.id, b.id]);
+    expect([...groupEarlierRuns([a, b]).keys()]).toEqual([`${A}|${D}|DASH_30YD|`]);
   });
 });
 

@@ -9,8 +9,11 @@ import { MetricType } from '@shared/schema/constants';
 export interface EarlierRun {
   ids: string[];
   drillValues: number[];
-  /** calculationMetadata.runIndex of a run without a runAt (its own RUN_SLOT bucket) */
-  runIndex?: number;
+  /**
+   * A FLY10_TIME run without a runAt: the key of the FLY10_TIME_RI30 run inserted right after it in the same import
+   * batch, the second leg of a #831 Flying 20
+   */
+  nextLegKey?: string;
 }
 export type EarlierRuns = Map<string, EarlierRun>;
 
@@ -22,6 +25,7 @@ export interface ExistingDeviceRow {
   value: string | number;
   calculationMetadata: unknown;
   notes: string | null;
+  importBatchId?: string | null;
 }
 
 export interface DuplicateDrill {
@@ -50,8 +54,8 @@ const YARD_FLY_RUN = new Set<string>([...YARD_FLY10, MetricType.FLY20_TIME]);
 // Run-time slot of derived rows (they have no runAt), apart from the legacy rows: a direct run without a runAt
 // never matches a derived row
 const DERIVED = 'derived';
-// Run-time slot prefix of a direct run written since every run is kept (runIndex) but without a runAt (an unpadded
-// DashR date): one bucket per run, "...|run:<runId or runIndex>", so a match selects that run only
+// Run-time slot prefix of a direct run written since every run is kept (runIndex, runId) but without a runAt (an
+// unpadded DashR date): one bucket per run, "...|run:<runId>", so a match selects that run only
 const RUN_SLOT = 'run:';
 
 // measurements.value is decimal(10,3)
@@ -68,19 +72,37 @@ const sameValue = (a: number, b: number) => Math.round(a * 1000) === Math.round(
  */
 export function groupEarlierRuns(rows: ExistingDeviceRow[]): EarlierRuns {
   const earlierByRun: EarlierRuns = new Map();
+  // Rows per athlete, date and import batch with their insert time, to find the second leg of a #831 Flying 20
+  const inserts = new Map<string, Array<{ key: string; metric: string; drill: boolean; at: string }>>();
   for (const r of rows) {
     const meta = r.calculationMetadata as Record<string, any> | null;
     const parentMetric = meta?.parentMetric
       || r.notes?.match(/^Split from (\S+)/)?.[1];
-    const runOnly = meta?.runIndex !== undefined && !meta?.derivedFrom && !meta?.runAt;
-    const slot = meta?.runAt ?? (meta?.derivedFrom ? DERIVED : runOnly ? RUN_SLOT + (meta.runId ?? meta.runIndex) : '');
+    const runOnly = meta?.runIndex !== undefined && !!meta?.runId && !meta?.derivedFrom && !meta?.runAt;
+    const slot = meta?.runAt ?? (meta?.derivedFrom ? DERIVED : runOnly ? RUN_SLOT + meta.runId : '');
     const key = `${r.userId}|${r.date}|${parentMetric ?? r.metric}|${slot}`;
-    if (!earlierByRun.has(key)) {
-      earlierByRun.set(key, { ids: [], drillValues: [], ...(runOnly ? { runIndex: meta.runIndex } : {}) });
-    }
+    if (!earlierByRun.has(key)) earlierByRun.set(key, { ids: [], drillValues: [] });
     const bucket = earlierByRun.get(key)!;
     bucket.ids.push(r.id);
     if (!parentMetric) bucket.drillValues.push(Number(r.value));
+    if (r.importBatchId && typeof meta?.calculatedAt === 'string') {
+      const batchKey = `${r.userId}|${r.date}|${r.importBatchId}`;
+      if (!inserts.has(batchKey)) inserts.set(batchKey, []);
+      inserts.get(batchKey)!.push({ key: runOnly ? key : '', metric: r.metric, drill: !parentMetric, at: meta.calculatedAt });
+    }
+  }
+  // #831 inserted the two legs of a Flying 20 back to back: a FLY10_TIME run followed by a FLY10_TIME_RI30 run with
+  // nothing between them. Insert times that tie with a neighbour leave the order unknown, so those are not paired.
+  for (const batch of inserts.values()) {
+    batch.sort((a, b) => a.at.localeCompare(b.at));
+    batch.forEach((first, i) => {
+      const second = batch[i + 1];
+      if (!first.key || !first.drill || first.metric !== MetricType.FLY10_TIME) return;
+      if (!second?.key || !second.drill || second.metric !== MetricType.FLY10_TIME_RI30) return;
+      const strictlyOrdered = (i === 0 || batch[i - 1].at < first.at) && first.at < second.at
+        && (i + 2 >= batch.length || second.at < batch[i + 2].at);
+      if (strictlyOrdered) earlierByRun.get(first.key)!.nextLegKey = second.key;
+    });
   }
   return earlierByRun;
 }
@@ -133,16 +155,15 @@ export function decideDuplicate(args: {
     ];
   }
   if (!onePerDay && drill.metric === MetricType.FLY20_TIME) {
-    // #831 stored a Flying 20 as a FLY10_TIME and a FLY10_TIME_RI30 drill row with the same runIndex, often without a
+    // #831 stored a Flying 20 as a FLY10_TIME and, right after it, a FLY10_TIME_RI30 drill row, often without a
     // runAt (unpadded DashR dates): such a pair is this run when both legs have the values of the run's splits
     const split = (m: string) => drill.splits?.find(s => s.metric === m)?.value;
     const first = split(MetricType.FLY10_TIME);
     const second = split(MetricType.FLY10_TIME_RI30);
     if (first !== undefined && second !== undefined) {
-      const seconds = runOnlyKeys(MetricType.FLY10_TIME_RI30, second);
       for (const k1 of runOnlyKeys(MetricType.FLY10_TIME, first)) {
-        const k2 = seconds.find(k => earlierByRun.get(k)!.runIndex === earlierByRun.get(k1)!.runIndex);
-        if (k2) {
+        const k2 = earlierByRun.get(k1)!.nextLegKey;
+        if (k2 && earlierByRun.get(k2)?.drillValues.some(v => sameValue(v, second))) {
           matchedKeys.push(k1, k2);
           break;
         }
