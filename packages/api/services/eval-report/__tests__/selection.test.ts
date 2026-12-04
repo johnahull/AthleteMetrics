@@ -128,6 +128,7 @@ describe('offeredMetrics', () => {
       'TOP_SPEED',
       'JUMP_BROAD',
       'FLY10_TIME_RI10',
+      'FLY20_TIME',
       'HEIGHT',
       'WEIGHT',
       'HEIGHT_IN',
@@ -160,6 +161,7 @@ describe('offeredMetrics', () => {
     expect(byCode.VERTICAL_JUMP).toBe('Hands-free jump height');
     expect(byCode.JUMP_BROAD).toBe('Broad jump');
     expect(byCode.FLY10_TIME_RI10).toBe('Fly 10 (10-yard run-in)');
+    expect(byCode.FLY20_TIME).toBe('Fly 20 (20-yard run-in)');
     expect(byCode.HEIGHT_IN).toBe('Height');
     expect(byCode.WEIGHT_LBS).toBe('Weight');
     expect(byCode.SPRINT_V0).toBe('SPRINT_V0');
@@ -168,6 +170,7 @@ describe('offeredMetrics', () => {
   it('groups for the checklist', () => {
     const groupOf = (code: string) => offered.available.find((m) => m.code === code)?.group;
     expect(groupOf('TOP_SPEED')).toBe('speed');
+    expect(groupOf('FLY20_TIME')).toBe('speed');
     expect(groupOf('JUMP_BROAD')).toBe('power');
     expect(groupOf('HEIGHT')).toBe('other');
     expect(groupOf('HEIGHT_IN')).toBe('other');

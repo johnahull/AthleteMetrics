@@ -54,7 +54,7 @@ describe('lower-is-better time codes defined as lower_is_better in site_metrics 
 });
 
 describe('FLY10 run-in variants (AM-FEAT-017) are lower-is-better', () => {
-  it.each(Object.keys(FLY10_RUN_IN_YD))('%s falls back to lower-is-better without a type', (code) => {
+  it.each([...Object.keys(FLY10_RUN_IN_YD), 'FLY20_TIME'])('%s falls back to lower-is-better without a type', (code) => {
     expect(isLowerBetterType(code)).toBe(true);
   });
 });
