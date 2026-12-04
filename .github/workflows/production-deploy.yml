@@ -290,6 +290,7 @@ jobs:
 
       - name: Run smoke tests
         id: smoke-tests
+        # Health check only runs after the wait step succeeded, so smoke tests never run against an unfinished deploy
         if: steps.health-check.outcome == 'success'
         run: node scripts/smoke-tests.js
         env:

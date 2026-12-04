@@ -7,7 +7,11 @@ export function parseDeploymentList(json) {
   return [];
 }
 
-/** The list is newest first; the new deployment is the newest one that is not the one running before the deploy. */
+/**
+ * The list is newest first; the new deployment is the newest one that is not the one running before the deploy.
+ * Known gap: with no previous id either, the newest deployment is taken even if it is the old build; the version
+ * check in the health step is the backstop for that case.
+ */
 export function findNewDeployment(deployments, previousId) {
   const newest = deployments[0];
   return newest && newest.id !== previousId ? newest : null;
@@ -22,7 +26,10 @@ export function findDeployment(deployments, { id, previousId } = {}) {
   return findNewDeployment(deployments, previousId);
 }
 
-/** 'success' and 'failed' end the wait; a deployment that was removed, skipped or cancelled will never go live. */
+/**
+ * 'success' and 'failed' end the wait; a deployment that was removed, skipped or cancelled will never go live.
+ * SLEEPING stays pending on purpose: production has sleepApplication=false, so a new deployment never sleeps before SUCCESS.
+ */
 export function deploymentOutcome(status) {
   if (status === 'SUCCESS') return 'success';
   if (['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED', 'CANCELLED'].includes(status)) return 'failed';
