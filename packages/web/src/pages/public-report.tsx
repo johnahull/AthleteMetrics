@@ -23,6 +23,7 @@ import { Lock } from "lucide-react";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useToast } from "@/hooks/use-toast";
 import { MetricExplanation } from "@/components/reports/MetricExplanation";
+import { ResultNote } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "@/components/reports/MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups, type MetricGroup } from "@shared/metric-order";
@@ -500,6 +501,7 @@ export default function PublicReport() {
                         const percentile = athlete.percentiles?.[metricCode];
                         const teamAverage = athlete.teamAverages?.[metricCode];
                         const benchmarks = athlete.benchmarkComparisons?.[metricCode] || [];
+                        const resultNote = athlete.resultNotes?.[metricCode];
                         const metricLabel = metricLabels[metricCode] || metricCode;
                         const unit = metricUnits[metricCode] || '';
 
@@ -539,6 +541,7 @@ export default function PublicReport() {
                             <TableCell>
                               {benchmarks.length > 0 ? (
                                 <div className="space-y-2">
+                                  <ResultNote result={resultNote} />
                                   {benchmarks.map((b: any, idx: number) => (
                                     <div key={idx}>
                                       {b.tierName ? (
@@ -561,12 +564,14 @@ export default function PublicReport() {
                                           {isFly10Metric(metricCode)
                                             ? formatFly10Dual(b.benchmarkValue)
                                             : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
-                                          <Badge
+                                          {!resultNote && (
+<Badge
                                             variant={b.meetsOrExceeds ? "default" : "secondary"}
                                             className="ml-2"
                                           >
                                             {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
                                           </Badge>
+)}
                                         </div>
                                       )}
                                     </div>

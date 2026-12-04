@@ -132,6 +132,12 @@ export interface TeamReportData {
   unrankedMetrics?: string[];
 }
 
+/** Status chip band and one-line note for a metric on an individual report (AM-FEAT-033) */
+export interface MetricResultNote {
+  band: 'ahead' | 'near' | 'behind';
+  note: string | null;
+}
+
 export interface IndividualAthleteData {
   userName: string;
   age?: number;
@@ -145,6 +151,10 @@ export interface IndividualAthleteData {
   percentiles: Record<string, number>;
   teamAverages?: Record<string, number>;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Absent on reports and snapshots generated before result notes existed */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True: show the growth-timing line once under the results */
+  resultNotesGrowthLine?: boolean;
 }
 
 export interface IndividualReportData {

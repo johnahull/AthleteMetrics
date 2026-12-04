@@ -45,7 +45,7 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number> } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown> } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
@@ -64,7 +64,8 @@ function renderWith(
       measurements,
       percentiles: extra.percentiles ?? { VERTICAL_JUMP: 80 },
       teamAverages: extra.teamAverages ?? { VERTICAL_JUMP: 24 },
-      benchmarkComparisons: {},
+      benchmarkComparisons: extra.benchmarkComparisons ?? {},
+      resultNotes: extra.resultNotes,
     },
   };
   vi.mocked(useGenerateReport).mockReturnValue({
@@ -265,5 +266,35 @@ describe('IndividualReportView — unranked metrics (issue #805)', () => {
     const last = (name: string) => sectionProps.mock.calls.filter(([n]) => n === name).slice(-1)[0]?.[1] as { unrankedMetrics?: string[] };
     expect(last('PercentileRadarSection').unrankedMetrics).toEqual(['BODY_WEIGHT']);
     expect(last('DistributionSection').unrankedMetrics).toEqual(['BODY_WEIGHT']);
+  });
+});
+
+describe('IndividualReportView — result notes', () => {
+  const missed = [{ benchmarkName: 'D1 Jump', benchmarkValue: 30, athleteValue: 27.5, meetsOrExceeds: false, percentageDiff: -8, comparisonOperator: 'gte' }];
+
+  it('shows the chip and note in place of the Meets/Below badge', () => {
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Jump height is building toward the target.' } },
+    });
+    expect(screen.getByTestId('result-chip')).toHaveTextContent('Behind');
+    expect(screen.getByTestId('result-chip').className).not.toMatch(/red/);
+    expect(screen.getByText('Jump height is building toward the target.')).toBeInTheDocument();
+    expect(screen.queryByText(/Below/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the Meets/Below badge and renders no chip when the report has no result notes', () => {
+    renderWith({}, undefined, { benchmarkComparisons: { VERTICAL_JUMP: missed } });
+    expect(screen.queryByTestId('result-note')).not.toBeInTheDocument();
+    expect(screen.getByText(/Below/)).toBeInTheDocument();
+  });
+
+  it('renders the chip without a note line when the note is null', () => {
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'near', note: null } },
+    });
+    expect(screen.getByTestId('result-chip')).toHaveTextContent('Near');
+    expect(screen.queryByTestId('result-note-text')).not.toBeInTheDocument();
   });
 });
