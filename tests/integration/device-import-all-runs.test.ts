@@ -28,7 +28,7 @@ vi.mock('../../packages/api/services/same-run-sources', async (importOriginal) =
 import { selectSameRunSources } from '../../packages/api/services/same-run-sources';
 
 const DATE = '2026-10-20';
-const METRICS = ['FLY10_TIME_RI10', 'DASH_30YD', 'DASH_20YD', 'DASH_10YD', 'RSI', 'AGILITY_505_M_L', 'AGILITY_505_M_R', 'AGILITY_COD_DEFICIT_M_INTERP'];
+const METRICS = ['FLY10_TIME_RI10', 'FLY10_TIME', 'FLY10_TIME_RI30', 'FLY20_TIME', 'DASH_30YD', 'DASH_20YD', 'DASH_10YD', 'RSI', 'AGILITY_505_M_L', 'AGILITY_505_M_R', 'AGILITY_COD_DEFICIT_M_INTERP'];
 const HEADER =
   'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed,Jump Distance,Reaction Time,Direction,Weight,Reps,1 RM,Lap Time 1,Lap Time 2,Lap Time 3,Lap Time 4,Lap Time 5,Lap Time 6,Lap Time 7,Lap Time 8,Lap Time 9,RAST Time 1,RAST Time 2,RAST Time 3,RAST Time 4,RAST Time 5,RAST Time 6,Average RSI,Max RSI,RSI,Speed Ratio,Symmetry Score,MultiPlanar Plyometric Index,Custom Event Results';
 
@@ -304,6 +304,50 @@ describe('device import keeps every run', () => {
     const { result } = await importFile([RUN_A], 'replace');
     expect(result.measurementsSkipped).toBe(1);
     expect((await rows('FLY10_TIME')).map((r) => Number(r.value))).toEqual([1.25]);
+  });
+
+  describe('a Flying 20 re-import over #831 rows (two FLY10 drill rows per run, no runAt)', () => {
+    // #831 stored "12/3/2026"-dated runs with runIndex but no runAt
+    const old831 = async () => {
+      const [b] = await db.insert(importBatches).values({
+        organizationId: orgId, source: 'dashr_csv', fileName: 'old831.csv', sessionDate: DATE, status: 'completed',
+        createdBy: coachId, committedBy: coachId, committedAt: new Date(), measurementsCreated: 4,
+        athletesImported: 1, expiresAt: new Date(),
+      }).returning();
+      const pairs: Array<[string, number, number]> = [['FLY10_TIME', 1.12, 0], ['FLY10_TIME_RI30', 1.08, 0], ['FLY10_TIME', 1.17, 1], ['FLY10_TIME_RI30', 1.1, 1]];
+      await db.insert(measurements).values(pairs.map(([metric, value, runIndex]) => ({
+        userId: athleteId, submittedBy: coachId, date: DATE, age: 16, metric, value: String(value), units: 's',
+        isVerified: true, organizationId: orgId, importSource: 'dashr_csv', importBatchId: b.id,
+        notes: 'Imported from old831.csv',
+        calculationMetadata: { formula: 'direct_import', runId: `old831-${metric}-${runIndex}`, runIndex, sourceValues: {}, calculatedAt: new Date().toISOString() },
+      })) as any);
+    };
+    const fly20 = (time: string, split: number, final: number) => {
+      const cols = new Array(57).fill('');
+      Object.assign(cols, { 0: `10/20/2026 ${time}`, 1: 'Ana', 3: lastName, 4: 'Flying', 6: 'Imperial', 7: '20', 8: String(split), 9: '10', 26: String(final), 27: '20' });
+      return cols.join(',');
+    };
+    const FILE = [fly20('15:29:00', 1.12, 2.2), fly20('15:24:11', 1.17, 2.27)];
+    const values = async (metric: string) => (await rows(metric)).map((r) => Number(r.value)).sort();
+
+    it('replace deletes the old rows and leaves one FLY20_TIME per run with its 2 splits', async () => {
+      await old831();
+      const { result } = await importFile(FILE, 'replace');
+      expect(result.measurementsReplaced).toBe(4);
+      expect(await values('FLY20_TIME')).toEqual([2.2, 2.27]);
+      expect(await values('FLY10_TIME')).toEqual([1.12, 1.17]);
+      expect(await values('FLY10_TIME_RI30')).toEqual([1.08, 1.1]);
+      const splits = (await rows()).filter((r) => (r.calculationMetadata as any)?.parentMetric === 'FLY20_TIME');
+      expect(splits).toHaveLength(4);
+    });
+
+    it('skip skips both runs and leaves the old rows', async () => {
+      await old831();
+      const { result } = await importFile(FILE, 'skip');
+      expect(result.measurementsSkipped).toBe(6);
+      expect(await rows('FLY20_TIME')).toHaveLength(0);
+      expect(await values('FLY10_TIME')).toEqual([1.12, 1.17]);
+    });
   });
 
   it('an eval report on A/B data takes the 10 / 20 yd pair from one run', async () => {

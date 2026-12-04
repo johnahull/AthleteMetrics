@@ -9,6 +9,8 @@ import { MetricType } from '@shared/schema/constants';
 export interface EarlierRun {
   ids: string[];
   drillValues: number[];
+  /** A drill row is a direct run written since every run is kept (runIndex, no derivedFrom), though it has no runAt */
+  directRun?: true;
 }
 export type EarlierRuns = Map<string, EarlierRun>;
 
@@ -27,7 +29,7 @@ export interface DuplicateDrill {
   value: number;
   runAt?: string;
   derivedFrom?: string;
-  splits?: unknown[];
+  splits?: Array<{ metric?: string; value?: number }>;
 }
 
 /** insert: insert the run after deleting deleteIds (replace only). skip: count `skipped` rows and insert nothing. */
@@ -72,6 +74,7 @@ export function groupEarlierRuns(rows: ExistingDeviceRow[]): EarlierRuns {
     const bucket = earlierByRun.get(key)!;
     bucket.ids.push(r.id);
     if (!parentMetric) bucket.drillValues.push(Number(r.value));
+    if (!parentMetric && meta?.runIndex !== undefined && !meta?.derivedFrom) bucket.directRun = true;
   }
   return earlierByRun;
 }
@@ -100,9 +103,9 @@ export function decideDuplicate(args: {
   const onePerDay = !!drill.derivedFrom || drill.metric === MetricType.RSI;
   if (drill.derivedFrom) {
     // A derived value is one per day computed from the session's runs: earlier derived rows of the code count, and
-    // legacy rows (no runAt, which cannot tell derived from direct); never direct runs, which have a runAt (a 40 yd
-    // replace must not delete the day's Flying 20 runs)
-    matchedKeys = [drillKey + DERIVED, drillKey].filter(k => earlierByRun.has(k));
+    // legacy rows imported before derived and direct could be told apart; never a direct run, even one without a
+    // runAt such as #831's unpadded-date rows (a 40 yd replace must not delete the day's Flying 20 runs)
+    matchedKeys = [drillKey + DERIVED, drillKey].filter(k => earlierByRun.has(k) && !earlierByRun.get(k)!.directRun);
   } else if (onePerDay) {
     // The RSI is one value per day: every earlier row of the code counts, whatever its runAt
     matchedKeys = [...earlierByRun.keys()].filter(k => k.startsWith(drillKey));
@@ -115,6 +118,17 @@ export function decideDuplicate(args: {
     // drill row has the run's value; otherwise it is another session and is left alone
     const legacy = earlierByRun.get(drillKey);
     matchedKeys = legacy?.drillValues.some(v => sameValue(v, drill.value)) ? [drillKey] : [];
+  }
+  if (!onePerDay && drill.metric === MetricType.FLY20_TIME) {
+    // #831 stored a Flying 20 as FLY10_TIME + FLY10_TIME_RI30 drill rows, often without a runAt (unpadded DashR
+    // dates): a legacy group of those codes is this run when its drill row has the value of the run's split
+    for (const s of drill.splits ?? []) {
+      if (s.metric !== MetricType.FLY10_TIME && s.metric !== MetricType.FLY10_TIME_RI30) continue;
+      const key = `${athleteId}|${date}|${s.metric}|`;
+      if (!matchedKeys.includes(key) && earlierByRun.get(key)?.drillValues.some(v => sameValue(v, s.value ?? NaN))) {
+        matchedKeys.push(key);
+      }
+    }
   }
   const earlier = matchedKeys.map(k => earlierByRun.get(k)!);
   // A skipped run is the drill row and every split

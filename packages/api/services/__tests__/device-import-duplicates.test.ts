@@ -136,6 +136,62 @@ describe('decideDuplicate: a Flying 20 run (FLY20_TIME + FLY10_TIME / FLY10_TIME
   });
 });
 
+describe('decideDuplicate: a Flying 20 run over #831 rows stored without a runAt', () => {
+  // #831 stored each run as two FLY10 drill rows; an unpadded DashR date gave them no runAt (legacy buckets)
+  const legs = (split: number, final: number) => [
+    { metric: 'FLY10_TIME', value: split },
+    { metric: 'FLY10_TIME_RI30', value: parseFloat((final - split).toFixed(3)) },
+  ];
+  const run = (final: number, split: number, runAt = T9): DuplicateDrill =>
+    ({ metric: 'FLY20_TIME', value: final, runAt, splits: legs(split, final) });
+  const oldPair = (split: number, final: number) =>
+    [drillRow('FLY10_TIME', split), drillRow('FLY10_TIME_RI30', parseFloat((final - split).toFixed(3)))];
+
+  it('replace: deletes the old legacy pair whose values equal the run\'s splits', () => {
+    const rows = oldPair(1.12, 2.2);
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: rows.map((r) => r.id) });
+  });
+
+  it('skip: skips the run (drill + 2 splits)', () => {
+    expect(decide(oldPair(1.12, 2.2), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'skip', skipped: 3 });
+  });
+
+  it('legacy rows with other values are another session: inserted, nothing deleted', () => {
+    expect(decide(oldPair(1.3, 2.5), run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+    expect(decide(oldPair(1.3, 2.5), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('Events (5).csv re-imported with replace: the 6 old rows go, the 3 runs are inserted', () => {
+    const rows = [...oldPair(1.12, 2.2), ...oldPair(1.12, 2.22), ...oldPair(1.17, 2.27)];
+    const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
+    const first = decide([], run(2.2, 1.12, '2026-12-03T15:29:00'), 'replace', state).decision;
+    expect(first.kind === 'insert' && [...first.deleteIds].sort()).toEqual(rows.map((r) => r.id).sort());
+    for (const r of [run(2.22, 1.12, '2026-12-03T15:24:11'), run(2.27, 1.17, '2026-12-03T15:24:11')]) {
+      expect(decide([], r, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    }
+  });
+
+  it('Events (5).csv re-imported with skip: all 3 runs are skipped', () => {
+    const rows = [...oldPair(1.12, 2.2), ...oldPair(1.12, 2.22), ...oldPair(1.17, 2.27)];
+    const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
+    for (const r of [run(2.2, 1.12), run(2.22, 1.12, T14), run(2.27, 1.17, T14)]) {
+      expect(decide([], r, 'skip', state).decision).toEqual({ kind: 'skip', skipped: 3 });
+    }
+  });
+
+  it('a derived FLY10_TIME never deletes them, though they share its legacy bucket (they carry a runIndex)', () => {
+    const rows = [row('FLY10_TIME', 1.2, { formula: 'direct_import', runIndex: 0 }), row('FLY10_TIME_RI30', 1.1, { formula: 'direct_import', runIndex: 0 })];
+    const drill: DuplicateDrill = { metric: 'FLY10_TIME', value: 1.1, derivedFrom: 'DASH_40YD splits' };
+    expect(decide(rows, drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+    expect(decide(rows, { ...drill, value: 1.3 }, 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('a derived FLY20_TIME never deletes them', () => {
+    const drill: DuplicateDrill = { metric: 'FLY20_TIME', value: 2.2, derivedFrom: 'DASH_40YD splits' };
+    expect(decide(oldPair(1.12, 2.2), drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+});
+
 describe('decideDuplicate: legacy rows (no runAt)', () => {
   const legacy = () => [drillRow('DASH_30YD', 4.4), row('DASH_10YD', 1.9, null, 'Split from DASH_30YD — x')];
 
