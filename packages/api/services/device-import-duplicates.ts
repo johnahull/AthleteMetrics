@@ -41,6 +41,14 @@ export const YARD_FLY10 = new Set<string>([
   MetricType.FLY10_TIME, MetricType.FLY10_TIME_RI30,
 ]);
 
+// Codes of one yard fly run time: a 10 yd fly, or a Flying 20 (FLY20_TIME), which #831 stored as two 10 yd fly
+// drill rows of the same runAt. A replace of the run deletes those rows.
+const YARD_FLY_RUN = new Set<string>([...YARD_FLY10, MetricType.FLY20_TIME]);
+
+// Run-time slot of derived rows (they have no runAt), apart from the legacy rows: a direct run without a runAt
+// never matches a derived row
+const DERIVED = 'derived';
+
 // measurements.value is decimal(10,3)
 const sameValue = (a: number, b: number) => Math.round(a * 1000) === Math.round(b * 1000);
 
@@ -49,7 +57,8 @@ const sameValue = (a: number, b: number) => Math.round(a * 1000) === Math.round(
  * a split row under its parent drill: calculationMetadata.parentMetric, or the notes for data imported before
  * that field existed. So a 20 yd import never matches the DASH_10YD / DASH_20YD splits of a 30 yd run.
  * Rows without a runAt (imported before every run was kept) share the legacy bucket "userId|date|drill metric|";
- * a new run without a runAt is looked up in that same bucket.
+ * a new run without a runAt is looked up in that same bucket. Derived rows (calculationMetadata.derivedFrom, no runAt)
+ * go to "userId|date|drill metric|derived".
  * drillValues holds the drill rows' values: the legacy rule and the one-value-per-day rule compare them.
  */
 export function groupEarlierRuns(rows: ExistingDeviceRow[]): EarlierRuns {
@@ -58,7 +67,7 @@ export function groupEarlierRuns(rows: ExistingDeviceRow[]): EarlierRuns {
     const meta = r.calculationMetadata as Record<string, any> | null;
     const parentMetric = meta?.parentMetric
       || r.notes?.match(/^Split from (\S+)/)?.[1];
-    const key = `${r.userId}|${r.date}|${parentMetric ?? r.metric}|${meta?.runAt ?? ''}`;
+    const key = `${r.userId}|${r.date}|${parentMetric ?? r.metric}|${meta?.runAt ?? (meta?.derivedFrom ? DERIVED : '')}`;
     if (!earlierByRun.has(key)) earlierByRun.set(key, { ids: [], drillValues: [] });
     const bucket = earlierByRun.get(key)!;
     bucket.ids.push(r.id);
@@ -84,14 +93,18 @@ export function decideDuplicate(args: {
   const { earlierByRun, consumedKeys, athleteId, date, drill, strategy } = args;
   const drillKey = `${athleteId}|${date}|${drill.metric}|`;
   // Earlier rows of this run time: its own code, or every yard fly code for a yard fly
-  const runKeys = !drill.runAt ? [] : (YARD_FLY10.has(drill.metric) ? [...YARD_FLY10] : [drill.metric])
+  const runKeys = !drill.runAt ? [] : (YARD_FLY_RUN.has(drill.metric) ? [...YARD_FLY_RUN] : [drill.metric])
     .map(m => `${athleteId}|${date}|${m}|${drill.runAt}`)
     .filter(k => earlierByRun.has(k));
   let matchedKeys: string[];
   const onePerDay = !!drill.derivedFrom || drill.metric === MetricType.RSI;
-  if (onePerDay) {
-    // A derived fly or the RSI is one value per day computed from the session's runs: every earlier row
-    // of the code counts, whatever its runAt
+  if (drill.derivedFrom) {
+    // A derived value is one per day computed from the session's runs: earlier derived rows of the code count, and
+    // legacy rows (no runAt, which cannot tell derived from direct); never direct runs, which have a runAt (a 40 yd
+    // replace must not delete the day's Flying 20 runs)
+    matchedKeys = [drillKey + DERIVED, drillKey].filter(k => earlierByRun.has(k));
+  } else if (onePerDay) {
+    // The RSI is one value per day: every earlier row of the code counts, whatever its runAt
     matchedKeys = [...earlierByRun.keys()].filter(k => k.startsWith(drillKey));
   } else if (drill.runAt && consumedKeys.has(drillKey + drill.runAt)) {
     matchedKeys = [];
