@@ -85,6 +85,11 @@ describe('DashrCsvParser run dates', () => {
     },
   );
 
+  it('reads the run time of an unpadded date (DashR writes 12/3/2026 15:29:00)', () => {
+    const result = parser.parse(makeCsv([row('12/3/2026 15:29:00'), row('1/5/2026 9:05')]));
+    expect(result.athletes[0].drills.map(d => d.runAt)).toEqual(['2026-12-03T15:29:00', '2026-01-05T09:05:00']);
+  });
+
   it('warns about rows left out of a session because their date is unreadable', () => {
     // The comma-only line a spreadsheet leaves behind is not a result row, so it is not counted
     const blank = ','.repeat(56);
@@ -1020,6 +1025,11 @@ describe('FLY10 run-in variants', () => {
         { metric: 'FLY20_TIME', value: 2.2, splits: [['FLY10_TIME', 1.12], ['FLY10_TIME_RI30', 1.08]] },
         { metric: 'FLY20_TIME', value: 2.22, splits: [['FLY10_TIME', 1.12], ['FLY10_TIME_RI30', 1.1]] },
         { metric: 'FLY20_TIME', value: 2.27, splits: [['FLY10_TIME', 1.17], ['FLY10_TIME_RI30', 1.1]] },
+      ]);
+      expect(r.athletes[0].drills.map(d => [d.runAt, d.runIndex])).toEqual([
+        ['2026-12-03T15:29:00', 2],
+        ['2026-12-03T15:24:11', 0],
+        ['2026-12-03T15:24:11', 1],
       ]);
     });
   });

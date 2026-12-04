@@ -184,10 +184,11 @@ function extractDateFromTimestamp(timestamp: string): string | null {
  * Dashr timestamp "MM/DD/YYYY HH:mm:ss" → "YYYY-MM-DDTHH:mm:ss" (sortable), or undefined
  */
 function extractRunAt(timestamp: string): string | undefined {
-  const match = timestamp.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  // Month and day may be one digit: DashR itself writes "12/3/2026 15:29:00"
+  const match = timestamp.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!match) return undefined;
   const [, month, day, year, hour, minute, second] = match;
-  return `${year}-${month}-${day}T${hour.padStart(2, '0')}:${minute}:${second ?? '00'}`;
+  return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute}:${second ?? '00'}`;
 }
 
 /**
