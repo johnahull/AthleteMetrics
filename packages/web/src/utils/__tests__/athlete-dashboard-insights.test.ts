@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   calculateMonthlyMeasurementCount,
   calculatePersonalRecords,
+  generateActivityTimeline,
   compareToPrevious,
   getLastMeasurementDate,
   filterBestPerDate,
@@ -13,6 +14,7 @@ import {
   summarizeLastSession,
   summarizeFourWeeks,
 } from '../athlete-dashboard-utils';
+import { getSparklineData } from '../metric-trend-utils';
 
 function m(metric: string, value: number, date: string, units = 's') {
   return { id: `${metric}-${date}-${value}`, metric, value, units, date, age: 16 };
@@ -285,9 +287,34 @@ describe('calculatePersonalRecords isRecent', () => {
     expect(pr.isRecent).toBe(true);
   });
 
+  it('does not call a first-ever test a PR (nothing to beat), but keeps its value', () => {
+    const [pr] = calculatePersonalRecords([m('FLY10_TIME', 1.40, '2026-12-07')]);
+    expect(pr.value).toBe(1.4);
+    expect(pr.isRecent).toBe(false);
+  });
+
   it('does not call a recent best a new PR when it beats the earlier best by less than the band', () => {
     const [pr] = calculatePersonalRecords([m('FLY10_TIME', 1.40, '2026-10-01'), m('FLY10_TIME', 1.38, '2026-12-07')]);
     expect(pr.value).toBe(1.38);
     expect(pr.isRecent).toBe(false);
+  });
+});
+
+describe('calendar-day ordering west of UTC', () => {
+  it('generateActivityTimeline orders newest day first', () => {
+    const rows = generateActivityTimeline([
+      m('FLY10_TIME', 1.5, '2026-11-30'),
+      m('FLY10_TIME', 1.4, '2026-12-01'),
+      m('VERTICAL_JUMP', 30, '2026-11-29', 'in'),
+    ]);
+    expect(rows.map((r) => r.date)).toEqual(['2026-12-01', '2026-11-30', '2026-11-29']);
+  });
+
+  it('getSparklineData orders oldest day first', () => {
+    expect(getSparklineData([
+      m('FLY10_TIME', 3, '2026-12-01'),
+      m('FLY10_TIME', 1, '2026-11-29'),
+      m('FLY10_TIME', 2, '2026-11-30'),
+    ])).toEqual([1, 2, 3]);
   });
 });

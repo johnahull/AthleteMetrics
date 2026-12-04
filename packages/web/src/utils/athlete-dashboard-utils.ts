@@ -81,16 +81,15 @@ export function calculatePersonalRecords(
     const bestMeasurement = sortedMeasurements[0];
     const bestValue = parseFloat(String(bestMeasurement.value));
 
-    // A recent PR: set in the last 7 calendar days and, when there are earlier days, beating their
-    // best by more than the noise band (same rule as the last-session and 4-week PRs)
+    // A recent PR: set in the last 7 calendar days and beating the earlier days' best by more than
+    // the noise band (a first-ever test has nothing to beat) (same rule as the last-session and 4-week PRs)
     const bestDay = dayOf(bestMeasurement.date);
     const earlierValues = metricMeasurements
       .filter((m) => dayOf(m.date) < bestDay)
       .map((m) => parseFloat(String(m.value)));
     const isRecent =
       bestDay >= addDaysYmd(todayYmd(), -7) &&
-      (earlierValues.length === 0 ||
-        prGain(bestValue, earlierValues, metric, metricTypes?.[metric], bestMeasurement.units) !== null);
+      prGain(bestValue, earlierValues, metric, metricTypes?.[metric], bestMeasurement.units) !== null;
 
     // Calculate improvement if there are multiple measurements
     let improvement: number | null = null;
@@ -142,7 +141,7 @@ export function generateActivityTimeline(
 ) {
   // Get last 5 measurements sorted by date
   const recentMeasurements = [...measurements]
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .sort((a, b) => dayOf(b.date).localeCompare(dayOf(a.date)))
     .slice(0, 5);
 
   // Calculate personal records to detect new PRs
@@ -166,8 +165,8 @@ export function generateActivityTimeline(
     } else {
       // Check for improvement from previous measurement
       const previousMeasurements = measurements
-        .filter((m) => m.metric === measurement.metric && new Date(m.date) < new Date(measurement.date))
-        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        .filter((m) => m.metric === measurement.metric && dayOf(m.date) < dayOf(measurement.date))
+        .sort((a, b) => dayOf(b.date).localeCompare(dayOf(a.date)));
 
       if (previousMeasurements.length > 0) {
         const previousValue = parseFloat(String(previousMeasurements[0].value));
