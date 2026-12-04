@@ -255,7 +255,8 @@ function flying20(row: DashrRow): { value: number; splits: ParsedSplit[]; warnin
   if (start !== 20) {
     return { problem: `only a 20 yd run-in is supported (Start Distance "${(row['Start Distance'] || '').trim()}")` };
   }
-  const final = parseFloat_(row['Final Time'])!;
+  const final = parseFloat_(row['Final Time']);
+  if (final === null || final <= 0) return { problem: 'Final Time is missing or invalid' };
   const split = parseFloat_(row['Split Time 1']);
   if (split === null || split <= 0 || parseFloat_(row['Split Distance 1']) !== 10) return { value: final, splits: [] };
   const second = parseFloat((final - split).toFixed(3));
