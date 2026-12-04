@@ -69,6 +69,20 @@ export function isMeasurementWriterRole(role: string | undefined | null): boolea
   return role === 'site_admin' || role === 'org_admin' || role === 'coach';
 }
 
+/** The organizations (among orgIds) where the user is a writer. Memberships are loaded once; same rules as getOrgRole. */
+export async function writerOrgIds(
+  user: Pick<UserForPermission, 'id' | 'isSiteAdmin' | 'role'>,
+  orgIds: string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(orgIds)];
+  if (unique.length === 0) return new Set();
+  if (isSiteAdmin(user)) return new Set(unique);
+  const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
+  return new Set(
+    unique.filter((id) => isMeasurementWriterRole(memberships.find((m: any) => m.organizationId === id)?.role))
+  );
+}
+
 /**
  * Check if user has permission to create a measurement for a target user.
  *

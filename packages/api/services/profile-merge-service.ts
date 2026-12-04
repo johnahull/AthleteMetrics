@@ -33,6 +33,7 @@ import {
   reports,
   athleteProfiles,
   athleteNotes,
+  athleteFormReviews,
   userGlobalAthleteLinks,
   pushSubscriptions,
   notificationPreferences,
@@ -45,6 +46,7 @@ import {
 } from "@shared/schema";
 import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
+import { activeGlobalAthleteLink } from "./global-athlete-service";
 
 /**
  * Result of a merge preview operation
@@ -112,6 +114,7 @@ export interface MergeResult {
     evalReportsTransferred?: number;
     individualReportsTransferred?: number;
     athleteNotesTransferred?: number;
+    formReviewsTransferred?: number;
     emailsMerged: number;
     sessionsInvalidated: number;
   };
@@ -320,6 +323,7 @@ export class ProfileMergeService extends BaseService {
         evalReportsTransferred: 0,
         individualReportsTransferred: 0,
         athleteNotesTransferred: 0,
+        formReviewsTransferred: 0,
         emailsMerged: 0,
         sessionsInvalidated: 0,
       };
@@ -546,6 +550,20 @@ export class ProfileMergeService extends BaseService {
         .returning({ id: athleteNotes.id });
       summary.athleteNotesTransferred = athleteNotesResult.length;
 
+      // 8d2. Re-point the source athlete's sprint form reviews in EVERY organization (AM-FEAT-028), like step 8d. A
+      // review of a video the target already has in the same organization would break the unique
+      // (organization_id, athlete_id, video_id) index: the target's row stays and the source's duplicate is dropped.
+      await tx.delete(athleteFormReviews).where(and(
+        eq(athleteFormReviews.athleteId, sourceUserId),
+        sql`EXISTS (SELECT 1 FROM ${athleteFormReviews} t WHERE t.athlete_id = ${targetUserId}
+          AND t.organization_id = ${athleteFormReviews.organizationId} AND t.video_id = ${athleteFormReviews.videoId})`,
+      ));
+      const formReviewsResult = await tx.update(athleteFormReviews)
+        .set({ athleteId: targetUserId })
+        .where(eq(athleteFormReviews.athleteId, sourceUserId))
+        .returning({ id: athleteFormReviews.id });
+      summary.formReviewsTransferred = formReviewsResult.length;
+
       // 8e. Re-point wellness request and schedule targets in EVERY organization and status, like step 8d: the
       // source's responses moved in step 5, so targets must name the surviving athlete for completion rates and
       // future scheduled requests. A target already listed keeps its place and the source is dropped (no duplicate).
@@ -593,19 +611,23 @@ export class ProfileMergeService extends BaseService {
         }
       }
 
-      // 10. Consolidate Global Athlete links
-      const [sourceLink] = await tx.select()
+      // 10. Consolidate Global Athlete links (an active link wins over a non-active one)
+      const linkWithState = { id: userGlobalAthleteLinks.id, active: sql<boolean>`${activeGlobalAthleteLink}` };
+      const [sourceLink] = await tx.select(linkWithState)
         .from(userGlobalAthleteLinks)
         .where(eq(userGlobalAthleteLinks.userId, sourceUserId));
-      const [targetLink] = await tx.select()
+      const [targetLink] = await tx.select(linkWithState)
         .from(userGlobalAthleteLinks)
         .where(eq(userGlobalAthleteLinks.userId, targetUserId));
 
       if (sourceLink) {
-        if (targetLink) {
-          // Both have links - delete source
+        if (targetLink && (targetLink.active || !sourceLink.active)) {
+          // Both have links - keep the target's
           await tx.delete(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.id, sourceLink.id));
         } else {
+          if (targetLink) {
+            await tx.delete(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.id, targetLink.id));
+          }
           // Transfer link to target
           await tx.update(userGlobalAthleteLinks)
             .set({ userId: targetUserId })
@@ -884,12 +906,12 @@ export class ProfileMergeService extends BaseService {
   ): Promise<MergeConflict[]> {
     const conflicts: MergeConflict[] = [];
 
-    // Check for Global Athlete conflicts (blocking if different GAs)
+    // Check for Global Athlete conflicts (blocking if different GAs); only active links conflict, the merge keeps the active one
     const [sourceLinkResult, targetLinkResult] = await Promise.all([
       db.select().from(userGlobalAthleteLinks)
-        .where(eq(userGlobalAthleteLinks.userId, sourceUserId)),
+        .where(and(eq(userGlobalAthleteLinks.userId, sourceUserId), activeGlobalAthleteLink)),
       db.select().from(userGlobalAthleteLinks)
-        .where(eq(userGlobalAthleteLinks.userId, targetUserId)),
+        .where(and(eq(userGlobalAthleteLinks.userId, targetUserId), activeGlobalAthleteLink)),
     ]);
 
     const sourceLink = sourceLinkResult[0];

@@ -1,0 +1,136 @@
+/**
+ * Sprint form reviews (AM-FEAT-028): the single create path (routes call it; a future integration can too).
+ *
+ * Per item: validation, writer role in the ROW's organization (getOrgRole, never session.user.role), athlete is a
+ * current member, event belongs to the organization. Then insert; a duplicate (same org + athlete + video) is skipped.
+ * After the loop the athlete gets ONE push and ONE email per call, at most one per 10 minutes (best effort: a failure is logged, never fails the save).
+ */
+
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "../db";
+import { storage } from "../storage";
+import { athleteFormReviews, events, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
+import { formReviewCreateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { isUnder13OrUnknownDob } from "@shared/coppa-utils";
+import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
+import { emailService } from "./email-service";
+import { getPushNotificationService, type NotificationPayload } from "./push-notification-service";
+
+type Actor = Parameters<typeof getOrgRole>[0];
+
+const itemSchema = formReviewCreateSchema.extend({ athleteId: z.string().uuid() });
+
+export type FormReviewResult =
+  | { status: "created"; review: AthleteFormReview }
+  | { status: "duplicate" }
+  | { status: "rejected"; reason: "invalid"; errors: z.ZodIssue[] }
+  | { status: "rejected"; reason: "not_found" | "invalid_event" };
+
+const NOTIFY_WINDOW_MS = 10 * 60_000;
+// shortcut: in-memory, resets on restart and is per-process; move to the database if the server is ever clustered
+const lastNotifiedAt = new Map<string, number>(); // athleteId -> ms of the last notification
+
+export function resetFormReviewNotificationThrottle(): void {
+  lastNotifiedAt.clear();
+}
+
+export async function eventInOrganization(eventId: string, organizationId: string): Promise<boolean> {
+  const [event] = await db.select({ organizationId: events.organizationId }).from(events).where(eq(events.id, eventId));
+  return event?.organizationId === organizationId;
+}
+
+export async function createFormReview(items: unknown[], actor: Actor): Promise<{ results: FormReviewResult[] }> {
+  const memberOrgs = new Map<string, Set<string>>(); // athleteId -> organization ids where they are an athlete
+  const createdByAthlete = new Map<string, string>(); // athleteId -> organizationId of a created row
+  const results: FormReviewResult[] = [];
+
+  for (const raw of items) {
+    const parsed = itemSchema.safeParse(raw);
+    if (!parsed.success) {
+      results.push({ status: "rejected", reason: "invalid", errors: parsed.error.issues });
+      continue;
+    }
+    const { athleteId, videoUrl, ...input } = parsed.data;
+
+    if (!isMeasurementWriterRole(await getOrgRole(actor, input.organizationId))) {
+      results.push({ status: "rejected", reason: "not_found" });
+      continue;
+    }
+    if (!memberOrgs.has(athleteId)) {
+      const memberships = (await storage.getUserOrganizations(athleteId)) ?? [];
+      memberOrgs.set(athleteId, new Set(memberships.filter((m: { role: string }) => m.role === "athlete").map((m: { organizationId: string }) => m.organizationId)));
+    }
+    if (!memberOrgs.get(athleteId)!.has(input.organizationId)) {
+      results.push({ status: "rejected", reason: "not_found" });
+      continue;
+    }
+    if (input.eventId && !(await eventInOrganization(input.eventId, input.organizationId))) {
+      results.push({ status: "rejected", reason: "invalid_event" });
+      continue;
+    }
+
+    const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
+    const [review] = await db.insert(athleteFormReviews)
+      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: youtubeCanonicalUrl(videoId) })
+      .onConflictDoNothing({ target: [athleteFormReviews.organizationId, athleteFormReviews.athleteId, athleteFormReviews.videoId] })
+      .returning();
+    if (!review) {
+      results.push({ status: "duplicate" });
+      continue;
+    }
+    // One nudge per athlete per call: the first created row's organization (its push settings) applies.
+    if (!createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
+    results.push({ status: "created", review });
+  }
+
+  for (const [athleteId, organizationId] of createdByAthlete) {
+    await notifyAthlete(athleteId, organizationId, actor.id);
+  }
+  return { results };
+}
+
+/**
+ * One nudge per athlete. No title, summary, cue or name: an inbox is not the place for a child's details.
+ * Same rule as report sharing for children: an under-13 athlete (or one with no date of birth) is not messaged at their
+ * account; the review is still saved and shown in the app.
+ */
+async function notifyAthlete(athleteId: string, organizationId: string, actorId: string): Promise<void> {
+  const now = Date.now();
+  const last = lastNotifiedAt.get(athleteId);
+  if (last !== undefined && now - last < NOTIFY_WINDOW_MS) return; // spam guard: the review is saved, the nudge is not repeated
+  for (const [id, at] of lastNotifiedAt) if (now - at >= NOTIFY_WINDOW_MS) lastNotifiedAt.delete(id);
+  lastNotifiedAt.set(athleteId, now);
+  try {
+    const [athlete] = await db.select({ emails: users.emails, birthDate: users.birthDate }).from(users).where(eq(users.id, athleteId)).limit(1);
+    if (!athlete || isUnder13OrUnknownDob(athlete.birthDate)) return;
+
+    const [prefs] = await db.select().from(notificationPreferences).where(eq(notificationPreferences.userId, athleteId)).limit(1);
+    const pushOn = (prefs?.pushEnabled ?? true) && (prefs?.pushFormReviews ?? true);
+    const emailOn = (prefs?.emailEnabled ?? true) && (prefs?.emailFormReviews ?? true);
+
+    if (emailOn && athlete.emails && athlete.emails.length > 0) {
+      try {
+        const appUrl = process.env.APP_URL || "https://athletemetrics.app";
+        await emailService.sendFormReviewNotification(athlete.emails[0], { viewUrl: `${appUrl}/my-dashboard` });
+      } catch (error) {
+        console.error(`Failed to send form review email - Coach: ${actorId}, Athlete: ${athleteId}, Org: ${organizationId}`, error);
+      }
+    }
+    if (pushOn) {
+      try {
+        const payload: NotificationPayload = {
+          type: "form_review",
+          title: "New form review",
+          body: "Your coach posted a form review",
+          url: "/my-dashboard",
+        };
+        await getPushNotificationService(db).sendToUser(athleteId, payload, organizationId);
+      } catch (error) {
+        console.error(`Failed to send form review push - Coach: ${actorId}, Athlete: ${athleteId}, Org: ${organizationId}`, error);
+      }
+    }
+  } catch (error) {
+    console.error(`Failed to send form review notifications - Coach: ${actorId}, Athlete: ${athleteId}, Org: ${organizationId}`, error);
+  }
+}

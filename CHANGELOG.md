@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-02
+
+Includes everything prepared as 0.40.0, which was never published as a release.
+
+### Added
+- Sprint form reviews (AM-FEAT-028): a coach stores YouTube sprint-form-review links per athlete, with a title, review date, sprint phase, focus cue, drill, summary, an optional event and a required media-release checkbox. The athlete sees them on `/my-dashboard` and gets a push and an email when one is added (new `form_review` notification type with `push_form_reviews` and `email_form_reviews` toggles). The message carries no title, summary or name, at most one is sent per athlete per 10 minutes, and under-13 or no-DOB athletes get none. Only coaches, org admins and site admins of the review's own organization, and the athlete, can read a review; everyone else gets 404. YouTube links only (watch, shorts, youtu.be), and the stored URL is rebuilt from the video id. COPPA deletion, export and profile merge cover the new table (#817)
+- Athlete metric cards (progress, peer comparison and the My Measurements header) state "Lower is better" or "Higher is better", taken from the metric's configured type. Tracking metrics show nothing (#804)
+
+### Changed
+- Tracking metrics (for example body weight, height, momentum and peak power) are never ranked: no rank, percentile, top performer or composite weight. Values, team averages, min/max and per-athlete history stay (#806, #809)
+- Leaderboard and Most Improved no longer offer tracking, Movement Quality or custom metrics, and the API returns 400 for a tracking metric. The publish page and the report wizard's composite weights no longer offer tracking or Movement Quality metrics (#809)
+- Reports list a tracking metric by name only. This also applies to old snapshots and public links, because ranking data is removed when a report is served (#809)
+- An athlete with no percentile on any weighted metric has no composite score and no rank, instead of 0. Scores stored in old snapshots are unchanged (#809)
+- Dependencies: `resend` 6, `tesseract.js` 7, `@radix-ui/react-tabs` 1.2, `eslint` 10.15 and `terser` 5.51.4 (#811, #812, #813, #815, #816)
+
+### Fixed
+- Peer comparison ranks only metrics that have a lower-is-better or higher-is-better direction; tracking and custom metrics get no percentile, and their distribution request returns 400. A custom metric with 10 or more peers no longer fails the whole request (#806)
+- The percentile radar no longer plots a missing percentile as the 50th (#809)
+- Device (Dashr CSV) imports are dated by the run date, not the upload date. One-digit months and days are read, and a new file no longer inherits the previous file's session date (#808)
+
+### Security
+- Lockfile updates for `cross-spawn` 7.1.2 (critical), `ws` 8.23.1 (high) and `qs` 6.17.1 (moderate) clear the Security Audit check (#818)
+
+### Deployment notes
+- Migration 0189 adds the `athlete_form_reviews` table and the `push_form_reviews` and `email_form_reviews` columns on `notification_preferences` (idempotent; applied automatically).
+- No new environment variables.
+- Major dependency bumps (`resend` 6, `tesseract.js` 7) ship in this release: after the deploy, check that an email send and an OCR photo upload still work.
+- Device imports: rows with an unreadable date are now skipped with a warning. A one-date import parsed before the deploy and committed after it asks for the file to be uploaded again.
+- Rows already imported with the wrong date are not backfilled. After the deploy, for each wrong import, first roll it back in Import History, then upload the original file again. Re-uploading without rolling back leaves the wrong rows. A rollback drops hand edits made to those rows and does not restore rows that an earlier "replace" deleted. History lists only the 50 latest imports.
+
+## [0.39.0] - 2026-11-26
+
+### Added
+- Anytime wellness surveys (AM-FEAT-027): a coach assigns a template to athletes once, and each athlete fills it in whenever they like. One live entry per athlete and day; a second submit keeps the earlier entry, which the coach can still see through an "Edited" marker. Anytime requests accept signed-in submissions only. Request lists show 7- and 28-day compliance, and status cards show the last entry date (#794)
+- Safety note on the Anytime check-in page: "Check-ins are not monitored in real time. They are best done on waking." (#800)
+
+### Changed
+- Device import keeps every run of a drill, not only the fastest. Readers pick the best value, so the best splits of a day are no longer lost. The import review lists each run and marks the best one (#791)
+- Device import detects duplicates by run time: separate sessions on one day are all kept, and skip or replace acts only on the same run (#792)
+- Dependencies: `web-push` 4, `nanoid` 6, `@anthropic-ai/sdk` 1.11, `express-rate-limit` 8.7.5 (#785, #787, #788, #789)
+
+### Fixed
+- Latest and best values are chosen correctly when an athlete has several runs on one day, and Sprint F-V uses the splits of one run (#790)
+- Organization and team analytics pick the best value before the row limit, so large organizations get correct results (#793)
+- Wellness: sign-in returns to the check-in, notification links open My Requests, profile merge keeps wellness targets, and organization template names and answer values display correctly (#796)
+
+### Security
+- Wellness templates, requests, schedules, targets and summaries are limited to the organization they are requested for (#795)
+
+### Deployment notes
+- Migration 0187 adds `wellness_requests.is_standing`, `wellness_responses.superseded_at` and a partial index (applied automatically).
+- No backfill: earlier imports keep one run per drill.
+- No new environment variables.
+
+## [0.38.1] - 2026-11-26
+
+### Security
+- Hardened sign-in for accounts that have not completed registration; `/api/enhanced-auth/login` applies the same account checks as `/api/auth/login`.
+- Accepting an invitation for an existing account requires signing in as that account; invite links are not returned for such accounts, and invited athletes must belong to the inviting organization.
+- Editing, deactivating, deleting or inviting an athlete is limited to coaches and org admins who manage that athlete in their organization.
+- Athlete, measurement and team exports and the athlete import work in one organization where the caller is a coach or org admin; athlete members no longer see teammates' contact, age or body details in the athlete list.
+- Automatically linked athlete identities share data only after the account verifies the address while signed in.
+
+### Behaviour changes
+- Invitees who already have an account sign in before accepting.
+- Athletes who have not completed registration see "Invalid credentials" at sign-in; password reset and their invitation still work.
+- Linked records from other organizations are hidden until the athlete uses "Verify your email to restore linked records".
+
+### Deployment notes
+- Migration 0188 adds the nullable column `email_verification_tokens.identity_proof_at` (applied automatically at startup).
+- After deploying, run `scripts/repair-pending-account-passwords.ts` (dry run first, then `--apply`).
+- No new environment variables.
+
 ## [0.38.0] - 2026-11-21
 
 ### Added
