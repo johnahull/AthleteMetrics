@@ -99,3 +99,55 @@ describe("generateResultNotes input", () => {
     expect(user).toContain("ahead");
   });
 });
+
+describe("defects seen with a real model", () => {
+  it("rejects a line that prints a raw metric code", () => {
+    expect(lineProblem("VERTICAL_JUMP shows how high the athlete can jump straight up.")).toBe("a metric code");
+    expect(lineProblem("The athlete can jump straight up using the legs.")).toBeNull();
+  });
+
+  it("rejects team, squad and group wording: a report is about one athlete", () => {
+    expect(lineProblem("This shows how the team handles sharp turns.")).toBe("team or group wording");
+    expect(lineProblem("This shows how high the group can jump.")).toBe("team or group wording");
+    expect(lineProblem("This shows how the athlete handles sharp turns.")).toBeNull();
+  });
+
+  it("tells the model to write about one athlete and never print codes", () => {
+    const prompt = buildResultNotesPrompt(targets, "parent");
+    expect(prompt).toMatch(/one athlete/i);
+    expect(prompt).toMatch(/never (?:print|write)[^.]*metric codes/i);
+    expect(prompt).toMatch(/team/i);
+  });
+});
+
+describe("praise and criticism wording (real model contradicted a Behind chip)", () => {
+  it.each([
+    "The athlete handles braking and turning well when moving fast.",
+    "Your athlete demonstrates good braking and turning.",
+    "Your athlete shows solid leg power in the vertical jump.",
+    "The athlete brakes and turns cleanly after a sprint.",
+    "Your athlete has poor braking.",
+  ])("rejects %s", (line) => {
+    expect(lineProblem(line)).toBe("praise or criticism wording");
+  });
+
+  it("accepts a neutral description with a general next step", () => {
+    expect(lineProblem("This test shows how the athlete brakes and turns after moving fast; next step is practicing tight turns.")).toBeNull();
+  });
+
+  it("tells the model not to praise or criticise", () => {
+    expect(buildResultNotesPrompt(targets, "parent")).toMatch(/do not praise or criticise/i);
+  });
+});
+
+describe("neutral idioms and data-availability remarks (second real-model pass)", () => {
+  it("accepts 'how well' as a neutral description, still rejects other praise", () => {
+    expect(lineProblem("This test shows how well the athlete brakes and turns after moving fast; next step is practicing tight turns.")).toBeNull();
+    expect(lineProblem("The athlete brakes well after moving fast.")).toBe("praise or criticism wording");
+  });
+
+  it("rejects remarks about missing or limited data", () => {
+    expect(lineProblem("The jump shows leg power; data is limited, so next step is more jumping.")).toBe("data-availability wording");
+    expect(lineProblem("With limited data, the next step is practicing starts.")).toBe("data-availability wording");
+  });
+});

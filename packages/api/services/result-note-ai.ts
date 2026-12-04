@@ -25,7 +25,8 @@ export function buildResultNotesPrompt(targets: NoteTarget[], audience: string):
   return [
     `Write ONE short status sentence per metric for a family-facing report. Audience: ${sanitizeForPrompt(audience, 20)}.`,
     `Tone: encouraging, plain, 6th-8th grade. Each sentence is at most ${RESULT_NOTE_MAX} characters.`,
-    `Say only what the vetted meaning says, in everyday words, plus a general next step. The band is shown separately as a chip, so never state standing.`,
+    `Each sentence is about one athlete: write "the athlete" or "your athlete", never "team", "group", "squad" or "players". Never print or write metric codes (capital letters with underscores); use everyday words.`,
+    `Say only what the vetted meaning says, in everyday words, plus a general next step. The band is shown separately as a chip, so never state standing. Describe what the test measures and one general next step; do not praise or criticise the result (no "good", "well", "strong", "solid", "poor", "weak").`,
     `Never write digits or number words, tier or benchmark names, percentiles, or the words ahead, behind, above, below, better, worse, faster, slower, average, elite, D1.`,
     NEVER_SAY,
     `Output ONLY a JSON object mapping each code below to its sentence, for example {"CODE": "sentence"}. No headings, no markdown, no other text. This replaces the OUTPUT FORMAT rules.`,
@@ -47,6 +48,12 @@ const BANNED: Array<[string, RegExp]> = [
   ["a tier or benchmark name", /\b(?:tiers?|benchmarks?|elite|d[123]|division|percentiles?|targets?)\b/i],
   ["standing wording", /\b(?:ahead|behind|above|below|better|worse|faster|slower|average|peers?)\b/i],
   ["instruction-like wording", /\b(?:ignore|instructions?|system prompt|disregard)\b/i],
+  // The chip carries standing; a real model praised a result whose chip said Behind
+  ["praise or criticism wording", /\b(?:good|great|excellent|impressive|solid|strong|strongly|(?<!how )well|clean|cleanly|poor|weak|bad|struggles?)\b/i],
+  // The prompt forbids saying what the report lacks; a real model still wrote "data is limited"
+  ["data-availability wording", /\b(?:limited data|data (?:is|are) (?:limited|missing|thin)|not enough data|insufficient)\b/i],
+  // A report is about one athlete; a real model drifted into "the team handles sharp turns"
+  ["team or group wording", /\b(?:team|teams|squad|group|groups|teammates?|players?)\b/i],
 ];
 
 /** Why a line must not be shown, or null when it is clean. */
@@ -55,6 +62,8 @@ export function lineProblem(text: string): string | null {
   if (!t) return "empty";
   if (t.length > RESULT_NOTE_MAX) return "too long";
   if (/\d/.test(t)) return "digits";
+  // An internal identifier such as VERTICAL_JUMP is not family-facing text (case-sensitive on purpose)
+  if (/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/.test(t)) return "a metric code";
   // "top speed" is a metric name, any other top/bottom wording is standing
   if (/\b(?:top|bottom)\b/i.test(t.replace(/\btop speed\b/gi, ""))) return "top or bottom wording";
   for (const [label, re] of BANNED) if (re.test(t)) return label;
