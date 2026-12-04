@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `FLY20_TIME` metric (20-Yard Fly, 20 yd run-in): 20 yards timed after a 20-yard run-in, validation 1.6-6.0 s, no benchmarks yet. Migration 0190 (number provisional) adds it and enables it for every organization that has `FLY10_TIME` enabled. A 40 yd dash now also derives `FLY20_TIME` (gate 20 to gate 40, one value per day, the fastest wins).
+
+### Changed
+- Device (DashR) import: a yard `Flying` row with Start Distance 20 and Final Distance 20 is now one `FLY20_TIME` run (Final Time) instead of the two separate 10 yd flies of 0.41.1 (#831). With a gate at 10 yd it carries both 10 yd legs as splits of the same run: `FLY10_TIME` (Split Time 1) and `FLY10_TIME_RI30` (Final Time minus Split Time 1). Other Start Distances get a `Flying 20: only a 20 yd run-in is supported` warning; a bad or missing gate keeps the run without splits. A "replace" re-import of a file imported by 0.41.1 deletes its old `FLY10_TIME` / `FLY10_TIME_RI30` rows; "skip" skips the run.
+
+### Fixed
+- Device (DashR) import: a date written with a one-digit month or day (DashR writes `12/3/2026 15:29:00`) now keeps its run time, so re-imports match runs by time instead of by value.
+- Device import: a derived value (for example a fly from a 40 yd dash) no longer deletes the day's direct runs on a "replace" import.
+
 ## [0.41.1] - 2026-12-03
 
 ### Fixed
