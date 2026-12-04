@@ -246,7 +246,7 @@ jobs:
           echo "🚀 Deploying to Railway Production..."
 
           # Capture current deployment ID for potential rollback (BEFORE deploying)
-          CURRENT_DEPLOYMENT=$(railway deployments list --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --json | jq -r '.data[0].id' || echo "")
+          CURRENT_DEPLOYMENT=$(railway deployments list --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --json | jq -r 'if type == "array" then .[0].id else .data[0].id end // empty' || echo "")
           echo "current_deployment_id=$CURRENT_DEPLOYMENT" >> "$GITHUB_OUTPUT"
           echo "📝 Current deployment (pre-deploy): $CURRENT_DEPLOYMENT"
 
@@ -258,21 +258,25 @@ jobs:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
 
       - name: Wait for Railway deployment
+        id: wait
         run: node scripts/wait-for-deployment.js
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
           RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}
+          PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
           DEPLOYMENT_POLL_INTERVAL: 5
           DEPLOYMENT_TIMEOUT: 300
         continue-on-error: true
 
       - name: Run health check
         id: health-check
+        if: steps.wait.outcome == 'success'
         run: node scripts/health-check.js
         env:
           HEALTH_CHECK_URL: ${{ secrets.PRODUCTION_URL }}
           HEALTH_CHECK_TIMEOUT: 60000
           HEALTH_CHECK_RETRIES: 5
+          EXPECTED_VERSION: ${{ github.event.release.tag_name }}
         continue-on-error: true
 
       - name: Run smoke tests
@@ -284,9 +288,9 @@ jobs:
         continue-on-error: true
 
       - name: Automated rollback on failure
-        if: steps.health-check.outcome == 'failure' || steps.smoke-tests.outcome == 'failure'
+        if: steps.wait.outcome == 'failure' || steps.health-check.outcome == 'failure' || steps.smoke-tests.outcome == 'failure'
         run: |
-          echo "⚠️ Health check or smoke tests failed!"
+          echo "⚠️ The deployment did not finish, or the health check or smoke tests failed!"
           echo "🔄 Initiating automated rollback..."
 
           PREVIOUS_DEPLOYMENT="${{ steps.deploy.outputs.current_deployment_id }}"
@@ -305,6 +309,7 @@ jobs:
             echo "5. Confirm the rollback"
             echo ""
             echo "📊 Deployment Health Status:"
+            echo "   - Deployment: ${{ steps.wait.outcome }}"
             echo "   - Health Check: ${{ steps.health-check.outcome }}"
             echo "   - Smoke Tests: ${{ steps.smoke-tests.outcome }}"
             echo ""

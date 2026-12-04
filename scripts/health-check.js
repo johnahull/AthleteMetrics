@@ -9,12 +9,15 @@
 
 import http from 'http';
 import https from 'https';
+import { versionMatches } from './lib/deploy-checks.js';
 
 // Configuration from environment variables
 const HEALTH_CHECK_URL = process.env.HEALTH_CHECK_URL || 'http://localhost:5000';
 const TIMEOUT = parseInt(process.env.HEALTH_CHECK_TIMEOUT) || 60000; // 60 seconds
 const RETRIES = parseInt(process.env.HEALTH_CHECK_RETRIES) || 5;
 const RETRY_DELAY = 5000; // 5 seconds between retries
+// Release tag (for example v0.41.1). When set, an older build answering the check is a failure.
+const EXPECTED_VERSION = process.env.EXPECTED_VERSION;
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -98,6 +101,10 @@ async function checkHealth() {
       const healthyStatuses = ['ok', 'healthy', 'ready'];
       if (!healthyStatuses.includes(healthData.status)) {
         throw new Error(`Health check status is not healthy: ${healthData.status}`);
+      }
+
+      if (!versionMatches(healthData.version, EXPECTED_VERSION)) {
+        throw new Error(`Version mismatch: expected ${EXPECTED_VERSION}, got ${healthData.version || 'unknown'}`);
       }
 
       // Check database connection if present

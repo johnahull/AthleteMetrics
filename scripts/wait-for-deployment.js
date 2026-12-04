@@ -11,15 +11,19 @@
  * - RAILWAY_SERVICE_ID: Service ID to monitor
  *
  * Optional environment variables:
+ * - PREVIOUS_DEPLOYMENT_ID: ID of the deployment running before this deploy; the script waits for a newer one
+ *   instead of reporting the old build as the result
  * - DEPLOYMENT_POLL_INTERVAL: Seconds between status checks (default: 5)
  * - DEPLOYMENT_TIMEOUT: Maximum seconds to wait (default: 300)
  */
 
 import { spawn } from 'child_process';
+import { parseDeploymentList, findNewDeployment } from './lib/deploy-checks.js';
 
 const POLL_INTERVAL = parseInt(process.env.DEPLOYMENT_POLL_INTERVAL || '5', 10) * 1000;
 const TIMEOUT = parseInt(process.env.DEPLOYMENT_TIMEOUT || '300', 10) * 1000;
 const RAILWAY_SERVICE_ID = process.env.RAILWAY_SERVICE_ID;
+const PREVIOUS_DEPLOYMENT_ID = process.env.PREVIOUS_DEPLOYMENT_ID || '';
 const MAX_BUFFER_SIZE = 1024 * 1024; // 1MB limit to prevent memory exhaustion
 
 /**
@@ -92,54 +96,6 @@ function checkRailwayCLI() {
 }
 
 /**
- * Verify Railway CLI authentication
- */
-async function checkRailwayAuth() {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('railway', ['whoami'], {
-      env: { ...process.env },
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let stdoutTruncated = false;
-    let stderrTruncated = false;
-
-    proc.stdout.on('data', (data) => {
-      if (stdout.length < MAX_BUFFER_SIZE) {
-        stdout += data.toString();
-      } else if (!stdoutTruncated) {
-        stdoutTruncated = true;
-        console.warn('⚠️  stdout buffer limit reached, output truncated');
-      }
-    });
-
-    proc.stderr.on('data', (data) => {
-      if (stderr.length < MAX_BUFFER_SIZE) {
-        stderr += data.toString();
-      } else if (!stderrTruncated) {
-        stderrTruncated = true;
-        console.warn('⚠️  stderr buffer limit reached, output truncated');
-      }
-    });
-
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(`Railway CLI authentication failed. Please check RAILWAY_TOKEN environment variable. Error: ${sanitizeOutput(stderr)}`));
-      } else {
-        // Don't return Railway username to prevent potential info disclosure
-        resolve();
-      }
-    });
-
-    proc.on('error', (err) => {
-      reject(new Error(`Failed to verify Railway authentication: ${sanitizeOutput(err.message)}`));
-    });
-  });
-}
-
-/**
  * Execute Railway CLI command and parse JSON output
  */
 async function railwayCommand(args) {
@@ -201,27 +157,24 @@ async function railwayCommand(args) {
 }
 
 /**
- * Get the latest deployment status
+ * Get the status of the deployment started by this run, or null while Railway has not registered it yet.
+ * A project token cannot call `railway whoami`, so authentication problems surface here instead.
  */
-async function getLatestDeploymentStatus() {
+async function getNewDeploymentStatus() {
   try {
-    const result = await railwayCommand([
+    const deployments = parseDeploymentList(await railwayCommand([
       'deployment',
       'list',
       '--service',
       RAILWAY_SERVICE_ID,
       '--json'
-    ]);
+    ]));
 
-    if (!result || !result.data || result.data.length === 0) {
-      throw new Error('No deployments found');
-    }
-
-    const latestDeployment = result.data[0];
-    return {
-      id: latestDeployment.id,
-      status: latestDeployment.status,
-      createdAt: latestDeployment.createdAt
+    const deployment = findNewDeployment(deployments, PREVIOUS_DEPLOYMENT_ID);
+    return deployment && {
+      id: deployment.id,
+      status: deployment.status,
+      createdAt: deployment.createdAt
     };
   } catch (error) {
     throw new Error(`Failed to get deployment status: ${error.message}`);
@@ -236,12 +189,6 @@ async function waitForDeployment() {
   console.log('🔍 Checking Railway CLI installation...');
   await checkRailwayCLI();
   console.log('✅ Railway CLI found');
-
-  // Verify Railway CLI authentication before waiting
-  // This provides faster feedback if auth is misconfigured
-  console.log('🔐 Verifying Railway authentication...');
-  await checkRailwayAuth();
-  console.log('✅ Authenticated successfully');
 
   // Initial delay to allow Railway API to register the new deployment
   // Without this, we may poll the previous deployment instead of the new one
@@ -261,7 +208,14 @@ async function waitForDeployment() {
 
   while (Date.now() - startTime < TIMEOUT) {
     try {
-      const deployment = await getLatestDeploymentStatus();
+      const deployment = await getNewDeploymentStatus();
+
+      if (!deployment) {
+        consecutiveErrors = 0;
+        console.log('   New deployment not registered yet, waiting...');
+        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
+        continue;
+      }
 
       // Track the first deployment ID we see to ensure we monitor the correct one
       if (!trackedDeploymentId) {
