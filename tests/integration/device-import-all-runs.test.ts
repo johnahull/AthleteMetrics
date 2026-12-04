@@ -308,13 +308,13 @@ describe('device import keeps every run', () => {
 
   describe('a Flying 20 re-import over #831 rows (two FLY10 drill rows per run, no runAt)', () => {
     // #831 stored "12/3/2026"-dated runs with runIndex but no runAt
-    const old831 = async () => {
+    const old831 = async (extra: Array<[string, number, number]> = []) => {
       const [b] = await db.insert(importBatches).values({
         organizationId: orgId, source: 'dashr_csv', fileName: 'old831.csv', sessionDate: DATE, status: 'completed',
         createdBy: coachId, committedBy: coachId, committedAt: new Date(), measurementsCreated: 4,
         athletesImported: 1, expiresAt: new Date(),
       }).returning();
-      const pairs: Array<[string, number, number]> = [['FLY10_TIME', 1.12, 0], ['FLY10_TIME_RI30', 1.08, 0], ['FLY10_TIME', 1.17, 1], ['FLY10_TIME_RI30', 1.1, 1]];
+      const pairs: Array<[string, number, number]> = [['FLY10_TIME', 1.12, 0], ['FLY10_TIME_RI30', 1.08, 0], ['FLY10_TIME', 1.17, 1], ['FLY10_TIME_RI30', 1.1, 1], ...extra];
       await db.insert(measurements).values(pairs.map(([metric, value, runIndex]) => ({
         userId: athleteId, submittedBy: coachId, date: DATE, age: 16, metric, value: String(value), units: 's',
         isVerified: true, organizationId: orgId, importSource: 'dashr_csv', importBatchId: b.id,
@@ -339,6 +339,14 @@ describe('device import keeps every run', () => {
       expect(await values('FLY10_TIME_RI30')).toEqual([1.08, 1.1]);
       const splits = (await rows()).filter((r) => (r.calculationMetadata as any)?.parentMetric === 'FLY20_TIME');
       expect(splits).toHaveLength(4);
+    });
+
+    it('a standalone Flying 10 of the same day (no runAt, same value as a split) survives a replace', async () => {
+      await old831([['FLY10_TIME', 1.12, 2]]);
+      const { result } = await importFile(FILE, 'replace');
+      expect(result.measurementsReplaced).toBe(4);
+      const fly10 = (await rows('FLY10_TIME')).filter((r) => !(r.calculationMetadata as any)?.parentMetric);
+      expect(fly10.map((r) => [Number(r.value), (r.calculationMetadata as any).runIndex])).toEqual([[1.12, 2]]);
     });
 
     it('skip skips both runs and leaves the old rows', async () => {

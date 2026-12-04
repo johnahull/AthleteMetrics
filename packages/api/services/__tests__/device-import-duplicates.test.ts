@@ -144,8 +144,12 @@ describe('decideDuplicate: a Flying 20 run over #831 rows stored without a runAt
   ];
   const run = (final: number, split: number, runAt = T9): DuplicateDrill =>
     ({ metric: 'FLY20_TIME', value: final, runAt, splits: legs(split, final) });
-  const oldPair = (split: number, final: number) =>
-    [drillRow('FLY10_TIME', split), drillRow('FLY10_TIME_RI30', parseFloat((final - split).toFixed(3)))];
+  // As #831 committed them: each leg its own drill row and runId, numbered per code in file order, no runAt
+  const leg = (metric: string, value: number, runIndex: number) =>
+    row(metric, value, { formula: 'direct_import', runId: `${metric}-${runIndex}-${++nextId}`, runIndex });
+  const oldPair = (split: number, final: number, runIndex = 0) =>
+    [leg('FLY10_TIME', split, runIndex), leg('FLY10_TIME_RI30', parseFloat((final - split).toFixed(3)), runIndex)];
+  const events5 = () => [...oldPair(1.12, 2.2, 0), ...oldPair(1.12, 2.22, 1), ...oldPair(1.17, 2.27, 2)];
 
   it('replace: deletes the old legacy pair whose values equal the run\'s splits', () => {
     const rows = oldPair(1.12, 2.2);
@@ -161,18 +165,17 @@ describe('decideDuplicate: a Flying 20 run over #831 rows stored without a runAt
     expect(decide(oldPair(1.3, 2.5), run(2.2, 1.12), 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
   });
 
-  it('Events (5).csv re-imported with replace: the 6 old rows go, the 3 runs are inserted', () => {
-    const rows = [...oldPair(1.12, 2.2), ...oldPair(1.12, 2.22), ...oldPair(1.17, 2.27)];
+  it('Events (5).csv re-imported with replace: each run deletes its own old pair', () => {
+    const rows = events5();
     const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
-    const first = decide([], run(2.2, 1.12, '2026-12-03T15:29:00'), 'replace', state).decision;
-    expect(first.kind === 'insert' && [...first.deleteIds].sort()).toEqual(rows.map((r) => r.id).sort());
-    for (const r of [run(2.22, 1.12, '2026-12-03T15:24:11'), run(2.27, 1.17, '2026-12-03T15:24:11')]) {
-      expect(decide([], r, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: [] });
-    }
+    const runs = [run(2.2, 1.12, '2026-12-03T15:29:00'), run(2.22, 1.12, '2026-12-03T15:24:11'), run(2.27, 1.17, '2026-12-03T15:24:11')];
+    runs.forEach((r, i) => {
+      expect(decide([], r, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: [rows[2 * i].id, rows[2 * i + 1].id] });
+    });
   });
 
   it('Events (5).csv re-imported with skip: all 3 runs are skipped', () => {
-    const rows = [...oldPair(1.12, 2.2), ...oldPair(1.12, 2.22), ...oldPair(1.17, 2.27)];
+    const rows = events5();
     const state = { earlierByRun: groupEarlierRuns(rows), consumedKeys: new Set<string>() };
     for (const r of [run(2.2, 1.12), run(2.22, 1.12, T14), run(2.27, 1.17, T14)]) {
       expect(decide([], r, 'skip', state).decision).toEqual({ kind: 'skip', skipped: 3 });
@@ -184,6 +187,25 @@ describe('decideDuplicate: a Flying 20 run over #831 rows stored without a runAt
     const drill: DuplicateDrill = { metric: 'FLY10_TIME', value: 1.1, derivedFrom: 'DASH_40YD splits' };
     expect(decide(rows, drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
     expect(decide(rows, { ...drill, value: 1.3 }, 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('both legs must match one old run: an RI30 leg alone (1.1 repeats) or legs of two runs do not', () => {
+    // RI30 1.1 matches the runIndex 1 and 2 pairs; their FLY10_TIME legs are 1.12 / 1.17, not 1.15
+    const onlyRi30 = run(2.25, 1.15);
+    // 1.12 (runIndex 0) and 1.10 (runIndex 1, 2) both exist, but never in one old run
+    const mixed = [...oldPair(1.12, 2.2, 0), ...oldPair(1.17, 2.27, 1)];
+    for (const strategy of ['skip', 'replace'] as const) {
+      expect(decide(events5(), onlyRi30, strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+      expect(decide(mixed, run(2.22, 1.12), strategy).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    }
+  });
+
+  it('replace never deletes a standalone Flying 10 of the same day (no runAt) whose value equals a split', () => {
+    const fly10 = leg('FLY10_TIME', 1.12, 1);
+    const rows = [...oldPair(1.12, 2.2, 0), fly10];
+    expect(decide(rows, run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [rows[0].id, rows[1].id] });
+    // Without its #831 pair, the Flying 10 alone matches nothing
+    expect(decide([fly10], run(2.2, 1.12), 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
   });
 
   it('a derived FLY20_TIME never deletes them', () => {
@@ -204,6 +226,15 @@ describe('decideDuplicate: legacy rows (no runAt)', () => {
     const { decision, state } = decide(rows, { metric: 'DASH_30YD', value: 4.4, runAt: T9 }, 'replace');
     expect(decision).toEqual({ kind: 'insert', deleteIds: rows.map((r) => r.id) });
     expect(decide([], { metric: 'DASH_30YD', value: 4.4, runAt: T14 }, 'replace', state).decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('runs written since every run is kept but without a runAt (unpadded date): only the run with the value matches', () => {
+    const run0 = [row('DASH_30YD', 4.4, { runId: 'a', runIndex: 0 }), row('DASH_10YD', 1.9, { runId: 'a', runIndex: 0, parentMetric: 'DASH_30YD' })];
+    const run1 = [row('DASH_30YD', 4.6, { runId: 'b', runIndex: 1 })];
+    const rows = [...run0, ...run1];
+    expect(decide(rows, { metric: 'DASH_30YD', value: 4.4, runAt: T9 }, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [run0[0].id, run0[1].id] });
+    expect(decide(rows, { metric: 'DASH_30YD', value: 4.6, runAt: T9 }, 'skip').decision).toEqual({ kind: 'skip', skipped: 1 });
+    expect(decide(rows, { metric: 'DASH_30YD', value: 4.9, runAt: T9 }, 'skip').decision).toEqual({ kind: 'insert', deleteIds: [] });
   });
 
   it('with a different value are another session: the run is inserted under skip and replace', () => {
@@ -289,6 +320,13 @@ describe('decideDuplicate: one value per day (derived fly, RSI)', () => {
   it('a direct run without a runAt never matches a derived row by value', () => {
     expect(decide([derivedRow('FLY20_TIME', 2.2)], { metric: 'FLY20_TIME', value: 2.2 }, 'skip').decision)
       .toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('a derived replace replaces a legacy derived row next to a direct no-runAt run of the code, never the run', () => {
+    const legacyDerived = drillRow('FLY10_TIME', 1.3);
+    const direct = row('FLY10_TIME', 1.0, { formula: 'direct_import', runId: 'r-direct', runIndex: 0 });
+    const drill: DuplicateDrill = { metric: 'FLY10_TIME', value: 1.25, derivedFrom: 'DASH_40YD splits' };
+    expect(decide([legacyDerived, direct], drill, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [legacyDerived.id] });
   });
 
   it('a slower derived replace keeps the faster earlier derived row', () => {
