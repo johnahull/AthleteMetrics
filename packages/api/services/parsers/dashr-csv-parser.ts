@@ -28,6 +28,8 @@ const OUTLIER_RANGES: Record<string, { min: number; max: number; label: string }
   DASH_20YD: { min: 2.0, max: 6.0, label: '20yd dash' },
   DASH_30YD: { min: 3.0, max: 8.0, label: '30yd dash' },
   DASH_40YD: { min: 4.0, max: 10.0, label: '40yd dash' },
+  DASH_50YD: { min: 5.0, max: 12.5, label: '50yd dash' },
+  DASH_60YD: { min: 6.0, max: 15.0, label: '60yd dash' },
   DASH_10M: { min: 1.0, max: 4.0, label: '10m dash' },
   DASH_20M: { min: 2.0, max: 6.0, label: '20m dash' },
   DASH_30M: { min: 3.0, max: 8.0, label: '30m dash' },

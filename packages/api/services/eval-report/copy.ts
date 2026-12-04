@@ -48,6 +48,8 @@ export const OTHER_METRIC_LABELS: Record<string, string> = {
   FLY10_TIME_RI15: "Fly 10 (15-yard run-in)",
   FLY10_TIME_RI30: "Fly 10 (30-yard run-in)",
   FLY20_TIME: "Fly 20 (20-yard run-in)",
+  DASH_50YD: "50-yard dash",
+  DASH_60YD: "60-yard dash",
 };
 
 export const SECTION_TITLES = {
