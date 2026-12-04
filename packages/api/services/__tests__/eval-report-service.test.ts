@@ -8,6 +8,7 @@ import {
   type EvalMeasurementRow,
 } from '../eval-report-service';
 import type { TierCandidateRow } from '../eval-report';
+import { UNDER_16_LINE } from '../result-note';
 
 const ORG = 'org-1';
 const EVENT = 'event-now';
@@ -600,5 +601,46 @@ describe('assembleEvalReportModel: display format', () => {
     );
     expect(metric(model, 'MILE_RUN')!.displayFormat).toBe('duration');
     expect(metric(model, 'DASH_10YD')!).not.toHaveProperty('displayFormat');
+  });
+});
+
+describe('assembleEvalReportModel: result notes (AM-FEAT-033)', () => {
+  const flyBenchmarks = [average('FLY10_TIME', '1.5', 'lte')];
+  const fly = (value: number, over: Partial<EvalAssemblyInput> = {}) =>
+    input({ rows: [row('FLY10_TIME', value)], benchmarks: flyBenchmarks, ...over });
+
+  it('gives a metric a band and a status note, with the growth line for an under-16 athlete', () => {
+    const m = metric(assembleEvalReportModel(fly(1.4)), 'FLY10_TIME')!;
+    expect(m.band).toBe('ahead');
+    expect(m.note).toContain('top speed');
+    expect(m.note).toContain(UNDER_16_LINE);
+  });
+
+  it('leaves the growth line off for an athlete aged 16 or older', () => {
+    const seventeen = { id: ATHLETE, name: 'Ava Test', birthDate: '2009-01-01', gender: 'Female', graduationYear: 2027, sport: 'Soccer' };
+    const m = metric(assembleEvalReportModel(fly(1.6, { athlete: seventeen })), 'FLY10_TIME')!;
+    expect(m.band).toBe('behind');
+    expect(m.note).not.toContain(UNDER_16_LINE);
+  });
+
+  it('has no band or note for a metric without a typical error', () => {
+    const m = metric(assembleEvalReportModel(input()), 'DASH_10YD')!;
+    expect(m.band).toBeNull();
+    expect(m.note).toBeNull();
+  });
+
+  it('has no band when the age-group comparison is switched off', () => {
+    const model = assembleEvalReportModel(fly(1.4, { selection: { sections: { ageGroupComparison: false } } }));
+    expect(metric(model, 'FLY10_TIME')!.band).toBeNull();
+  });
+
+  it('reports a trend only when the change beats the typical error and the tests are far enough apart', () => {
+    const prior = (value: number, date: string) => ({
+      event: { id: 'event-earlier', date, userId: ATHLETE, organizationId: ORG },
+      rows: [row('FLY10_TIME', value, { eventId: 'event-earlier' })],
+    });
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.6, '2026-03-01') })), 'FLY10_TIME')!.trendBand).toBe('improved');
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.41, '2026-03-01') })), 'FLY10_TIME')!.trendBand).toBe('about_the_same');
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.6, '2026-04-20') })), 'FLY10_TIME')!.trendBand).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import type { DisplayFormat } from "@shared/duration-format";
 import { eventCalendarDate } from "./event-measurements-service";
 import { selectSameRunSources } from "./same-run-sources";
 import { movementBand } from "./eval-report/mqi-band";
+import { autoResultNote, resultBand, trendBand } from "./result-note";
 import {
   EVAL_METRIC_CODES,
   METRIC_LABELS,
@@ -92,6 +93,15 @@ function ageOf(input: EvalAssemblyInput): number | null {
   return Number.isFinite(age) ? age : null;
 }
 
+/** Under this age the report adds the growth-timing line to each note. */
+const UNDER_16_AGE = 16;
+
+/** Whole days from `from` to `to`, both calendar dates (YYYY-MM-DD); null when either is malformed. */
+function daysBetween(from: string, to: string): number | null {
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  return Number.isFinite(days) ? Math.round(days) : null;
+}
+
 function presetOf(input: EvalAssemblyInput) {
   return (
     input.selection.preset ??
@@ -140,6 +150,16 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
     const lowerIsBetter = input.metricMeta.get(code)?.lowerIsBetter ?? false;
     const priorValue = sectionOn.retestTrend && prior ? prior.bests.get(code) : undefined;
     const isDuration = input.metricMeta.get(code)?.displayFormat === "duration";
+    const comparison = sectionOn.ageGroupComparison
+      ? matchTierGroup({
+          metricCode: code, value, lowerIsBetter, athlete: tierAthlete, eventDate: event.date, candidates: input.benchmarks,
+        })
+      : null;
+    const trend =
+      priorValue === undefined || !prior
+        ? null
+        : retestTrend({ code, unit, value }, { code, unit: unitOf(code, prior.scoped), value: priorValue }, lowerIsBetter);
+    const band = resultBand(code, comparison);
     return {
       key,
       code,
@@ -147,17 +167,13 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
       value,
       unit,
       ...(isDuration ? { displayFormat: "duration" as const } : {}),
-      comparison: sectionOn.ageGroupComparison
-        ? matchTierGroup({
-            metricCode: code, value, lowerIsBetter, athlete: tierAthlete, eventDate: event.date, candidates: input.benchmarks,
-          })
-        : null,
+      comparison,
       collegeStandard: matchCollegeStandard({ metricCode: code, value, athlete: tierAthlete, candidates: input.benchmarks }),
       collegeGauge: selection.metricCollegeGauge?.[key ?? code] ?? collegeGauge,
-      trend:
-        priorValue === undefined || !prior
-          ? null
-          : retestTrend({ code, unit, value }, { code, unit: unitOf(code, prior.scoped), value: priorValue }, lowerIsBetter),
+      trend,
+      band,
+      trendBand: trendBand(code, trend, input.priorEvent ? daysBetween(input.priorEvent.event.date, event.date) : null),
+      note: autoResultNote({ code, band, under16: age !== null && age < UNDER_16_AGE }),
     };
   });
 
