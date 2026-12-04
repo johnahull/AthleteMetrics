@@ -245,9 +245,9 @@ function isYardTwoLegFly(row: DashrRow): boolean {
 /**
  * An isYardTwoLegFly row as one FLY20_TIME run (Final Time). With a gate at 10 it carries both 10 yd legs as splits:
  * FLY10_TIME (Split Time 1, yards 20-30) and FLY10_TIME_RI30 (Final - Split, yards 30-40). `problem` explains a
- * skipped row. parse() drops rows without a Final Time in validateRow first.
+ * skipped row, `warning` dropped splits. parse() drops rows without a Final Time in validateRow first.
  */
-function flying20(row: DashrRow): { value: number; splits: ParsedSplit[] } | { problem: string } {
+function flying20(row: DashrRow): { value: number; splits: ParsedSplit[]; warning?: string } | { problem: string } {
   const start = parseFloat_(row['Start Distance']);
   if (start !== 20) {
     return { problem: `only a 20 yd run-in is supported (Start Distance "${(row['Start Distance'] || '').trim()}")` };
@@ -256,7 +256,8 @@ function flying20(row: DashrRow): { value: number; splits: ParsedSplit[] } | { p
   const split = parseFloat_(row['Split Time 1']);
   if (split === null || split <= 0 || parseFloat_(row['Split Distance 1']) !== 10) return { value: final, splits: [] };
   const second = parseFloat((final - split).toFixed(3));
-  if (second <= 0) return { problem: 'Final Time must be after Split Time 1' };
+  // A bad gate does not make the Final Time wrong: keep the run without splits
+  if (second <= 0) return { value: final, splits: [], warning: 'Final Time must be after Split Time 1; splits skipped' };
   return {
     value: final,
     splits: [
@@ -629,6 +630,7 @@ export class DashrCsvParser implements DeviceImportParser {
           if (hasStartDistanceColumn) warnings.push(`Flying 20: ${run.problem} for ${firstName} ${lastName}`);
           continue;
         }
+        if (run.warning) warnings.push(`Flying 20: ${run.warning} for ${firstName} ${lastName}`);
         const outlierReason = checkOutlier(MetricType.FLY20_TIME, run.value);
         const splits = run.splits.map(s => {
           const splitOutlier = checkOutlier(s.metric, s.value);

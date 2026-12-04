@@ -958,10 +958,10 @@ describe('FLY10 run-in variants', () => {
       ['final < split', 1.1, 1.12],
       ['final == split', 1.12, 1.12],
       ['final - split < 0.0005', 1.1204, 1.12],
-    ])('%s is skipped with the "after Split Time 1" warning', (_label, time, split) => {
+    ])('%s keeps the FLY20_TIME drill without splits and warns', (_label, time, split) => {
       const r = parsed([fly20('20', time, split)]);
-      expect(shape(r)).toEqual([]);
-      expect(r.warnings).toEqual(['Flying 20: Final Time must be after Split Time 1 for John Doe']);
+      expect(shape(r)).toEqual([{ metric: 'FLY20_TIME', value: time, splits: undefined }]);
+      expect(r.warnings).toEqual(['Flying 20: Final Time must be after Split Time 1; splits skipped for John Doe']);
     });
 
     it.each([
