@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { groupEarlierRuns, decideDuplicate, type DuplicateDrill } from '../device-import-duplicates';
+import { groupEarlierRuns, decideDuplicate, YARD_FLY10, type DuplicateDrill } from '../device-import-duplicates';
+import { FLY10_YD_BY_START } from '../parsers/dashr-csv-parser';
 
 const A = 'ath-1';
 const D = '2026-10-20';
@@ -175,5 +176,12 @@ describe('decideDuplicate: one value per day (derived fly, RSI)', () => {
 
   it('a skipped one-per-day row counts its splits like any run', () => {
     expect(decide(flies(), { ...fly(1.28), splits: [{}, {}] }, 'skip').decision).toEqual({ kind: 'skip', skipped: 3 });
+  });
+});
+
+describe('YARD_FLY10', () => {
+  // Every yard-fly code the parser can emit (direct 10 yd flies and both two-leg legs) comes from FLY10_YD_BY_START
+  it('equals the set of yard-fly codes the parser maps', () => {
+    expect([...YARD_FLY10].sort()).toEqual(Object.values(FLY10_YD_BY_START).sort());
   });
 });

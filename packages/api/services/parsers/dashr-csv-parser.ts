@@ -208,7 +208,8 @@ function parseFloat_(str: string): number | null {
 }
 
 // Start Distance (yd) of a 10-yard fly -> metric code. The code carries the run-in.
-const FLY10_YD_BY_START: Record<number, string> = {
+// Also the authority for YARD_FLY10 in device-import-duplicates.ts (a test keeps them equal).
+export const FLY10_YD_BY_START: Record<number, string> = {
   5: MetricType.FLY10_TIME_RI5,
   10: MetricType.FLY10_TIME_RI10,
   15: MetricType.FLY10_TIME_RI15,
@@ -244,7 +245,8 @@ function isYardTwoLegFly(row: DashrRow): boolean {
  * the second (final - split) has run-in = Start Distance + 10. Both are stored as direct runs, since each is real
  * timing from one run. `problems` explains anything dropped.
  */
-function twoLegFly10(row: DashrRow): { legs: Array<{ metric: string; time: number }>; problems: string[] } {
+// Exported for tests; parse() drops rows without a Final Time in validateRow first.
+export function twoLegFly10(row: DashrRow): { legs: Array<{ metric: string; time: number }>; problems: string[] } {
   const start = parseFloat_(row['Start Distance']);
   const split = parseFloat_(row['Split Time 1']);
   const final = parseFloat_(row['Final Time']);
@@ -256,7 +258,10 @@ function twoLegFly10(row: DashrRow): { legs: Array<{ metric: string; time: numbe
   if (split === null || split <= 0) {
     return { legs: [], problems: ['Split Time 1 must be positive'] };
   }
-  const secondTime = final === null ? 0 : parseFloat((final - split).toFixed(3));
+  if (final === null) {
+    return { legs: [], problems: ['Final Time is missing or invalid'] };
+  }
+  const secondTime = parseFloat((final - split).toFixed(3));
   if (secondTime <= 0) {
     return { legs: [], problems: ['Final Time must be after Split Time 1'] };
   }

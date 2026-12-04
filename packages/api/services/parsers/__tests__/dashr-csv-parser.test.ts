@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { DashrCsvParser, parseSpeedValue, parseCsvLine } from '../dashr-csv-parser';
+import { DashrCsvParser, parseSpeedValue, parseCsvLine, twoLegFly10 } from '../dashr-csv-parser';
 
 const parser = new DashrCsvParser();
 
@@ -1216,5 +1216,18 @@ describe('FLY10 run-in variants', () => {
       expect(result.athletes[0].drills.some(d => d.metric.startsWith('FLY10_TIME'))).toBe(false);
       expect(find(result, 'FLY10M_TIME')).toHaveLength(1);
     });
+  });
+});
+
+describe('twoLegFly10 Final Time messages', () => {
+  const base = { 'Start Distance': '20', 'Split Time 1': '1.12' };
+  it('a missing or unparseable Final Time is reported as missing, not as "after Split Time 1"', () => {
+    for (const final of [undefined, '', 'abc']) {
+      const { problems } = twoLegFly10({ ...base, ...(final === undefined ? {} : { 'Final Time': final }) });
+      expect(problems).toEqual(['Final Time is missing or invalid']);
+    }
+  });
+  it('a present Final Time that is too small keeps the "after Split Time 1" message', () => {
+    expect(twoLegFly10({ ...base, 'Final Time': '1.1' }).problems).toEqual(['Final Time must be after Split Time 1']);
   });
 });

@@ -34,8 +34,9 @@ export interface DuplicateDrill {
 export type DuplicateDecision = { kind: 'insert'; deleteIds: string[] } | { kind: 'skip'; skipped: number };
 
 // A yard fly's code comes from the row's Start Distance, so a re-import with a corrected Start Distance gives the
-// same run another code: these codes match each other within one run time
-const YARD_FLY10 = new Set<string>([
+// same run another code: these codes match each other within one run time.
+// Keep equal to FLY10_YD_BY_START in parsers/dashr-csv-parser.ts (a test checks it).
+export const YARD_FLY10 = new Set<string>([
   MetricType.FLY10_TIME_RI5, MetricType.FLY10_TIME_RI10, MetricType.FLY10_TIME_RI15,
   MetricType.FLY10_TIME, MetricType.FLY10_TIME_RI30,
 ]);
