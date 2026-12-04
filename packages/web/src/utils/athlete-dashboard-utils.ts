@@ -235,7 +235,7 @@ function dayOf(date: string): string {
 }
 
 /** Today in the viewer's local time, as 'YYYY-MM-DD'. */
-function todayYmd(): string {
+export function todayYmd(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
 
@@ -403,7 +403,9 @@ export function orderMetricsByRecency(
 function bestDaysByMetric(measurements: InsightMeasurement[], metricTypes?: Record<string, MetricType>) {
   const byMetric = new Map<string, InsightMeasurement[]>();
   for (const m of measurements) {
-    byMetric.set(m.metric, [...(byMetric.get(m.metric) ?? []), m]);
+    const list = byMetric.get(m.metric);
+    if (list) list.push(m);
+    else byMetric.set(m.metric, [m]);
   }
   const result = new Map<string, Array<{ day: string; value: number; units: string }>>();
   byMetric.forEach((list, metric) => {

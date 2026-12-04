@@ -51,7 +51,14 @@ export function FourWeekRecapCard({ measurements, today }: FourWeekRecapCardProp
             </p>
             <p data-testid="four-week-recap-compare">
               {compared > 0
-                ? `Compared with the 4 weeks before: ${summary.improved} better, ${summary.same} about the same, ${summary.lower} lower.`
+                ? `Compared with the 4 weeks before: ${[
+                    [summary.improved, 'better'],
+                    [summary.same, 'about the same'],
+                    [summary.lower, 'lower'],
+                  ]
+                    .filter(([n]) => n)
+                    .map(([n, label]) => `${n} ${label}`)
+                    .join(', ')}.`
                 : 'No tests in the 4 weeks before to compare with.'}
             </p>
             {gain && (

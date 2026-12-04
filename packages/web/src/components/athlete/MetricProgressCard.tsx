@@ -22,7 +22,7 @@ import {
   getBestValue,
   type TrendDirection,
 } from '@/utils/metric-trend-utils';
-import { filterBestPerDate } from '@/utils/athlete-dashboard-utils';
+import { filterBestPerDate, todayYmd } from '@/utils/athlete-dashboard-utils';
 import { MetricContextTooltip } from './MetricContextTooltip';
 import { AthleteMetricExplanation } from './AthleteMetricExplanation';
 import { isLowerBetter } from '@/constants/metrics';
@@ -72,6 +72,8 @@ interface MetricProgressCardProps {
   metricType?: 'lower_is_better' | 'higher_is_better' | 'tracking';
   /** Under 14 or unknown birth date: a lower result also gets the growth-spurt sentence. */
   isYouth?: boolean;
+  /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
+  ageConfirmed?: boolean;
 }
 
 export function MetricProgressCard({
@@ -87,6 +89,7 @@ export function MetricProgressCard({
   explanation,
   metricType,
   isYouth = false,
+  ageConfirmed = false,
 }: MetricProgressCardProps) {
   const confettiTriggered = useRef(false);
   const { getLabel: getMetricLabel, formats } = useMetricLabels();
@@ -123,8 +126,8 @@ export function MetricProgressCard({
     () =>
       metricType === 'tracking'
         ? null
-        : calculateMetricTrend(filteredMeasurements, metric, metricType, { units, format: durationFormat, isYouth }),
-    [filteredMeasurements, metric, metricType, units, durationFormat, isYouth]
+        : calculateMetricTrend(filteredMeasurements, metric, metricType, { units, format: durationFormat, isYouth: isYouth && ageConfirmed }),
+    [filteredMeasurements, metric, metricType, units, durationFormat, isYouth, ageConfirmed]
   );
 
   // Get sparkline data (last 10 measurements, filtered to best per date)
@@ -254,7 +257,7 @@ export function MetricProgressCard({
       data-testid="metric-progress-card"
       data-last-test-date={measurements.reduce((latest, m) => {
         const day = String(m.date).slice(0, 10);
-        return day > latest ? day : latest;
+        return day > latest && day <= todayYmd() ? day : latest;
       }, '')}
       className="hover:shadow-md transition-shadow"
       aria-label={`${displayName} performance progress card`}

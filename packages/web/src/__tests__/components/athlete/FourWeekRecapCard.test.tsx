@@ -53,6 +53,18 @@ describe('FourWeekRecapCard', () => {
     expect(screen.getByTestId('four-week-recap-biggest-gain')).toHaveTextContent('Biggest gain: 10-Yard Fly (0.1 s faster).');
   });
 
+  it('leaves zero buckets out of the comparison sentence', () => {
+    render(
+      <FourWeekRecapCard
+        measurements={[m('FLY10_TIME', 1.30, '2026-11-27', 's'), m('FLY10_TIME', 1.40, '2026-11-05', 's')]}
+        today={today}
+      />,
+    );
+    expect(screen.getByTestId('four-week-recap-compare')).toHaveTextContent(
+      /^Compared with the 4 weeks before: 1 better\.$/,
+    );
+  });
+
   it('says when there is nothing earlier to compare with', () => {
     render(<FourWeekRecapCard measurements={[m('FLY10_TIME', 1.3, '2026-11-27', 's')]} today={today} />);
     expect(screen.getByTestId('four-week-recap-compare')).toHaveTextContent('No tests in the 4 weeks before to compare with.');

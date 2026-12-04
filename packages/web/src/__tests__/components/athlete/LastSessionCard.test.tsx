@@ -50,9 +50,9 @@ describe('LastSessionCard', () => {
 
   it('writes one plain sentence per test', () => {
     render(<LastSessionCard measurements={measurements} />);
-    expect(screen.getByTestId('last-session-VERTICAL_JUMP')).toHaveTextContent('New PR in Vertical Jump (1.5 in higher).');
+    expect(screen.getByTestId('last-session-VERTICAL_JUMP')).toHaveTextContent('New PR in Vertical Jump: 1.5 in higher than your earlier best.');
     expect(screen.getByTestId('last-session-FLY10_TIME')).toHaveTextContent('10-Yard Fly: about the same as last test.');
-    expect(screen.getByTestId('last-session-DASH_40YD')).toHaveTextContent('40-Yard Dash: lower than last test (0.1 s slower).');
+    expect(screen.getByTestId('last-session-DASH_40YD')).toHaveTextContent('40-Yard Dash: 0.1 s slower than last test.');
     expect(screen.getByTestId('last-session-RSI')).toHaveTextContent('RSI: 2.1 ratio.');
   });
 
@@ -81,7 +81,35 @@ describe('LastSessionCard', () => {
         ]}
       />
     );
-    expect(screen.getByTestId('last-session-FLY10_TIME')).toHaveTextContent('New PR in 10-Yard Fly (0.05 s faster).');
+    expect(screen.getByTestId('last-session-FLY10_TIME')).toHaveTextContent('New PR in 10-Yard Fly: 0.05 s faster than your earlier best.');
+  });
+
+  it('uses one directional phrase per result, for either direction', () => {
+    render(
+      <LastSessionCard
+        measurements={[
+          m('FLY10_TIME', 1.40, '2026-11-13', 's'),
+          m('FLY10_TIME', 1.35, '2026-11-20', 's'),
+          m('VERTICAL_JUMP', 32, '2026-11-13', 'in'),
+          m('VERTICAL_JUMP', 30, '2026-11-20', 'in'),
+        ]}
+      />
+    );
+    expect(screen.getByTestId('last-session-VERTICAL_JUMP')).toHaveTextContent('Vertical Jump: 2 in lower than last test.');
+    expect(screen.getByTestId('last-session-FLY10_TIME')).toHaveTextContent('New PR in 10-Yard Fly: 0.05 s faster than your earlier best.');
+  });
+
+  it('says higher than last test for a non-PR higher-is-better result', () => {
+    render(
+      <LastSessionCard
+        measurements={[
+          m('VERTICAL_JUMP', 34, '2026-11-06', 'in'),
+          m('VERTICAL_JUMP', 30, '2026-11-13', 'in'),
+          m('VERTICAL_JUMP', 32, '2026-11-20', 'in'),
+        ]}
+      />
+    );
+    expect(screen.getByTestId('last-session-VERTICAL_JUMP')).toHaveTextContent('Vertical Jump: 2 in higher than last test.');
   });
 
   it('says so when there are no results', () => {

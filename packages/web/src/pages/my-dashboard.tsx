@@ -219,6 +219,7 @@ export default function MyDashboardPage() {
         explanation={explanations[metric]}
         metricType={metricConfig?.metricType}
         isYouth={isYouth}
+        ageConfirmed={!!athlete}
       />
     );
   };

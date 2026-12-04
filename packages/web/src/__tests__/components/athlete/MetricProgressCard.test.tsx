@@ -177,14 +177,38 @@ describe('MetricProgressCard', () => {
   describe('Youth wording', () => {
     const lower = [{ value: 32.0, date: '2024-01-01' }, { value: 30.0, date: '2024-01-05' }];
 
-    it('adds the growth-spurt sentence for an athlete under 14', () => {
-      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={lower} units="in" isYouth />);
+    const growth = /Growth spurts/;
+    const card = (props: object, ms = lower) =>
+      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={ms} units="in" {...props} />);
+
+    it('hides the growth-spurt sentence while the age is unconfirmed', () => {
+      card({ isYouth: true });
+      expect(screen.getByTestId('trend-note')).toHaveTextContent('One test is one snapshot');
+      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(growth);
+    });
+
+    it('shows the growth-spurt sentence once age is confirmed under 14 or unknown', () => {
+      card({ isYouth: true, ageConfirmed: true });
       expect(screen.getByTestId('trend-note')).toHaveTextContent('Growth spurts can slow you down for a while. This is normal.');
     });
 
-    it('leaves the growth-spurt sentence out for an older athlete', () => {
-      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={lower} units="in" isYouth={false} />);
-      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(/Growth spurts/);
+    it('never shows the growth-spurt sentence for an athlete 14 or older', () => {
+      card({ isYouth: false, ageConfirmed: true });
+      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(growth);
+    });
+  });
+
+  describe('data-last-test-date', () => {
+    it('ignores dates after today', () => {
+      render(
+        <MetricProgressCard
+          metric="VERTICAL_JUMP"
+          displayName="Vertical Jump"
+          measurements={[{ value: 30, date: '2024-01-05' }, { value: 31, date: '2999-01-01' }]}
+          units="in"
+        />,
+      );
+      expect(screen.getByTestId('metric-progress-card')).toHaveAttribute('data-last-test-date', '2024-01-05');
     });
   });
 
