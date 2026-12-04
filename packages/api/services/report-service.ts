@@ -24,7 +24,7 @@ import {
   type ReportBenchmark,
   type MetricType,
 } from '@shared/schema';
-import { buildIndividualResultNotes, isUnder16, type MetricResultNote } from './result-note';
+import { buildIndividualResultNotes, applyResultNoteOverrides, isUnder16, type MetricResultNote } from './result-note';
 import { isUnder13OrUnknownDob } from '@shared/coppa-utils';
 import { eq, and, or, isNull, gte, lte, inArray, desc, sql, like } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -798,7 +798,7 @@ export class ReportService extends BaseService {
       eventPercentiles,
       teamAverages,
       benchmarkComparisons,
-      resultNotes: buildIndividualResultNotes(benchmarkComparisons),
+      resultNotes: applyResultNoteOverrides(buildIndividualResultNotes(benchmarkComparisons), report.resultNotes),
       resultNotesGrowthLine: isUnder16(athlete.birthDate, new Date().toISOString().slice(0, 10)),
     };
 

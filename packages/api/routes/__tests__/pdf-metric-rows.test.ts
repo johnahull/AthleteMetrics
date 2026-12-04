@@ -213,6 +213,14 @@ describe('buildMeasurementRows result notes', () => {
     ]);
   });
 
+  it('prints neither chip nor note for a hidden metric', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+      resultNotes: { DASH_10YD: { band: 'behind', note: 'auto', hidden: true } },
+    });
+    expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+
   it('ignores resultNotes when absent', () => {
     const rows = buildMeasurementRows({ measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText });
     expect(rows).toEqual([['10 yd', '1.70 s']]);

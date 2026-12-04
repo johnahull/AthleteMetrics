@@ -27,6 +27,7 @@ import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
 import { ResultNote } from "@/components/reports/ResultNote";
+import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups } from "@shared/metric-order";
@@ -285,6 +286,14 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                         {benchmarks.length > 0 ? (
                           <div className="space-y-2">
                             <ResultNote result={resultNote} />
+                            {canExportForLlm && resultNote && (
+                              <ResultNoteEditor
+                                reportId={report.id}
+                                metricCode={metricCode}
+                                result={resultNote}
+                                onUpdated={(resultNotes) => setReportData((d: any) => ({ ...d, athlete: { ...d.athlete, resultNotes } }))}
+                              />
+                            )}
                             {benchmarks.map((b: any, idx: number) => (
                               <div key={idx}>
                                 {b.tierName ? (

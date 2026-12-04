@@ -10,7 +10,7 @@ const CHIP: Record<MetricResultNote["band"], { label: string; className: string 
 
 /** Status chip plus one muted note line (AM-FEAT-033). Renders nothing when the report predates result notes. */
 export function ResultNote({ result }: { result?: MetricResultNote }) {
-  if (!result) return null;
+  if (!result || result.hidden) return null;
   const chip = CHIP[result.band];
   return (
     <div className="mb-2" data-testid="result-note">

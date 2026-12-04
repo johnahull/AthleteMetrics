@@ -58,6 +58,8 @@ import { getPushNotificationService, type NotificationPayload } from "../service
 import { notificationPreferences } from "@shared/schema";
 import { hexToRgb, isSafeLogoUrl, fetchLogoBase64, sanitizeFilename } from "./report-branding-utils";
 import { renderEvalReportPdf } from "../utils/eval-report-pdf";
+import { withLiveResultNotes, applyResultNoteOverrides } from "../services/result-note";
+import { resultNotesPatchSchema, type StoredResultNotes } from "@shared/result-notes";
 import { canAccessEvalRow, hasInaccessibleEval } from "./eval-report-access";
 import { EVAL_REPORT_TYPE, frozenModelSchema } from "@shared/eval-report-config";
 import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
@@ -1273,12 +1275,16 @@ export function registerReportRoutes(app: Express) {
               organizationId: reports.organizationId,
               coachingInsights: reports.coachingInsights,
               coachingInsightsGeneratedAt: reports.coachingInsightsGeneratedAt,
+              resultNotes: reports.resultNotes,
             })
             .from(reports)
             .where(eq(reports.id, snapshot.reportId))
             .limit(1)
         : [];
-      const ordered = await reportService.orderForResponse(snapshot.snapshotData, owner?.organizationId);
+      const ordered = withLiveResultNotes(
+        await reportService.orderForResponse(snapshot.snapshotData, owner?.organizationId),
+        owner?.resultNotes,
+      );
       res.json({
         ...snapshot,
         // The coach's insights are read live (a coach edit reaches every link). Never the model key or coach notes.
@@ -1418,7 +1424,7 @@ export function registerReportRoutes(app: Express) {
         }
 
         // Generate PDF from snapshot data
-        const pdf = await generatePDF(report, snapshot.snapshotData, (format === 'visual' ? 'visual' : 'simplified'), org);
+        const pdf = await generatePDF(report, withLiveResultNotes(snapshot.snapshotData, report.resultNotes), (format === 'visual' ? 'visual' : 'simplified'), org);
 
         // Send PDF
         res.setHeader("Content-Type", "application/pdf");
@@ -1570,7 +1576,7 @@ export function registerReportRoutes(app: Express) {
         }
 
         // Generate PDF from snapshot data
-        const pdf = await generatePDF(report, snapshot.snapshotData, (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
+        const pdf = await generatePDF(report, withLiveResultNotes(snapshot.snapshotData, report.resultNotes), (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
 
         // Send PDF
         res.setHeader("Content-Type", "application/pdf");
@@ -1999,6 +2005,82 @@ export function registerReportRoutes(app: Express) {
       }
       console.error("Error updating coach notes:", error);
       res.status(500).json({ message: "Failed to update coach notes" });
+    }
+  });
+
+  /**
+   * Coach edits of the automatic result notes of an individual report (AM-FEAT-033). Body: a partial map
+   * { metricCode: { text?, hidden? } | null }; null resets that metric to the automatic note. Readers see the
+   * result like insights; only a writer in the report's own organization may change it.
+   * PATCH /api/reports/:id/result-notes
+   */
+  app.patch("/api/reports/:id/result-notes", reportLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const user = req.session.user;
+      if (!user?.id) {
+        return res.status(401).json({ message: "User not authenticated" });
+      }
+      const report = await storage.getReport(req.params.id);
+      if (!report) return res.status(404).json(REPORT_NOT_FOUND);
+
+      // A non-writer must not learn that this id is an eval
+      if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
+      if (report.reportType === EVAL_REPORT_TYPE) {
+        return res.status(400).json({ message: "Result notes of an eval report are edited in the eval report" });
+      }
+      // The role in the report's own organization decides, never the session role
+      if (!isMeasurementWriterRole(await getOrgRole(user, report.organizationId))) {
+        return res.status(404).json(REPORT_NOT_FOUND);
+      }
+      const athleteId = (report.config as { athleteId?: string } | null)?.athleteId;
+      if (report.reportType !== 'individual' || !athleteId) {
+        return res.status(400).json({ message: "Result notes are only available for single-athlete individual reports" });
+      }
+
+      const patch = resultNotesPatchSchema.parse(req.body);
+
+      // The metrics that currently have a result, with their current band
+      const current = (await reportService.generateIndividualReport(report.id, user.id, athleteId)).athlete.resultNotes ?? {};
+      const unknownCodes = Object.keys(patch).filter((code) => !current[code]);
+      if (unknownCodes.length > 0) {
+        return res.status(400).json({ message: `No result note for: ${unknownCodes.join(', ')}` });
+      }
+
+      const now = new Date();
+      const updated = await db.transaction(async (tx) => {
+        // Atomic with COPPA deletion (see coach-notes): wait for it and see the athlete deleted
+        const [athlete] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, athleteId)).for('share');
+        if (!athlete || athlete.deletedAt) return undefined;
+        // shortcut: read-modify-write of a small map; two coaches saving different metrics at the same instant could drop one
+        const [fresh] = await tx.select({ resultNotes: reports.resultNotes }).from(reports).where(eq(reports.id, report.id)).for('update');
+        const next: StoredResultNotes = { ...(fresh?.resultNotes ?? {}) };
+        for (const [code, change] of Object.entries(patch)) {
+          if (change === null) { delete next[code]; continue; }
+          const text = change.text ?? next[code]?.text ?? '';
+          const hidden = change.hidden ?? next[code]?.hidden ?? false;
+          if (!text && !hidden) { delete next[code]; continue; }
+          next[code] = { text, status: current[code].band, ...(hidden ? { hidden: true } : {}), editedBy: user.id, editedAt: now.toISOString() };
+        }
+        const [row] = await tx
+          .update(reports)
+          .set({ resultNotes: Object.keys(next).length ? next : null, updatedAt: now })
+          .where(and(
+            eq(reports.id, report.id),
+            eq(reports.organizationId, report.organizationId),
+            eq(reports.reportType, 'individual'),
+          ))
+          .returning({ resultNotes: reports.resultNotes });
+        return row;
+      });
+      if (!updated) return res.status(404).json(REPORT_NOT_FOUND);
+
+      res.json({ stored: updated.resultNotes, resultNotes: applyResultNoteOverrides(current, updated.resultNotes) });
+    } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: "Validation error", errors: error.errors });
+      }
+      console.error("Error updating result notes:", error);
+      res.status(500).json({ message: "Failed to update result notes" });
     }
   });
 

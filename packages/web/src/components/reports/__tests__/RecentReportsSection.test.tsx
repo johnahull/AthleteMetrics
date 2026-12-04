@@ -37,6 +37,7 @@ const mockRecentReports: Report[] = [
     coachingInsightsGeneratedAt: null,
     coachingInsightsModel: null,
     coachNotes: null,
+    resultNotes: null,
     archivedAt: null,
   },
   {
@@ -55,6 +56,7 @@ const mockRecentReports: Report[] = [
     coachingInsightsGeneratedAt: null,
     coachingInsightsModel: null,
     coachNotes: null,
+    resultNotes: null,
     archivedAt: null,
   },
   {
@@ -73,6 +75,7 @@ const mockRecentReports: Report[] = [
     coachingInsightsGeneratedAt: null,
     coachingInsightsModel: null,
     coachNotes: null,
+    resultNotes: null,
     archivedAt: null,
   },
 ];
@@ -254,6 +257,7 @@ describe('RecentReportsSection', () => {
       coachingInsightsGeneratedAt: null,
       coachingInsightsModel: null,
       coachNotes: null,
+      resultNotes: null,
     archivedAt: null,
     }));
 

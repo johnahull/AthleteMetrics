@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IndividualReportView } from '../IndividualReportView';
 import { useGenerateReport } from '@/hooks/use-reports';
@@ -296,5 +296,71 @@ describe('IndividualReportView — result notes', () => {
     });
     expect(screen.getByTestId('result-chip')).toHaveTextContent('Near');
     expect(screen.queryByTestId('result-note-text')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — result note editing', () => {
+  const missed = [{ benchmarkName: 'D1 Jump', benchmarkValue: 30, athleteValue: 27.5, meetsOrExceeds: false, percentageDiff: -8, comparisonOperator: 'gte' }];
+  const setAuth = (user: any, userOrganizations: any) => { authState.value = { user, userOrganizations }; };
+
+  it('a coach saves custom text; the PATCH carries text and hidden and the row shows the response', async () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ stored: {}, resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Coach words', autoNote: 'Auto words' } } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto words' } },
+    });
+    fireEvent.click(screen.getByText('Edit note'));
+    const box = screen.getByLabelText('Result note for VERTICAL_JUMP');
+    expect(box).toHaveAttribute('placeholder', 'Auto words');
+    fireEvent.change(box, { target: { value: 'Coach words' } });
+    expect(screen.getByTestId('result-note-counter')).toHaveTextContent('11/200');
+    expect(screen.queryByText('Reset to automatic')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words'));
+    expect(fetchMock).toHaveBeenCalledWith('/api/reports/report-1/result-notes', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ VERTICAL_JUMP: { text: 'Coach words', hidden: false } }),
+    }));
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the stale indicator and a reset button, and reset sends null', async () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ stored: null, resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto' } } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto', stale: true } },
+    });
+    expect(screen.getByTestId('result-note-stale')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Edit note'));
+    fireEvent.click(screen.getByText('Reset to automatic'));
+    await waitFor(() => expect(screen.queryByTestId('result-note-stale')).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls.find((c) => String(c[0]).includes('result-notes'))![1].body).toBe(JSON.stringify({ VERTICAL_JUMP: null }));
+    vi.unstubAllGlobals();
+  });
+
+  it('a hidden metric shows no chip, but the coach sees the hidden marker', () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto', autoNote: 'Auto', hidden: true } },
+    });
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('result-note-hidden')).toBeInTheDocument();
+  });
+
+  it('an athlete in the report org gets no editor', () => {
+    setAuth({ role: 'athlete' }, [{ organizationId: 'org-1', role: 'athlete' }]);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto' } },
+    });
+    expect(screen.getByTestId('result-chip')).toBeInTheDocument();
+    expect(screen.queryByText('Edit note')).not.toBeInTheDocument();
   });
 });

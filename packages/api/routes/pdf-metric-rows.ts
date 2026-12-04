@@ -50,7 +50,8 @@ export function buildMeasurementRows(args: {
   const { measurements, percentiles, labels, units, showPercentile, durationText, metricGroups, unranked, resultNotes } = args;
   const out: PdfRow[] = [];
   groupedRows(measurements, metricGroups, showPercentile ? 3 : 2, (metric, value) => {
-    const result = resultNotes?.[metric];
+    const found = resultNotes?.[metric];
+    const result = found?.hidden ? undefined : found;
     const label = (labels[metric] || metric) + (result ? `\n${BAND_LABEL[result.band]}${result.note ? `: ${result.note}` : ''}` : '');
     const unit = units[metric] || '';
     const formatted = durationText(metric, value) ?? `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`;
