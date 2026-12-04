@@ -826,7 +826,7 @@ export function registerAnalyticsRoutes(app: Express) {
       if (!athleteId || (!isBatch && (typeof metric !== "string" || !metric))) {
         return res.status(400).json({ message: "athleteId and metric are required" });
       }
-      let codes = [metric as string];
+      let codes: string[];
       if (isBatch) {
         codes = typeof metricsParam === "string"
           ? [...new Set(metricsParam.split(",").map((c) => c.trim()).filter(Boolean))]
@@ -834,6 +834,8 @@ export function registerAnalyticsRoutes(app: Express) {
         if (codes.length === 0 || codes.length > MAX_TIER_METRICS) {
           return res.status(400).json({ message: `metrics must be one comma-separated list of 1 to ${MAX_TIER_METRICS} metric codes` });
         }
+      } else {
+        codes = [metric as string];
       }
       const requestedOrgId = typeof req.query.organizationId === "string" && req.query.organizationId
         ? req.query.organizationId
