@@ -70,7 +70,13 @@ export interface EvalAssemblyInput {
   selection: EvalSelectionInput;
   load: LoadLevel | null;
   coachNote: string | null;
-  overrides: { strengths?: readonly string[]; developmentAreas?: readonly string[]; limiter?: string | null };
+  overrides: {
+    strengths?: readonly string[];
+    developmentAreas?: readonly string[];
+    limiter?: string | null;
+    /** AM-FEAT-033: the coach's own note, or "not representative" (hidden), keyed by logical key or metric code */
+    resultNotes?: Readonly<Record<string, { text?: string; hidden?: boolean }>>;
+  };
 }
 
 const KNOWN_KEYS = new Set<string>(Object.keys(EVAL_METRIC_CODES));
@@ -159,7 +165,10 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
       priorValue === undefined || !prior
         ? null
         : retestTrend({ code, unit, value }, { code, unit: unitOf(code, prior.scoped), value: priorValue }, lowerIsBetter);
-    const band = resultBand(code, comparison);
+    const coach = input.overrides.resultNotes?.[key ?? code] ?? input.overrides.resultNotes?.[code];
+    // "Not representative of this day" hides the chip, the trend and the note; the coach's own text replaces the note
+    const band = coach?.hidden ? null : resultBand(code, comparison);
+    const daysApart = input.priorEvent ? daysBetween(input.priorEvent.event.date, event.date) : null;
     return {
       key,
       code,
@@ -172,8 +181,8 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
       collegeGauge: selection.metricCollegeGauge?.[key ?? code] ?? collegeGauge,
       trend,
       band,
-      trendBand: trendBand(code, trend, input.priorEvent ? daysBetween(input.priorEvent.event.date, event.date) : null),
-      note: autoResultNote({ code, band, under16: age !== null && age < UNDER_16_AGE }),
+      trendBand: coach?.hidden ? null : trendBand(code, trend, daysApart),
+      note: coach?.hidden ? null : (coach?.text ?? autoResultNote({ code, band, under16: age !== null && age < UNDER_16_AGE })),
     };
   });
 

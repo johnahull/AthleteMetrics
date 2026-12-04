@@ -644,3 +644,33 @@ describe('assembleEvalReportModel: result notes (AM-FEAT-033)', () => {
     expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.6, '2026-04-20') })), 'FLY10_TIME')!.trendBand).toBeNull();
   });
 });
+
+describe('assembleEvalReportModel: coach result-note overrides (AM-FEAT-033)', () => {
+  const fly = (over: Partial<EvalAssemblyInput['overrides']>) =>
+    input({ rows: [row('FLY10_TIME', 1.4)], benchmarks: [average('FLY10_TIME', '1.5', 'lte')], overrides: over });
+
+  it("replaces the automatic note with the coach's own words, keyed by logical key", () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY_10: { text: 'Great first ten yards today.' } } })), 'FLY10_TIME')!;
+    expect(m.note).toBe('Great first ten yards today.');
+    expect(m.band).toBe('ahead');
+  });
+
+  it('accepts a measured metric code as the key', () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY10_TIME: { text: 'Coded key.' } } })), 'FLY10_TIME')!;
+    expect(m.note).toBe('Coded key.');
+  });
+
+  it('hides the chip, the trend and the note when the coach marks a result not representative', () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY_10: { hidden: true } } })), 'FLY10_TIME')!;
+    expect(m.band).toBeNull();
+    expect(m.trendBand).toBeNull();
+    expect(m.note).toBeNull();
+  });
+
+  it('leaves other metrics alone', () => {
+    const model = assembleEvalReportModel(
+      input({ rows: [row('FLY10_TIME', 1.4), row('JUMP_CMJ_HOH', 14)], benchmarks: [average('FLY10_TIME', '1.5', 'lte')], overrides: { resultNotes: { FLY_10: { hidden: true } } } }),
+    );
+    expect(metric(model, 'JUMP_CMJ_HOH')).toBeDefined();
+  });
+});

@@ -414,7 +414,12 @@ export function registerEventReportRoutes(app: Express) {
           selection: body.selection ?? {},
           load: body.load ?? null,
           coachNote: body.coachNote ?? null,
-          overrides: { strengths: body.strengthsOverride, developmentAreas: body.developmentAreasOverride, limiter: body.limiterOverride },
+          overrides: {
+            strengths: body.strengthsOverride,
+            developmentAreas: body.developmentAreasOverride,
+            limiter: body.limiterOverride,
+            resultNotes: body.resultNotesOverride,
+          },
         });
         return res.json({ model });
       } catch (error: unknown) {
@@ -443,7 +448,12 @@ export function registerEventReportRoutes(app: Express) {
           selection,
           load: body.load ?? null,
           coachNote: body.coachNote ?? null,
-          overrides: { strengths: body.strengthsOverride, developmentAreas: body.developmentAreasOverride, limiter: body.limiterOverride },
+          overrides: {
+            strengths: body.strengthsOverride,
+            developmentAreas: body.developmentAreasOverride,
+            limiter: body.limiterOverride,
+            resultNotes: body.resultNotesOverride,
+          },
         });
         const parsedConfig = evalReportConfigSchema.safeParse({
           eventId: target.eventId,
@@ -455,6 +465,7 @@ export function registerEventReportRoutes(app: Express) {
           strengthsOverride: body.strengthsOverride,
           developmentAreasOverride: body.developmentAreasOverride,
           limiterOverride: body.limiterOverride,
+          resultNotesOverride: body.resultNotesOverride,
           model,
         });
         // The model is built by the server: a config that does not validate is a server fault, not a bad request
