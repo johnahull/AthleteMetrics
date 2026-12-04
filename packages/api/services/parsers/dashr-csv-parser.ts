@@ -38,6 +38,7 @@ const OUTLIER_RANGES: Record<string, { min: number; max: number; label: string }
   FLY10_TIME_RI15: { min: 0.8, max: 3.0, label: '10yd fly (15yd run-in)' },
   FLY10_TIME_RI30: { min: 0.8, max: 3.0, label: '10yd fly (30yd run-in)' },
   FLY10M_TIME: { min: 0.8, max: 3.0, label: '10m fly' },
+  FLY20_TIME: { min: 1.6, max: 6.0, label: '20yd fly' },
   // 5-0-5 ranges differ by protocol: 5 yd is ~8.6% shorter than 5 m, so yard times run ~9% faster.
   AGILITY_505_M: { min: 1.5, max: 5.0, label: '505 agility (m)' },
   AGILITY_505_M_L: { min: 1.5, max: 5.0, label: '505 agility (m, L)' },
@@ -209,6 +210,7 @@ function parseFloat_(str: string): number | null {
 
 // Start Distance (yd) of a 10-yard fly -> metric code. The code carries the run-in.
 // Also the authority for YARD_FLY10 in device-import-duplicates.ts (a test keeps them equal).
+// A Flying 20 (FLY20_TIME) is not a 10 yd fly and is not listed here.
 export const FLY10_YD_BY_START: Record<number, string> = {
   5: MetricType.FLY10_TIME_RI5,
   10: MetricType.FLY10_TIME_RI10,
@@ -231,47 +233,36 @@ function isYardFly10(row: DashrRow): boolean {
     && !isZeroRunInFly(row);
 }
 
-/** True for a yard Flying row over a 20 yd zone with a gate at 10 (two 10 yd flies), unless it is a standing start. */
+/** True for a yard Flying row over a 20 yd zone (a "Flying 20"), unless it is a standing start. */
 function isYardTwoLegFly(row: DashrRow): boolean {
   return (row['Type'] || '').trim() === 'Flying'
     && getDistanceUnit(row) === 'YD'
     && parseFloat_(row['Final Distance']) === 20
-    && parseFloat_(row['Split Distance 1']) === 10
     && !isZeroRunInFly(row);
 }
 
 /**
- * Split an isYardTwoLegFly row into two 10 yd flies: the first leg (split time) has run-in = Start Distance,
- * the second (final - split) has run-in = Start Distance + 10. Both are stored as direct runs, since each is real
- * timing from one run. `problems` explains anything dropped.
+ * An isYardTwoLegFly row as one FLY20_TIME run (Final Time). With a gate at 10 it carries both 10 yd legs as splits:
+ * FLY10_TIME (Split Time 1, yards 20-30) and FLY10_TIME_RI30 (Final - Split, yards 30-40). `problem` explains a
+ * skipped row. parse() drops rows without a Final Time in validateRow first.
  */
-// Exported for tests; parse() drops rows without a Final Time in validateRow first.
-export function twoLegFly10(row: DashrRow): { legs: Array<{ metric: string; time: number }>; problems: string[] } {
+function flying20(row: DashrRow): { value: number; splits: ParsedSplit[] } | { problem: string } {
   const start = parseFloat_(row['Start Distance']);
+  if (start !== 20) {
+    return { problem: `only a 20 yd run-in is supported (Start Distance "${(row['Start Distance'] || '').trim()}")` };
+  }
+  const final = parseFloat_(row['Final Time'])!;
   const split = parseFloat_(row['Split Time 1']);
-  const final = parseFloat_(row['Final Time']);
-  const first = start === null ? undefined : FLY10_YD_BY_START[start];
-  if (!first) {
-    return { legs: [], problems: [`missing/unsupported Start Distance "${(row['Start Distance'] || '').trim()}"; expected 5, 10, 15, 20 or 30`] };
-  }
-  const startYd = start as number;
-  if (split === null || split <= 0) {
-    return { legs: [], problems: ['Split Time 1 must be positive'] };
-  }
-  if (final === null) {
-    return { legs: [], problems: ['Final Time is missing or invalid'] };
-  }
-  const secondTime = parseFloat((final - split).toFixed(3));
-  if (secondTime <= 0) {
-    return { legs: [], problems: ['Final Time must be after Split Time 1'] };
-  }
-  const legs = [{ metric: first, time: split }];
-  // Assumes Split Distance 1 is measured from the start of the fly zone, so leg 2's run-in is Start + 10.
-  // TODO: verified against one real DashR export only; confirm with more files.
-  const second = FLY10_YD_BY_START[startYd + 10];
-  if (second) legs.push({ metric: second, time: secondTime });
-  else return { legs, problems: [`no metric for a ${startYd + 10} yd run-in; second 10 yd leg skipped`] };
-  return { legs, problems: [] };
+  if (split === null || split <= 0 || parseFloat_(row['Split Distance 1']) !== 10) return { value: final, splits: [] };
+  const second = parseFloat((final - split).toFixed(3));
+  if (second <= 0) return { problem: 'Final Time must be after Split Time 1' };
+  return {
+    value: final,
+    splits: [
+      { metric: MetricType.FLY10_TIME, value: split, units: 's' },
+      { metric: MetricType.FLY10_TIME_RI30, value: second, units: 's' },
+    ],
+  };
 }
 
 /**
@@ -484,7 +475,8 @@ function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult 
  * keeps (known DASH_*YD codes: 5/10/20/30/40), so in practice 10-20, 20-30 and 30-40.
  */
 function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult[] {
-  const have = new Set(drills.map(d => d.metric));
+  // Direct codes: drills and their splits (a Flying 20 carries FLY10_TIME and FLY10_TIME_RI30 as splits)
+  const have = new Set(drills.flatMap(d => [d.metric, ...(d.splits ?? []).map(s => s.metric)]));
   const best = new Map<string, { value: number; source: string; outlierReason: string | null }>();
 
   for (const drill of drills) {
@@ -589,7 +581,7 @@ export class DashrCsvParser implements DeviceImportParser {
     const hasStartDistanceColumn = allRows.length === 0 || 'Start Distance' in allRows[0];
     if (!hasStartDistanceColumn && rows.some(r => isYardFly10(r) || isYardTwoLegFly(r))) {
       warnings.push(
-        'Start Distance column is missing from this file: 10-yard Flying rows cannot be assigned a run-in and were skipped',
+        'Start Distance column is missing from this file: 10- and 20-yard Flying rows cannot be assigned a run-in and were skipped',
       );
     }
 
@@ -624,23 +616,26 @@ export class DashrCsvParser implements DeviceImportParser {
       }
 
       if (isYardTwoLegFly(row)) {
-        const { legs, problems } = twoLegFly10(row);
-        // The file-level warning already covers a missing Start Distance column
-        const missingColumnCovered = !hasStartDistanceColumn && legs.length === 0;
-        if (!missingColumnCovered) {
-          for (const p of problems) warnings.push(`Flying 20: ${p} for ${firstName} ${lastName}`);
+        const run = flying20(row);
+        if ('problem' in run) {
+          // The file-level warning already covers a missing Start Distance column
+          if (hasStartDistanceColumn) warnings.push(`Flying 20: ${run.problem} for ${firstName} ${lastName}`);
+          continue;
         }
-        for (const leg of legs) {
-          const outlierReason = checkOutlier(leg.metric, leg.time);
-          athleteMap.get(key)!.drills.push({
-            metric: leg.metric,
-            value: leg.time,
-            units: 's',
-            ...(outlierReason ? { isOutlier: true, outlierReason } : {}),
-            runIndex: 0, // numbered below, once all runs of the metric are known
-            runAt: extractRunAt(row['Date'] || ''),
-          });
-        }
+        const outlierReason = checkOutlier(MetricType.FLY20_TIME, run.value);
+        const splits = run.splits.map(s => {
+          const splitOutlier = checkOutlier(s.metric, s.value);
+          return { ...s, ...(splitOutlier ? { isOutlier: true, outlierReason: splitOutlier } : {}) };
+        });
+        athleteMap.get(key)!.drills.push({
+          metric: MetricType.FLY20_TIME,
+          value: run.value,
+          units: 's',
+          ...(splits.length > 0 ? { splits } : {}),
+          ...(outlierReason ? { isOutlier: true, outlierReason } : {}),
+          runIndex: 0, // numbered below, once all runs of the metric are known
+          runAt: extractRunAt(row['Date'] || ''),
+        });
         continue;
       }
 
