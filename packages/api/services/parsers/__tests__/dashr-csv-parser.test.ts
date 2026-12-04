@@ -1229,6 +1229,38 @@ describe('FLY10 run-in variants', () => {
       expect(find(result, 'FLY10_TIME')).toHaveLength(0);
     });
 
+    describe('FLY20_TIME from a 40 yd dash (gate 20 to gate 40)', () => {
+      it('uses the 40 yd gate when the row has one', () => {
+        const r = drills([row({ type: 'Dash', time: 5.2, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.15, 40]] })]);
+        expect(find(r, 'FLY20_TIME').map(d => [d.value, d.derivedFrom, d.isOutlier])).toEqual([[2.05, 'DASH_40YD splits', undefined]]);
+      });
+
+      it('uses Final Time when the row has no 40 yd gate', () => {
+        expect(find(drills([dash40()]), 'FLY20_TIME').map(d => d.value)).toEqual([2.1]);
+      });
+
+      it('a 30 yd dash gives no FLY20_TIME', () => {
+        const r = drills([row({ type: 'Dash', time: 4.3, dist: 30, split1: [1.8, 10], gates: [[3.1, 20]] })]);
+        expect(find(r, 'FLY20_TIME')).toHaveLength(0);
+      });
+
+      it('a direct FLY20_TIME in the file blocks it', () => {
+        const r = drills([row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] }), dash40()]);
+        expect(find(r, 'FLY20_TIME').map(d => [d.value, d.derivedFrom])).toEqual([[2.2, undefined]]);
+      });
+
+      it('keeps one value, the fastest of two runs', () => {
+        const r = drills([dash40(5.2), dash40(5.0)]);
+        expect(find(r, 'FLY20_TIME').map(d => d.value)).toEqual([1.9]);
+      });
+
+      it('flags an out-of-range value', () => {
+        const r = drills([row({ type: 'Dash', time: 9.9, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] })]);
+        const fly20 = find(r, 'FLY20_TIME');
+        expect(fly20.map(d => [d.value, d.isOutlier])).toEqual([[6.8, true]]);
+      });
+    });
+
     it('a 40m dash only yields FLY10M_TIME', () => {
       const result = drills([
         row({ type: 'Dash', units: 'Metric', time: 5.2, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] }),

@@ -465,7 +465,7 @@ function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult 
 }
 
 /**
- * Derive every yard fly 10 from the gates of an athlete's yard dashes.
+ * Derive every yard fly 10, and the fly 20 (gate 20 to gate 40), from the gates of an athlete's yard dashes.
  *
  * Any two gates of one dash row 10 yd apart bound a fly 10 whose run-in is the
  * start gate's distance (see FLY10_YD_BY_START). Final Time stands in for the gate at the
@@ -490,9 +490,15 @@ function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedDrillRes
     }
     if (!gates.has(Number(dashDist))) gates.set(Number(dashDist), drill.value);
 
-    for (const [start, metric] of Object.entries(FLY10_YD_BY_START)) {
-      const t0 = gates.get(Number(start));
-      const t1 = gates.get(Number(start) + 10);
+    // [start gate, end gate, code]. Gate 20 -> 40 is a FLY20_TIME whose run-in starts from a standstill, not a
+    // flying start; the derived FLY10s make the same compromise.
+    const pairs: [number, number, string][] = [
+      ...Object.entries(FLY10_YD_BY_START).map(([start, metric]): [number, number, string] => [Number(start), Number(start) + 10, metric]),
+      [20, 40, MetricType.FLY20_TIME],
+    ];
+    for (const [start, end, metric] of pairs) {
+      const t0 = gates.get(start);
+      const t1 = gates.get(end);
       if (t0 === undefined || t1 === undefined || have.has(metric)) continue;
       const value = parseFloat((t1 - t0).toFixed(3));
       if (value <= 0) continue;
