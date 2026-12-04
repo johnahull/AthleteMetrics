@@ -231,6 +231,7 @@ export default function MyDashboardPage() {
         metricType={metricConfig?.metricType}
         isYouth={isYouth}
         standing={standings[metric]}
+        ageConfirmed={!!athlete}
       />
     );
   };

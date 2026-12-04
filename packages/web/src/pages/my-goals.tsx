@@ -230,18 +230,21 @@ export default function MyGoalsPage() {
       <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
         <DialogContent className="sm:max-w-lg p-0 overflow-hidden">
           <DialogTitle className="sr-only">Create New Goal</DialogTitle>
-          <GoalCreationWizard
-            measurements={dashboardData?.measurements || []}
-            availableMetrics={dashboardData?.availableMetrics || []}
-            durationMetrics={durationMetrics}
-            metricTypes={metricTypes}
-            metricTypesLoading={metricTypesLoading}
-            metricTypesError={!!metricTypesError}
-            onCreateGoal={handleCreateGoal}
-            onCancel={() => setWizardOpen(false)}
-            initialMetric={prefill?.metric}
-            initialTarget={prefill?.target}
-          />
+          {/* The wizard reads its prefill once when it mounts, so it mounts only after the metric list has loaded */}
+          {dashboardData?.availableMetrics && (
+            <GoalCreationWizard
+              measurements={dashboardData.measurements || []}
+              availableMetrics={dashboardData.availableMetrics}
+              durationMetrics={durationMetrics}
+              metricTypes={metricTypes}
+              metricTypesLoading={metricTypesLoading}
+              metricTypesError={!!metricTypesError}
+              onCreateGoal={handleCreateGoal}
+              onCancel={() => setWizardOpen(false)}
+              initialMetric={prefill?.metric}
+              initialTarget={prefill?.target}
+            />
+          )}
         </DialogContent>
       </Dialog>
     </div>

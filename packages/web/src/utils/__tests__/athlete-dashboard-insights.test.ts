@@ -198,6 +198,20 @@ describe('summarizeLastSession', () => {
   });
 });
 
+describe('many rows for one metric', () => {
+  it('summarizes 5000 rows quickly with unchanged results', () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => {
+      const day = new Date(Date.UTC(2026, 10, 1 + (i % 20))).toISOString().slice(0, 10);
+      return m('FLY10_TIME', 1.5 - (i % 20) * 0.01, day);
+    });
+    const start = performance.now();
+    const summary = summarizeLastSession(rows, undefined, '2026-12-03');
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(summary?.date).toBe('2026-11-20');
+    expect(summary?.metrics).toHaveLength(1);
+  });
+});
+
 describe('summarizeFourWeeks', () => {
   const today = '2026-12-03';
 

@@ -42,14 +42,13 @@ export function LastSessionCard({ measurements, isYouth = false }: LastSessionCa
     const change = (amount = item.change ?? 0) =>
       describeChange(amount, units, isLowerBetterType(item.metric, types[item.metric]), formats[item.metric]);
     // The PR amount is the gain over the earlier best, not over the previous test day
-    if (item.isPR) return `New PR in ${label} (${change(item.prChange ?? 0)}).`;
+    if (item.isPR) return `New PR in ${label}: ${change(item.prChange ?? 0)} than your earlier best.`;
     switch (item.status) {
-      case 'better':
-        return `${label}: better than last test (${change()}).`;
       case 'same':
         return `${label}: about the same as last test.`;
+      case 'better':
       case 'lower':
-        return `${label}: lower than last test (${change()}).`;
+        return `${label}: ${change()} than last test.`;
       default: {
         const value = formats[item.metric]
           ? formatMeasurement(item.value, formats[item.metric])

@@ -23,7 +23,7 @@ import {
   getBestValue,
   type TrendDirection,
 } from '@/utils/metric-trend-utils';
-import { filterBestPerDate, formatTestDay, noiseBand } from '@/utils/athlete-dashboard-utils';
+import { filterBestPerDate, formatTestDay, noiseBand, todayYmd } from '@/utils/athlete-dashboard-utils';
 import { nextTierCaption } from '@/components/charts/tier-progress-utils';
 import { getPercentileLabel } from '@/hooks/usePeerComparison';
 import type { MetricStanding } from '@/hooks/useAthleteMetricStanding';
@@ -81,6 +81,8 @@ interface MetricProgressCardProps {
   isYouth?: boolean;
   /** Where the best verified result stands; under 14 only an 'average' standing is shown */
   standing?: MetricStanding;
+  /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
+  ageConfirmed?: boolean;
 }
 
 export function MetricProgressCard({
@@ -97,6 +99,7 @@ export function MetricProgressCard({
   metricType,
   isYouth = false,
   standing,
+  ageConfirmed = false,
 }: MetricProgressCardProps) {
   const confettiTriggered = useRef(false);
   const { getLabel: getMetricLabel, formats } = useMetricLabels();
@@ -133,8 +136,8 @@ export function MetricProgressCard({
     () =>
       metricType === 'tracking'
         ? null
-        : calculateMetricTrend(filteredMeasurements, metric, metricType, { units, format: durationFormat, isYouth }),
-    [filteredMeasurements, metric, metricType, units, durationFormat, isYouth]
+        : calculateMetricTrend(filteredMeasurements, metric, metricType, { units, format: durationFormat, isYouth: isYouth && ageConfirmed }),
+    [filteredMeasurements, metric, metricType, units, durationFormat, isYouth, ageConfirmed]
   );
 
   // Get sparkline data (last 10 measurements, filtered to best per date)
@@ -217,6 +220,7 @@ export function MetricProgressCard({
   }
 
   // Under 14 / unknown age: above or below average only, never tier names or percentiles
+  // An 'average' standing is for under 14 only; 14+ deliberately does not show it (tiers / percentile instead)
   const shownStanding = standing && (isYouth ? standing.kind === 'average' : standing.kind !== 'average') ? standing : undefined;
 
   function renderStanding() {
@@ -297,7 +301,7 @@ export function MetricProgressCard({
       data-testid="metric-progress-card"
       data-last-test-date={measurements.reduce((latest, m) => {
         const day = String(m.date).slice(0, 10);
-        return day > latest ? day : latest;
+        return day > latest && day <= todayYmd() ? day : latest;
       }, '')}
       className="hover:shadow-md transition-shadow"
       aria-label={`${displayName} performance progress card`}

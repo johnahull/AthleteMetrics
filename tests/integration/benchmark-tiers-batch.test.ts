@@ -62,6 +62,8 @@ let dualZCookie: string;
 let zuluOnly: any;
 let adult: any;
 let siteAdmin: any;
+let orgless: any; // independent athlete, no organization
+let orglessCookie: string;
 let dualCookie: string;
 let adultCookie: string;
 let siteAdminCookie: string;
@@ -142,6 +144,7 @@ beforeAll(async () => {
   zuluOnly = await makeUser('zuluonly', { birthDate: '2000-01-01' });
   adult = await makeUser('adult', { birthDate: '2000-01-01' });
   siteAdmin = await makeUser('siteadmin', { isSiteAdmin: true });
+  orgless = await makeUser('orgless', { birthDate: '2000-01-01' });
 
   await db.insert(userOrganizations).values([
     { userId: athlete.id, organizationId: orgZulu.id, role: 'athlete' },
@@ -184,11 +187,12 @@ beforeAll(async () => {
   dualZCookie = await login(dualZ.username);
   adultCookie = await login(adult.username);
   siteAdminCookie = await login(siteAdmin.username);
+  orglessCookie = await login(orgless.username);
 });
 
 afterAll(async () => {
   await purgeTestRows({
-    userIds: [athlete?.id, otherAthlete?.id, coachBoth?.id, coachAlpha?.id, dual?.id, dualZ?.id, zuluOnly?.id, adult?.id, siteAdmin?.id],
+    userIds: [athlete?.id, otherAthlete?.id, coachBoth?.id, coachAlpha?.id, dual?.id, dualZ?.id, zuluOnly?.id, adult?.id, siteAdmin?.id, orgless?.id],
     orgIds: [orgAlpha?.id, orgZulu?.id, orgOther?.id],
   });
   // custom_benchmarks and organization_benchmarks cascade with the organizations; benchmarks also cascade with the metric
@@ -267,6 +271,35 @@ describe('GET /api/analytics/benchmark-tiers?metrics=', () => {
     const codes = Array.from({ length: 31 }, (_, i) => `CODE_${i}`).join(',');
     expect((await get(athleteCookie, { athleteId: athlete.id, metrics: codes })).status).toBe(400);
     expect((await get(athleteCookie, { athleteId: athlete.id, metrics: ' , ' })).status).toBe(400);
+  });
+
+  it('400 for a repeated metrics parameter, asking for one comma-separated list', async () => {
+    const res = await request(app)
+      .get(`/api/analytics/benchmark-tiers?athleteId=${athlete.id}&metrics=${HI}&metrics=${LO}`)
+      .set('Cookie', athleteCookie);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('metrics must be one comma-separated list of 1 to 30 metric codes');
+  });
+
+  describe('independent athlete with no organization', () => {
+    it('200 with no comparison reading their own standing (both forms)', async () => {
+      const single = await get(orglessCookie, { athleteId: orgless.id, metric: HI });
+      expect(single.status).toBe(200);
+      expect(single.body).toEqual({ comparison: null });
+      const batch = await get(orglessCookie, { athleteId: orgless.id, metrics: `${HI},${LO}` });
+      expect(batch.status).toBe(200);
+      expect(batch.body.comparisons[HI].comparison).toBeNull();
+      expect(batch.body.comparisons[LO].comparison).toBeNull();
+    });
+
+    it("403 reading another athlete's standing", async () => {
+      expect((await get(orglessCookie, { athleteId: athlete.id, metrics: HI })).status).toBe(403);
+      expect((await get(orglessCookie, { athleteId: athlete.id, metric: HI })).status).toBe(403);
+    });
+
+    it('403 when asking for an organization they are not a member of', async () => {
+      expect((await get(orglessCookie, { athleteId: orgless.id, metric: HI, organizationId: orgAlpha.id })).status).toBe(403);
+    });
   });
 
   describe('role in the resolved organization, not the session role', () => {

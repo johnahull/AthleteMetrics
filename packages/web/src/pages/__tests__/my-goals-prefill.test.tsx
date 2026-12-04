@@ -11,8 +11,10 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: { id: 'u1', athleteId: 'a1' }, isLoading: false }),
 }));
 vi.mock('@/hooks/useAthleteContext', () => ({ useAthleteContext: () => ({ athleteId: 'a1', isLoading: false }) }));
+const LOADED = { measurements: [], availableMetrics: ['VERTICAL_JUMP', 'FLY10_TIME'] };
+let dashboardData: typeof LOADED | undefined = LOADED;
 vi.mock('@/hooks/useAthleteDashboardData', () => ({
-  useAthleteDashboardData: () => ({ data: { measurements: [], availableMetrics: ['VERTICAL_JUMP', 'FLY10_TIME'] }, isLoading: false }),
+  useAthleteDashboardData: () => ({ data: dashboardData, isLoading: false }),
 }));
 vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => ({ metrics: [] }) }));
 vi.mock('@/hooks/use-metric-labels', () => ({ useMetricLabels: () => ({ types: {}, isLoading: false, error: null }) }));
@@ -25,11 +27,15 @@ vi.mock('@/hooks/useGoals', () => ({
   GoalType: {},
 }));
 vi.mock('@/components/athlete/GoalCreationWizard', () => ({
-  GoalCreationWizard: (props: { initialMetric?: string; initialTarget?: number; onCancel: () => void }) => (
-    <div data-testid="wizard" data-metric={props.initialMetric ?? ''} data-target={props.initialTarget ?? ''}>
-      <button onClick={props.onCancel}>cancel</button>
-    </div>
-  ),
+  // Like the real wizard, reads the prefill once, at its first render
+  GoalCreationWizard: function Wizard(props: { initialMetric?: string; initialTarget?: number; onCancel: () => void }) {
+    const [firstMetric] = React.useState(props.initialMetric ?? '');
+    return (
+      <div data-testid="wizard" data-metric={props.initialMetric ?? ''} data-target={props.initialTarget ?? ''} data-first-metric={firstMetric}>
+        <button onClick={props.onCancel}>cancel</button>
+      </div>
+    );
+  },
 }));
 
 function renderAt(url: string) {
@@ -38,7 +44,10 @@ function renderAt(url: string) {
 }
 
 describe('MyGoalsPage query-string prefill', () => {
-  afterEach(() => window.history.pushState({}, '', '/'));
+  afterEach(() => {
+    window.history.pushState({}, '', '/');
+    dashboardData = LOADED;
+  });
 
   it('opens the wizard with the metric and target', () => {
     renderAt('/my-goals?metric=VERTICAL_JUMP&target=30.5');
@@ -70,5 +79,14 @@ describe('MyGoalsPage query-string prefill', () => {
     expect(window.location.search).toBe('');
     expect(window.history.length).toBe(before);
     expect(screen.queryByTestId('wizard')).not.toBeInTheDocument();
+  });
+
+  it('prefills when the metric list arrives after the first render, even if the wizard was opened before', () => {
+    dashboardData = undefined;
+    const { rerender } = renderAt('/my-goals?metric=VERTICAL_JUMP&target=30.5');
+    fireEvent.click(screen.getAllByRole('button', { name: /set new goal/i })[0]);
+    dashboardData = LOADED;
+    rerender(<MyGoalsPage />);
+    expect(screen.getByTestId('wizard')).toHaveAttribute('data-first-metric', 'VERTICAL_JUMP');
   });
 });

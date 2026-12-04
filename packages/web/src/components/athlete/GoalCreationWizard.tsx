@@ -94,6 +94,7 @@ export function GoalCreationWizard({
     !!getMetricEducation(metric) || isLowerBetterMetric(metric);
   const pickableMetrics = availableMetrics.filter(hasDirection);
 
+  // Read once, at the first render (initial state only): mount the wizard after availableMetrics has loaded
   const prefill = !!initialMetric && initialTarget !== undefined && Number.isFinite(initialTarget)
     && pickableMetrics.includes(initialMetric);
   const [currentStep, setCurrentStep] = useState<WizardStep>(prefill ? 3 : 1);

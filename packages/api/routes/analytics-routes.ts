@@ -832,7 +832,7 @@ export function registerAnalyticsRoutes(app: Express) {
           ? [...new Set(metricsParam.split(",").map((c) => c.trim()).filter(Boolean))]
           : [];
         if (codes.length === 0 || codes.length > MAX_TIER_METRICS) {
-          return res.status(400).json({ message: `metrics must list 1 to ${MAX_TIER_METRICS} metric codes` });
+          return res.status(400).json({ message: `metrics must be one comma-separated list of 1 to ${MAX_TIER_METRICS} metric codes` });
         }
       }
       const requestedOrgId = typeof req.query.organizationId === "string" && req.query.organizationId
@@ -859,12 +859,14 @@ export function registerAnalyticsRoutes(app: Express) {
       const isSelf = user.id === athleteId;
       const readable = isSelf ? new Set(athleteOrgIds) : await writerOrgIds(user, athleteOrgIds);
       const organizationId = athleteOrgIds.find((id) => readable.has(id)) ?? null;
-      if (!organizationId && !isSiteAdmin(user)) {
+      // The athlete always resolves an organization here unless they have none (independent athlete): allowed, no tiers
+      if (!organizationId && !isSelf && !isSiteAdmin(user)) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
       // No organization context → no org tier benchmarks apply (every code empty).
       const standings = await getAthleteTierStandings(athleteId, organizationId, codes, { requesterIsAthlete: isSelf });
+      // By design the single form keeps its old shape; nextTierBoundary, bestValue, bestDate and averageComparison are batch-only
       res.json(isBatch ? { comparisons: standings } : { comparison: standings[metric as string].comparison });
     } catch (err) {
       console.error("[GET /api/analytics/benchmark-tiers]", err);
