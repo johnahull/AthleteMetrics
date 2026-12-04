@@ -2114,17 +2114,15 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "AI coaching insights feature is not enabled for this organization" });
       }
 
-      // COPPA: same fail-closed check as generate-insights (null/false consent blocks a minor or an unknown athlete)
+      // COPPA: fail closed. canAccessAI is the whole decision: `isMinor` can be unset while consent is still unresolved.
       if (!(await coppaService.canAccessAI(athleteId))) {
         const athlete = await storage.getUser(athleteId);
-        if (!athlete || athlete.isMinor) {
-          return res.status(403).json({
-            code: 'ai_consent_required',
-            message: "AI notes require parental consent for AI features for this athlete.",
-            featureDisabled: true,
-            reason: !athlete ? 'athlete_not_found' : 'minor_without_ai_consent',
-          });
-        }
+        return res.status(403).json({
+          code: 'ai_consent_required',
+          message: "AI notes require parental consent for AI features for this athlete.",
+          featureDisabled: true,
+          reason: !athlete ? 'athlete_not_found' : 'minor_without_ai_consent',
+        });
       }
 
       const siteSettings = await storage.getSiteSettings();

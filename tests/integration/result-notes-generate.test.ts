@@ -32,6 +32,13 @@ vi.mock('../../packages/api/services/email-service', () => ({
   EmailService: vi.fn().mockImplementation(() => ({})),
 }));
 
+// The AI limiter (10 per window) is not under test here and this file makes more calls than that
+vi.mock('express-rate-limit', async (importOriginal) => {
+  const real = await importOriginal<typeof import('express-rate-limit')>();
+  const passThrough = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return { ...real, default: passThrough, rateLimit: passThrough };
+});
+
 const generateResultNotes = vi.fn();
 vi.mock('../../packages/api/services/ai-insights-service', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../packages/api/services/ai-insights-service')>()),
@@ -102,6 +109,9 @@ beforeAll(async () => {
   for (const tag of ['coach', 'orgadmin', 'athlete', 'otherCoach', 'mixed']) u[tag] = await mkUser(tag);
   u.kid = await mkUser('kid', { isMinor: true, coppaStatus: 'pending_consent', birthDate: '2018-01-01' });
   await join(u.kid.id, orgB, 'athlete');
+  // Not flagged a minor, but consent is unresolved: canAccessAI is false and the route must still refuse
+  u.pending = await mkUser('pending', { isMinor: false, coppaStatus: 'pending_consent' });
+  await join(u.pending.id, orgB, 'athlete');
   adminOnly = await mkUser('siteadmin', { isSiteAdmin: true });
   await join(u.coach.id, orgB, 'coach');
   await join(u.orgadmin.id, orgB, 'org_admin');
@@ -175,6 +185,15 @@ describe('POST /api/reports/:id/result-notes/generate', () => {
   it('403 ai_consent_required for a minor without parental AI consent (fail closed)', async () => {
     generateResultNotes.mockReset();
     const r = await mkReport(orgB, 'individual', u.kid.id);
+    const res = await gen(u.coach, r.id);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ai_consent_required');
+    expect(generateResultNotes).not.toHaveBeenCalled();
+  });
+
+  it('403 ai_consent_required when canAccessAI is false even if the athlete is not flagged a minor', async () => {
+    generateResultNotes.mockReset();
+    const r = await mkReport(orgB, 'individual', u.pending.id);
     const res = await gen(u.coach, r.id);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ai_consent_required');
