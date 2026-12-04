@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-03
+
+### Fixed
+- Device (DashR) import: a yard `Flying` row with Final Distance 20 and a gate at 10 yd (for example Start 20, Split 10) is imported as two 10 yd flies instead of being skipped as an unsupported drill. Leg 1 is Split Time 1; leg 2 is Final Time minus Split Time 1, with a run-in 10 yd longer. Start 20 gives `FLY10_TIME` and `FLY10_TIME_RI30`. Rows that cannot be split get a specific `Flying 20: ...` warning. Yards only; metric rows are unchanged, and a Start of 0 or 1 still imports as a dash. Both legs count as direct runs, so one physical run adds two to the imported-run count (#831)
+
+### Security
+- `dompurify` 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j) (#831)
+
+### Deployment notes
+- No migrations, dependency changes beyond the lockfile update above, or new environment variables.
+- Not verified against other real DashR exports that Split Distance 1 is measured from the fly-zone start.
+
 ## [0.41.0] - 2026-12-02
 
 Includes everything prepared as 0.40.0, which was never published as a release.
