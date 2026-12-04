@@ -99,9 +99,6 @@ function ageOf(input: EvalAssemblyInput): number | null {
   return Number.isFinite(age) ? age : null;
 }
 
-/** Under this age the report adds the growth-timing line to each note. */
-const UNDER_16_AGE = 16;
-
 /** Whole days from `from` to `to`, both calendar dates (YYYY-MM-DD); null when either is malformed. */
 function daysBetween(from: string, to: string): number | null {
   const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
@@ -182,7 +179,7 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
       trend,
       band,
       trendBand: coach?.hidden ? null : trendBand(code, trend, daysApart),
-      note: coach?.hidden ? null : (coach?.text ?? autoResultNote({ code, band, under16: age !== null && age < UNDER_16_AGE })),
+      note: coach?.hidden ? null : (coach?.text ?? autoResultNote({ code, band })),
     };
   });
 

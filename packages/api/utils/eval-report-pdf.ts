@@ -14,6 +14,7 @@
  * embedded Unicode font is added.
  */
 import { jsPDF } from "jspdf";
+import { UNDER_16_LINE, showGrowthLine } from "@shared/result-note-copy";
 import { fetchLogoBase64, hexToRgb, type LogoFetchResult } from "../routes/report-branding-utils";
 import {
   FRESH_AND_HEALTHY_LABELS,
@@ -173,7 +174,7 @@ function buildMetricRow(doc: jsPDF, m: EvalMetricResult, showCollege: boolean, p
   const gaugeHeight = avg ? (college ? ROW_H_COLLEGE : ROW_H) : college ? ROW_H_PLAIN + 3 : ROW_H_PLAIN;
   // AM-FEAT-033: the status sentence sits under the row, across the full width
   const noteLines = m.note ? textLines(doc, m.note, CONTENT_W, NOTE_FONT) : [];
-  const height = gaugeHeight + (noteLines.length > 0 ? noteLines.length * NOTE_LINE_H + 1.5 : 0);
+  const height = gaugeHeight + (noteLines.length > 0 ? noteLines.length * NOTE_LINE_H + 3.5 : 0);
   return {
     height,
     draw(doc, y, record) {
@@ -210,7 +211,8 @@ function buildMetricRow(doc: jsPDF, m: EvalMetricResult, showCollege: boolean, p
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(...MUTED);
-      doc.text(avg.status === "at_or_better" ? PDF_COPY.statusAtOrAhead : PDF_COPY.statusBehind, GAUGE_X, y + 4);
+      // The chip beside the label states the position; the binary word could contradict it ("Near average" vs "Ahead")
+      if (!m.band) doc.text(avg.status === "at_or_better" ? PDF_COPY.statusAtOrAhead : PDF_COPY.statusBehind, GAUGE_X, y + 4);
       // Bar: behind the average on the left, ahead of it on the right
       doc.setFillColor(...LIGHT);
       doc.rect(GAUGE_X, barY, GAUGE_W / 2, BAR_H, "F");
@@ -247,6 +249,20 @@ function buildMetricRow(doc: jsPDF, m: EvalMetricResult, showCollege: boolean, p
       if (college) drawCollegeNote(doc, college.averageValue, m, true, GAUGE_X, barY + BAR_H + 9);
     },
   };
+}
+
+/** AM-FEAT-033: for an athlete under 16 the growth-timing line is printed once, under the results. */
+function growthLineRows(doc: jsPDF, model: EvalReportModel): Row[] {
+  if (!showGrowthLine(model.athlete?.age, (model.metrics ?? []).some((m) => !!m.note))) return [];
+  return textLines(doc, UNDER_16_LINE, CONTENT_W, NOTE_FONT).map((line) => ({
+    height: NOTE_LINE_H + 1,
+    draw(d: jsPDF, y: number) {
+      d.setFont("helvetica", "normal");
+      d.setFontSize(NOTE_FONT);
+      d.setTextColor(...MUTED);
+      d.text(line, MARGIN, y + NOTE_LINE_H);
+    },
+  }));
 }
 
 /** A bold label and wrapped text, as rows of one line each so a long list stays measurable. */
@@ -299,7 +315,7 @@ function buildSections(doc: jsPDF, model: EvalReportModel, primary: Rgb, seconda
     sections.push({
       kind: "headline",
       title: metrics.some((m) => m.comparison) ? SECTION_TITLES.headline : PDF_COPY.resultsTitle,
-      rows: metrics.map((m) => buildMetricRow(doc, m, showCollege(m), primary, secondary)),
+      rows: [...metrics.map((m) => buildMetricRow(doc, m, showCollege(m), primary, secondary)), ...growthLineRows(doc, model)],
     });
   }
 

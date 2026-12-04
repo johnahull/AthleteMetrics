@@ -609,18 +609,18 @@ describe('assembleEvalReportModel: result notes (AM-FEAT-033)', () => {
   const fly = (value: number, over: Partial<EvalAssemblyInput> = {}) =>
     input({ rows: [row('FLY10_TIME', value)], benchmarks: flyBenchmarks, ...over });
 
-  it('gives a metric a band and a status note, with the growth line for an under-16 athlete', () => {
+  it('gives a metric a band and a status note, without the growth line (shown once per report)', () => {
     const m = metric(assembleEvalReportModel(fly(1.4)), 'FLY10_TIME')!;
     expect(m.band).toBe('ahead');
-    expect(m.note).toContain('top speed');
-    expect(m.note).toContain(UNDER_16_LINE);
+    expect(m.note).toMatch(/top speed/i);
+    expect(m.note).not.toContain(UNDER_16_LINE);
   });
 
-  it('leaves the growth line off for an athlete aged 16 or older', () => {
+  it('gives a 17-year-old the same note', () => {
     const seventeen = { id: ATHLETE, name: 'Ava Test', birthDate: '2009-01-01', gender: 'Female', graduationYear: 2027, sport: 'Soccer' };
     const m = metric(assembleEvalReportModel(fly(1.6, { athlete: seventeen })), 'FLY10_TIME')!;
     expect(m.band).toBe('behind');
-    expect(m.note).not.toContain(UNDER_16_LINE);
+    expect(m.note).toMatch(/top speed/i);
   });
 
   it('has no band or note for a metric without a typical error', () => {

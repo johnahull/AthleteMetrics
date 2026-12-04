@@ -1,4 +1,5 @@
 import { NO_MEANING, PENDING_MEANING } from "@shared/metric-explanations/meanings";
+import { UNDER_16_LINE } from "@shared/result-note-copy";
 import { positionOf } from "./eval-report/limiter";
 import type { AgeGroupMatch } from "./eval-report/tier-match";
 import type { RetestTrend } from "./eval-report/retest";
@@ -63,7 +64,8 @@ export function trendBand(code: string, trend: RetestTrend | null, daysApart: nu
   return trend.direction === "declined" ? "declined" : "improved";
 }
 
-export const UNDER_16_LINE = "Growth timing affects these results; compare to your own past tests first.";
+// The growth-timing line is shown once per report by each renderer, not inside every note
+export { UNDER_16_LINE };
 
 const NOTES: Record<string, Record<Band, string>> = {
   FLY10_TIME: {
@@ -83,12 +85,10 @@ const NOTES: Record<string, Record<Band, string>> = {
   },
 };
 
-export function autoResultNote(args: { code: string; band: Band | null; under16: boolean }): string | null {
-  const { code, band, under16 } = args;
+export function autoResultNote(args: { code: string; band: Band | null }): string | null {
+  const { code, band } = args;
   if (band === null || NO_NOTE_CODES.has(code)) return null;
-  const sentence = NOTES[code]?.[band];
-  if (!sentence) return null;
-  return under16 ? `${sentence} ${UNDER_16_LINE}` : sentence;
+  return NOTES[code]?.[band] ?? null;
 }
 
 /** Every string a note can contain, for the copy lint test. */

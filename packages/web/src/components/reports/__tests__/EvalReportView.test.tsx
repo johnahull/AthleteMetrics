@@ -290,3 +290,29 @@ describe('EvalReportBody: result notes (AM-FEAT-033)', () => {
     expect(screen.getByText(/Improved by .* since the last evaluation/)).toBeInTheDocument();
   });
 });
+
+describe('EvalReportBody: the growth-timing line (AM-FEAT-033)', () => {
+  const LINE = 'Growth timing affects these results; compare to your own past tests first.';
+  const noted = (age: number | null, note: string | null = 'Close to the age-group average in top speed.'): EvalReportModelView =>
+    ({
+      ...model,
+      athlete: { ...model.athlete, age },
+      metrics: [{ ...model.metrics[0], band: 'near', note }, { ...model.metrics[1], code: 'OTHER', band: 'ahead', note: 'Jump height is ahead of the age-group average.' }],
+    }) as unknown as EvalReportModelView;
+
+  it('shows it once for an athlete under 16, however many results carry a note', () => {
+    render(<EvalReportBody model={noted(15)} />);
+    expect(screen.getAllByText(LINE)).toHaveLength(1);
+  });
+
+  it('shows nothing for a 16-year-old, an unknown age, or when no result has a note', () => {
+    const { unmount } = render(<EvalReportBody model={noted(16)} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    unmount();
+    const { unmount: unmount2 } = render(<EvalReportBody model={noted(null)} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    unmount2();
+    render(<EvalReportBody model={{ ...noted(15), metrics: [{ ...model.metrics[0] }] } as unknown as EvalReportModelView} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+});

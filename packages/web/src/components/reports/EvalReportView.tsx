@@ -14,6 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { exportEventReportPDF } from "@/lib/events-api";
 import { LOAD_LABELS, RESULTS_TITLE, balanceText, formatValue as formatValueWithUnit } from "@shared/eval-report-copy";
+import { UNDER_16_LINE, showGrowthLine } from "@shared/result-note-copy";
 import type { EvalReportModelView, EvalMetricResultView, Report } from "@/types/report-types";
 
 /** "2026-05-01" -> "May 1, 2026" without a timezone shift */
@@ -147,7 +148,7 @@ export function EvalReportBody({ model }: { model: EvalReportModelView }) {
                       </Badge>
                     )}
                   </span>
-                  <span className="tabular-nums">{formatValue(m)}</span>
+                  <span className="whitespace-nowrap tabular-nums">{formatValue(m)}</span>
                 </div>
                 {text && <p className="text-sm text-muted-foreground">{text}</p>}
                 {m.note && (
@@ -171,6 +172,11 @@ export function EvalReportBody({ model }: { model: EvalReportModelView }) {
               </div>
             );
           })}
+          {showGrowthLine(athlete?.age, metrics.some((m) => !!m.note)) && (
+            <p className="text-xs text-muted-foreground" data-testid="eval-growth-line">
+              {UNDER_16_LINE}
+            </p>
+          )}
         </CardContent>
       </Card>
 

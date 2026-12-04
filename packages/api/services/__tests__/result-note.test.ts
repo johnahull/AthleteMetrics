@@ -100,19 +100,18 @@ describe('trendBand', () => {
 
 describe('autoResultNote', () => {
   it('writes a status sentence for a metric with a template', () => {
-    expect(autoResultNote({ code: FLY, band: 'ahead', under16: false })).toMatch(/top speed/i);
-    expect(autoResultNote({ code: FIVE_OH_FIVE, band: 'behind', under16: false })).toMatch(/stopping and turning/i);
-    expect(autoResultNote({ code: VJ, band: 'near', under16: false })).toMatch(/jump height/i);
+    expect(autoResultNote({ code: FLY, band: 'ahead' })).toMatch(/top speed/i);
+    expect(autoResultNote({ code: FIVE_OH_FIVE, band: 'behind' })).toMatch(/stopping and turning/i);
+    expect(autoResultNote({ code: VJ, band: 'near' })).toMatch(/jump height/i);
   });
 
   it('has no note without a band or without a template for the code', () => {
-    expect(autoResultNote({ code: FLY, band: null, under16: false })).toBeNull();
-    expect(autoResultNote({ code: 'RSI_105', band: 'ahead', under16: false })).toBeNull();
+    expect(autoResultNote({ code: FLY, band: null })).toBeNull();
+    expect(autoResultNote({ code: 'RSI_105', band: 'ahead' })).toBeNull();
   });
 
-  it('adds the growth-timing line for under-16 athletes only', () => {
-    expect(autoResultNote({ code: FLY, band: 'near', under16: true })).toContain(UNDER_16_LINE);
-    expect(autoResultNote({ code: FLY, band: 'near', under16: false })).not.toContain(UNDER_16_LINE);
+  it('never puts the growth-timing line inside a note: each renderer shows it once per report', () => {
+    expect(autoResultNote({ code: FLY, band: 'near' })).not.toContain(UNDER_16_LINE);
   });
 
   it('keeps every template free of numbers, tier names and forbidden wording', () => {
