@@ -1271,6 +1271,36 @@ describe('FLY10 run-in variants', () => {
       });
     });
 
+    describe('60 and 50 yd dashes', () => {
+      const dash60 = () =>
+        row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] });
+
+      it('maps a 60 yd dash to DASH_60YD and keeps all five gates, the 50 yd gate included', () => {
+        const [d] = find(drills([dash60()]), 'DASH_60YD');
+        expect(d.value).toBe(7.6);
+        expect(d.splits?.map(s => [s.metric, s.value])).toEqual([
+          ['DASH_10YD', 1.8], ['DASH_20YD', 3.1], ['DASH_30YD', 4.3], ['DASH_40YD', 5.4], ['DASH_50YD', 6.5],
+        ]);
+      });
+
+      it('maps a 50 yd dash to DASH_50YD', () => {
+        expect(find(drills([row({ type: 'Dash', time: 6.5, dist: 50 })]), 'DASH_50YD').map(d => d.value)).toEqual([6.5]);
+      });
+
+      it('a 60m dash is still unsupported', () => {
+        const r = drills([row({ type: 'Dash', units: 'Metric', time: 7.6, dist: 60 })]);
+        expect(r.athletes[0].drills).toHaveLength(0);
+        expect(r.warnings.some(w => w.includes('Unsupported drill type'))).toBe(true);
+      });
+
+      it('derives FLY10_TIME, FLY10_TIME_RI30 and FLY20_TIME from the 60 yd gates', () => {
+        const r = drills([dash60()]);
+        for (const [code, value] of [['FLY10_TIME_RI10', 1.3], ['FLY10_TIME', 1.2], ['FLY10_TIME_RI30', 1.1], ['FLY20_TIME', 2.3]] as const) {
+          expect(find(r, code).map(d => [d.value, d.derivedFrom])).toEqual([[value, 'DASH_60YD splits']]);
+        }
+      });
+    });
+
     it('a 40m dash only yields FLY10M_TIME', () => {
       const result = drills([
         row({ type: 'Dash', units: 'Metric', time: 5.2, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] }),

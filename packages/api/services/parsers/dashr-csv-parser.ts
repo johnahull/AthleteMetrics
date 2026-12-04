@@ -286,6 +286,9 @@ function mapDrillType(row: DashrRow): string | null {
       if (finalDist === 20) return unit === 'M' ? MetricType.DASH_20M : MetricType.DASH_20YD;
       if (finalDist === 30) return unit === 'M' ? MetricType.DASH_30M : MetricType.DASH_30YD;
       if (finalDist === 40) return unit === 'M' ? MetricType.DASH_40M : MetricType.DASH_40YD;
+      // Yards only: there are no 50 m / 60 m codes
+      if (finalDist === 50 && unit === 'YD') return MetricType.DASH_50YD;
+      if (finalDist === 60 && unit === 'YD') return MetricType.DASH_60YD;
       // Unknown dash distance — return null so it's skipped with a warning,
       // rather than creating a non-standard metric code in the database.
       return null;
@@ -476,7 +479,8 @@ function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult 
  * dash's own distance only when the row has none. Per code the fastest in-range candidate
  * wins (the fastest outlier only when none is in range), and a code the athlete already has
  * as a direct measurement is skipped. Yards only. Gates are limited to the splits parse()
- * keeps (known DASH_*YD codes: 5/10/20/30/40), so in practice 10-20, 20-30 and 30-40.
+ * keeps (known DASH_*YD codes: 5/10/20/30/40/50), so in practice 10-20, 20-30 and 30-40; a 60 yd dash
+ * gives the same codes (there is no fly code for 40-50 or 50-60).
  */
 function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult[] {
   // Direct codes: drills and their splits (a Flying 20 carries FLY10_TIME and FLY10_TIME_RI30 as splits)
