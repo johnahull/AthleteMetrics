@@ -140,7 +140,7 @@ export function MetricProgressCard({
   const currentValue = useMemo(() => {
     if (filteredMeasurements.length === 0) return null;
     const sorted = [...filteredMeasurements].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      (a, b) => String(b.date).slice(0, 10).localeCompare(String(a.date).slice(0, 10))
     );
     return parseFloat(String(sorted[0].value));
   }, [filteredMeasurements]);
@@ -150,7 +150,7 @@ export function MetricProgressCard({
   const mostRecentMeasurement = useMemo(() => {
     if (measurements.length === 0) return null;
     const sorted = [...measurements].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      (a, b) => String(b.date).slice(0, 10).localeCompare(String(a.date).slice(0, 10))
     );
     return sorted[0];
   }, [measurements]);

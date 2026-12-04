@@ -106,7 +106,7 @@ export function getSparklineData(
   count: number = 10
 ): number[] {
   const sortedMeasurements = [...measurements]
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+    .sort((a, b) => String(a.date).slice(0, 10).localeCompare(String(b.date).slice(0, 10)))
     .slice(-count);
 
   return sortedMeasurements.map((m) => parseFloat(String(m.value)));
