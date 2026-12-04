@@ -28,6 +28,7 @@ import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
 import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
+import { DraftResultNotesButton } from "@/components/reports/ResultNoteDraftButton";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups } from "@shared/metric-order";
@@ -220,6 +221,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         <Card>
           <CardHeader>
             <CardTitle>Performance Summary</CardTitle>
+            {canExportForLlm && <DraftResultNotesButton reportId={report.id} aiEnabled={aiEnabled || false} />}
           </CardHeader>
           <CardContent>
             <Table>
