@@ -390,6 +390,118 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
     await expect(page.getByText(`${metricCount} metrics configured`)).toBeVisible();
   });
 
+  // AM-FEAT-033: status chip + one-line note per result. A chip needs an age-group "Average" row for the athlete's
+  // sport / sex / age and a metric with a typical error. The seeded sets do not cover this test athlete, so the
+  // describe creates two site benchmark rows through the site-admin API (the default test user is a site admin)
+  // and deletes them afterwards.
+  test.describe('result notes (AM-FEAT-033)', () => {
+    test.describe.configure({ mode: 'serial' });
+    const benchmarkIds: string[] = [];
+    const COACH_NOTE = 'Keep the first three steps low and quick.';
+    let reportId = '';
+
+    test.beforeAll(async ({ browser }) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await loginAsDefaultUser(page);
+        const rows = [
+          // 1.1 s against 1.30 s (lower is better): well past one typical error, so "Ahead"
+          { metricCode: 'FLY10_TIME', value: 1.3, operator: 'lte' },
+          // 20 in against 24 in (higher is better): "Behind"
+          { metricCode: 'VERTICAL_JUMP', value: 24, operator: 'gte' },
+        ];
+        for (const row of rows) {
+          const response = await page.request.post(`${BASE_URL}/api/benchmarks`, {
+            data: {
+              name: `E2E result-notes average ${row.metricCode} ${unique}`,
+              metricCode: row.metricCode,
+              benchmarkValue: row.value,
+              comparisonOperator: row.operator,
+              tierName: 'Average',
+              gender: 'Female',
+              sport: 'SOCCER',
+              level: 'HS',
+              ageMin: 11,
+              ageMax: 18,
+              isActive: true,
+            },
+          });
+          expect(response.ok(), `create benchmark: ${await response.text()}`).toBeTruthy();
+          benchmarkIds.push((await response.json()).id);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+
+    test.afterAll(async ({ browser }) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await loginAsDefaultUser(page);
+        for (const id of benchmarkIds) await page.request.delete(`${BASE_URL}/api/benchmarks/${id}`).catch(() => {});
+      } finally {
+        await context.close();
+      }
+    });
+
+    test('coach writes one note and hides another; preview, generate and the saved report show them; the PDF downloads', async ({ page }) => {
+      await openReportsTab(page, created.eventId);
+      const dialog = await openDialog(page, created.measuredAthlete.name);
+
+      // Start from a known selection: both benchmarked metrics on, comparison on (the dialog may open from the last saved report)
+      for (const name of ['Fly 10', 'Hands-free jump height']) {
+        const box = dialog.getByRole('checkbox', { name, exact: true });
+        if (!(await box.isChecked())) await box.click();
+      }
+      const compare = dialog.getByRole('switch', { name: 'Compare to age group' });
+      if (!(await compare.isChecked())) await compare.click();
+
+      await dialog.getByRole('button', { name: 'Preview' }).click();
+      const body = dialog.getByTestId('eval-report-body');
+      await expect(body.getByTestId('eval-band-FLY10_TIME')).toHaveText('Ahead');
+      await expect(body.getByTestId('eval-band-VERTICAL_JUMP')).toBeVisible();
+      await expect(body.getByTestId('eval-note-FLY10_TIME')).toBeVisible(); // the automatic note
+
+      // The group lists the results that have a chip
+      const group = dialog.getByRole('group', { name: 'Result notes' });
+      await expect(group).toBeVisible();
+      await group.getByRole('textbox', { name: 'Note for Fly 10' }).fill(COACH_NOTE);
+      await group.getByRole('checkbox', { name: /Not representative of this day: Hands-free jump height/ }).click();
+
+      await dialog.getByRole('button', { name: 'Preview' }).click();
+      await expect(body.getByTestId('eval-note-FLY10_TIME')).toHaveText(COACH_NOTE);
+      await expect(body.getByTestId('eval-band-FLY10_TIME')).toBeVisible();
+      await expect(body.getByTestId('eval-band-VERTICAL_JUMP')).toHaveCount(0);
+      await expect(body.getByTestId('eval-note-VERTICAL_JUMP')).toHaveCount(0);
+
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        dialog.getByRole('button', { name: 'Generate report' }).click(),
+      ]);
+      const stream = await download.createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(chunk as Buffer);
+      const pdf = Buffer.concat(chunks);
+      expect(download.suggestedFilename()).toMatch(/\.pdf$/i);
+      expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      expect(pdf.length).toBeGreaterThan(1000);
+
+      await expect(dialog.getByText('Report saved')).toBeVisible();
+      const href = await dialog.getByRole('link', { name: /open saved report/i }).getAttribute('href');
+      reportId = href!.split('/').pop()!;
+      created.reportIds.push(reportId);
+
+      await page.goto(`${BASE_URL}/reports/${reportId}`);
+      const saved = page.getByTestId('eval-report-body');
+      await expect(saved.getByTestId('eval-note-FLY10_TIME')).toHaveText(COACH_NOTE);
+      await expect(saved.getByTestId('eval-band-FLY10_TIME')).toHaveText('Ahead');
+      await expect(saved.getByTestId('eval-band-VERTICAL_JUMP')).toHaveCount(0);
+      await expect(saved.getByTestId('eval-note-VERTICAL_JUMP')).toHaveCount(0);
+    });
+  });
+
   test('a non-writer cannot reach eval report data', async ({ page }) => {
     test.skip(!canTestRoleAuthorization('coach', 'athlete'), 'Needs separate coach and athlete credentials (E2E_ATHLETE_USERNAME / E2E_ATHLETE_PASSWORD)');
     await loginAsAthlete(page);
