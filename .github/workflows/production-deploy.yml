@@ -255,7 +255,7 @@ jobs:
           echo "$UP_OUTPUT"
 
           # `railway up` prints the new deployment's URL (...?id=<uuid>); the wait step follows exactly that deployment
-          DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE 'id=[0-9a-f-]{36}' | head -1 | cut -d= -f2 || true)
+          DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE '[?&]id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1 | cut -d= -f2 || true)
           if [ -z "$DEPLOYMENT_ID" ]; then
             echo "::warning::Could not read the deployment id from railway up; waiting for the newest deployment instead"
           fi
