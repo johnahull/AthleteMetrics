@@ -917,9 +917,12 @@ describe('FLY10 run-in variants', () => {
     expect(metrics(twoLeg('10.000000'))).toEqual(['FLY10_TIME', 'FLY10_TIME_RI10']);
   });
 
-  it.each(['15.000000', '30.000000'])('two-leg fly with Start %s keeps leg 1 and warns about the dropped leg', (start) => {
+  it.each([
+    ['15.000000', 'FLY10_TIME_RI15'],
+    ['30.000000', 'FLY10_TIME_RI30'],
+  ])('two-leg fly with Start %s keeps leg 1 as %s and warns about the dropped leg', (start, code) => {
     const r = twoLeg(start);
-    expect(metrics(r)).toHaveLength(1);
+    expect(r.athletes[0].drills.map(d => [d.metric, d.value])).toEqual([[code, 1.12]]);
     expect(r.warnings.some(w => /Flying 20: no metric for a \d+ yd run-in/.test(w))).toBe(true);
   });
 
@@ -930,14 +933,27 @@ describe('FLY10 run-in variants', () => {
     expect(r.warnings.some(w => /Unsupported drill type/.test(w))).toBe(false);
   });
 
-  it('two-leg fly with Final Time not after Split Time 1 is skipped with a specific warning', () => {
-    const r = twoLeg('20.000000', 1.1, 1.12);
+  it.each([
+    ['final < split', 1.1, 1.12, /Final Time must be after Split Time 1/],
+    ['final == split', 1.12, 1.12, /Final Time must be after Split Time 1/],
+    ['final - split < 0.0005', 1.1204, 1.12, /Final Time must be after Split Time 1/],
+    ['zero split', 2.2, 0, /Split Time 1 must be positive/],
+    ['negative split', 2.2, -0.5, /Split Time 1 must be positive/],
+  ])('two-leg fly with %s is skipped with a specific warning', (_label, time, split, message) => {
+    const r = twoLeg('20.000000', time, split);
     expect(metrics(r)).toEqual([]);
-    expect(r.warnings.some(w => /Final Time must be after Split Time 1/.test(w))).toBe(true);
+    expect(r.warnings.filter(w => /^Flying 20: /.test(w))).toHaveLength(1);
+    expect(r.warnings.some(w => message.test(w))).toBe(true);
   });
 
   it('two-leg fly with Start 0 is still a 20 yd dash', () => {
-    expect(metrics(twoLeg('0'))).toContain('DASH_20YD');
+    // Only the dash itself; the 10-20 fly is the usual derivation from its gate at 10, not a direct leg
+    const r = twoLeg('0');
+    expect(r.athletes[0].drills.map(d => [d.metric, d.value, d.derivedFrom])).toEqual([
+      ['DASH_20YD', 2.2, undefined],
+      ['FLY10_TIME_RI10', 1.08, 'DASH_20YD splits'],
+    ]);
+    expect(r.warnings).toEqual([]);
   });
 
   it('two-leg fly in Metric is not split', () => {
@@ -955,7 +971,10 @@ describe('FLY10 run-in variants', () => {
       row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] }),
       row({ type: 'Dash', time: 4.9, dist: 40, split1: [1.7, 10], gates: [[2.9, 20], [3.9, 30]] }),
     ]);
-    expect(r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME')).toHaveLength(1);
+    const fly10 = r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME');
+    expect(fly10).toHaveLength(1);
+    expect(fly10[0].value).toBe(1.12);
+    expect(fly10[0].derivedFrom).toBeUndefined();
   });
 
   it('warns once per file when the Start Distance column is missing and only 20 yd flies exist', () => {

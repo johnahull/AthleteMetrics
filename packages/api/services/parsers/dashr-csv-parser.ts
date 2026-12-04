@@ -248,13 +248,20 @@ function twoLegFly10(row: DashrRow): { legs: Array<{ metric: string; time: numbe
   if (!first) {
     return { legs: [], problems: [`missing/unsupported Start Distance "${(row['Start Distance'] || '').trim()}"; expected 5, 10, 15, 20 or 30`] };
   }
-  if (!split || !final || final <= split) {
+  const startYd = start as number;
+  if (split === null || split <= 0) {
+    return { legs: [], problems: ['Split Time 1 must be positive'] };
+  }
+  const secondTime = final === null ? 0 : parseFloat((final - split).toFixed(3));
+  if (secondTime <= 0) {
     return { legs: [], problems: ['Final Time must be after Split Time 1'] };
   }
   const legs = [{ metric: first, time: split }];
-  const second = FLY10_YD_BY_START[start! + 10];
-  if (second) legs.push({ metric: second, time: parseFloat((final - split).toFixed(3)) });
-  else return { legs, problems: [`no metric for a ${start! + 10} yd run-in; second 10 yd leg skipped`] };
+  // Assumes Split Distance 1 is measured from the start of the fly zone, so leg 2's run-in is Start + 10.
+  // TODO: verified against one real DashR export only; confirm with more files.
+  const second = FLY10_YD_BY_START[startYd + 10];
+  if (second) legs.push({ metric: second, time: secondTime });
+  else return { legs, problems: [`no metric for a ${startYd + 10} yd run-in; second 10 yd leg skipped`] };
   return { legs, problems: [] };
 }
 
