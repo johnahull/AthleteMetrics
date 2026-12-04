@@ -11,18 +11,20 @@
  * - RAILWAY_SERVICE_ID: Service ID to monitor
  *
  * Optional environment variables:
- * - PREVIOUS_DEPLOYMENT_ID: ID of the deployment running before this deploy; the script waits for a newer one
- *   instead of reporting the old build as the result
+ * - DEPLOYMENT_ID: ID of the deployment that `railway up` started; the script waits for exactly that one
+ * - PREVIOUS_DEPLOYMENT_ID: ID of the deployment running before this deploy; used when DEPLOYMENT_ID is unknown,
+ *   so the old build is never reported as the result
  * - DEPLOYMENT_POLL_INTERVAL: Seconds between status checks (default: 5)
  * - DEPLOYMENT_TIMEOUT: Maximum seconds to wait (default: 300)
  */
 
 import { spawn } from 'child_process';
-import { parseDeploymentList, findNewDeployment } from './lib/deploy-checks.js';
+import { parseDeploymentList, findDeployment, deploymentOutcome } from './lib/deploy-checks.js';
 
 const POLL_INTERVAL = parseInt(process.env.DEPLOYMENT_POLL_INTERVAL || '5', 10) * 1000;
 const TIMEOUT = parseInt(process.env.DEPLOYMENT_TIMEOUT || '300', 10) * 1000;
 const RAILWAY_SERVICE_ID = process.env.RAILWAY_SERVICE_ID;
+const DEPLOYMENT_ID = process.env.DEPLOYMENT_ID || '';
 const PREVIOUS_DEPLOYMENT_ID = process.env.PREVIOUS_DEPLOYMENT_ID || '';
 const MAX_BUFFER_SIZE = 1024 * 1024; // 1MB limit to prevent memory exhaustion
 
@@ -170,7 +172,7 @@ async function getNewDeploymentStatus() {
       '--json'
     ]));
 
-    const deployment = findNewDeployment(deployments, PREVIOUS_DEPLOYMENT_ID);
+    const deployment = findDeployment(deployments, { id: DEPLOYMENT_ID, previousId: PREVIOUS_DEPLOYMENT_ID });
     return deployment && {
       id: deployment.id,
       status: deployment.status,
@@ -222,8 +224,10 @@ async function waitForDeployment() {
         trackedDeploymentId = deployment.id;
         console.log(`🎯 Tracking deployment: ${trackedDeploymentId}`);
       } else if (deployment.id !== trackedDeploymentId) {
-        console.warn(`⚠️  Deployment ID changed! Was ${trackedDeploymentId}, now ${deployment.id}`);
-        console.warn(`   This may indicate we started monitoring the wrong deployment`);
+        // Only possible without DEPLOYMENT_ID: another deployment started while we waited
+        console.error(`❌ Deployment ID changed! Was ${trackedDeploymentId}, now ${deployment.id}`);
+        console.error('   Another deployment replaced the one we were waiting for');
+        return 1;
       }
 
       // Reset consecutive error counter on successful status check
@@ -235,12 +239,13 @@ async function waitForDeployment() {
       }
 
       // Terminal states
-      if (deployment.status === 'SUCCESS') {
+      const outcome = deploymentOutcome(deployment.status);
+      if (outcome === 'success') {
         console.log('✅ Deployment completed successfully');
         return 0;
       }
 
-      if (deployment.status === 'FAILED' || deployment.status === 'CRASHED') {
+      if (outcome === 'failed') {
         console.error(`❌ Deployment ${deployment.status.toLowerCase()}`);
         return 1;
       }
@@ -267,6 +272,8 @@ async function waitForDeployment() {
   // Timeout reached
   console.error(`❌ Deployment timeout after ${TIMEOUT / 1000}s`);
   console.error('   Last status:', lastStatus || 'unknown');
+  console.error('   Railway does not stop the build: it may still go live without the health check and smoke tests.');
+  console.error('   Check the Railway dashboard and https://<production>/api/health before anything else.');
   return 1;
 }
 

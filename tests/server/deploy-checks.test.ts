@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error plain ESM script helper, no type declarations
-import { parseDeploymentList, findNewDeployment, versionMatches } from '../../scripts/lib/deploy-checks.js';
+import { parseDeploymentList, findNewDeployment, findDeployment, deploymentOutcome, versionMatches } from '../../scripts/lib/deploy-checks.js';
 
 describe('parseDeploymentList', () => {
   it('accepts the bare array that Railway CLI 5.x prints', () => {
@@ -54,4 +54,38 @@ describe('versionMatches', () => {
     expect(versionMatches('0.41.0', 'v0.41.1')).toBe(false);
     expect(versionMatches(undefined, 'v0.41.1')).toBe(false);
   });
+});
+
+describe('findDeployment', () => {
+  const list = [{ id: 'other' }, { id: 'ours' }, { id: 'old' }];
+
+  it('finds our deployment by id even when another deployment is newer', () => {
+    expect(findDeployment(list, { id: 'ours', previousId: 'old' })).toEqual({ id: 'ours' });
+  });
+
+  it('returns null until our deployment appears in the list', () => {
+    expect(findDeployment([{ id: 'old' }], { id: 'ours', previousId: 'old' })).toBeNull();
+  });
+
+  it('falls back to the newest deployment that is not the previous one when the id is unknown', () => {
+    expect(findDeployment(list, { id: '', previousId: 'old' })).toEqual({ id: 'other' });
+    expect(findDeployment([{ id: 'old' }], { previousId: 'old' })).toBeNull();
+  });
+});
+
+describe('deploymentOutcome', () => {
+  it('is success only for SUCCESS', () => {
+    expect(deploymentOutcome('SUCCESS')).toBe('success');
+  });
+
+  it.each(['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED', 'CANCELLED'])('is failed for %s', (status) => {
+    expect(deploymentOutcome(status)).toBe('failed');
+  });
+
+  it.each(['INITIALIZING', 'QUEUED', 'WAITING', 'BUILDING', 'DEPLOYING', 'REMOVING', 'SLEEPING', undefined])(
+    'keeps waiting for %s',
+    (status) => {
+      expect(deploymentOutcome(status)).toBe('pending');
+    },
+  );
 });

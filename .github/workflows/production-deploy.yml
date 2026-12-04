@@ -251,7 +251,15 @@ jobs:
           echo "📝 Current deployment (pre-deploy): $CURRENT_DEPLOYMENT"
 
           # Deploy the application (migrations already applied above)
-          railway up --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --environment production --detach
+          UP_OUTPUT=$(railway up --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --environment production --detach 2>&1) || { echo "$UP_OUTPUT"; exit 1; }
+          echo "$UP_OUTPUT"
+
+          # `railway up` prints the new deployment's URL (...?id=<uuid>); the wait step follows exactly that deployment
+          DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE 'id=[0-9a-f-]{36}' | head -1 | cut -d= -f2 || true)
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::warning::Could not read the deployment id from railway up; waiting for the newest deployment instead"
+          fi
+          echo "deployment_id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
 
           echo "✅ Deployment initiated"
         env:
@@ -263,9 +271,10 @@ jobs:
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
           RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
           PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
           DEPLOYMENT_POLL_INTERVAL: 5
-          DEPLOYMENT_TIMEOUT: 300
+          DEPLOYMENT_TIMEOUT: 900
         continue-on-error: true
 
       - name: Run health check
@@ -349,22 +358,25 @@ jobs:
           script: |
             const status = '${{ job.status }}';
             const release = context.payload.release;
+            const wait = '${{ steps.wait.outcome }}';
             const healthCheck = '${{ steps.health-check.outcome }}';
             const smokeTests = '${{ steps.smoke-tests.outcome }}';
-            const rollbackAttempted = (healthCheck === 'failure' || smokeTests === 'failure');
+            const checksFailed = (wait === 'failure' || healthCheck === 'failure' || smokeTests === 'failure');
+            const label = (outcome) => outcome === 'success' ? '✅ Passed' : outcome === 'skipped' ? '⏭️ Skipped' : '❌ Failed';
 
             let body = `## 🚀 Production Deployment ${status === 'success' ? '✅' : '❌'}\n\n`;
             body += `**Release:** ${release.tag_name}\n`;
             body += `**URL:** ${{ secrets.PRODUCTION_URL }}\n`;
-            body += `**Health Check:** ${healthCheck === 'success' ? '✅ Passed' : '❌ Failed'}\n`;
-            body += `**Smoke Tests:** ${smokeTests === 'success' ? '✅ Passed' : smokeTests === 'skipped' ? '⏭️ Skipped' : '❌ Failed'}\n`;
+            body += `**Deployment:** ${wait === 'success' ? '✅ Live' : wait === 'skipped' ? '⏭️ Skipped' : '❌ Did not finish'}\n`;
+            body += `**Health Check:** ${label(healthCheck)}\n`;
+            body += `**Smoke Tests:** ${label(smokeTests)}\n`;
             body += `**Final Status:** ${status}\n`;
 
-            if (rollbackAttempted) {
-              body += `\n### 🔄 Automated Rollback\n`;
-              body += `Deployment health checks failed. Automated rollback was initiated.\n`;
-              body += `Previous deployment was restored to maintain service stability.\n`;
-              body += `\n**Action Required:** Investigate failure and retry deployment.\n`;
+            if (checksFailed) {
+              body += `\n### ⚠️ Deployment needs attention\n`;
+              body += `The deployment did not finish, or its health check or smoke tests failed. No automatic rollback was performed.\n`;
+              body += `The new build may still go live; check ${{ secrets.PRODUCTION_URL }}/api/health for the running version.\n`;
+              body += `\n**Action Required:** Follow the manual rollback steps in the job log if needed, then investigate and retry.\n`;
             } else if (status !== 'success') {
               body += `\n⚠️ Deployment failed before health checks. No rollback performed.\n`;
               body += `Check Railway dashboard: https://railway.app/project/${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}\n`;

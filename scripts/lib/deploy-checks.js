@@ -13,6 +13,22 @@ export function findNewDeployment(deployments, previousId) {
   return newest && newest.id !== previousId ? newest : null;
 }
 
+/**
+ * Our deployment: by id when `railway up` told us the id (another deployment may be newer by then), otherwise the
+ * newest one that is not the previous one. Null until Railway lists it.
+ */
+export function findDeployment(deployments, { id, previousId } = {}) {
+  if (id) return deployments.find((deployment) => deployment.id === id) || null;
+  return findNewDeployment(deployments, previousId);
+}
+
+/** 'success' and 'failed' end the wait; a deployment that was removed, skipped or cancelled will never go live. */
+export function deploymentOutcome(status) {
+  if (status === 'SUCCESS') return 'success';
+  if (['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED', 'CANCELLED'].includes(status)) return 'failed';
+  return 'pending';
+}
+
 /** True when no version is expected, or the health version equals the release tag (a leading "v" is ignored). */
 export function versionMatches(actual, expected) {
   if (!expected) return true;
