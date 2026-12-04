@@ -7,6 +7,7 @@ import express, { type Express } from "express";
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import rateLimit from "express-rate-limit";
 import { sortCodesByGroups, isGenericReport } from "@shared/metric-order";
+import { reportGrowthLine } from "@shared/result-note-copy";
 import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
 import { ReportService } from "../services/report-service";
 import { BIGGEST_CHANGE_PREFIX } from "../services/ai-insights-service";
@@ -4923,6 +4924,18 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
       });
 
       yPos = (doc as any).lastAutoTable.finalY + 10;
+
+      const growthLine = reportGrowthLine(athlete.resultNotesGrowthLine, athlete.resultNotes);
+      if (growthLine) {
+        doc.setFontSize(9);
+        doc.setTextColor(100, 116, 139);
+        const lines = doc.splitTextToSize(growthLine, 182);
+        if (yPos + lines.length * 4 > 280) { doc.addPage(); yPos = 20; }
+        doc.text(lines, 14, yPos - 4);
+        yPos += lines.length * 4;
+        doc.setTextColor(colors.text[0], colors.text[1], colors.text[2]);
+        doc.setFontSize(10);
+      }
     }
 
     // Benchmark comparisons

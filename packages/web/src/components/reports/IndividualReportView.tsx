@@ -26,7 +26,7 @@ import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
-import { ResultNote } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
@@ -348,6 +348,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                 </TableBody>
               ))}
             </Table>
+            <ResultGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}

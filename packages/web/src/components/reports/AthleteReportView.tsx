@@ -41,7 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { ResultNote } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
@@ -302,6 +302,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                 </TableBody>
               ))}
             </Table>
+            <ResultGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}

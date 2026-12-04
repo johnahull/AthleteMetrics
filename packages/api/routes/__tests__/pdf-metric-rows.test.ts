@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { reportGrowthLine } from '@shared/result-note-copy';
 import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from '../pdf-metric-rows';
 
 const groups = [
@@ -224,5 +225,21 @@ describe('buildMeasurementRows result notes', () => {
   it('ignores resultNotes when absent', () => {
     const rows = buildMeasurementRows({ measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText });
     expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+});
+
+describe('reportGrowthLine (individual PDF)', () => {
+  const note = { band: 'behind', note: 'Building.' } as any;
+  it('returns the line when the flag is set and a note is visible', () => {
+    expect(reportGrowthLine(true, { A: note })).toMatch(/Growth timing/);
+  });
+  it.each([
+    ['flag false', false, { A: note }],
+    ['flag absent (old snapshot)', undefined, { A: note }],
+    ['no notes', true, undefined],
+    ['only hidden notes', true, { A: { ...note, hidden: true } }],
+    ['chip without note text', true, { A: { band: 'near', note: null } }],
+  ])('returns null: %s', (_n, flag, notes) => {
+    expect(reportGrowthLine(flag as any, notes as any)).toBeNull();
   });
 });

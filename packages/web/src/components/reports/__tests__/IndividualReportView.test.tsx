@@ -45,7 +45,7 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown> } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
@@ -66,6 +66,7 @@ function renderWith(
       teamAverages: extra.teamAverages ?? { VERTICAL_JUMP: 24 },
       benchmarkComparisons: extra.benchmarkComparisons ?? {},
       resultNotes: extra.resultNotes,
+      resultNotesGrowthLine: extra.resultNotesGrowthLine,
     },
   };
   vi.mocked(useGenerateReport).mockReturnValue({
@@ -296,6 +297,23 @@ describe('IndividualReportView — result notes', () => {
     });
     expect(screen.getByTestId('result-chip')).toHaveTextContent('Near');
     expect(screen.queryByTestId('result-note-text')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — growth line', () => {
+  const notes = { VERTICAL_JUMP: { band: 'behind', note: 'Building.' } };
+  it('shows the line once under the table when flagged and a note is visible', () => {
+    renderWith({}, undefined, { resultNotes: notes, resultNotesGrowthLine: true });
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
+    expect(screen.getByTestId('growth-line')).toHaveTextContent(/Growth timing affects these results/);
+  });
+  it('shows nothing without the flag, or when every note is hidden', () => {
+    renderWith({}, undefined, { resultNotes: notes });
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+  it('shows nothing when the only note is hidden', () => {
+    renderWith({}, undefined, { resultNotes: { VERTICAL_JUMP: { ...notes.VERTICAL_JUMP, hidden: true } }, resultNotesGrowthLine: true });
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
   });
 });
 

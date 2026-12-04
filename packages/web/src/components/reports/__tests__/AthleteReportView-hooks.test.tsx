@@ -66,6 +66,18 @@ describe('AthleteReportView hook order', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
   });
 
+  it('shows the growth line once when flagged and a note is visible, nothing without the flag', async () => {
+    const withNotes = { ...individualData, athlete: { ...(individualData as any).athlete, resultNotes: { FLY10_TIME: { band: 'behind', note: 'Building.' } } } };
+    payload = { ...withNotes, athlete: { ...withNotes.athlete, resultNotesGrowthLine: true } };
+    const { unmount } = render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getAllByTestId('growth-line')).toHaveLength(1));
+    unmount();
+    payload = withNotes;
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('Lucy Ortiz')).toBeInTheDocument());
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+
   it('renders a team report once its data arrives', async () => {
     payload = teamData;
     render(<AthleteReportView report={report('team')} />);
