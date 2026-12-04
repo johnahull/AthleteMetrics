@@ -190,6 +190,10 @@ export interface EvalMetricResultView {
   collegeStandard: { kind: "average"; status: "at_or_better" | "below"; distancePct: number } | null;
   collegeGauge: boolean;
   trend: { change: number; direction: "improved" | "declined" | "unchanged" } | null;
+  /** AM-FEAT-033: absent on models saved before result notes existed */
+  band?: "ahead" | "near" | "behind" | null;
+  trendBand?: "improved" | "declined" | "about_the_same" | null;
+  note?: string | null;
 }
 
 export interface EvalReportModelView {

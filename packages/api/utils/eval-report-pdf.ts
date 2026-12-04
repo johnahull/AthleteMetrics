@@ -162,11 +162,18 @@ function drawCollegeNote(doc: jsPDF, value: number, m: EvalMetricResult, withBar
   doc.text(note, x, y);
 }
 
-function buildMetricRow(m: EvalMetricResult, showCollege: boolean, primary: Rgb, secondary: Rgb): Row {
+const BAND_LABEL = { ahead: PDF_COPY.bandAhead, near: PDF_COPY.bandNear, behind: PDF_COPY.bandBehind } as const;
+const NOTE_FONT = 8;
+const NOTE_LINE_H = 3.8;
+
+function buildMetricRow(doc: jsPDF, m: EvalMetricResult, showCollege: boolean, primary: Rgb, secondary: Rgb): Row {
   // A comparison with named tiers is shown as value only: tier names come from data and are never printed
   const avg = m.comparison?.kind === "average" ? m.comparison : null;
   const college = showCollege ? m.collegeStandard : null;
-  const height = avg ? (college ? ROW_H_COLLEGE : ROW_H) : college ? ROW_H_PLAIN + 3 : ROW_H_PLAIN;
+  const gaugeHeight = avg ? (college ? ROW_H_COLLEGE : ROW_H) : college ? ROW_H_PLAIN + 3 : ROW_H_PLAIN;
+  // AM-FEAT-033: the status sentence sits under the row, across the full width
+  const noteLines = m.note ? textLines(doc, m.note, CONTENT_W, NOTE_FONT) : [];
+  const height = gaugeHeight + (noteLines.length > 0 ? noteLines.length * NOTE_LINE_H + 1.5 : 0);
   return {
     height,
     draw(doc, y, record) {
@@ -175,8 +182,24 @@ function buildMetricRow(m: EvalMetricResult, showCollege: boolean, primary: Rgb,
       doc.setFont("helvetica", "bold");
       doc.setFontSize(10);
       doc.text(m.label, MARGIN, y + 4);
+      if (m.band) {
+        // Neutral grey for every band: the chip states a position, it is not a grade
+        const labelWidth = doc.getTextWidth(m.label);
+        doc.setFontSize(8);
+        doc.setTextColor(...MUTED);
+        doc.text(`  ${BAND_LABEL[m.band]}`, MARGIN + labelWidth, y + 4);
+        doc.setTextColor(...TEXT);
+      }
+      doc.setFont("helvetica", "bold");
       doc.setFontSize(13);
       doc.text(formatValue(m.value, m.unit, m.displayFormat), MARGIN, y + 11);
+      if (noteLines.length > 0) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(NOTE_FONT);
+        doc.setTextColor(...MUTED);
+        noteLines.forEach((line, i) => doc.text(line, MARGIN, y + gaugeHeight + 1 + (i + 1) * NOTE_LINE_H - 1));
+        doc.setTextColor(...TEXT);
+      }
       if (!avg) {
         if (college) drawCollegeNote(doc, college.averageValue, m, false, GAUGE_X, y + 11);
         return;
@@ -276,7 +299,7 @@ function buildSections(doc: jsPDF, model: EvalReportModel, primary: Rgb, seconda
     sections.push({
       kind: "headline",
       title: metrics.some((m) => m.comparison) ? SECTION_TITLES.headline : PDF_COPY.resultsTitle,
-      rows: metrics.map((m) => buildMetricRow(m, showCollege(m), primary, secondary)),
+      rows: metrics.map((m) => buildMetricRow(doc, m, showCollege(m), primary, secondary)),
     });
   }
 
@@ -320,13 +343,21 @@ function buildSections(doc: jsPDF, model: EvalReportModel, primary: Rgb, seconda
     if (rows.length > 0) sections.push({ kind: "strengths", title: PDF_COPY.strengthsTitle, rows });
   }
 
+  // A model with trendBand set (AM-FEAT-033) lists only trends that are far enough apart; a change within the
+  // typical error reads "about the same". A model saved before that has no trendBand and lists every trend as before.
   const trendRows = metrics
-    .filter((m) => m.trend)
+    .filter((m) => m.trend && m.trendBand !== null)
     .map<Row>((m) => {
       const t = m.trend!;
       const amount = formatValue(Math.abs(t.change), m.unit, m.displayFormat);
       const text =
-        t.direction === "improved" ? `${PDF_COPY.trendImproved} ${amount}` : t.direction === "declined" ? `${PDF_COPY.trendDeclined} ${amount}` : PDF_COPY.trendUnchanged;
+        m.trendBand === "about_the_same"
+          ? PDF_COPY.trendSame
+          : t.direction === "improved"
+            ? `${PDF_COPY.trendImproved} ${amount}`
+            : t.direction === "declined"
+              ? `${PDF_COPY.trendDeclined} ${amount}`
+              : PDF_COPY.trendUnchanged;
       return {
         height: 7,
         draw(d: jsPDF, y: number) {
@@ -472,7 +503,7 @@ function cleanModel(model: EvalReportModel): EvalReportModel {
   return {
     ...model,
     athlete: { ...model.athlete, name: winAnsi(model.athlete?.name ?? ""), sport: c(model.athlete?.sport), team: c(model.athlete?.team) },
-    metrics: (model.metrics ?? []).map((m) => ({ ...m, label: winAnsi(m.label), unit: winAnsi(m.unit) })),
+    metrics: (model.metrics ?? []).map((m) => ({ ...m, label: winAnsi(m.label), unit: winAnsi(m.unit), note: c(m.note) })),
     coachNote: c(model.coachNote),
   };
 }

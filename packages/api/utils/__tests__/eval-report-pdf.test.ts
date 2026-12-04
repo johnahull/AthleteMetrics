@@ -318,3 +318,38 @@ describe('eval report PDF: duration (mm:ss) metrics', () => {
     expect(text).toBe(pdfText(buildEvalReportPdf(model(0, true, { metrics: [mile({ displayFormat: 'decimal' })] }), org).doc));
   });
 });
+
+describe('eval report PDF: result notes (AM-FEAT-033)', () => {
+  const NOTE = 'Quick to stop and turn compared with the age group.';
+
+  it('draws the status chip and the note under a metric, and cleans the note to WinAnsi', () => {
+    const m = metric(3, true, { band: 'near', note: 'Doesn’t slow down early.' });
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [m] }), org).doc);
+    expect(text).toContain('Near average');
+    expect(text).toContain("Doesn't slow down early.");
+  });
+
+  it('draws the note for a metric with no gauge, and keeps every row inside the page', () => {
+    const m = metric(3, false, { band: 'ahead', note: NOTE });
+    const { doc, blocks } = buildEvalReportPdf(model(0, false, { metrics: [m] }), org);
+    expect(pdfText(doc)).toContain(NOTE);
+    for (const b of blocks) expect(b.bottom).toBeLessThanOrEqual(EVAL_PDF_BOTTOM_LIMIT);
+  });
+
+  it('draws nothing extra for a model saved before result notes existed', () => {
+    const text = pdfText(buildEvalReportPdf(model(3, true), org).doc);
+    expect(text).not.toContain('Near average');
+    expect(text).not.toContain(NOTE);
+  });
+
+  it('lists a retest trend only when its band says it beats the typical error, "about the same" otherwise', () => {
+    const trend = { change: -0.02, direction: 'improved' as const };
+    const same = metric(1, true, { trend, trendBand: 'about_the_same' });
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [same] }), org).doc);
+    expect(text).toContain('About the same as the last evaluation');
+    expect(text).not.toContain('Improved by');
+
+    const hidden = metric(1, true, { trend, trendBand: null });
+    expect(pdfText(buildEvalReportPdf(model(0, true, { metrics: [hidden] }), org).doc)).not.toContain('Since the last evaluation');
+  });
+});
