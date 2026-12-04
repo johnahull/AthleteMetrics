@@ -1335,8 +1335,15 @@ describe('FLY10 run-in variants', () => {
         expect(find(drills([row({ type: 'Dash', time: 1.6, dist: 10, split1: [1.0, 5] })]), 'TOP_SPEED_MPH')).toHaveLength(0);
       });
 
-      it('flags a value outside 10-25 mph', () => {
-        const r = drills([row({ type: 'Dash', time: 5.0, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] })]);
+      it('judges each gap on its own: a glitched gate does not hide the in-range gaps of the row', () => {
+        // Gate 50 at 6.0: 40-50 is 0.6 s (34 mph, outlier); 30-40 (1.1 s, 18.6 mph) is the fastest in range
+        const r = drills([row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.0, 50]] })]);
+        expect(mph(r)).toEqual([[18.6, 'mph', 'DASH_60YD splits', false]]);
+      });
+
+      it('flags a value outside 10-25 mph when no gap is in range', () => {
+        // The only gap, 10-20, is 0.7 s
+        const r = drills([row({ type: 'Dash', time: 2.5, dist: 20, split1: [1.8, 10] })]);
         const [d] = find(r, 'TOP_SPEED_MPH');
         expect([d.value, d.isOutlier]).toEqual([29.22, true]);
         expect(d.outlierReason).toMatch(/mph/);

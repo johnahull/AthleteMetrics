@@ -538,7 +538,8 @@ export function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedD
         .filter(([start]) => start >= 10 && gates.has(start + 10))
         .map(([start, t0]) => parseFloat((gates.get(start + 10)! - t0).toFixed(3)))
         .filter(t => t > 0);
-      if (tens.length > 0) consider(MetricType.TOP_SPEED_MPH, parseFloat((MPH_OVER_10_YD / Math.min(...tens)).toFixed(2)));
+      // Each gap on its own, so one glitched gate (an outlier) never hides the row's in-range gaps
+      for (const t of tens) consider(MetricType.TOP_SPEED_MPH, parseFloat((MPH_OVER_10_YD / t).toFixed(2)));
     }
   }
 
