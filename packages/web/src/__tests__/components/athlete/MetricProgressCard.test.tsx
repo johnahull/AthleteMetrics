@@ -105,6 +105,7 @@ describe('MetricProgressCard', () => {
 
       const trendBadge = screen.getByTestId('trend-badge');
       expect(trendBadge).toHaveTextContent('Better than last test');
+      expect(trendBadge).toHaveAttribute('aria-label', 'Performance trend: Better than last test');
       expect(trendBadge).toHaveClass('bg-green-700'); // white text >= 4.5:1
       expect(screen.getByTestId('trend-icon-better')).toBeInTheDocument();
       expect(screen.getByTestId('comparison-text')).toHaveClass('text-green-700');

@@ -94,7 +94,7 @@ export function LastSessionCard({ measurements, isYouth = false, ageConfirmed = 
             )}
           </>
         )}
-        <Link href="/my-measurements" className="inline-block text-sm text-blue-600 hover:underline">
+        <Link href="/my-measurements" className="mt-2 inline-block text-sm text-blue-600 hover:underline">
           See all my results
         </Link>
       </CardContent>
