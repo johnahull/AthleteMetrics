@@ -859,7 +859,7 @@ export function registerAnalyticsRoutes(app: Express) {
 
       // The athlete reads all their own organizations; anyone else needs coach / org admin there (site admins: all)
       const isSelf = user.id === athleteId;
-      const readable = isSelf ? new Set(athleteOrgIds) : await writerOrgIds(user, athleteOrgIds);
+      const readable = isSelf || isSiteAdmin(user) ? new Set(athleteOrgIds) : await writerOrgIds(user, athleteOrgIds);
       const organizationId = athleteOrgIds.find((id) => readable.has(id)) ?? null;
       // The athlete always resolves an organization here unless they have none (independent athlete): allowed, no tiers
       if (!organizationId && !isSelf && !isSiteAdmin(user)) {

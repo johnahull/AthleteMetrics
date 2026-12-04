@@ -69,7 +69,12 @@ interface GoalCreationWizardProps {
   metricTypesError?: boolean;
   onCreateGoal: (goal: GoalCreationData) => void | Promise<void>;
   onCancel: () => void;
-  /** Prefill (e.g. "Set as goal" on the dashboard): a target-value goal for this metric, starting at step 3 */
+  /**
+   * Prefill (e.g. "Set as goal" on the dashboard): a target-value goal for this metric, starting at step 3.
+   * Contract: initialMetric / initialTarget are read once, at the first render. When you pass them, mount the
+   * wizard only after availableMetrics has loaded (pages/my-goals.tsx does); mounted earlier, the wizard starts at
+   * step 1 and ignores the prefill.
+   */
   initialMetric?: string;
   initialTarget?: number;
 }
