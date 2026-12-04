@@ -2052,7 +2052,7 @@ export function registerReportRoutes(app: Express) {
         // Atomic with COPPA deletion (see coach-notes): wait for it and see the athlete deleted
         const [athlete] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, athleteId)).for('share');
         if (!athlete || athlete.deletedAt) return undefined;
-        // shortcut: read-modify-write of a small map; two coaches saving different metrics at the same instant could drop one
+        // The FOR UPDATE below serializes this read-modify-write, so two coaches saving different metrics both land
         const [fresh] = await tx.select({ resultNotes: reports.resultNotes }).from(reports).where(eq(reports.id, report.id)).for('update');
         const next: StoredResultNotes = { ...(fresh?.resultNotes ?? {}) };
         for (const [code, change] of Object.entries(patch)) {
