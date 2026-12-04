@@ -232,6 +232,13 @@ describe('summarizeFourWeeks', () => {
     expect(summary!.prCount).toBe(0);
   });
 
+  it('ignores future-dated rows: they change no best, no previous best and no PR', () => {
+    const past = [m('FLY10_TIME', 1.40, '2026-10-01'), m('FLY10_TIME', 1.30, '2026-11-20')];
+    const withFuture = [...past, m('FLY10_TIME', 1.00, '2026-12-20')];
+    expect(summarizeFourWeeks(withFuture, undefined, today)).toEqual(summarizeFourWeeks(past, undefined, today));
+    expect(summarizeFourWeeks([m('FLY10_TIME', 1.4, '2026-12-20')], undefined, today)).toBeNull();
+  });
+
   it('returns null when nothing was tested in the last 28 days', () => {
     expect(summarizeFourWeeks([m('FLY10_TIME', 1.4, '2026-11-01')], undefined, today)).toBeNull();
   });
