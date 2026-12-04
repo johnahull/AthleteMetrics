@@ -308,21 +308,29 @@ describe('device import keeps every run', () => {
   });
 
   describe('a Flying 20 re-import over #831 rows (two FLY10 drill rows per run, no runAt)', () => {
-    // #831 stored "12/3/2026"-dated runs with runIndex but no runAt
-    const old831 = async () => {
+    // As #831 committed a "12/3/2026"-dated file: per file row a FLY10_TIME drill row and, for a Flying 20, the
+    // FLY10_TIME_RI30 row right after it; each its own runId, runIndex counted per code in file order, no runAt
+    const old831 = async (fileRows: Array<['fly10', number] | ['fly20', number, number]>) => {
       const [b] = await db.insert(importBatches).values({
         organizationId: orgId, source: 'dashr_csv', fileName: 'old831.csv', sessionDate: DATE, status: 'completed',
         createdBy: coachId, committedBy: coachId, committedAt: new Date(), measurementsCreated: 4,
         athletesImported: 1, expiresAt: new Date(),
       }).returning();
-      const pairs: Array<[string, number, number]> = [['FLY10_TIME', 1.12, 0], ['FLY10_TIME_RI30', 1.08, 0], ['FLY10_TIME', 1.17, 1], ['FLY10_TIME_RI30', 1.1, 1]];
-      await db.insert(measurements).values(pairs.map(([metric, value, runIndex]) => ({
-        userId: athleteId, submittedBy: coachId, date: DATE, age: 16, metric, value: String(value), units: 's',
-        isVerified: true, organizationId: orgId, importSource: 'dashr_csv', importBatchId: b.id,
-        notes: 'Imported from old831.csv',
-        calculationMetadata: { formula: 'direct_import', runId: `old831-${metric}-${runIndex}`, runIndex, sourceValues: {}, calculatedAt: new Date().toISOString() },
-      })) as any);
+      const legs: Array<[string, number]> = fileRows.flatMap((r): Array<[string, number]> =>
+        r[0] === 'fly10' ? [['FLY10_TIME', r[1]]] : [['FLY10_TIME', r[1]], ['FLY10_TIME_RI30', parseFloat((r[2] - r[1]).toFixed(3))]]);
+      const counts: Record<string, number> = {};
+      const t0 = Date.now();
+      await db.insert(measurements).values(legs.map(([metric, value], i) => {
+        const runIndex = counts[metric] = (counts[metric] ?? -1) + 1;
+        return {
+          userId: athleteId, submittedBy: coachId, date: DATE, age: 16, metric, value: String(value), units: 's',
+          isVerified: true, organizationId: orgId, importSource: 'dashr_csv', importBatchId: b.id,
+          notes: 'Imported from old831.csv',
+          calculationMetadata: { formula: 'direct_import', runId: `old831-${suffix}-${i}`, runIndex, sourceValues: {}, calculatedAt: new Date(t0 + 5 * i).toISOString() },
+        };
+      }) as any);
     };
+    const OLD: Array<['fly20', number, number]> = [['fly20', 1.12, 2.2], ['fly20', 1.17, 2.27]];
     const fly20 = (time: string, split: number, final: number) => {
       const cols = new Array(57).fill('');
       Object.assign(cols, { 0: `10/20/2026 ${time}`, 1: 'Ana', 3: lastName, 4: 'Flying', 6: 'Imperial', 7: '20', 8: String(split), 9: '10', 26: String(final), 27: '20' });
@@ -332,7 +340,7 @@ describe('device import keeps every run', () => {
     const values = async (metric: string) => (await rows(metric)).map((r) => Number(r.value)).sort();
 
     it('replace deletes the old rows and leaves one FLY20_TIME per run with its 2 splits', async () => {
-      await old831();
+      await old831(OLD);
       const { result } = await importFile(FILE, 'replace');
       expect(result.measurementsReplaced).toBe(4);
       expect(await values('FLY20_TIME')).toEqual([2.2, 2.27]);
@@ -342,8 +350,16 @@ describe('device import keeps every run', () => {
       expect(splits).toHaveLength(4);
     });
 
+    it('a standalone Flying 10 first in the old file (same value as a split, leg indices shifted) survives a replace', async () => {
+      await old831([['fly10', 1.12], ...OLD]);
+      const { result } = await importFile(FILE, 'replace');
+      expect(result.measurementsReplaced).toBe(4);
+      const fly10 = (await rows('FLY10_TIME')).filter((r) => !(r.calculationMetadata as any)?.parentMetric);
+      expect(fly10.map((r) => [Number(r.value), (r.calculationMetadata as any).runIndex])).toEqual([[1.12, 0]]);
+    });
+
     it('skip skips both runs and leaves the old rows', async () => {
-      await old831();
+      await old831(OLD);
       const { result } = await importFile(FILE, 'skip');
       expect(result.measurementsSkipped).toBe(6);
       expect(await rows('FLY20_TIME')).toHaveLength(0);
