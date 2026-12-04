@@ -109,6 +109,11 @@ describe('metric-trend-utils', () => {
         expect(calculateMetricTrend(better, 'VERTICAL_JUMP', undefined, { units: 'in', isYouth: true })?.note).toBeNull();
       });
 
+      it('has no double space when units are omitted', () => {
+        const trend = calculateMetricTrend(lower, 'VERTICAL_JUMP');
+        expect(trend?.comparisonText).not.toMatch(/\s{2}/);
+      });
+
       it('never says declining or worse', () => {
         const trend = calculateMetricTrend(lower, 'VERTICAL_JUMP', undefined, { units: 'in' });
         const text = `${trend?.badgeText} ${trend?.comparisonText} ${trend?.note}`;

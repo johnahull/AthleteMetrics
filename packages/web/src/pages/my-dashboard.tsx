@@ -248,7 +248,7 @@ export default function MyDashboardPage() {
       {isWellnessEnabled && <PendingTasksBanner />}
 
       {/* Last session in plain sentences */}
-      <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} />
+      <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
 
       {/* Performance Metrics Grid (includes PRs), most recently tested first */}
       {metricOrder.recent.length > 0 && (

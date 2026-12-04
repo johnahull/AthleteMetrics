@@ -45,6 +45,12 @@ describe('calculateMonthlyMeasurementCount', () => {
 });
 
 describe('noiseBand', () => {
+  it('has a positive floor when the reference is 0', () => {
+    expect(noiseBand('UNKNOWN_METRIC', 0)).toBeGreaterThan(0);
+    expect(compareToPrevious(0, 0, 'UNKNOWN_METRIC').status).toBe('same');
+    expect(compareToPrevious(5e-7, 0, 'UNKNOWN_METRIC').status).toBe('same');
+  });
+
   it('uses the per-test band in the test units', () => {
     expect(noiseBand('RSI', 2)).toBe(0.15);
     expect(noiseBand('VERTICAL_JUMP', 30)).toBe(1.0);

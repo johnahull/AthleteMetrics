@@ -61,8 +61,16 @@ describe('LastSessionCard', () => {
     expect(screen.getByTestId('last-session-note')).toHaveTextContent('One test is one snapshot');
     expect(screen.getByTestId('last-session-note')).not.toHaveTextContent(/Growth spurts/);
     unmount();
-    render(<LastSessionCard measurements={measurements} isYouth />);
+    render(<LastSessionCard measurements={measurements} isYouth ageConfirmed />);
     expect(screen.getByTestId('last-session-note')).toHaveTextContent('Growth spurts can slow you down for a while.');
+  });
+
+  it('hides the growth sentence while the age is unconfirmed, and for 14 and older', () => {
+    const { unmount } = render(<LastSessionCard measurements={measurements} isYouth />);
+    expect(screen.getByTestId('last-session-note')).not.toHaveTextContent(/Growth spurts/);
+    unmount();
+    render(<LastSessionCard measurements={measurements} isYouth={false} ageConfirmed />);
+    expect(screen.getByTestId('last-session-note')).not.toHaveTextContent(/Growth spurts/);
   });
 
   it('has no note when nothing is lower', () => {

@@ -290,7 +290,7 @@ const INCH_BAND_METRICS = new Set(['VERTICAL_JUMP', 'JUMP_CMJ_HOH', 'JUMP_CMJ_SL
 /** Noise band for a metric, in the units the result is recorded in. `reference` sizes the 1% fallback. */
 export function noiseBand(metric: string, reference: number, units?: string): number {
   const band = NOISE_BANDS[metric];
-  if (band === undefined) return Math.abs(reference) * 0.01;
+  if (band === undefined) return Math.max(Math.abs(reference) * 0.01, 1e-6);
   return units === 'cm' && INCH_BAND_METRICS.has(metric) ? band * 2.54 : band;
 }
 

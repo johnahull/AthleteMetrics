@@ -26,9 +26,11 @@ interface LastSessionCardProps {
   measurements: Array<{ metric: string; value: string | number; date: string; units?: string | null }>;
   /** Under 14 or unknown birth date: a lower result also gets the growth-spurt sentence. */
   isYouth?: boolean;
+  /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
+  ageConfirmed?: boolean;
 }
 
-export function LastSessionCard({ measurements, isYouth = false }: LastSessionCardProps) {
+export function LastSessionCard({ measurements, isYouth = false, ageConfirmed = false }: LastSessionCardProps) {
   const { getLabel, getUnit, formats, types } = useMetricLabels();
 
   const summary = useMemo(
@@ -87,7 +89,7 @@ export function LastSessionCard({ measurements, isYouth = false }: LastSessionCa
             </ul>
             {hasLower && (
               <p data-testid="last-session-note" className="text-xs text-gray-600">
-                {isYouth ? `${SNAPSHOT_NOTE} ${GROWTH_NOTE}` : SNAPSHOT_NOTE}
+                {isYouth && ageConfirmed ? `${SNAPSHOT_NOTE} ${GROWTH_NOTE}` : SNAPSHOT_NOTE}
               </p>
             )}
           </>
