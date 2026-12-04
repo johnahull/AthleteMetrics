@@ -296,12 +296,14 @@ export function MetricProgressCard({
     },
   };
 
+  const today = todayYmd();
+
   return (
     <Card
       data-testid="metric-progress-card"
       data-last-test-date={measurements.reduce((latest, m) => {
         const day = String(m.date).slice(0, 10);
-        return day > latest && day <= todayYmd() ? day : latest;
+        return day > latest && day <= today ? day : latest;
       }, '')}
       className="hover:shadow-md transition-shadow"
       aria-label={`${displayName} performance progress card`}
@@ -324,6 +326,7 @@ export function MetricProgressCard({
           {trendData && (
             <Badge
               data-testid="trend-badge"
+              aria-label={`Performance trend: ${trendData.badgeText}`}
               className={`${getTrendBadgeColor(trendData.trend)} text-white`}
             >
               <span className="flex items-center gap-1">

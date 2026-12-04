@@ -320,6 +320,8 @@ export function describeChange(
   const text = durationFormat
     ? formatMeasurement(amount, durationFormat)
     : formatValueWithUnit(String(Number(amount.toFixed(2))), units);
+  // "faster/slower" only for timed lower-is-better metrics (seconds or m:ss). A lower-is-better metric in
+  // other units reads "lower/higher", which sounds like the wrong direction: revisit if one is ever added.
   const timed = lowerIsBetter && (units === 's' || durationFormat?.displayFormat === 'duration');
   const word = change < 0 ? (timed ? 'faster' : 'lower') : timed ? 'slower' : 'higher';
   return `${text} ${word}`;
