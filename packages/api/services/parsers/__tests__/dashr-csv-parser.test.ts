@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { DashrCsvParser, parseSpeedValue, parseCsvLine } from '../dashr-csv-parser';
+import { DashrCsvParser, parseSpeedValue, parseCsvLine, deriveYardFly10sForAthlete } from '../dashr-csv-parser';
 
 const parser = new DashrCsvParser();
 
@@ -974,11 +974,12 @@ describe('FLY10 run-in variants', () => {
     });
 
     it('a Start 0 row is still a 20 yd dash', () => {
-      // Only the dash itself; the 10-20 fly is the usual derivation from its gate at 10
+      // Only the dash itself; the 10-20 fly and the top speed are the usual derivations from its gate at 10
       const r = parsed([fly20('0', 2.2, 1.12)]);
       expect(r.athletes[0].drills.map(d => [d.metric, d.value, d.derivedFrom])).toEqual([
         ['DASH_20YD', 2.2, undefined],
         ['FLY10_TIME_RI10', 1.08, 'DASH_20YD splits'],
+        ['TOP_SPEED_MPH', 18.94, 'DASH_20YD splits'],
       ]);
       expect(r.warnings).toEqual([]);
     });
@@ -1298,6 +1299,62 @@ describe('FLY10 run-in variants', () => {
         for (const [code, value] of [['FLY10_TIME_RI10', 1.3], ['FLY10_TIME', 1.2], ['FLY10_TIME_RI30', 1.1], ['FLY20_TIME', 2.3]] as const) {
           expect(find(r, code).map(d => [d.value, d.derivedFrom])).toEqual([[value, 'DASH_60YD splits']]);
         }
+      });
+    });
+
+    describe('TOP_SPEED_MPH from the fastest exact 10 yd gap of a yard dash', () => {
+      const mph = (r: ReturnType<typeof drills>) =>
+        find(r, 'TOP_SPEED_MPH').map(d => [d.value, d.units, d.derivedFrom, d.isOutlier ?? false]);
+
+      it('a 60 with gates 10-50: DASH_60YD with 5 splits, the flies, and top speed from the fastest 10 (50-60)', () => {
+        const r = drills([row({ type: 'Dash', time: 7.55, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] })]);
+        expect(find(r, 'DASH_60YD')[0].splits).toHaveLength(5);
+        expect(['FLY10_TIME', 'FLY10_TIME_RI30', 'FLY20_TIME'].every(c => find(r, c).length === 1)).toBe(true);
+        // 36000 / 1760 / 1.05 s
+        expect(mph(r)).toEqual([[19.48, 'mph', 'DASH_60YD splits', false]]);
+      });
+
+      it('a 60 with no 50 yd gate uses only the gaps it has', () => {
+        const r = drills([row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40]] })]);
+        expect(mph(r)).toEqual([[18.6, 'mph', 'DASH_60YD splits', false]]); // 1.1 s, 30-40
+      });
+
+      it('a 40 alone: its Final Time stands in for the missing 40 yd gate', () => {
+        expect(mph(drills([dash40()]))).toEqual([[22.73, 'mph', 'DASH_40YD splits', false]]); // 0.9 s, 30-40
+      });
+
+      it('a 30 with one 10 yd gap', () => {
+        const r = drills([row({ type: 'Dash', time: 4.3, dist: 30, split1: [3.1, 20] })]);
+        expect(mph(r)).toEqual([[17.05, 'mph', 'DASH_30YD splits', false]]);
+      });
+
+      it('never counts the 5 yd gate pair or the start leg', () => {
+        // 5 -> 10 is 0.6 s over 5 yd (34 mph if read as 10 yd); 0 -> 10 is 1.6 s; only 10 -> 20 (1.3 s) counts
+        const r = drills([row({ type: 'Dash', time: 2.9, dist: 20, split1: [1.0, 5], gates: [[1.6, 10]] })]);
+        expect(mph(r)).toEqual([[15.73, 'mph', 'DASH_20YD splits', false]]);
+        expect(find(drills([row({ type: 'Dash', time: 1.6, dist: 10, split1: [1.0, 5] })]), 'TOP_SPEED_MPH')).toHaveLength(0);
+      });
+
+      it('flags a value outside 10-25 mph', () => {
+        const r = drills([row({ type: 'Dash', time: 5.0, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] })]);
+        const [d] = find(r, 'TOP_SPEED_MPH');
+        expect([d.value, d.isOutlier]).toEqual([29.22, true]);
+        expect(d.outlierReason).toMatch(/mph/);
+      });
+
+      it('a 40 and a 60 on one day give one row, the fastest', () => {
+        const r = drills([
+          dash40(),
+          row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] }),
+        ]);
+        expect(mph(r)).toEqual([[22.73, 'mph', 'DASH_40YD splits', false]]);
+      });
+
+      it('a direct TOP_SPEED_MPH blocks the derivation', () => {
+        const direct = { metric: 'TOP_SPEED_MPH', value: 19.9, units: 'mph', runIndex: 0 };
+        const dash = parser.parse(csv([dash40()])).athletes[0].drills.find(d => d.metric === 'DASH_40YD')!;
+        expect(deriveYardFly10sForAthlete([direct, dash]).some(d => d.metric === 'TOP_SPEED_MPH')).toBe(false);
+        expect(deriveYardFly10sForAthlete([dash]).some(d => d.metric === 'TOP_SPEED_MPH')).toBe(true);
       });
     });
 

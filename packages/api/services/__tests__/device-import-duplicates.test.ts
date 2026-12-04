@@ -297,6 +297,25 @@ describe('decideDuplicate: one value per day (derived fly, RSI)', () => {
       .toEqual({ kind: 'skip', skipped: 1 });
   });
 
+  describe('derived TOP_SPEED_MPH (higher is better)', () => {
+    const speed = (value: number): DuplicateDrill => ({ metric: 'TOP_SPEED_MPH', value, derivedFrom: 'DASH_60YD splits' });
+    const isSpeed = (code: string) => code === 'TOP_SPEED_MPH';
+
+    it('a derived replace never deletes a direct TOP_SPEED_MPH (with a runAt, or a kept run without one)', () => {
+      const direct = [drillRow('TOP_SPEED_MPH', 21.0, T9), row('TOP_SPEED_MPH', 17.0, { runIndex: 0 })];
+      const derived = derivedRow('TOP_SPEED_MPH', 18.0, 'DASH_40YD splits');
+      expect(decide([...direct, derived], speed(19.0), 'replace', undefined, isSpeed).decision)
+        .toEqual({ kind: 'insert', deleteIds: [derived.id] });
+      expect(decide(direct, speed(19.0), 'replace', undefined, isSpeed).decision).toEqual({ kind: 'insert', deleteIds: [] });
+    });
+
+    it('a slower derived replace keeps the faster earlier row; a faster one replaces it', () => {
+      const rows = [derivedRow('TOP_SPEED_MPH', 20.0, 'DASH_40YD splits')];
+      expect(decide(rows, speed(19.0), 'replace', undefined, isSpeed).decision).toEqual({ kind: 'skip', skipped: 1 });
+      expect(decide(rows, speed(21.0), 'replace', undefined, isSpeed).decision).toEqual({ kind: 'insert', deleteIds: [rows[0].id] });
+    });
+  });
+
   it('RSI still counts every earlier row of the day, whatever its runAt', () => {
     const rows = [drillRow('RSI', 2.0), drillRow('RSI', 2.1, T9)];
     expect(decide(rows, { metric: 'RSI', value: 2.5 }, 'replace', undefined, higherIsBetter).decision)
