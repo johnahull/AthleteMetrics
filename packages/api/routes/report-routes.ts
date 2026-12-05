@@ -2041,7 +2041,12 @@ export function registerReportRoutes(app: Express) {
       const patch = resultNotesPatchSchema.parse(req.body);
 
       // The metrics that currently have a result, with their current band
-      const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId);
+      // Access revoked between the role check above and this call: the same 404 as any non-writer
+      const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId).catch((e) => {
+        if (e instanceof Error && e.message === 'Access denied to this report') return null;
+        throw e;
+      });
+      if (!current) return res.status(404).json(REPORT_NOT_FOUND);
       const unknownCodes = Object.keys(patch).filter((code) => !current[code]);
       if (unknownCodes.length > 0) {
         return res.status(400).json({ message: `No result note for: ${unknownCodes.join(', ')}` });
