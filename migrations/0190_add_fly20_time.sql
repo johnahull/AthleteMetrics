@@ -26,7 +26,8 @@ SELECT 'FLY20_TIME', '20-Yard Fly, 20 yd run-in', base.category, base.unit, base
        1.6, 6.0, base.decimal_precision, base.color, base.icon
   FROM site_metrics base
  WHERE base.code = 'FLY10_TIME'
--- color and icon are deliberately not updated, so admin customisations survive a re-run.
+-- color and icon are deliberately not updated, so admin customisations survive a re-run. is_active and
+-- is_system_default are left out too: an admin may have deactivated the metric, and a re-run must not undo that.
 ON CONFLICT (code) DO UPDATE SET
   label = EXCLUDED.label,
   category = EXCLUDED.category,
