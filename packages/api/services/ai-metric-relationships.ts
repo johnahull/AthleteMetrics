@@ -66,16 +66,25 @@ export const SLOW_PERCENTILE = 40;
 export const GOOD_PERCENTILE = 60;
 /** EUR is stored to two decimals: CMJ / SJ within this of the EUR means the three values come from one derived row. */
 export const EUR_ROUNDING = 0.01;
+/**
+ * A device import stores a derived top speed to two decimals and a fly to three: 36000/1760 mph over the fly time within
+ * this of the top speed means both come from the same 10 yards of one dash. A derived row has no link to the dash's run.
+ */
+export const SAME_TEN_YARDS_MPH = 0.02;
 
 const START_YD = "DASH_10YD";
 const TWENTY_YD = "DASH_20YD";
 // Fly times after a run-in of 15 yards or more (FLY10_TIME is the 20-yard run-in) and top speed: close to top speed
 // Metre codes (FLY10M_TIME, DASH_*M) are left out on purpose: their run-in is not known, and the split and mph facts here are in yards
-const LATE_SPEED_CODES = ["FLY10_TIME", "FLY10_TIME_RI15", "FLY10_TIME_RI30", "TOP_SPEED", "TOP_SPEED_MPH"];
+const LATE_SPEED_CODES = ["FLY10_TIME", "FLY10_TIME_RI15", "FLY10_TIME_RI30", "FLY20_TIME", "TOP_SPEED", "TOP_SPEED_MPH"];
 const EUR_CODE = "POWER_EUR";
 const CMJ = "JUMP_CMJ_HOH";
 const SJ = "JUMP_SJ_HEIGHT";
 const AGILITY_5105 = "AGILITY_5105";
+const TOP_SPEED_MPH = "TOP_SPEED_MPH";
+// 10 yd fly codes a dash's gates give (the derived top speed is one of their gaps)
+const YARD_FLY10_CODES = ["FLY10_TIME_RI10", "FLY10_TIME", "FLY10_TIME_RI15", "FLY10_TIME_RI30"];
+const MPH_OVER_10_YD = 36000 / 1760;
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 const EPS = 1e-9;
@@ -138,6 +147,18 @@ export const RELATIONSHIPS: Relationship[] = [
       return round3(turns - straight) >= TURN_COST_MIN_S - EPS;
     },
     text: "Straight speed is fine; the turns cost time. This does not show a mobility problem.",
+  },
+  {
+    // shortcut: fires on value proximity (±SAME_TEN_YARDS_MPH) and cannot tell a gate-derived top speed from a radar or
+    // GPS one; a manual value that lands this close to a fly time is rare. Upgrade when the row records its source.
+    id: "top-speed-is-a-fly",
+    metrics: [TOP_SPEED_MPH, ...YARD_FLY10_CODES],
+    when: ({ values }) => {
+      const mph = values[TOP_SPEED_MPH];
+      if (!(mph > 0)) return false;
+      return YARD_FLY10_CODES.some((c) => values[c] > 0 && Math.abs(MPH_OVER_10_YD / values[c] - mph) <= SAME_TEN_YARDS_MPH + EPS);
+    },
+    text: "Top speed was worked out from the same ten yards as a fly time, so the two are one result: count them as one strength or one area to work on, never as two.",
   },
 ];
 

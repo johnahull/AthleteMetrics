@@ -95,6 +95,23 @@ describe('SprintRunsCard', () => {
     expect(rows[1].querySelectorAll('[data-faster="true"]')).toHaveLength(0);
   });
 
+  it('shows 50 and 60 yd columns only when the athlete has a 60 yd run', () => {
+    const { unmount } = render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+    for (const name of ['50 yd', '60 yd']) expect(screen.queryByRole('columnheader', { name })).not.toBeInTheDocument();
+    unmount();
+
+    const runId = 'sixty';
+    const date = '2026-10-18';
+    const p = 'DASH_60YD';
+    const sixty = [
+      m({ metric: p, value: 7.3, date, runId }),
+      ...[[10, 1.84], [20, 3.12], [30, 4.3], [40, 5.42], [50, 6.52]].map(([d, v]) =>
+        m({ metric: `DASH_${d}YD`, value: v, date, runId, split: true, parentMetric: p })),
+    ];
+    render(<SprintRunsCard measurements={[...OLD, ...NEW, ...sixty]} />);
+    for (const name of ['50 yd', '60 yd']) expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
+  });
+
   it('shows an em dash for a gate or interval a run does not have', () => {
     const partial = [
       m({ metric: 'DASH_20YD', value: 3.2, date: '2026-10-20', runId: 'p' }),

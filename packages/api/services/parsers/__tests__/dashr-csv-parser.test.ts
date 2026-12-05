@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { DashrCsvParser, parseSpeedValue, parseCsvLine, twoLegFly10 } from '../dashr-csv-parser';
+import { DashrCsvParser, parseSpeedValue, parseCsvLine, deriveYardFly10sForAthlete } from '../dashr-csv-parser';
 
 const parser = new DashrCsvParser();
 
@@ -84,6 +84,11 @@ describe('DashrCsvParser run dates', () => {
       expect(parser.getSessionDates(makeCsv([row(date)]))).toEqual([]);
     },
   );
+
+  it('reads the run time of an unpadded date (DashR writes 12/3/2026 15:29:00)', () => {
+    const result = parser.parse(makeCsv([row('12/3/2026 15:29:00'), row('1/5/2026 9:05')]));
+    expect(result.athletes[0].drills.map(d => d.runAt)).toEqual(['2026-12-03T15:29:00', '2026-01-05T09:05:00']);
+  });
 
   it('warns about rows left out of a session because their date is unreadable', () => {
     // The comma-only line a spreadsheet leaves behind is not a result row, so it is not counted
@@ -918,91 +923,116 @@ describe('FLY10 run-in variants', () => {
     expect(result.athletes[0].drills.map(d => d.metric)).toEqual([code]);
   });
 
-  it('splits a 20 yd fly zone (Start 20, split at 10) into a 20 yd and a 30 yd run-in 10 yd fly', () => {
-    const result = drills([row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] })]);
-    const byMetric = Object.fromEntries(result.athletes[0].drills.map(d => [d.metric, d.value]));
-    expect(Object.keys(byMetric).sort()).toEqual(['FLY10_TIME', 'FLY10_TIME_RI30']);
-    expect(byMetric.FLY10_TIME).toBeCloseTo(1.12);
-    expect(byMetric.FLY10_TIME_RI30).toBeCloseTo(1.08);
-    expect(result.warnings).toEqual([]);
-  });
+  describe('Flying 20 (Start 20, gate at 10, Final Distance 20): one FLY20_TIME run with two 10 yd splits', () => {
+    const fly20 = (start: string | undefined, time = 2.2, split?: number, date?: string) =>
+      row({ type: 'Flying', start, time, dist: 20, ...(split === undefined ? {} : { split1: [split, 10] as [number, number] }), date });
+    const parsed = (rows: string[]) => drills(rows);
+    const shape = (r: ReturnType<typeof drills>) =>
+      (r.athletes[0]?.drills ?? []).map(d => ({
+        metric: d.metric,
+        value: d.value,
+        splits: d.splits?.map(s => [s.metric, s.value]),
+      }));
 
-  it('numbers repeated two-leg fly runs per metric', () => {
-    const result = drills([
-      row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10], date: '01/01/2025' }),
-      row({ type: 'Flying', start: '20', time: 2.27, dist: 20, split1: [1.17, 10], date: '01/02/2025' }),
-    ]);
-    const runs = (m: string) => result.athletes[0].drills.filter(d => d.metric === m).map(d => d.runIndex);
-    expect(runs('FLY10_TIME_RI30')).toEqual([0, 1]);
-    expect(runs('FLY10_TIME')).toEqual([0, 1]);
-  });
+    it('gives one FLY20_TIME drill (Final Time) with FLY10_TIME (split) and FLY10_TIME_RI30 (final - split)', () => {
+      const r = parsed([fly20('20.000000', 2.2, 1.12)]);
+      expect(shape(r)).toEqual([
+        { metric: 'FLY20_TIME', value: 2.2, splits: [['FLY10_TIME', 1.12], ['FLY10_TIME_RI30', 1.08]] },
+      ]);
+      expect(r.athletes[0].drills[0].runAt).toBe('2025-01-01T10:00:00');
+      expect(r.warnings).toEqual([]);
+    });
 
-  const twoLeg = (start: string | undefined, time = 2.2, split = 1.12) =>
-    drills([row({ type: 'Flying', start, time, dist: 20, split1: [split, 10] })]);
-  const metrics = (r: ReturnType<typeof twoLeg>) => (r.athletes[0]?.drills ?? []).map(d => d.metric).sort();
+    it('numbers repeated runs as FLY20_TIME runs', () => {
+      const r = parsed([fly20('20', 2.2, 1.12, '01/01/2025'), fly20('20', 2.27, 1.17, '01/02/2025')]);
+      expect(r.athletes[0].drills.map(d => [d.metric, d.runIndex])).toEqual([['FLY20_TIME', 0], ['FLY20_TIME', 1]]);
+    });
 
-  it('two-leg fly with Start 10 gives RI10 + FLY10_TIME', () => {
-    expect(metrics(twoLeg('10.000000'))).toEqual(['FLY10_TIME', 'FLY10_TIME_RI10']);
-  });
+    it.each(['10.000000', '15', '30', '25', ''])('Start "%s" is skipped: only a 20 yd run-in is supported', (start) => {
+      const r = parsed([fly20(start, 2.2, 1.12)]);
+      expect(shape(r)).toEqual([]);
+      expect(r.warnings).toEqual([`Flying 20: only a 20 yd run-in is supported (Start Distance "${start}") for John Doe`]);
+    });
 
-  it.each([
-    ['15.000000', 'FLY10_TIME_RI15'],
-    ['30.000000', 'FLY10_TIME_RI30'],
-  ])('two-leg fly with Start %s keeps leg 1 as %s and warns about the dropped leg', (start, code) => {
-    const r = twoLeg(start);
-    expect(r.athletes[0].drills.map(d => [d.metric, d.value])).toEqual([[code, 1.12]]);
-    expect(r.warnings.some(w => /Flying 20: no metric for a \d+ yd run-in/.test(w))).toBe(true);
-  });
+    it.each([
+      ['final < split', 1.1, 1.12],
+      ['final == split', 1.12, 1.12],
+      ['final - split < 0.0005', 1.1204, 1.12],
+    ])('%s keeps the FLY20_TIME drill without splits and warns', (_label, time, split) => {
+      const r = parsed([fly20('20', time, split)]);
+      expect(shape(r)).toEqual([{ metric: 'FLY20_TIME', value: time, splits: undefined }]);
+      expect(r.warnings).toEqual(['Flying 20: Final Time must be after Split Time 1; splits skipped for John Doe']);
+    });
 
-  it.each(['25', ''])('two-leg fly with Start "%s" is skipped with a Start Distance warning', (start) => {
-    const r = twoLeg(start);
-    expect(metrics(r)).toEqual([]);
-    expect(r.warnings.some(w => /Flying 20: missing\/unsupported Start Distance/.test(w))).toBe(true);
-    expect(r.warnings.some(w => /Unsupported drill type/.test(w))).toBe(false);
-  });
+    it.each([
+      ['blank', undefined],
+      ['zero', 0],
+    ])('a %s Split Time 1 keeps the FLY20_TIME drill without splits', (_label, split) => {
+      const r = parsed([fly20('20', 2.2, split)]);
+      expect(shape(r)).toEqual([{ metric: 'FLY20_TIME', value: 2.2, splits: undefined }]);
+      expect(r.warnings).toEqual([]);
+    });
 
-  it.each([
-    ['final < split', 1.1, 1.12, /Final Time must be after Split Time 1/],
-    ['final == split', 1.12, 1.12, /Final Time must be after Split Time 1/],
-    ['final - split < 0.0005', 1.1204, 1.12, /Final Time must be after Split Time 1/],
-    ['zero split', 2.2, 0, /Split Time 1 must be positive/],
-    ['negative split', 2.2, -0.5, /Split Time 1 must be positive/],
-  ])('two-leg fly with %s is skipped with a specific warning', (_label, time, split, message) => {
-    const r = twoLeg('20.000000', time, split);
-    expect(metrics(r)).toEqual([]);
-    expect(r.warnings.filter(w => /^Flying 20: /.test(w))).toHaveLength(1);
-    expect(r.warnings.some(w => message.test(w))).toBe(true);
-  });
+    it('a Start 0 row is still a 20 yd dash', () => {
+      // Only the dash itself; the 10-20 fly and the top speed are the usual derivations from its gate at 10
+      const r = parsed([fly20('0', 2.2, 1.12)]);
+      expect(r.athletes[0].drills.map(d => [d.metric, d.value, d.derivedFrom])).toEqual([
+        ['DASH_20YD', 2.2, undefined],
+        ['FLY10_TIME_RI10', 1.08, 'DASH_20YD splits'],
+        ['TOP_SPEED_MPH', 18.94, 'DASH_20YD splits'],
+      ]);
+      expect(r.warnings).toEqual([]);
+    });
 
-  it('two-leg fly with Start 0 is still a 20 yd dash', () => {
-    // Only the dash itself; the 10-20 fly is the usual derivation from its gate at 10, not a direct leg
-    const r = twoLeg('0');
-    expect(r.athletes[0].drills.map(d => [d.metric, d.value, d.derivedFrom])).toEqual([
-      ['DASH_20YD', 2.2, undefined],
-      ['FLY10_TIME_RI10', 1.08, 'DASH_20YD splits'],
-    ]);
-    expect(r.warnings).toEqual([]);
-  });
+    it('a Metric row is not a FLY20_TIME', () => {
+      const r = drills([row({ type: 'Flying', start: '20', units: 'Metric', time: 2.2, dist: 20, split1: [1.12, 10] })]);
+      expect(shape(r)).toEqual([]);
+    });
 
-  it('two-leg fly in Metric is not split', () => {
-    const r = drills([row({ type: 'Flying', start: '20', units: 'Metric', time: 2.2, dist: 20, split1: [1.12, 10] })]);
-    expect(metrics(r)).toEqual([]);
-  });
+    it('flags an out-of-range drill (1.6-6.0 s) and an out-of-range split', () => {
+      const slow = parsed([fly20('20', 6.5, 3.2)]).athletes[0].drills[0];
+      expect(slow.isOutlier).toBe(true);
+      expect(slow.outlierReason).toMatch(/unusually slow/);
+      expect(slow.splits?.find(s => s.metric === 'FLY10_TIME_RI30')?.isOutlier).toBe(true);
+      expect(parsed([fly20('20', 1.5, 0.75)]).athletes[0].drills[0].isOutlier).toBe(true);
+      const ok = parsed([fly20('20', 2.2, 1.12)]).athletes[0].drills[0];
+      expect(ok.isOutlier).toBeUndefined();
+      expect(ok.splits?.some(s => s.isOutlier)).toBe(false);
+    });
 
-  it('flags an outlier second leg', () => {
-    const r = twoLeg('20.000000', 4.6, 1.2);
-    expect(r.athletes[0].drills.find(d => d.metric === 'FLY10_TIME_RI30')?.isOutlier).toBe(true);
-  });
+    it('its FLY10_TIME split stops a dash-derived FLY10_TIME for the same athlete', () => {
+      const r = parsed([
+        fly20('20', 2.2, 1.12),
+        row({ type: 'Dash', time: 4.9, dist: 40, split1: [1.7, 10], gates: [[2.9, 20], [3.9, 30]] }),
+      ]);
+      expect(r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME')).toHaveLength(0);
+      expect(r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME_RI30')).toHaveLength(0);
+      expect(r.athletes[0].drills.find(d => d.metric === 'FLY10_TIME_RI10')?.derivedFrom).toBe('DASH_40YD splits');
+    });
 
-  it('a two-leg FLY10_TIME stops a dash-derived FLY10_TIME for the same athlete', () => {
-    const r = drills([
-      row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] }),
-      row({ type: 'Dash', time: 4.9, dist: 40, split1: [1.7, 10], gates: [[2.9, 20], [3.9, 30]] }),
-    ]);
-    const fly10 = r.athletes[0].drills.filter(d => d.metric === 'FLY10_TIME');
-    expect(fly10).toHaveLength(1);
-    expect(fly10[0].value).toBe(1.12);
-    expect(fly10[0].derivedFrom).toBeUndefined();
+    it('parses a real DashR export (Events (5).csv): 3 runs with 2 splits each, no warnings', () => {
+      const header = 'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed,Jump Distance,Reaction Time,Direction,Weight,Reps,1 RM,Lap Time 1,Lap Time 2,Lap Time 3,Lap Time 4,Lap Time 5,Lap Time 6,Lap Time 7,Lap Time 8,Lap Time 9,RAST Time 1,RAST Time 2,RAST Time 3,RAST Time 4,RAST Time 5,RAST Time 6,Average RSI,Max RSI,RSI,Speed Ratio,Symmetry Score,MultiPlanar Plyometric Index,Custom Event Results';
+      const tail = ',,,,,,,,,,,,,,,,,,,,,,,,,,,';
+      const csvText = [
+        header,
+        `12/3/2026 15:29:00,Test,,Runner,Flying,,Imperial,20,1.12,10,13.37 (mph),,,,,,,,,,,,,,,,2.2,20,13.37 (mph)${tail}`,
+        `12/3/2026 15:24:11,Test,,Runner,Flying,,Imperial,20,1.12,10,14.01 (mph),,,,,,,,,,,,,,,,2.22,20,14.01 (mph)${tail}`,
+        `12/3/2026 15:24:11,Test,,Runner,Flying,,Imperial,20,1.17,10,14.01 (mph),,,,,,,,,,,,,,,,2.27,20,14.01 (mph)${tail}`,
+      ].join('\r\n');
+      const r = parser.parse(Buffer.from(csvText), '2026-12-03');
+      expect(r.warnings).toEqual([]);
+      expect(r.athletes).toHaveLength(1);
+      expect(shape(r)).toEqual([
+        { metric: 'FLY20_TIME', value: 2.2, splits: [['FLY10_TIME', 1.12], ['FLY10_TIME_RI30', 1.08]] },
+        { metric: 'FLY20_TIME', value: 2.22, splits: [['FLY10_TIME', 1.12], ['FLY10_TIME_RI30', 1.1]] },
+        { metric: 'FLY20_TIME', value: 2.27, splits: [['FLY10_TIME', 1.17], ['FLY10_TIME_RI30', 1.1]] },
+      ]);
+      expect(r.athletes[0].drills.map(d => [d.runAt, d.runIndex])).toEqual([
+        ['2026-12-03T15:29:00', 2],
+        ['2026-12-03T15:24:11', 0],
+        ['2026-12-03T15:24:11', 1],
+      ]);
+    });
   });
 
   it('warns once per file when the Start Distance column is missing and only 20 yd flies exist', () => {
@@ -1016,6 +1046,7 @@ describe('FLY10 run-in variants', () => {
     const r = parser.parse(Buffer.from([header.join(','), f.join(',')].join('\n')));
     expect(r.warnings.filter(w => /Start Distance column is missing/.test(w))).toHaveLength(1);
     expect(r.warnings.some(w => /Flying 20|Unsupported drill type/.test(w))).toBe(false);
+    expect(r.athletes.flatMap(a => a.drills)).toEqual([]);
   });
 
   it('a Start 10 fly never lands in FLY10_TIME', () => {
@@ -1209,6 +1240,131 @@ describe('FLY10 run-in variants', () => {
       expect(find(result, 'FLY10_TIME')).toHaveLength(0);
     });
 
+    describe('FLY20_TIME from a 40 yd dash (gate 20 to gate 40)', () => {
+      it('uses the 40 yd gate when the row has one', () => {
+        const r = drills([row({ type: 'Dash', time: 5.2, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.15, 40]] })]);
+        expect(find(r, 'FLY20_TIME').map(d => [d.value, d.derivedFrom, d.isOutlier])).toEqual([[2.05, 'DASH_40YD splits', undefined]]);
+      });
+
+      it('uses Final Time when the row has no 40 yd gate', () => {
+        expect(find(drills([dash40()]), 'FLY20_TIME').map(d => d.value)).toEqual([2.1]);
+      });
+
+      it('a 30 yd dash gives no FLY20_TIME', () => {
+        const r = drills([row({ type: 'Dash', time: 4.3, dist: 30, split1: [1.8, 10], gates: [[3.1, 20]] })]);
+        expect(find(r, 'FLY20_TIME')).toHaveLength(0);
+      });
+
+      it('a direct FLY20_TIME in the file blocks it', () => {
+        const r = drills([row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10] }), dash40()]);
+        expect(find(r, 'FLY20_TIME').map(d => [d.value, d.derivedFrom])).toEqual([[2.2, undefined]]);
+      });
+
+      it('keeps one value, the fastest of two runs', () => {
+        const r = drills([dash40(5.2), dash40(5.0)]);
+        expect(find(r, 'FLY20_TIME').map(d => d.value)).toEqual([1.9]);
+      });
+
+      it('flags an out-of-range value', () => {
+        const r = drills([row({ type: 'Dash', time: 9.9, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] })]);
+        const fly20 = find(r, 'FLY20_TIME');
+        expect(fly20.map(d => [d.value, d.isOutlier])).toEqual([[6.8, true]]);
+      });
+    });
+
+    describe('60 and 50 yd dashes', () => {
+      const dash60 = () =>
+        row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] });
+
+      it('maps a 60 yd dash to DASH_60YD and keeps all five gates, the 50 yd gate included', () => {
+        const [d] = find(drills([dash60()]), 'DASH_60YD');
+        expect(d.value).toBe(7.6);
+        expect(d.splits?.map(s => [s.metric, s.value])).toEqual([
+          ['DASH_10YD', 1.8], ['DASH_20YD', 3.1], ['DASH_30YD', 4.3], ['DASH_40YD', 5.4], ['DASH_50YD', 6.5],
+        ]);
+      });
+
+      it('maps a 50 yd dash to DASH_50YD', () => {
+        expect(find(drills([row({ type: 'Dash', time: 6.5, dist: 50 })]), 'DASH_50YD').map(d => d.value)).toEqual([6.5]);
+      });
+
+      it('a 60m dash is still unsupported', () => {
+        const r = drills([row({ type: 'Dash', units: 'Metric', time: 7.6, dist: 60 })]);
+        expect(r.athletes[0].drills).toHaveLength(0);
+        expect(r.warnings.some(w => w.includes('Unsupported drill type'))).toBe(true);
+      });
+
+      it('derives FLY10_TIME, FLY10_TIME_RI30 and FLY20_TIME from the 60 yd gates', () => {
+        const r = drills([dash60()]);
+        for (const [code, value] of [['FLY10_TIME_RI10', 1.3], ['FLY10_TIME', 1.2], ['FLY10_TIME_RI30', 1.1], ['FLY20_TIME', 2.3]] as const) {
+          expect(find(r, code).map(d => [d.value, d.derivedFrom])).toEqual([[value, 'DASH_60YD splits']]);
+        }
+      });
+    });
+
+    describe('TOP_SPEED_MPH from the fastest exact 10 yd gap of a yard dash', () => {
+      const mph = (r: ReturnType<typeof drills>) =>
+        find(r, 'TOP_SPEED_MPH').map(d => [d.value, d.units, d.derivedFrom, d.isOutlier ?? false]);
+
+      it('a 60 with gates 10-50: DASH_60YD with 5 splits, the flies, and top speed from the fastest 10 (50-60)', () => {
+        const r = drills([row({ type: 'Dash', time: 7.55, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] })]);
+        expect(find(r, 'DASH_60YD')[0].splits).toHaveLength(5);
+        expect(['FLY10_TIME', 'FLY10_TIME_RI30', 'FLY20_TIME'].every(c => find(r, c).length === 1)).toBe(true);
+        // 36000 / 1760 / 1.05 s
+        expect(mph(r)).toEqual([[19.48, 'mph', 'DASH_60YD splits', false]]);
+      });
+
+      it('a 60 with no 50 yd gate uses only the gaps it has', () => {
+        const r = drills([row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40]] })]);
+        expect(mph(r)).toEqual([[18.6, 'mph', 'DASH_60YD splits', false]]); // 1.1 s, 30-40
+      });
+
+      it('a 40 alone: its Final Time stands in for the missing 40 yd gate', () => {
+        expect(mph(drills([dash40()]))).toEqual([[22.73, 'mph', 'DASH_40YD splits', false]]); // 0.9 s, 30-40
+      });
+
+      it('a 30 with one 10 yd gap', () => {
+        const r = drills([row({ type: 'Dash', time: 4.3, dist: 30, split1: [3.1, 20] })]);
+        expect(mph(r)).toEqual([[17.05, 'mph', 'DASH_30YD splits', false]]);
+      });
+
+      it('never counts the 5 yd gate pair or the start leg', () => {
+        // 5 -> 10 is 0.6 s over 5 yd (34 mph if read as 10 yd); 0 -> 10 is 1.6 s; only 10 -> 20 (1.3 s) counts
+        const r = drills([row({ type: 'Dash', time: 2.9, dist: 20, split1: [1.0, 5], gates: [[1.6, 10]] })]);
+        expect(mph(r)).toEqual([[15.73, 'mph', 'DASH_20YD splits', false]]);
+        expect(find(drills([row({ type: 'Dash', time: 1.6, dist: 10, split1: [1.0, 5] })]), 'TOP_SPEED_MPH')).toHaveLength(0);
+      });
+
+      it('judges each gap on its own: a glitched gate does not hide the in-range gaps of the row', () => {
+        // Gate 50 at 6.0: 40-50 is 0.6 s (34 mph, outlier); 30-40 (1.1 s, 18.6 mph) is the fastest in range
+        const r = drills([row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.0, 50]] })]);
+        expect(mph(r)).toEqual([[18.6, 'mph', 'DASH_60YD splits', false]]);
+      });
+
+      it('flags a value outside 10-25 mph when no gap is in range', () => {
+        // The only gap, 10-20, is 0.7 s
+        const r = drills([row({ type: 'Dash', time: 2.5, dist: 20, split1: [1.8, 10] })]);
+        const [d] = find(r, 'TOP_SPEED_MPH');
+        expect([d.value, d.isOutlier]).toEqual([29.22, true]);
+        expect(d.outlierReason).toMatch(/mph/);
+      });
+
+      it('a 40 and a 60 on one day give one row, the fastest', () => {
+        const r = drills([
+          dash40(),
+          row({ type: 'Dash', time: 7.6, dist: 60, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30], [5.4, 40], [6.5, 50]] }),
+        ]);
+        expect(mph(r)).toEqual([[22.73, 'mph', 'DASH_40YD splits', false]]);
+      });
+
+      it('a direct TOP_SPEED_MPH blocks the derivation', () => {
+        const direct = { metric: 'TOP_SPEED_MPH', value: 19.9, units: 'mph', runIndex: 0 };
+        const dash = parser.parse(csv([dash40()])).athletes[0].drills.find(d => d.metric === 'DASH_40YD')!;
+        expect(deriveYardFly10sForAthlete([direct, dash]).some(d => d.metric === 'TOP_SPEED_MPH')).toBe(false);
+        expect(deriveYardFly10sForAthlete([dash]).some(d => d.metric === 'TOP_SPEED_MPH')).toBe(true);
+      });
+    });
+
     it('a 40m dash only yields FLY10M_TIME', () => {
       const result = drills([
         row({ type: 'Dash', units: 'Metric', time: 5.2, dist: 40, split1: [1.8, 10], gates: [[3.1, 20], [4.3, 30]] }),
@@ -1216,18 +1372,5 @@ describe('FLY10 run-in variants', () => {
       expect(result.athletes[0].drills.some(d => d.metric.startsWith('FLY10_TIME'))).toBe(false);
       expect(find(result, 'FLY10M_TIME')).toHaveLength(1);
     });
-  });
-});
-
-describe('twoLegFly10 Final Time messages', () => {
-  const base = { 'Start Distance': '20', 'Split Time 1': '1.12' };
-  it('a missing or unparseable Final Time is reported as missing, not as "after Split Time 1"', () => {
-    for (const final of [undefined, '', 'abc']) {
-      const { problems } = twoLegFly10({ ...base, ...(final === undefined ? {} : { 'Final Time': final }) });
-      expect(problems).toEqual(['Final Time is missing or invalid']);
-    }
-  });
-  it('a present Final Time that is too small keeps the "after Split Time 1" message', () => {
-    expect(twoLegFly10({ ...base, 'Final Time': '1.1' }).problems).toEqual(['Final Time must be after Split Time 1']);
   });
 });

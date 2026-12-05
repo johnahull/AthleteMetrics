@@ -28,7 +28,7 @@ vi.mock('../../packages/api/services/same-run-sources', async (importOriginal) =
 import { selectSameRunSources } from '../../packages/api/services/same-run-sources';
 
 const DATE = '2026-10-20';
-const METRICS = ['FLY10_TIME_RI10', 'DASH_30YD', 'DASH_20YD', 'DASH_10YD', 'RSI', 'AGILITY_505_M_L', 'AGILITY_505_M_R', 'AGILITY_COD_DEFICIT_M_INTERP'];
+const METRICS = ['FLY10_TIME_RI10', 'FLY10_TIME', 'FLY10_TIME_RI30', 'FLY20_TIME', 'DASH_30YD', 'DASH_20YD', 'DASH_10YD', 'RSI', 'TOP_SPEED_MPH', 'AGILITY_505_M_L', 'AGILITY_505_M_R', 'AGILITY_COD_DEFICIT_M_INTERP'];
 const HEADER =
   'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed,Jump Distance,Reaction Time,Direction,Weight,Reps,1 RM,Lap Time 1,Lap Time 2,Lap Time 3,Lap Time 4,Lap Time 5,Lap Time 6,Lap Time 7,Lap Time 8,Lap Time 9,RAST Time 1,RAST Time 2,RAST Time 3,RAST Time 4,RAST Time 5,RAST Time 6,Average RSI,Max RSI,RSI,Speed Ratio,Symmetry Score,MultiPlanar Plyometric Index,Custom Event Results';
 
@@ -51,7 +51,8 @@ describe('device import keeps every run', () => {
     return cols.join(',');
   };
   // A: faster 30 yd (4.40). B: faster 10 yd (1.70) and 20 yd (3.00) gates.
-  // Each import of A/B also writes one derived FLY10_TIME and one FLY10_TIME_RI10 row (fastest of the runs): 6 + 2 rows.
+  // Each import of A/B also writes one derived FLY10_TIME, one FLY10_TIME_RI10 and one TOP_SPEED_MPH row (fastest of the runs):
+  // 6 + 3 rows.
   const RUN_A = dash('09:05:00', 30, 4.4, [[1.8, 10], [3.1, 20]]);
   const RUN_B = dash('09:00:00', 30, 4.5, [[1.7, 10], [3.0, 20]]);
 
@@ -80,7 +81,7 @@ describe('device import keeps every run', () => {
     for (const code of METRICS) {
       const inserted = await db
         .insert(siteMetrics)
-        .values({ code, label: code, category: 'Speed', unit: code === 'RSI' ? '' : 's', metricType: code === 'RSI' ? 'higher_is_better' : 'lower_is_better' } as any)
+        .values({ code, label: code, category: 'Speed', unit: code === 'RSI' ? '' : code === 'TOP_SPEED_MPH' ? 'mph' : 's', metricType: ['RSI', 'TOP_SPEED_MPH'].includes(code) ? 'higher_is_better' : 'lower_is_better' } as any)
         .onConflictDoNothing()
         .returning({ code: siteMetrics.code });
       if (inserted.length > 0) createdMetrics.push(code);
@@ -131,7 +132,7 @@ describe('device import keeps every run', () => {
 
   it('stores both runs, each with its own splits; best 30 yd is from A, best 10 / 20 yd from B', async () => {
     const { batchId, result } = await importFile([RUN_A, RUN_B]);
-    expect(result.measurementsCreated).toBe(8);
+    expect(result.measurementsCreated).toBe(9);
     // Runs = the 2 dashes; the derived flies and the split rows are not runs
     expect(result.runsCreated).toBe(2);
     expect((await importer.getBatches(orgId)).find((b) => b.id === batchId)?.runsImported).toBe(2);
@@ -162,9 +163,9 @@ describe('device import keeps every run', () => {
       expect(before).toHaveLength(3);
 
       const { result } = await importFile([SLOW_20], strategy);
-      // DASH_20YD drill + its DASH_10YD split are new. The derived FLY10_TIME_RI10 (one per day) is a duplicate;
-      // under replace the earlier, faster one is kept
-      expect(result).toMatchObject({ measurementsCreated: 2, measurementsSkipped: 1, measurementsReplaced: 0 });
+      // DASH_20YD drill + its DASH_10YD split are new. The derived FLY10_TIME_RI10 and TOP_SPEED_MPH (one per day) are
+      // duplicates; under replace the earlier, faster ones are kept
+      expect(result).toMatchObject({ measurementsCreated: 2, measurementsSkipped: 2, measurementsReplaced: 0 });
 
       const after = await dashRows();
       expect(after).toHaveLength(5);
@@ -180,9 +181,9 @@ describe('device import keeps every run', () => {
 
   it('replace swaps a derived fly only when the new one is faster', async () => {
     await importFile([RUN_A]);
-    // 2.95 - 1.75 = 1.2 s, faster than RUN_A's 1.3 s
+    // 2.95 - 1.75 = 1.2 s, faster than RUN_A's 1.3 s (and so is its top speed)
     const { result } = await importFile([dash('09:30:00', 20, 2.95, [[1.75, 10]])], 'replace');
-    expect(result).toMatchObject({ measurementsCreated: 3, measurementsSkipped: 0, measurementsReplaced: 1 });
+    expect(result).toMatchObject({ measurementsCreated: 4, measurementsSkipped: 0, measurementsReplaced: 2 });
     expect((await rows('FLY10_TIME_RI10')).map((r) => Number(r.value))).toEqual([1.2]);
   });
 
@@ -217,8 +218,8 @@ describe('device import keeps every run', () => {
     await db.delete(measurements).where(and(eq(measurements.userId, athleteId), inArray(measurements.metric, ['DASH_10YD', 'DASH_20YD'])));
     const { result } = await importFile([RUN_A, RUN_B], 'skip');
     // RUN_A (09:05) is skipped with its splits; RUN_B (09:00) is a new run time and is added with its splits.
-    // The derived flies of the file are not faster than the stored ones, so they are skipped too.
-    expect(result).toMatchObject({ measurementsCreated: 3, runsCreated: 1, measurementsSkipped: 5 });
+    // The derived flies and top speed of the file are not faster than the stored ones, so they are skipped too.
+    expect(result).toMatchObject({ measurementsCreated: 3, runsCreated: 1, measurementsSkipped: 6 });
     const after = await dashRows();
     expect(after.filter((r) => (r.calculationMetadata as any)?.runAt === '2026-10-20T09:05:00').map((r) => r.metric)).toEqual(['DASH_30YD']);
     expect(after.filter((r) => (r.calculationMetadata as any)?.runAt === '2026-10-20T09:00:00')).toHaveLength(3);
@@ -227,10 +228,10 @@ describe('device import keeps every run', () => {
   it('an import linked to an event and one without an event on the same date stay separate', async () => {
     await importFile([RUN_A, RUN_B]);
     const { result } = await importFile([RUN_A, RUN_B], 'skip', true);
-    expect(result).toMatchObject({ measurementsCreated: 8, measurementsSkipped: 0 });
+    expect(result).toMatchObject({ measurementsCreated: 9, measurementsSkipped: 0 });
     const replaced = await importFile([RUN_A, RUN_B], 'replace', true);
-    expect(replaced.result.measurementsReplaced).toBe(8);
-    expect((await rows()).filter((r) => r.eventId === null)).toHaveLength(8);
+    expect(replaced.result.measurementsReplaced).toBe(9);
+    expect((await rows()).filter((r) => r.eventId === null)).toHaveLength(9);
   });
 
   it('a replace re-import of a file with a 20 and a 30 yd dash keeps each run its own splits', async () => {
@@ -248,24 +249,24 @@ describe('device import keeps every run', () => {
     const before = (await rows()).map((r) => r.id).sort();
     const { result } = await importFile([RUN_A, RUN_B], 'skip');
     expect(result.measurementsCreated).toBe(0);
-    expect(result.measurementsSkipped).toBe(8);
+    expect(result.measurementsSkipped).toBe(9);
     expect((await rows()).map((r) => r.id).sort()).toEqual(before);
   });
 
   it('re-importing the same file with replace swaps every run', async () => {
     const first = await importFile([RUN_A, RUN_B]);
     const { batchId, result } = await importFile([RUN_A, RUN_B], 'replace');
-    expect(result.measurementsReplaced).toBe(8);
-    expect(result.measurementsCreated).toBe(8);
+    expect(result.measurementsReplaced).toBe(9);
+    expect(result.measurementsCreated).toBe(9);
     const after = await rows();
-    expect(after).toHaveLength(8);
+    expect(after).toHaveLength(9);
     expect(after.every((r) => r.importBatchId === batchId)).toBe(true);
     expect(after.some((r) => r.importBatchId === first.batchId)).toBe(false);
   });
 
   it('rollback removes every run of the batch', async () => {
     const { batchId } = await importFile([RUN_A, RUN_B]);
-    expect(await rows()).toHaveLength(8);
+    expect(await rows()).toHaveLength(9);
     await importer.rollbackBatch(batchId, coachId, orgId);
     expect(await rows()).toHaveLength(0);
     // Nothing left to count: the history hides it
@@ -304,6 +305,66 @@ describe('device import keeps every run', () => {
     const { result } = await importFile([RUN_A], 'replace');
     expect(result.measurementsSkipped).toBe(1);
     expect((await rows('FLY10_TIME')).map((r) => Number(r.value))).toEqual([1.25]);
+  });
+
+  describe('a Flying 20 re-import over #831 rows (two FLY10 drill rows per run, no runAt)', () => {
+    // As #831 committed a "12/3/2026"-dated file: per file row a FLY10_TIME drill row and, for a Flying 20, the
+    // FLY10_TIME_RI30 row right after it; each its own runId, runIndex counted per code in file order, no runAt
+    const old831 = async (fileRows: Array<['fly10', number] | ['fly20', number, number]>) => {
+      const [b] = await db.insert(importBatches).values({
+        organizationId: orgId, source: 'dashr_csv', fileName: 'old831.csv', sessionDate: DATE, status: 'completed',
+        createdBy: coachId, committedBy: coachId, committedAt: new Date(), measurementsCreated: 4,
+        athletesImported: 1, expiresAt: new Date(),
+      }).returning();
+      const legs: Array<[string, number]> = fileRows.flatMap((r): Array<[string, number]> =>
+        r[0] === 'fly10' ? [['FLY10_TIME', r[1]]] : [['FLY10_TIME', r[1]], ['FLY10_TIME_RI30', parseFloat((r[2] - r[1]).toFixed(3))]]);
+      const counts: Record<string, number> = {};
+      const t0 = Date.now();
+      await db.insert(measurements).values(legs.map(([metric, value], i) => {
+        const runIndex = counts[metric] = (counts[metric] ?? -1) + 1;
+        return {
+          userId: athleteId, submittedBy: coachId, date: DATE, age: 16, metric, value: String(value), units: 's',
+          isVerified: true, organizationId: orgId, importSource: 'dashr_csv', importBatchId: b.id,
+          notes: 'Imported from old831.csv',
+          calculationMetadata: { formula: 'direct_import', runId: `old831-${suffix}-${i}`, runIndex, sourceValues: {}, calculatedAt: new Date(t0 + 5 * i).toISOString() },
+        };
+      }) as any);
+    };
+    const OLD: Array<['fly20', number, number]> = [['fly20', 1.12, 2.2], ['fly20', 1.17, 2.27]];
+    const fly20 = (time: string, split: number, final: number) => {
+      const cols = new Array(57).fill('');
+      Object.assign(cols, { 0: `10/20/2026 ${time}`, 1: 'Ana', 3: lastName, 4: 'Flying', 6: 'Imperial', 7: '20', 8: String(split), 9: '10', 26: String(final), 27: '20' });
+      return cols.join(',');
+    };
+    const FILE = [fly20('15:29:00', 1.12, 2.2), fly20('15:24:11', 1.17, 2.27)];
+    const values = async (metric: string) => (await rows(metric)).map((r) => Number(r.value)).sort();
+
+    it('replace deletes the old rows and leaves one FLY20_TIME per run with its 2 splits', async () => {
+      await old831(OLD);
+      const { result } = await importFile(FILE, 'replace');
+      expect(result.measurementsReplaced).toBe(4);
+      expect(await values('FLY20_TIME')).toEqual([2.2, 2.27]);
+      expect(await values('FLY10_TIME')).toEqual([1.12, 1.17]);
+      expect(await values('FLY10_TIME_RI30')).toEqual([1.08, 1.1]);
+      const splits = (await rows()).filter((r) => (r.calculationMetadata as any)?.parentMetric === 'FLY20_TIME');
+      expect(splits).toHaveLength(4);
+    });
+
+    it('a standalone Flying 10 first in the old file (same value as a split, leg indices shifted) survives a replace', async () => {
+      await old831([['fly10', 1.12], ...OLD]);
+      const { result } = await importFile(FILE, 'replace');
+      expect(result.measurementsReplaced).toBe(4);
+      const fly10 = (await rows('FLY10_TIME')).filter((r) => !(r.calculationMetadata as any)?.parentMetric);
+      expect(fly10.map((r) => [Number(r.value), (r.calculationMetadata as any).runIndex])).toEqual([[1.12, 0]]);
+    });
+
+    it('skip skips both runs and leaves the old rows', async () => {
+      await old831(OLD);
+      const { result } = await importFile(FILE, 'skip');
+      expect(result.measurementsSkipped).toBe(6);
+      expect(await rows('FLY20_TIME')).toHaveLength(0);
+      expect(await values('FLY10_TIME')).toEqual([1.12, 1.17]);
+    });
   });
 
   it('an eval report on A/B data takes the 10 / 20 yd pair from one run', async () => {
@@ -468,21 +529,22 @@ describe('device import keeps every run', () => {
     });
 
     describe('one value per day (derived fly, RSI)', () => {
-      // RUN_A's derived FLY10_TIME_RI10 is 1.3 s; FAST_20's is 2.95 - 1.75 = 1.2 s; SLOW_20's is 1.4 s
+      // RUN_A's derived FLY10_TIME_RI10 is 1.3 s; FAST_20's is 2.95 - 1.75 = 1.2 s; SLOW_20's is 1.4 s.
+      // The derived TOP_SPEED_MPH of each file follows the same order (one per day, higher is better).
       const FAST_20 = dash('14:00:00', 20, 2.95, [[1.75, 10]]);
       const fly = async () => (await rows('FLY10_TIME_RI10')).map((r) => Number(r.value)).sort();
 
       it('skip adds a faster derived fly next to the earlier one', async () => {
         await importFile([RUN_A]);
         const { result } = await importFile([FAST_20], 'skip');
-        expect(result).toMatchObject({ measurementsCreated: 3, measurementsSkipped: 0, measurementsReplaced: 0 });
+        expect(result).toMatchObject({ measurementsCreated: 4, measurementsSkipped: 0, measurementsReplaced: 0 });
         expect(await fly()).toEqual([1.2, 1.3]);
         expect(await best('FLY10_TIME_RI10')).toBeCloseTo(1.2, 3);
       });
 
       it('skip does not add a slower derived fly', async () => {
         await importFile([RUN_A]);
-        expect((await importFile([SLOW_20], 'skip')).result).toMatchObject({ measurementsSkipped: 1 });
+        expect((await importFile([SLOW_20], 'skip')).result).toMatchObject({ measurementsSkipped: 2 });
         expect(await fly()).toEqual([1.3]);
       });
 
@@ -490,7 +552,7 @@ describe('device import keeps every run', () => {
         await importFile([RUN_A]);
         await importFile([FAST_20], 'skip'); // 1.3 and 1.2 stored
         const { result } = await importFile([dash('15:00:00', 20, 2.85, [[1.75, 10]])], 'replace'); // 1.1
-        expect(result).toMatchObject({ measurementsReplaced: 2 });
+        expect(result).toMatchObject({ measurementsReplaced: 4 });
         expect(await fly()).toEqual([1.1]);
       });
 
