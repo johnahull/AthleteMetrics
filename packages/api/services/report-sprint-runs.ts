@@ -1,6 +1,6 @@
 // packages/api/services/report-sprint-runs.ts
 import type { Measurement } from '@shared/schema';
-import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 
 /**
  * Most dash rows one report carries. The payload is frozen into public snapshots, so it is bounded here, not only
@@ -31,5 +31,30 @@ export function toReportSprintRunRow(
     calculationMetadata: meta
       ? { formula: meta.formula, parentMetric: meta.parentMetric, runId: meta.runId }
       : null,
+  };
+}
+
+/**
+ * Most standalone fly rows one report carries; separate from the dash cap so neither crowds out the other. A fly
+ * rep is one row (two for a 20 yd zone), so this is far more than the flying runs display shows.
+ */
+export const REPORT_FLY_RUN_ROW_CAP = 1000;
+
+/**
+ * Slim a stored fly row to what the flying runs display needs; frozen verbatim into public report snapshots.
+ * The source comes from the import columns and the photo import's note prefix; the note itself is dropped.
+ */
+export function toReportFlyRunRow(
+  row: Pick<Measurement, 'metric' | 'value' | 'date' | 'isVerified' | 'organizationId' | 'importBatchId' | 'importSource' | 'notes' | 'calculationMetadata'>,
+): FlyRunMeasurement {
+  return {
+    metric: row.metric,
+    value: row.value,
+    date: row.date,
+    isVerified: row.isVerified,
+    organizationId: row.organizationId,
+    importBatchId: row.importBatchId,
+    runId: row.calculationMetadata?.runId ?? null,
+    source: row.importSource ? 'device' : row.notes?.startsWith('OCR Import') ? 'photo' : 'manual',
   };
 }

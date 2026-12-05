@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toReportSprintRunRow } from '../report-sprint-runs';
+import { toReportSprintRunRow, toReportFlyRunRow } from '../report-sprint-runs';
 
 const row = {
   metric: 'DASH_10YD',
@@ -48,5 +48,53 @@ describe('toReportSprintRunRow', () => {
 
   it('maps missing metadata to null', () => {
     expect(toReportSprintRunRow({ ...row, calculationMetadata: null }).calculationMetadata).toBeNull();
+  });
+});
+
+describe('toReportFlyRunRow', () => {
+  const fly = {
+    metric: 'FLY10_TIME',
+    value: '1.120',
+    date: '2026-03-01',
+    isVerified: true,
+    organizationId: 'org-1',
+    importBatchId: 'batch-1',
+    importSource: 'dashr_csv',
+    notes: 'Imported from private-team-file.csv',
+    calculationMetadata: {
+      formula: 'direct_import',
+      sourceValues: {},
+      calculatedAt: '2026-03-01T00:00:00Z',
+      runId: 'zone-run-1',
+      triggeredBy: { event: 'bulk_import' as const, userId: 'coach-secret-id' },
+    },
+  };
+
+  it('keeps only what fly grouping needs, with the run id and a device source', () => {
+    expect(toReportFlyRunRow(fly)).toEqual({
+      metric: 'FLY10_TIME',
+      value: '1.120',
+      date: '2026-03-01',
+      isVerified: true,
+      organizationId: 'org-1',
+      importBatchId: 'batch-1',
+      runId: 'zone-run-1',
+      source: 'device',
+    });
+  });
+
+  it('drops file names, coach ids and notes', () => {
+    const json = JSON.stringify(toReportFlyRunRow({ ...fly, notes: 'OCR Import - Raw: secret text' }));
+    expect(json).not.toContain('private-team-file');
+    expect(json).not.toContain('secret text');
+    expect(json).not.toContain('coach-secret-id');
+    expect(json).not.toContain('triggeredBy');
+  });
+
+  it('marks a photo (OCR) fly and a manual fly, which have no run id', () => {
+    const base = { ...fly, importBatchId: null, importSource: null, calculationMetadata: null };
+    expect(toReportFlyRunRow({ ...base, notes: 'OCR Import - Raw: 1.12 (Confidence: 90%)' })).toMatchObject({ source: 'photo', runId: null });
+    expect(toReportFlyRunRow({ ...base, notes: 'windy' })).toMatchObject({ source: 'manual', runId: null });
+    expect(toReportFlyRunRow({ ...base, notes: null })).toMatchObject({ source: 'manual', runId: null });
   });
 });
