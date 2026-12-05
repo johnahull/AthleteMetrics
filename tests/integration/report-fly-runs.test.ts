@@ -1,0 +1,279 @@
+/**
+ * Integration tests for the report's flying runs payload (charts.flyRuns).
+ *
+ * generateIndividualReport (via POST /api/reports/:id/generate) adds `flyRunMeasurements`: the athlete's verified
+ * standalone fly drills (FLY10_TIME*, FLY10M_TIME) of the report organization in the window, without rows
+ * derived from dash gates, slimmed, under their own row cap. Snapshots freeze it and the public endpoint serves it.
+ * Own file (not report-chart-selection) because the generate route allows 20 requests per window per process.
+ */
+
+// Set environment variables BEFORE any imports
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
+process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import { db } from '../../packages/api/db';
+import { organizations, users, userOrganizations, reports, reportSnapshots, measurements } from '@shared/schema';
+import { eq } from 'drizzle-orm';
+import bcrypt from 'bcrypt';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+
+vi.mock('../../packages/api/vite.js', () => ({
+  setupVite: vi.fn().mockResolvedValue(undefined),
+  serveStatic: vi.fn()
+}));
+
+import { registerRoutes } from '../../packages/api/routes';
+import { REPORT_FLY_RUN_ROW_CAP } from '../../packages/api/services/report-sprint-runs';
+
+let app: Express;
+let testOrg: any;
+let testCoach: any;
+let testAthlete: any;
+let coachAuthCookie: string;
+
+beforeAll(async () => {
+  app = express();
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+  await registerRoutes(app);
+});
+
+beforeEach(async () => {
+  const stamp = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  [testOrg] = await db.insert(organizations).values({ name: `FlyRuns Org ${stamp}`, isActive: true }).returning();
+  [testCoach] = await db.insert(users).values({
+    username: `flyrunscoach_${stamp}`,
+    emails: [`flyrunscoach_${stamp}@test.com`],
+    password: await bcrypt.hash('TestCoach123!', BCRYPT_SALT_ROUNDS),
+    firstName: 'FlyRuns',
+    lastName: 'Coach',
+    fullName: 'FlyRuns Coach',
+  }).returning();
+  [testAthlete] = await db.insert(users).values({
+    username: `flyrunsathlete_${stamp}`,
+    emails: [`flyrunsathlete_${stamp}@test.com`],
+    password: await bcrypt.hash('AthletePass123!', BCRYPT_SALT_ROUNDS),
+    firstName: 'FlyRuns',
+    lastName: 'Athlete',
+    fullName: 'FlyRuns Athlete',
+  }).returning();
+  await db.insert(userOrganizations).values([
+    { userId: testCoach.id, organizationId: testOrg.id, role: 'coach' },
+    { userId: testAthlete.id, organizationId: testOrg.id, role: 'athlete' },
+  ]);
+
+  const coachLogin = await request(app).post('/api/auth/login').send({ username: testCoach.username, password: 'TestCoach123!' });
+  coachAuthCookie = coachLogin.headers['set-cookie'][0];
+});
+
+afterEach(async () => {
+  await db.delete(reports).where(eq(reports.organizationId, testOrg.id));
+  await db.delete(measurements).where(eq(measurements.userId, testAthlete.id));
+  await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, testOrg.id));
+  await db.delete(users).where(eq(users.id, testAthlete.id));
+  await db.delete(users).where(eq(users.id, testCoach.id));
+  await db.delete(organizations).where(eq(organizations.id, testOrg.id));
+});
+
+async function createIndividualReport(extraConfig: Record<string, any>) {
+  const [report] = await db.insert(reports).values({
+    name: 'Individual Fly Runs Report',
+    organizationId: testOrg.id,
+    reportType: 'individual',
+    config: {
+      timeframe: { type: 'preset', preset: 'all_time' },
+      metrics: ['FLY10_TIME'],
+      ...extraConfig,
+    },
+    createdBy: testCoach.id,
+  }).returning();
+  return report;
+}
+
+async function generate(reportId: string) {
+  return request(app)
+    .post(`/api/reports/${reportId}/generate`)
+    .set('Cookie', coachAuthCookie)
+    .send({ athleteId: testAthlete.id });
+}
+
+describe('POST /api/reports/:id/generate — fly runs payload', () => {
+  let otherOrgId: string | undefined;
+
+  afterEach(async () => {
+    if (otherOrgId) {
+      await db.delete(measurements).where(eq(measurements.organizationId, otherOrgId));
+      await db.delete(organizations).where(eq(organizations.id, otherOrgId));
+      otherOrgId = undefined;
+    }
+  });
+
+  async function seedFly(over: Partial<typeof measurements.$inferInsert> & { metric: string; value: string; date: string }) {
+    const [row] = await db.insert(measurements).values({
+      userId: testAthlete.id,
+      submittedBy: testCoach.id,
+      age: 17,
+      units: 's',
+      organizationId: testOrg.id,
+      isVerified: true,
+      ...over,
+    }).returning();
+    return row;
+  }
+
+  const importMeta = (runId: string, extra: Record<string, unknown> = {}) => ({
+    formula: 'direct_import',
+    sourceValues: {},
+    calculatedAt: '2026-03-10T00:00:00Z',
+    runId,
+    triggeredBy: { event: 'bulk_import' as const, userId: testCoach.id },
+    ...extra,
+  });
+
+  const flyConfig = (extra: Record<string, any> = {}) => ({
+    charts: { flyRuns: true },
+    timeframe: { type: 'custom', customStart: '2026-03-01', customEnd: '2026-03-31' },
+    ...extra,
+  });
+
+  it('returns standalone verified fly rows of the report organization inside the window, slimmed', async () => {
+    const device = { importBatchId: 'batch-1', importSource: 'dashr_csv', notes: 'Imported from secret-team-file.csv' };
+    for (const metric of ['FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30', 'FLY10M_TIME']) {
+      await seedFly({ metric, value: '1.200', date: '2026-03-10', ...device, calculationMetadata: importMeta(`run-${metric}`) });
+    }
+    await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', ...device, calculationMetadata: importMeta('zone-1') });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.150', date: '2026-03-11', notes: 'OCR Import - Raw: hamstring note' });
+    // Excluded: derived from dash gates, unverified, a dash row, outside the window, another organization
+    await seedFly({ metric: 'FLY10_TIME_RI10', value: '1.050', date: '2026-03-10', ...device, calculationMetadata: importMeta('run-d', { derivedFrom: 'DASH_30YD splits' }) });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.000', date: '2026-03-12', isVerified: false });
+    await seedFly({ metric: 'DASH_40YD', value: '5.500', date: '2026-03-10' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.010', date: '2026-02-10' });
+    const [other] = await db.insert(organizations).values({ name: `ChartSel FlyOther ${Date.now()}`, isActive: true }).returning();
+    otherOrgId = other.id;
+    await seedFly({ metric: 'FLY10_TIME', value: '1.020', date: '2026-03-10', organizationId: other.id });
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.flyRunMeasurements as any[];
+    expect(rows.map(r => `${r.metric}:${r.value}`).sort()).toEqual([
+      'FLY10M_TIME:1.200', 'FLY10_TIME:1.120', 'FLY10_TIME:1.150', 'FLY10_TIME_RI10:1.200',
+      'FLY10_TIME_RI15:1.200', 'FLY10_TIME_RI30:1.200', 'FLY10_TIME_RI5:1.200',
+    ]);
+    expect(rows.find(r => r.value === '1.120')).toEqual({
+      metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id,
+      importBatchId: 'batch-1', runId: 'zone-1', source: 'device',
+    });
+    expect(rows.find(r => r.value === '1.150')).toMatchObject({ source: 'photo', runId: null, importBatchId: null });
+    const body = JSON.stringify(rows);
+    expect(body).not.toContain('secret-team-file');
+    expect(body).not.toContain('hamstring');
+    expect(body).not.toContain(testCoach.id);
+    // The dash section is off: no dash rows ride along
+    expect(response.body.sprintRunMeasurements).toBeUndefined();
+  });
+
+  it('has its own cap (REPORT_FLY_RUN_ROW_CAP), keeps the newest, and leaves the dash rows alone', async () => {
+    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, metric: 'FLY10_TIME' };
+    const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP }, (_, i) => ({
+      ...base,
+      value: '1.200',
+      date: `2026-03-${String((i % 28) + 2).padStart(2, '0')}`,
+    }));
+    await db.insert(measurements).values([
+      { ...base, value: '1.111', date: '2026-03-01' }, // oldest: must be dropped
+      ...filler,
+      { ...base, value: '1.999', date: '2026-03-31' }, // newest: must be kept
+    ]);
+    await seedFly({ metric: 'DASH_40YD', value: '5.500', date: '2026-03-01' });
+
+    const response = await generate((await createIndividualReport(flyConfig({ charts: { flyRuns: true, sprintRuns: true } }))).id);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.flyRunMeasurements as Array<{ value: string }>;
+    expect(rows).toHaveLength(REPORT_FLY_RUN_ROW_CAP);
+    expect(rows.some(r => r.value === '1.999')).toBe(true);
+    expect(rows.some(r => r.value === '1.111')).toBe(false);
+    expect(response.body.sprintRunMeasurements.map((r: any) => r.metric)).toEqual(['DASH_40YD']);
+  });
+
+  it('orders by date then run id, so the cap cuts a session at a predictable row', async () => {
+    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true };
+    // CAP - 1 newer rows, then two zones on one older date: the one slot left goes to the run that sorts first,
+    // whatever the insert order
+    const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP - 1 }, () => ({ ...base, metric: 'FLY10_TIME_RI10', value: '1.200', date: '2026-03-20' }));
+    await db.insert(measurements).values(filler);
+    for (const runId of ['zone-b', 'zone-a']) {
+      for (const metric of ['FLY10_TIME', 'FLY10_TIME_RI30']) {
+        await seedFly({ metric, value: '1.100', date: '2026-03-10', importSource: 'dashr_csv', importBatchId: 'b', calculationMetadata: importMeta(runId) });
+      }
+    }
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    const kept = (response.body.flyRunMeasurements as any[]).filter(r => r.date === '2026-03-10');
+    expect(kept).toHaveLength(1);
+    expect(kept[0].runId).toBe('zone-a');
+  });
+
+  it('is absent when the section is off, for a legacy report, and when there are no flies', async () => {
+    await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10' });
+
+    const off = await generate((await createIndividualReport(flyConfig({ charts: { flyRuns: false, sprintRuns: true } }))).id);
+    expect(off.body.flyRunMeasurements).toBeUndefined();
+
+    const legacy = await generate((await createIndividualReport({ timeframe: flyConfig().timeframe })).id);
+    expect(legacy.body.flyRunMeasurements).toBeUndefined();
+
+    const empty = await generate((await createIndividualReport(flyConfig({ timeframe: { type: 'custom', customStart: '2025-01-01', customEnd: '2025-01-31' } }))).id);
+    expect(empty.status).toBe(200);
+    expect(empty.body.flyRunMeasurements).toBeUndefined();
+  });
+
+  it('keeps only rows of the report event when the report has an event', async () => {
+    await seedFly({ metric: 'FLY10_TIME', value: '1.100', date: '2026-03-10', eventId: 'event-a' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.200', date: '2026-03-11', eventId: 'event-b' });
+
+    const response = await generate((await createIndividualReport(flyConfig({ eventId: 'event-a' }))).id);
+
+    expect(response.status).toBe(200);
+    expect((response.body.flyRunMeasurements as any[]).map(r => r.value)).toEqual(['1.100']);
+  });
+
+  it('is frozen into the snapshot and served by the public snapshot endpoint', async () => {
+    await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', notes: 'felt quick' });
+    const report = await createIndividualReport(flyConfig({ athleteId: testAthlete.id }));
+
+    const created = await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({});
+    expect(created.status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    expect((snapshot.snapshotData as any).flyRunMeasurements).toEqual([
+      { metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id, importBatchId: null, runId: null, source: 'manual' },
+    ]);
+
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    expect(served.body.snapshotData.flyRunMeasurements).toHaveLength(1);
+    expect(JSON.stringify(served.body)).not.toContain('felt quick');
+  });
+
+  it('serves an old snapshot without the field', async () => {
+    const report = await createIndividualReport(flyConfig({ athleteId: testAthlete.id }));
+    const created = await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({});
+    expect(created.status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    expect('flyRunMeasurements' in (snapshot.snapshotData as any)).toBe(false);
+
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    expect(served.body.snapshotData.flyRunMeasurements).toBeUndefined();
+  });
+});
