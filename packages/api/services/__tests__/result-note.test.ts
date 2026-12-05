@@ -105,6 +105,11 @@ describe('autoResultNote', () => {
     expect(autoResultNote({ code: VJ, band: 'near' })).toMatch(/jump height/i);
   });
 
+  it('gives no chip to a metric that has no note template yet (RSI), so a chip never shows without its sentence', () => {
+    const match = { kind: 'average', averageValue: 2.0, distancePct: 20, status: 'at_or_better' } as never;
+    expect(resultBand('RSI_105', match)).toBeNull();
+  });
+
   it('has no note without a band or without a template for the code', () => {
     expect(autoResultNote({ code: FLY, band: null })).toBeNull();
     expect(autoResultNote({ code: 'RSI_105', band: 'ahead' })).toBeNull();
