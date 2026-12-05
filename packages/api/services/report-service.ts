@@ -583,6 +583,8 @@ export class ReportService extends BaseService {
     // Calculate date range
     const { startDate, endDate } = this.calculateDateRange(config.timeframe);
 
+    const todayYmd = new Date().toISOString().slice(0, 10);
+
     // Get athlete data
     const athlete = await db
       .select()
@@ -799,7 +801,8 @@ export class ReportService extends BaseService {
       teamAverages,
       benchmarkComparisons,
       resultNotes: buildIndividualResultNotes(benchmarkComparisons),
-      resultNotesGrowthLine: isUnder16(athlete.birthDate, new Date().toISOString().slice(0, 10)),
+      // Age when the results were taken: the end of the report window, not today (an athlete who was 15 then is still shown the line)
+      resultNotesGrowthLine: isUnder16(athlete.birthDate, endDate < todayYmd ? endDate : todayYmd),
     };
 
     // Get metric display labels and units
