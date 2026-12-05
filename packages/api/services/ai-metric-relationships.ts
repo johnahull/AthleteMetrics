@@ -149,6 +149,8 @@ export const RELATIONSHIPS: Relationship[] = [
     text: "Straight speed is fine; the turns cost time. This does not show a mobility problem.",
   },
   {
+    // shortcut: fires on value proximity (±SAME_TEN_YARDS_MPH) and cannot tell a gate-derived top speed from a radar or
+    // GPS one; a manual value that lands this close to a fly time is rare. Upgrade when the row records its source.
     id: "top-speed-is-a-fly",
     metrics: [TOP_SPEED_MPH, ...YARD_FLY10_CODES],
     when: ({ values }) => {
