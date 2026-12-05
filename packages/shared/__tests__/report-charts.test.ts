@@ -4,16 +4,16 @@ import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection, 
 describe('resolveChartSelection', () => {
   it('uses explicit charts config when present (missing keys -> false)', () => {
     expect(resolveChartSelection({ charts: { radar: true, distribution: true } })).toEqual({
-      radar: true, benchmarkStanding: false, trends: false, distribution: true, fvProfile: false, sprintRuns: false,
+      radar: true, benchmarkStanding: false, trends: false, distribution: true, fvProfile: false, sprintRuns: false, flyRuns: false,
     });
   });
 
   it('back-compat: absent charts -> radar+benchmark on, trends from showTrends, distribution off', () => {
     expect(resolveChartSelection({ showTrends: true })).toEqual({
-      radar: true, benchmarkStanding: true, trends: true, distribution: false, fvProfile: false, sprintRuns: false,
+      radar: true, benchmarkStanding: true, trends: true, distribution: false, fvProfile: false, sprintRuns: false, flyRuns: false,
     });
     expect(resolveChartSelection({})).toEqual({
-      radar: true, benchmarkStanding: true, trends: false, distribution: false, fvProfile: false, sprintRuns: false,
+      radar: true, benchmarkStanding: true, trends: false, distribution: false, fvProfile: false, sprintRuns: false, flyRuns: false,
     });
   });
 
@@ -23,7 +23,7 @@ describe('resolveChartSelection', () => {
 
   it('treats a present-but-empty charts object as all-off (explicit selection)', () => {
     expect(resolveChartSelection({ charts: {} })).toEqual({
-      radar: false, benchmarkStanding: false, trends: false, distribution: false, fvProfile: false, sprintRuns: false,
+      radar: false, benchmarkStanding: false, trends: false, distribution: false, fvProfile: false, sprintRuns: false, flyRuns: false,
     });
   });
 
@@ -39,6 +39,14 @@ describe('resolveChartSelection', () => {
     expect(resolveChartSelection({ charts: { sprintRuns: true } }).sprintRuns).toBe(true);
     expect(DEFAULT_CHART_SELECTION.sprintRuns).toBe(true);
     expect(resolveChartSelection({}).sprintRuns).toBe(false);
+  });
+
+  it('resolves flyRuns separately from sprintRuns; absent is off for new defaults, explicit charts and legacy reports', () => {
+    expect(resolveChartSelection({ charts: { flyRuns: true } })).toMatchObject({ flyRuns: true, sprintRuns: false });
+    expect(resolveChartSelection({ charts: { sprintRuns: true } }).flyRuns).toBe(false);
+    expect(DEFAULT_CHART_SELECTION.flyRuns).toBe(false);
+    expect(resolveChartSelection({}).flyRuns).toBe(false);
+    expect(resolveChartSelection({ groupComparison: false, charts: { flyRuns: true } }).flyRuns).toBe(true);
   });
 
   it('keeps sprintRuns on when group comparison is off (not a comparison chart)', () => {
@@ -106,7 +114,7 @@ describe('isGroupComparisonOn', () => {
 
   it('resolveChartSelection forces radar + distribution off when comparison is off', () => {
     expect(resolveChartSelection({ groupComparison: false, charts: { radar: true, distribution: true, trends: true } })).toEqual({
-      radar: false, benchmarkStanding: false, trends: true, distribution: false, fvProfile: false, sprintRuns: false,
+      radar: false, benchmarkStanding: false, trends: true, distribution: false, fvProfile: false, sprintRuns: false, flyRuns: false,
     });
     expect(resolveChartSelection({ groupComparison: false })).toMatchObject({ radar: false, distribution: false, benchmarkStanding: true });
   });

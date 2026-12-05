@@ -77,6 +77,7 @@ const reportConfigSchema = z.object({
     distribution: z.boolean().default(true),
     fvProfile: z.boolean().default(true),
     sprintRuns: z.boolean().default(true),
+    flyRuns: z.boolean().default(false),
     leaderboard: z.boolean().default(true),
     tierDistribution: z.boolean().default(true),
     boxSwarm: z.boolean().default(true),
@@ -415,6 +416,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
           // Never persist true while the sprint-FV feature is off for this org.
           fvProfile: fvEnabled ? data.charts.fvProfile : false,
           sprintRuns: data.charts.sprintRuns,
+          flyRuns: data.charts.flyRuns,
         };
 
     // An individual report without group comparison has no cohort to filter
