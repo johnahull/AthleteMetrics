@@ -81,6 +81,12 @@ describe('MyGoalsPage query-string prefill', () => {
     expect(screen.queryByTestId('wizard')).not.toBeInTheDocument();
   });
 
+  it('closing the prefilled wizard drops only metric and target and keeps other params', () => {
+    renderAt('/my-goals?tab=archived&metric=VERTICAL_JUMP&target=30.5');
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
+    expect(window.location.search).toBe('?tab=archived');
+  });
+
   it('prefills when the metric list arrives after the first render, even if the wizard was opened before', () => {
     dashboardData = undefined;
     const { rerender } = renderAt('/my-goals?metric=VERTICAL_JUMP&target=30.5');

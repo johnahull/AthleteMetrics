@@ -66,8 +66,16 @@ export default function MyGoalsPage() {
   const wizardOpen = showGoalWizard || !!prefill;
   const setWizardOpen = (open: boolean) => {
     setShowGoalWizard(open);
-    // Closing (cancel or done) drops ?metric=&target=, so a reload or "Set New Goal" does not prefill again
-    if (!open && search) navigate('/my-goals', { replace: true });
+    // Closing (cancel or done) drops ?metric=&target= (other params stay), so a reload or "Set New Goal" does not prefill again
+    if (!open) {
+      const params = new URLSearchParams(search);
+      if (params.has('metric') || params.has('target')) {
+        params.delete('metric');
+        params.delete('target');
+        const rest = params.toString();
+        navigate(rest ? `/my-goals?${rest}` : '/my-goals', { replace: true });
+      }
+    }
   };
 
   // Fetch goals
