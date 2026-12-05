@@ -12,7 +12,8 @@ export interface ParsedDrillResult {
   isOutlier?: boolean;
   outlierReason?: string;
   derivedFrom?: string;
-  runIndex: number;     // Order of this run within athlete + metric, by runAt (0 for one-per-athlete rows: derived, RSI)
+  zoneId?: string;      // Same on both legs of one 20 yd fly zone (unique within the file): the import gives them one runId
+  runIndex: number;    // Order of this run within athlete + metric, by runAt (0 for one-per-athlete rows: derived, RSI)
   // Row timestamp 'YYYY-MM-DDTHH:mm:ss' in device local time, no timezone: for display and run identity only.
   // Never pass it to new Date() or toCalendarDate(); the measurement's date field is the calendar date.
   runAt?: string;

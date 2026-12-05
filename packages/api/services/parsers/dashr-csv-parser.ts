@@ -615,6 +615,7 @@ export class DashrCsvParser implements DeviceImportParser {
     // Group by athlete
     const athleteMap = new Map<string, ParsedAthleteResult>();
     let badUnits505Rows = 0;
+    let zoneCount = 0;
 
     for (const row of validRows) {
       const firstName = (row['First Name'] || '').trim();
@@ -637,6 +638,7 @@ export class DashrCsvParser implements DeviceImportParser {
         if (!missingColumnCovered) {
           for (const p of problems) warnings.push(`Flying 20: ${p} for ${firstName} ${lastName}`);
         }
+        const zoneId = `zone-${++zoneCount}`;
         for (const leg of legs) {
           const outlierReason = checkOutlier(leg.metric, leg.time);
           athleteMap.get(key)!.drills.push({
@@ -644,6 +646,7 @@ export class DashrCsvParser implements DeviceImportParser {
             value: leg.time,
             units: 's',
             ...(outlierReason ? { isOutlier: true, outlierReason } : {}),
+            zoneId,
             runIndex: 0, // numbered below, once all runs of the metric are known
             runAt: extractRunAt(row['Date'] || ''),
           });

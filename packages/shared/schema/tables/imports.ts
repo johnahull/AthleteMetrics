@@ -41,6 +41,7 @@ export const importBatches = pgTable("import_batches", {
         isOutlier?: boolean;
         outlierReason?: string;
         derivedFrom?: string; // Set on a fly derived from dash gates (not a run)
+        zoneId?: string;    // Same on both legs of one 20 yd fly zone: they get one runId at commit
         runIndex?: number;  // Order of the run within athlete + metric
         runAt?: string;     // Device timestamp of the run
       }>;

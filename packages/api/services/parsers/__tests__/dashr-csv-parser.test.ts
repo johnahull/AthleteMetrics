@@ -927,6 +927,22 @@ describe('FLY10 run-in variants', () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it('tags both legs of one 20 yd zone with one zone id, distinct per zone; a 10 yd fly has none', () => {
+    const result = drills([
+      row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10], date: '01/01/2025' }),
+      row({ type: 'Flying', start: '20', time: 2.27, dist: 20, split1: [1.17, 10], date: '01/01/2025' }),
+      row({ type: 'Flying', start: '10.000000', time: 1.2, dist: 10 }),
+    ]);
+    const all = result.athletes[0].drills;
+    const legs = all.filter(d => d.metric === 'FLY10_TIME' || d.metric === 'FLY10_TIME_RI30');
+    const zones = new Map<string | undefined, string[]>();
+    for (const d of legs) zones.set(d.zoneId, [...(zones.get(d.zoneId) ?? []), d.metric]);
+    expect(zones.size).toBe(2);
+    expect([...zones.keys()].every(k => typeof k === 'string' && k.length > 0)).toBe(true);
+    for (const metricsOfZone of zones.values()) expect(metricsOfZone.sort()).toEqual(['FLY10_TIME', 'FLY10_TIME_RI30']);
+    expect(all.find(d => d.metric === 'FLY10_TIME_RI10')?.zoneId).toBeUndefined();
+  });
+
   it('numbers repeated two-leg fly runs per metric', () => {
     const result = drills([
       row({ type: 'Flying', start: '20', time: 2.2, dist: 20, split1: [1.12, 10], date: '01/01/2025' }),

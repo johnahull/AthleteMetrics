@@ -169,6 +169,7 @@ export class DeviceImportService {
           isOutlier: d.isOutlier,
           outlierReason: d.outlierReason,
           derivedFrom: d.derivedFrom,
+          zoneId: d.zoneId,
           runIndex: d.runIndex,
           runAt: d.runAt,
         })),
@@ -423,6 +424,9 @@ export class DeviceImportService {
       const earlierByRun = groupEarlierRuns(existingRows);
       const consumedKeys = new Set<string>();
 
+      // Both legs of one 20 yd fly zone share a run id
+      const zoneRunIds = new Map<string, string>();
+
       // Process each athlete
       for (const previewAthlete of preview.athletes) {
         const override = overrideMap.get(previewAthlete.csvName);
@@ -437,7 +441,11 @@ export class DeviceImportService {
         for (const drill of previewAthlete.drills) {
           const date = sessionDate;
           // One id for the drill row and its split rows: derived metrics can pair splits within one run
-          const runId = randomUUID();
+          let runId = drill.zoneId ? zoneRunIds.get(drill.zoneId) : undefined;
+          if (!runId) {
+            runId = randomUUID();
+            if (drill.zoneId) zoneRunIds.set(drill.zoneId, runId);
+          }
 
           // Duplicates (pre-fetched above): only earlier device-imported rows count; manual entries are never
           // touched. The unit is one run: (athlete, date, event, drill metric, runAt).
