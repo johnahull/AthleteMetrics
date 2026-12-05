@@ -4829,6 +4829,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
         durationText,
         metricGroups: reportData.metricGroups,
         unranked: reportData.unrankedMetrics,
+        resultNotes: athlete.resultNotes,
       });
 
       autoTable(doc, {

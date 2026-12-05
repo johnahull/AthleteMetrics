@@ -200,3 +200,21 @@ describe('buildBenchmarkRows tier distance', () => {
     expect(tierRows[0][2]).toBe('JV (1.23 in to Varsity)');
   });
 });
+
+describe('buildMeasurementRows result notes', () => {
+  it('prints the chip and note under the label; metrics without one are unchanged', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.7, DASH_20YD: 2.9 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+      resultNotes: { DASH_10YD: { band: 'behind', note: 'Top speed is below the benchmark today.' }, DASH_20YD: { band: 'near', note: null } },
+    });
+    expect(rows).toEqual([
+      ['10 yd\nBehind: Top speed is below the benchmark today.', '1.70 s'],
+      ['20 yd\nNear', '2.90 s'],
+    ]);
+  });
+
+  it('ignores resultNotes when absent', () => {
+    const rows = buildMeasurementRows({ measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText });
+    expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+});
