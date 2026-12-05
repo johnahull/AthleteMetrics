@@ -318,13 +318,13 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                                       ? formatFly10Dual(b.benchmarkValue)
                                       : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
                                     {!resultNote && (
-<Badge
-                                      variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                      className="ml-2"
-                                    >
-                                      {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                    </Badge>
-)}
+                                      <Badge
+                                        variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                        className="ml-2"
+                                      >
+                                        {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                      </Badge>
+                                    )}
                                   </div>
                                 )}
                               </div>

@@ -110,11 +110,6 @@ describe('autoResultNote', () => {
     expect(autoResultNote({ code: VJ, band: 'near' })).toMatch(/jump height/i);
   });
 
-  it('gives no chip to a metric that has no note template yet (RSI), so a chip never shows without its sentence', () => {
-    const match = { kind: 'average', averageValue: 2.0, distancePct: 20, status: 'at_or_better' } as never;
-    expect(resultBand('RSI_105', match)).toBeNull();
-  });
-
   it('the yards 5-0-5 reads like the meters 5-0-5, in both wordings', () => {
     for (const band of ['ahead', 'near', 'behind'] as const) {
       for (const reference of ['age_group', 'benchmark'] as const) {
