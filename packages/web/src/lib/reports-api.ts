@@ -194,3 +194,29 @@ export function useUpdateResultNotes(reportId: string) {
     },
   });
 }
+
+/** Cache key of the unsaved AI drafts of one report's result notes ({ code: text }); the row editors read it. */
+export const resultNoteDraftsKey = (reportId: string) => ["result-note-drafts", reportId] as const;
+
+async function generateResultNoteDrafts(reportId: string): Promise<{ drafts: Record<string, string> }> {
+  const response = await fetch(`/api/reports/${reportId}/result-notes/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: "{}",
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.message || "Failed to draft notes");
+  }
+  return response.json();
+}
+
+/** Asks the AI for result-note drafts. Nothing is saved: the drafts go to the cache for the coach to review. */
+export function useGenerateResultNoteDrafts(reportId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => generateResultNoteDrafts(reportId),
+    onSuccess: (data) => queryClient.setQueryData(resultNoteDraftsKey(reportId), data.drafts),
+  });
+}

@@ -2091,6 +2091,67 @@ export function registerReportRoutes(app: Express) {
   });
 
   /**
+   * AI drafts of the result notes of an individual report (AM-FEAT-033). Returns { drafts: { code: sentence } } and
+   * saves nothing: the coach reviews and saves through PATCH /result-notes. Same gates as generate-insights, except a
+   * non-writer gets 404 (like the PATCH). Eval reports have no AI (ADR-002).
+   * POST /api/reports/:id/result-notes/generate
+   */
+  app.post("/api/reports/:id/result-notes/generate", aiGenerationLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const user = req.session?.user || req.user;
+      if (!user?.id) return res.status(401).json({ message: "User not authenticated" });
+      const report = await storage.getReport(req.params.id);
+      if (!report) return res.status(404).json(REPORT_NOT_FOUND);
+      if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
+      if (report.reportType === EVAL_REPORT_TYPE) {
+        return res.status(400).json({ message: "AI notes are not available for eval reports" });
+      }
+      // The role in the report's own organization decides, never the session role
+      if (!(await isOrgWriter(user, report.organizationId))) return res.status(404).json(REPORT_NOT_FOUND);
+      const athleteId = (report.config as { athleteId?: string } | null)?.athleteId;
+      if (report.reportType !== 'individual' || !athleteId) {
+        return res.status(400).json({ message: "Result notes are only available for single-athlete individual reports" });
+      }
+
+      const org = await storage.getOrganization(report.organizationId);
+      if (!org) return res.status(404).json(REPORT_NOT_FOUND);
+      if (!org.aiEnabledBySiteAdmin || !org.aiEnabled) {
+        return res.status(403).json({ message: "AI coaching insights feature is not enabled for this organization" });
+      }
+
+      // COPPA: fail closed. canAccessAI is the whole decision: `isMinor` can be unset while consent is still unresolved.
+      if (!(await coppaService.canAccessAI(athleteId))) {
+        const athlete = await storage.getUser(athleteId);
+        return res.status(403).json({
+          code: 'ai_consent_required',
+          message: "AI notes require parental consent for AI features for this athlete.",
+          featureDisabled: true,
+          reason: !athlete ? 'athlete_not_found' : 'minor_without_ai_consent',
+        });
+      }
+
+      const siteSettings = await storage.getSiteSettings();
+      const { AI_MODELS, generateResultNotes, isModelAvailable } = await import("../services/ai-insights-service");
+      let modelKey = (siteSettings?.aiModel || DEFAULT_AI_MODEL_KEY) as string;
+      if (!Object.prototype.hasOwnProperty.call(AI_MODELS, modelKey)) modelKey = DEFAULT_AI_MODEL_KEY;
+      if (!isModelAvailable(modelKey).available) {
+        return res.status(503).json({ message: "AI service is not available. Please contact your administrator to configure the AI provider." });
+      }
+
+      // Coach notes are never sent; the data builder only supplies labels and the audience
+      const reportData = await buildReportDataForAI(report, user.id, reportService, { includeCoachNotes: false });
+      const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId);
+      const bands = Object.fromEntries(Object.entries(current).map(([code, r]) => [code, r.band]));
+      const drafts = await generateResultNotes(modelKey as keyof typeof AI_MODELS, reportData, bands);
+
+      res.json({ drafts });
+    } catch (error) {
+      console.error("Error drafting result notes:", error);
+      res.status(500).json({ message: "Failed to draft notes. Please try again or contact support." });
+    }
+  });
+
+  /**
    * Share a report with a single athlete
    * POST /api/reports/:id/share
    */

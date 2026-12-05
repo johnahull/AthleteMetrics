@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { useUpdateResultNotes, type ResultNotesChange } from "@/lib/reports-api";
+import { resultNoteDraftsKey, useUpdateResultNotes, type ResultNotesChange } from "@/lib/reports-api";
 import { RESULT_NOTE_MAX } from "@shared/result-notes";
 import type { MetricResultNote } from "@/types/report-types";
 
@@ -25,10 +26,27 @@ export function ResultNoteEditor({ reportId, metricCode, result, onUpdated }: Pr
   const [text, setText] = useState(coachText);
   const [hidden, setHidden] = useState(!!result.hidden);
 
+  // An unsaved AI draft for this metric (set by the "Draft notes with AI" button). It only fills the box.
+  const queryClient = useQueryClient();
+  const { data: drafts } = useQuery<Record<string, string>>({ queryKey: resultNoteDraftsKey(reportId), queryFn: async () => ({}), enabled: false });
+  const draft = drafts?.[metricCode];
+  const clearDraft = () =>
+    queryClient.setQueryData<Record<string, string>>(resultNoteDraftsKey(reportId), (d) => {
+      const { [metricCode]: _gone, ...rest } = d ?? {};
+      return rest;
+    });
+  useEffect(() => {
+    if (draft === undefined) return;
+    setText(draft);
+    setHidden(false);
+    setOpen(true);
+  }, [draft]);
+
   const send = (change: ResultNotesChange) =>
     save.mutate(change, {
       onSuccess: (data) => {
         onUpdated(data.resultNotes);
+        clearDraft();
         setOpen(false);
       },
       onError: (error: Error) => toast({ variant: "destructive", title: "Could not save note", description: error.message }),
@@ -50,6 +68,9 @@ export function ResultNoteEditor({ reportId, metricCode, result, onUpdated }: Pr
         </Button>
       ) : (
         <div className="mt-1 space-y-2">
+          {draft !== undefined && (
+            <p className="text-amber-700" data-testid="result-note-draft-label">AI draft, not saved. Edit it, save it, or discard it.</p>
+          )}
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -70,7 +91,10 @@ export function ResultNoteEditor({ reportId, metricCode, result, onUpdated }: Pr
                 Reset to automatic
               </Button>
             )}
-            <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            {draft !== undefined && (
+              <Button type="button" size="sm" variant="outline" onClick={() => { clearDraft(); setOpen(false); }}>Discard draft</Button>
+            )}
+            <Button type="button" size="sm" variant="ghost" onClick={() => { clearDraft(); setOpen(false); }}>Cancel</Button>
           </div>
         </div>
       )}
