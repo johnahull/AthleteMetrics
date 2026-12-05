@@ -3,9 +3,9 @@
  *
  * Displays sparkline chart for a specific performance metric with:
  * - Last 10 measurements as a sparkline chart
- * - Trend indicator: improving, steady, or declining
- * - Color-coded trends (green/yellow/red)
- * - Comparison text showing percentage change
+ * - Trend vs the previous test day: better, about the same, or lower than last test
+ * - Badge text carries the meaning; color only supports it
+ * - Comparison text naming the change and the previous test date
  * - Current value and best value prominently displayed
  */
 
@@ -22,6 +22,7 @@ import {
   getBestValue,
   type TrendDirection,
 } from '@/utils/metric-trend-utils';
+import { filterBestPerDate, todayYmd } from '@/utils/athlete-dashboard-utils';
 import { MetricContextTooltip } from './MetricContextTooltip';
 import { AthleteMetricExplanation } from './AthleteMetricExplanation';
 import { isLowerBetter } from '@/constants/metrics';
@@ -67,34 +68,12 @@ interface MetricProgressCardProps {
   /** Map of metric code → human label, used to render the derived-metric footer. */
   dependentMetricLabels?: Record<string, string>;
   explanation?: MetricExplanation;
-  /** 'tracking' metrics have no better/worse direction, so no improving/declining trend is shown. */
+  /** 'tracking' metrics have no better/worse direction, so no trend is shown. */
   metricType?: 'lower_is_better' | 'higher_is_better' | 'tracking';
-}
-
-/**
- * Filter measurements to keep only the best value per date.
- * `lowerIsBetter` decides what "best" means for the metric.
- */
-function filterBestPerDate(measurements: Measurement[], lowerIsBetter: boolean): Measurement[] {
-  const bestByDate = new Map<string, Measurement>();
-
-  for (const m of measurements) {
-    const existing = bestByDate.get(m.date);
-    if (!existing) {
-      bestByDate.set(m.date, m);
-    } else {
-      const existingValue = parseFloat(String(existing.value));
-      const currentValue = parseFloat(String(m.value));
-      const isBetter = lowerIsBetter
-        ? currentValue < existingValue
-        : currentValue > existingValue;
-      if (isBetter) {
-        bestByDate.set(m.date, m);
-      }
-    }
-  }
-
-  return Array.from(bestByDate.values());
+  /** Under 14 or unknown birth date: a lower result also gets the growth-spurt sentence. */
+  isYouth?: boolean;
+  /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
+  ageConfirmed?: boolean;
 }
 
 export function MetricProgressCard({
@@ -109,6 +88,8 @@ export function MetricProgressCard({
   dependentMetricLabels,
   explanation,
   metricType,
+  isYouth = false,
+  ageConfirmed = false,
 }: MetricProgressCardProps) {
   const confettiTriggered = useRef(false);
   const { getLabel: getMetricLabel, formats } = useMetricLabels();
@@ -142,8 +123,11 @@ export function MetricProgressCard({
 
   // Calculate trend data using filtered measurements
   const trendData = useMemo(
-    () => (metricType === 'tracking' ? null : calculateMetricTrend(filteredMeasurements, metric, metricType)),
-    [filteredMeasurements, metric, metricType]
+    () =>
+      metricType === 'tracking'
+        ? null
+        : calculateMetricTrend(filteredMeasurements, metric, metricType, { units, format: durationFormat, isYouth: isYouth && ageConfirmed }),
+    [filteredMeasurements, metric, metricType, units, durationFormat, isYouth, ageConfirmed]
   );
 
   // Get sparkline data (last 10 measurements, filtered to best per date)
@@ -156,7 +140,7 @@ export function MetricProgressCard({
   const currentValue = useMemo(() => {
     if (filteredMeasurements.length === 0) return null;
     const sorted = [...filteredMeasurements].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      (a, b) => String(b.date).slice(0, 10).localeCompare(String(a.date).slice(0, 10))
     );
     return parseFloat(String(sorted[0].value));
   }, [filteredMeasurements]);
@@ -166,7 +150,7 @@ export function MetricProgressCard({
   const mostRecentMeasurement = useMemo(() => {
     if (measurements.length === 0) return null;
     const sorted = [...measurements].sort(
-      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      (a, b) => String(b.date).slice(0, 10).localeCompare(String(a.date).slice(0, 10))
     );
     return sorted[0];
   }, [measurements]);
@@ -268,9 +252,15 @@ export function MetricProgressCard({
     },
   };
 
+  const today = todayYmd();
+
   return (
     <Card
       data-testid="metric-progress-card"
+      data-last-test-date={measurements.reduce((latest, m) => {
+        const day = String(m.date).slice(0, 10);
+        return day > latest && day <= today ? day : latest;
+      }, '')}
       className="hover:shadow-md transition-shadow"
       aria-label={`${displayName} performance progress card`}
     >
@@ -292,12 +282,12 @@ export function MetricProgressCard({
           {trendData && (
             <Badge
               data-testid="trend-badge"
+              aria-label={`Performance trend: ${trendData.badgeText}`}
               className={`${getTrendBadgeColor(trendData.trend)} text-white`}
-              aria-label={`Performance trend: ${trendData.trend}`}
             >
               <span className="flex items-center gap-1">
                 {getTrendIcon(trendData.trend)}
-                <span className="capitalize">{trendData.trend}</span>
+                <span>{trendData.badgeText}</span>
               </span>
             </Badge>
           )}
@@ -437,6 +427,11 @@ export function MetricProgressCard({
             {trendData.comparisonText}
           </p>
         )}
+        {trendData?.note && (
+          <p data-testid="trend-note" className="text-xs text-gray-600 mt-1">
+            {trendData.note}
+          </p>
+        )}
       </CardContent>
       {isDerived && dependentMetrics.length > 0 && (
         <CardFooter className="pt-2 pb-3 text-xs text-muted-foreground border-t">
@@ -454,12 +449,12 @@ function getTrendIcon(trend: TrendDirection | undefined) {
   if (!trend) return null;
 
   switch (trend) {
-    case 'improving':
-      return <TrendingUp data-testid="trend-icon-improving" className="h-4 w-4" />;
-    case 'declining':
-      return <TrendingDown data-testid="trend-icon-declining" className="h-4 w-4" />;
-    case 'steady':
-      return <Minus data-testid="trend-icon-steady" className="h-4 w-4" />;
+    case 'better':
+      return <TrendingUp data-testid="trend-icon-better" className="h-4 w-4" aria-hidden="true" />;
+    case 'lower':
+      return <TrendingDown data-testid="trend-icon-lower" className="h-4 w-4" aria-hidden="true" />;
+    case 'same':
+      return <Minus data-testid="trend-icon-same" className="h-4 w-4" aria-hidden="true" />;
   }
 }
 
@@ -470,12 +465,13 @@ function getTrendBadgeColor(trend: TrendDirection | undefined): string {
   if (!trend) return 'bg-gray-500';
 
   switch (trend) {
-    case 'improving':
-      return 'bg-green-500';
-    case 'steady':
-      return 'bg-yellow-600'; // Changed from bg-yellow-500 for WCAG AA contrast compliance
-    case 'declining':
-      return 'bg-red-500';
+    // White text on each: green-700 4.95:1, amber-700 5.0:1, slate-600 7.6:1 (WCAG AA needs 4.5:1)
+    case 'better':
+      return 'bg-green-700';
+    case 'same':
+      return 'bg-amber-700';
+    case 'lower':
+      return 'bg-slate-600'; // Neutral, not alarm red: one lower test is often noise
   }
 }
 
@@ -486,12 +482,13 @@ function getTrendTextColor(trend: TrendDirection | undefined): string {
   if (!trend) return 'text-gray-600';
 
   switch (trend) {
-    case 'improving':
-      return 'text-green-600';
-    case 'steady':
-      return 'text-yellow-600';
-    case 'declining':
-      return 'text-red-600';
+    // On white: green-700 4.95:1, amber-700 5.0:1, slate-700 10.4:1
+    case 'better':
+      return 'text-green-700';
+    case 'same':
+      return 'text-amber-700';
+    case 'lower':
+      return 'text-slate-700';
   }
 }
 
@@ -502,11 +499,11 @@ function getTrendColor(trend: TrendDirection | undefined): string {
   if (!trend) return '#6b7280'; // gray
 
   switch (trend) {
-    case 'improving':
+    case 'better':
       return '#10b981'; // green
-    case 'steady':
+    case 'same':
       return '#f59e0b'; // yellow
-    case 'declining':
-      return '#ef4444'; // red
+    case 'lower':
+      return '#64748b'; // slate
   }
 }
