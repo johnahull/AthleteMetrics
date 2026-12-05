@@ -2135,7 +2135,7 @@ export function registerReportRoutes(app: Express) {
 
       // Coach notes are never sent; the data builder only supplies labels and the audience
       const reportData = await buildReportDataForAI(report, user.id, reportService, { includeCoachNotes: false });
-      const current = (await reportService.generateIndividualReport(report.id, user.id, athleteId)).athlete.resultNotes ?? {};
+      const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId);
       const bands = Object.fromEntries(Object.entries(current).map(([code, r]) => [code, r.band]));
       const drafts = await generateResultNotes(modelKey as keyof typeof AI_MODELS, reportData, bands);
 

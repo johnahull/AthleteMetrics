@@ -73,7 +73,7 @@ export function lineProblem(text: string): string | null {
 const rawSchema = z.record(z.string(), z.unknown());
 
 /**
- * Parses the model output (bare or fenced JSON). Keys outside `codes`, or output that is not an object, yield {}.
+ * Parses the model output (bare or fenced JSON). Output that is not an object yields {}; keys outside `codes` are dropped.
  * A line that fails any check is dropped, so that metric keeps its automatic note.
  */
 export function validateResultNoteDrafts(raw: string, codes: string[]): Record<string, string> {
@@ -85,10 +85,10 @@ export function validateResultNoteDrafts(raw: string, codes: string[]): Record<s
     return {};
   }
   const obj = rawSchema.safeParse(parsed);
-  if (!obj.success || Object.keys(obj.data).some((k) => !codes.includes(k))) return {};
+  if (!obj.success) return {};
   const out: Record<string, string> = {};
   for (const [code, value] of Object.entries(obj.data)) {
-    if (typeof value !== "string") continue;
+    if (!codes.includes(code) || typeof value !== "string") continue;
     const text = stripControlChars(value);
     if (lineProblem(text) === null) out[code] = text;
   }

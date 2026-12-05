@@ -16,10 +16,12 @@ describe("validateResultNoteDrafts", () => {
   it("accepts JSON inside a code fence", () => {
     expect(validateResultNoteDrafts("```json\n" + JSON.stringify(good) + "\n```", codes)).toEqual(good);
   });
-  it("returns an empty result for non-JSON, arrays and unknown keys", () => {
+  it("returns an empty result for non-JSON and arrays", () => {
     expect(validateResultNoteDrafts("Sure! Here you go", codes)).toEqual({});
     expect(validateResultNoteDrafts("[1,2]", codes)).toEqual({});
-    expect(validateResultNoteDrafts(JSON.stringify({ ...good, DASH_40YD: "Quick." }), codes)).toEqual({});
+  });
+  it("drops a key that is not one of the requested codes and keeps the valid lines", () => {
+    expect(validateResultNoteDrafts(JSON.stringify({ ...good, DASH_40YD: "Quick." }), codes)).toEqual(good);
   });
   it("drops only the failing line", () => {
     const out = validateResultNoteDrafts(JSON.stringify({ ...good, VERTICAL_JUMP: "Jumped 24 inches." }), codes);
