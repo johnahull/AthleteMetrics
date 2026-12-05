@@ -9,6 +9,8 @@ export interface ChartSelection {
   fvProfile: boolean;
   /** Sprint runs section: device-imported dash runs inside the report window (individual reports only). */
   sprintRuns: boolean;
+  /** Flying runs section: standalone verified fly drills inside the report window (individual reports only). */
+  flyRuns: boolean;
   // Team-only charts (team-report-charts Stage 1). Optional here so
   // resolveChartSelection's existing individual-only return values (which
   // don't set these) keep type-checking unchanged; resolveTeamChartSelection
@@ -21,6 +23,8 @@ export interface ChartSelection {
 /** Default chart selection for new reports — all charts on. */
 export const DEFAULT_CHART_SELECTION: ChartSelection = {
   radar: true, benchmarkStanding: true, trends: true, distribution: true, fvProfile: true, sprintRuns: true,
+  // Off by default: existing reports and templates without the key stay off, so new ones match them
+  flyRuns: false,
   leaderboard: true, tierDistribution: true, boxSwarm: true,
 };
 
@@ -77,6 +81,7 @@ function resolveChartSelectionRaw(config: ChartConfigInput | undefined | null): 
       distribution: c.distribution ?? false,
       fvProfile: c.fvProfile ?? false,
       sprintRuns: c.sprintRuns ?? false,
+      flyRuns: c.flyRuns ?? false,
     };
   }
   return {
@@ -86,6 +91,7 @@ function resolveChartSelectionRaw(config: ChartConfigInput | undefined | null): 
     distribution: false,
     fvProfile: false,
     sprintRuns: false,
+    flyRuns: false,
   };
 }
 
