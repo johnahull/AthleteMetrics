@@ -574,4 +574,29 @@ describe('GoalCreationWizard', () => {
       expect(screen.getByText(/not available for goals/i)).toBeInTheDocument();
     });
   });
+
+  describe('Prefill from the dashboard (initialMetric / initialTarget)', () => {
+    it('starts at the target step with the metric and target filled in', async () => {
+      const onCreateGoal = vi.fn();
+      const user = userEvent.setup();
+      render(<GoalCreationWizard {...defaultProps} onCreateGoal={onCreateGoal} initialMetric="VERTICAL_JUMP" initialTarget={33} />);
+
+      expect(screen.getByText(/step 3/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/target value/i)).toHaveValue(33);
+
+      const futureDate = new Date();
+      futureDate.setMonth(futureDate.getMonth() + 3);
+      await user.type(screen.getByLabelText(/target date/i), futureDate.toISOString().split('T')[0]);
+      await user.click(screen.getByRole('button', { name: /create goal/i }));
+
+      await waitFor(() => expect(onCreateGoal).toHaveBeenCalledWith(expect.objectContaining({
+        metric: 'VERTICAL_JUMP', goalType: GoalType.TARGET_VALUE, targetValue: 33,
+      })));
+    });
+
+    it('ignores a metric that is not available', () => {
+      render(<GoalCreationWizard {...defaultProps} initialMetric="NOPE" initialTarget={33} />);
+      expect(screen.getByText(/step 1/i)).toBeInTheDocument();
+    });
+  });
 });

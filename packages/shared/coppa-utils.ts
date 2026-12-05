@@ -112,6 +112,14 @@ export function isUnder13(birthDate: string | Date): boolean {
  * throw). Strings must be a real calendar date in YYYY-MM-DD form with year >= 1900. Uses CURRENT age. Never throws.
  */
 export function isUnder13OrUnknownDob(birthDate: string | Date | null | undefined): boolean {
+  return isUnderAgeOrUnknownDob(birthDate, COPPA_AGE_THRESHOLD);
+}
+
+/**
+ * Fail-closed age gate: true when the person is under `age` (current age) OR the date of birth is missing or
+ * invalid (same rules as isUnder13OrUnknownDob). Never throws.
+ */
+export function isUnderAgeOrUnknownDob(birthDate: string | Date | null | undefined, age: number): boolean {
   try {
     if (birthDate == null) return true;
     if (typeof birthDate === 'string') {
@@ -120,7 +128,7 @@ export function isUnder13OrUnknownDob(birthDate: string | Date | null | undefine
       const parsed = new Date(y, m - 1, d);
       if (y < 1900 || parsed.getFullYear() !== y || parsed.getMonth() !== m - 1 || parsed.getDate() !== d) return true;
     }
-    return isUnder13(birthDate as string | Date);
+    return calculateAge(birthDate) < age;
   } catch {
     return true;
   }
