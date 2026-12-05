@@ -115,6 +115,15 @@ describe('autoResultNote', () => {
     expect(resultBand('RSI_105', match)).toBeNull();
   });
 
+  it('the yards 5-0-5 reads like the meters 5-0-5, in both wordings', () => {
+    for (const band of ['ahead', 'near', 'behind'] as const) {
+      for (const reference of ['age_group', 'benchmark'] as const) {
+        expect(autoResultNote({ code: 'AGILITY_505_YD', band, reference })).toBe(autoResultNote({ code: 'AGILITY_505_M', band, reference }));
+        expect(autoResultNote({ code: 'AGILITY_505_YD', band, reference })).not.toBeNull();
+      }
+    }
+  });
+
   it('has no note without a band or without a template for the code', () => {
     expect(autoResultNote({ code: FLY, band: null })).toBeNull();
     expect(autoResultNote({ code: 'RSI_105', band: 'ahead' })).toBeNull();

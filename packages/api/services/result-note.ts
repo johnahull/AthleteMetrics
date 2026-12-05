@@ -126,6 +126,10 @@ const BENCHMARK_NOTES: Record<string, Record<Band, string>> = {
   },
 };
 
+// Same test over a different distance protocol: the same words apply
+NOTES.AGILITY_505_YD = NOTES.AGILITY_505_M;
+BENCHMARK_NOTES.AGILITY_505_YD = BENCHMARK_NOTES.AGILITY_505_M;
+
 export type NoteReference = "age_group" | "benchmark";
 
 export function autoResultNote(args: { code: string; band: Band | null; reference?: NoteReference }): string | null {
