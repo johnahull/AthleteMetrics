@@ -62,7 +62,7 @@ export default function AthleteProfile() {
   const { user, organizationContext } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { getLabel, getUnit, formats: metricFormats, types: metricTypes } = useMetricLabels();
+  const { getLabel, getUnit, labels: metricLabels, formats: metricFormats, types: metricTypes } = useMetricLabels();
   const { metrics: metricConfigs } = useAvailableMetrics();
 
   const [showEditModal, setShowEditModal] = useState(false);
@@ -200,8 +200,8 @@ export default function AthleteProfile() {
     [measurements, metricFormats, metricTypes]
   );
   const activityTimeline = useMemo(
-    () => generateActivityTimeline(measurements, undefined, metricFormats, metricTypes),
-    [measurements, metricFormats, metricTypes]
+    () => generateActivityTimeline(measurements, metricLabels, metricFormats, metricTypes),
+    [measurements, metricLabels, metricFormats, metricTypes]
   );
 
   // Group measurements by metric for progress cards

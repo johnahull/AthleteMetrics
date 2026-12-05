@@ -99,6 +99,21 @@ async function seedMetrics() {
         icon: 'Clock',
       },
       {
+        code: 'FLY20_TIME',
+        label: '20-Yard Fly, 20 yd run-in',
+        category: 'speed',
+        unit: 's',
+        metricType: 'lower_is_better' as const,
+        isSystemDefault: true,
+        isActive: true,
+        displayOrder: 1,
+        description: 'Time to cover 20 yards after a 20-yard run-in. Not comparable to 10-yard fly times or to fly times from other run-in distances.',
+        sportAssociations: null, // Available to all sports
+        decimalPrecision: 3,
+        color: 'blue',
+        icon: 'Clock',
+      },
+      {
         code: 'VERTICAL_JUMP',
         label: 'Vertical Jump',
         category: 'Power',

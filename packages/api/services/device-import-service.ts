@@ -407,6 +407,7 @@ export class DeviceImportService {
             date: measurements.date,
             calculationMetadata: measurements.calculationMetadata,
             notes: measurements.notes,
+            importBatchId: measurements.importBatchId,
           })
           .from(measurements)
           .where(and(

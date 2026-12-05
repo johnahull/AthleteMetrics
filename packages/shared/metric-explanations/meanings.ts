@@ -23,7 +23,7 @@ const MEANINGS: Array<{ codes: string[]; meaning: string }> = [
     meaning: 'Overall straight-line speed. A slow time can come from the start, from top speed, or both; the splits tell which. Read the splits before choosing what to train.',
   },
   {
-    codes: ['FLY10_TIME', 'FLY10M_TIME', 'FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30'],
+    codes: ['FLY10_TIME', 'FLY10M_TIME', 'FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30', 'FLY20_TIME'],
     meaning: 'How fast the athlete moves once already running; the running start is the distance run before timing starts. Short running starts are still speeding up, long ones are near top speed. Compare only times with the same running start. Matters most in longer sprints.',
   },
   {
