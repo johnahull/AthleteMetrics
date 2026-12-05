@@ -133,6 +133,12 @@ describe('evalReportRequestSchema: resultNotesOverride (AM-FEAT-033)', () => {
     if (r.success) expect(r.data.resultNotesOverride).toEqual({ FLY_10: { text: 'Strong first step.' }, TOP_SPEED: { hidden: true } });
   });
 
+  it('rejects more entries than the metric limit', () => {
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`M_${i}`, { hidden: true }]));
+    expect(parse(many).success).toBe(false);
+    expect(parse(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`M_${i}`, { hidden: true }]))).success).toBe(true);
+  });
+
   it('drops an empty note so it falls back to the automatic one', () => {
     const r = parse({ FLY_10: { text: '   ' } });
     expect(r.success).toBe(true);

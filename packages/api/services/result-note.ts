@@ -16,13 +16,13 @@ export type TrendBand = "improved" | "declined" | "about_the_same";
 /**
  * Typical error per metric code, in the metric's own unit. Published defaults, provisional.
  * shortcut: one value per code, not per protocol or device; refine from our own test-retest data.
- * Codes absent here get no band on an average comparison and no trend.
+ * Codes absent here get no band on an average comparison and no trend. A code is added together with its NOTES
+ * template (RSI_105, typical error 0.15, waits for reviewed copy), so a chip never shows without its sentence.
  */
 export const TYPICAL_ERROR: Record<string, number> = {
   FLY10_TIME: 0.04,
   AGILITY_505_M: 0.05,
   VERTICAL_JUMP: 1.25,
-  RSI_105: 0.15,
 };
 
 /** Never described to a family: body measures, balance and asymmetry, movement score, derived COD deficit. */

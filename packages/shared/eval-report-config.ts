@@ -63,6 +63,7 @@ const resultNoteText = z
 /** Keyed by logical metric key or measured metric code; an entry with no text and no flag is dropped. */
 export const resultNotesOverrideSchema = z
   .record(metricId, z.object({ text: resultNoteText.optional(), hidden: z.boolean().optional() }).strict())
+  .refine((entries) => Object.keys(entries).length <= MAX_METRICS, { message: `At most ${MAX_METRICS} metrics` })
   .transform((entries) =>
     Object.fromEntries(
       Object.entries(entries).flatMap(([id, { text, hidden }]) => {
