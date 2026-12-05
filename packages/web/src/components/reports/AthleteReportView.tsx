@@ -41,13 +41,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { ResultNote } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
-import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { MetricGroupRowHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { isLowerBetter, sortAthletesByMetric, sortAthletesByName, getBenchmarkLabel } from "@/lib/report-utils";
@@ -303,7 +302,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                 </TableBody>
               ))}
             </Table>
-            <ResultNotesGrowthLine athlete={athlete} />
+            <ResultGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}

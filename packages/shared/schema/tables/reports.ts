@@ -8,6 +8,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, integer, decimal, timestamp, date, boolean, unique, index, jsonb, time } from "drizzle-orm/pg-core";
 import { organizations, teams, users } from "./core";
 import { siteMetrics } from "./metrics";
+import type { StoredResultNotes } from "../../result-notes";
 import type { ChartSelection, TeamChartSelection } from "../../report-charts";
 
 export const reports = pgTable("reports", {
@@ -56,6 +57,9 @@ export const reports = pgTable("reports", {
   coachingInsightsModel: text("coaching_insights_model"),
   // Coach-authored context for the AI (CoachNotes, packages/shared/coach-notes.ts). Never returned to non-writers.
   coachNotes: jsonb("coach_notes"),
+  // Coach overrides of the automatic result notes (AM-FEAT-033), StoredResultNotes in packages/shared/result-notes.ts.
+  // Unlike coachNotes this IS read by athletes and parents, as the resolved note on the report.
+  resultNotes: jsonb("result_notes").$type<StoredResultNotes>(),
 
   // Metadata
   isTemplate: boolean("is_template").default(false).notNull(),

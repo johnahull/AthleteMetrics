@@ -136,6 +136,12 @@ export interface TeamReportData {
 export interface MetricResultNote {
   band: 'ahead' | 'near' | 'behind';
   note: string | null;
+  /** The automatic note, present when a coach override is in play */
+  autoNote?: string | null;
+  /** Coach marked the metric not representative: readers see no chip and no note */
+  hidden?: boolean;
+  /** The coach's text was written at another band; the automatic note shows (coach view only) */
+  stale?: boolean;
 }
 
 export interface IndividualAthleteData {

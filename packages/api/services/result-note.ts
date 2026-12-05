@@ -1,3 +1,4 @@
+import type { StoredResultNotes } from "@shared/result-notes";
 import { NO_MEANING, PENDING_MEANING } from "@shared/metric-explanations/meanings";
 import { UNDER_16_AGE, UNDER_16_LINE } from "@shared/result-note-copy";
 import { positionOf } from "./eval-report/limiter";
@@ -148,6 +149,12 @@ export function individualResultNote(code: string, comparisons: BenchmarkCompari
 export interface MetricResultNote {
   band: Band;
   note: string | null;
+  /** The automatic note, kept when a coach override is in play (placeholder in the editor, fallback for a live merge). */
+  autoNote?: string | null;
+  /** Coach marked the metric not representative: no chip and no note for readers. */
+  hidden?: boolean;
+  /** The coach wrote the text at another band: the automatic note is shown instead. Only the coach view cares. */
+  stale?: boolean;
 }
 
 /**
@@ -172,4 +179,40 @@ export function buildIndividualResultNotes(comparisons: Record<string, Benchmark
 /** Every string a note can contain, for the copy lint test. */
 export function resultNoteStrings(): string[] {
   return [UNDER_16_LINE, ...[NOTES, BENCHMARK_NOTES].flatMap((t) => Object.values(t)).flatMap((byBand) => Object.values(byBand))];
+}
+
+/**
+ * Applies the coach's saved overrides (reports.result_notes) to the automatic notes. Coach text is used only while
+ * the band it was written at is still the current band; otherwise the automatic note is shown and the row is stale.
+ * Entries that already carry `autoNote` (a snapshot frozen with an override) are re-resolved from it.
+ */
+export function applyResultNoteOverrides(
+  notes: Record<string, MetricResultNote> | undefined,
+  stored: StoredResultNotes | null | undefined,
+): Record<string, MetricResultNote> | undefined {
+  if (!notes) return notes;
+  const out: Record<string, MetricResultNote> = {};
+  for (const [code, entry] of Object.entries(notes)) {
+    const auto = entry.autoNote !== undefined ? entry.autoNote : entry.note;
+    const saved = stored?.[code];
+    if (!saved) {
+      out[code] = { band: entry.band, note: auto };
+    } else if (saved.hidden) {
+      out[code] = { band: entry.band, note: auto, autoNote: auto, hidden: true };
+    } else if (!saved.text) {
+      out[code] = { band: entry.band, note: auto };
+    } else if (saved.status === entry.band) {
+      out[code] = { band: entry.band, note: saved.text, autoNote: auto };
+    } else {
+      out[code] = { band: entry.band, note: auto, stale: true };
+    }
+  }
+  return out;
+}
+
+/** Public links read the coach's overrides live (like insights): re-resolves `athlete.resultNotes` of a frozen individual snapshot. */
+export function withLiveResultNotes<T>(data: T, stored: StoredResultNotes | null | undefined): T {
+  const athlete = (data as { athlete?: { resultNotes?: Record<string, MetricResultNote> } } | null)?.athlete;
+  if (!athlete?.resultNotes) return data;
+  return { ...data, athlete: { ...athlete, resultNotes: applyResultNoteOverrides(athlete.resultNotes, stored) } };
 }

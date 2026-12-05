@@ -29,6 +29,7 @@ const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const u: Record<string, any> = {};
 let orgA: string;
 let orgB: string;
+const resultEdit = { FLY10_TIME: { text: 'Good day', status: 'near', editedBy: 'coach', editedAt: '2026-01-01T00:00:00.000Z' } };
 const notes = (g: string) => ({ goals: g, seasonPhase: 'pre' });
 
 describe('COPPA and coach notes', () => {
@@ -68,7 +69,8 @@ describe('COPPA and coach notes', () => {
       { userId: u.m2.id, organizationId: orgA, role: 'athlete' },
     ] as any);
     xShared = await mkReport(orgA, u.x.id, notes('x shared'));
-    xUnshared = await mkReport(orgA, u.x.id, notes('x unshared'));
+    // result-note edits (AM-FEAT-033) on a row with NO coach notes: still exported, still cleared on deletion
+    xUnshared = await mkReport(orgA, u.x.id, notes('x unshared'), { resultNotes: resultEdit });
     xOrgB = await mkReport(orgB, u.x.id, notes('x orgB'));
     yReport = await mkReport(orgA, u.y.id, notes('y'));
     await db.insert(reportShares).values({ reportId: xShared, athleteId: u.x.id, sharedBy: u.coach.id, organizationId: orgA } as any);
@@ -92,6 +94,7 @@ describe('COPPA and coach notes', () => {
     const byId = Object.fromEntries(bundle.coachNotes.map((r: any) => [r.reportId, r.coachNotes]));
     expect(Object.keys(byId).sort()).toEqual([xShared, xUnshared, xOrgB].sort());
     expect(byId[xShared]).toEqual(notes('x shared'));
+    expect(bundle.coachNotes.find((r: any) => r.reportId === xUnshared).resultNotes).toEqual(resultEdit);
     const other = await (new CoppaExportService() as any).buildExportBundle(u.y.id);
     expect(other.coachNotes.map((r: any) => r.reportId)).toEqual([yReport]);
   });
@@ -126,6 +129,7 @@ describe('COPPA and coach notes', () => {
     for (const id of [xShared, xUnshared, xOrgB]) {
       const r = await row(id);
       expect(r.coachNotes).toBeNull();
+      expect(r.resultNotes).toBeNull();
       expect(r.coachingInsights).toBeNull();
       expect(r.coachingInsightsModel).toBeNull();
     }

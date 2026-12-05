@@ -62,6 +62,21 @@ const before = (a: HTMLElement, b: HTMLElement) => Boolean(a.compareDocumentPosi
 
 beforeEach(() => vi.clearAllMocks());
 
+describe('public report: growth line', () => {
+  const withNotes = (flag?: boolean) => ({
+    ...individual,
+    athlete: { ...individual.athlete, resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Building.' } }, resultNotesGrowthLine: flag },
+  });
+  it('shows the line once when flagged and a note is visible', () => {
+    show(withNotes(true));
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
+  });
+  it('shows nothing for an old snapshot without the flag', () => {
+    show(withNotes(undefined));
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+});
+
 describe('public report: coaching insights', () => {
   it('individual: Athlete Information → Coaching Insights → Performance Summary', () => {
     show({ ...individual, coachingInsights: INSIGHTS, coachingInsightsGeneratedAt: '2026-11-02T12:00:00Z' });
