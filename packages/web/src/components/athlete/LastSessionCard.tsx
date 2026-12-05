@@ -41,6 +41,7 @@ export function LastSessionCard({ measurements, isYouth = false, ageConfirmed = 
   const sentence = (item: LastSessionMetric): string => {
     const label = getLabel(item.metric);
     const units = item.units || getUnit(item.metric);
+    // 'better' and 'lower' always carry item.change; the ?? 0 only satisfies the type and is never a real amount
     const change = (amount = item.change ?? 0) =>
       describeChange(amount, units, isLowerBetterType(item.metric, types[item.metric]), formats[item.metric]);
     // The PR amount is the gain over the earlier best, not over the previous test day

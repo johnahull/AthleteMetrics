@@ -288,7 +288,7 @@ const INCH_BAND_METRICS = new Set(['VERTICAL_JUMP', 'JUMP_CMJ_HOH', 'JUMP_CMJ_SL
 
 /** Noise band for a metric, in the units the result is recorded in. `reference` sizes the 1% fallback. */
 export function noiseBand(metric: string, reference: number, units?: string): number {
-  const band = NOISE_BANDS[metric];
+  const band: number | undefined = NOISE_BANDS[metric]; // a metric without an entry is undefined at runtime
   if (band === undefined) return Math.max(Math.abs(reference) * 0.01, 1e-6);
   return units === 'cm' && INCH_BAND_METRICS.has(metric) ? band * 2.54 : band;
 }
@@ -548,8 +548,8 @@ export function summarizeFourWeeks(
     const comparison =
       previousBest !== null && !tracking ? compareToPrevious(best, previousBest, metric, metricType, units) : null;
 
-    if (comparison?.status === 'better') {
-      const bands = Math.abs(comparison.change) / noiseBand(metric, previousBest!, units);
+    if (comparison?.status === 'better' && previousBest !== null) {
+      const bands = Math.abs(comparison.change) / noiseBand(metric, previousBest, units);
       if (bands > biggestGainBands) {
         biggestGainBands = bands;
         biggestGain = { metric, change: comparison.change, units };
