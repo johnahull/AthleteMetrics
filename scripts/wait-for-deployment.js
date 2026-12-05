@@ -273,7 +273,7 @@ async function waitForDeployment() {
   console.error(`❌ Deployment timeout after ${TIMEOUT / 1000}s`);
   console.error('   Last status:', lastStatus || 'unknown');
   console.error('   Railway does not stop the build: it may still go live without the health check and smoke tests.');
-  console.error('   Check the Railway dashboard and https://<production>/api/health before anything else.');
+  console.error('   Check the Railway dashboard and the production /api/health endpoint before anything else.');
   return 1;
 }
 

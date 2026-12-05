@@ -274,6 +274,8 @@ jobs:
           DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
           PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
           DEPLOYMENT_POLL_INTERVAL: 5
+          # 15 minutes on purpose: a real build takes ~3 min plus the healthcheck. A hung or dead deploy holds the job this
+          # long before the rollback instructions print.
           DEPLOYMENT_TIMEOUT: 900
         continue-on-error: true
 

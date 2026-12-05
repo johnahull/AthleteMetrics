@@ -12,7 +12,7 @@ export function parseDeploymentList(json) {
  * Known gap: with no previous id either, the newest deployment is taken even if it is the old build; the version
  * check in the health step is the backstop for that case.
  */
-export function findNewDeployment(deployments, previousId) {
+export function findCandidateDeployment(deployments, previousId) {
   const newest = deployments[0];
   return newest && newest.id !== previousId ? newest : null;
 }
@@ -23,7 +23,7 @@ export function findNewDeployment(deployments, previousId) {
  */
 export function findDeployment(deployments, { id, previousId } = {}) {
   if (id) return deployments.find((deployment) => deployment.id === id) || null;
-  return findNewDeployment(deployments, previousId);
+  return findCandidateDeployment(deployments, previousId);
 }
 
 /**
