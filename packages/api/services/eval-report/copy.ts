@@ -1,6 +1,7 @@
 import { MQI_BANDS } from "@shared/mqi-band";
 import { LOAD_LABELS, BALANCE_LABELS, LEFT_RIGHT_SUFFIX, RESULTS_TITLE, formatValue } from "@shared/eval-report-copy";
 import type { EvalMetricKey } from "./metric-key-map";
+import { resultNoteStrings } from "../result-note";
 
 /**
  * Template-generated family-facing text (AM-FEAT-019 Part 7): gender-neutral, no pricing, no injury or
@@ -84,6 +85,10 @@ export const PDF_COPY = {
   trendImproved: "Improved by",
   trendDeclined: "Behind the last evaluation by",
   trendUnchanged: "No change",
+  trendSame: "About the same as the last evaluation",
+  bandAhead: "Ahead",
+  bandNear: "Near average",
+  bandBehind: "Behind",
   agePrefix: "Age",
   classOfPrefix: "Class of",
   evaluatedPrefix: "Evaluated",
@@ -111,5 +116,6 @@ export function templateStrings(): string[] {
     ...MQI_BANDS.map((band) => band.label),
     NO_TIER_NOTE,
     ...Object.values(PDF_COPY),
+    ...resultNoteStrings(),
   ];
 }

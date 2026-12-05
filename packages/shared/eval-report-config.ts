@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { findMeaningViolation } from "./metric-meaning";
 
 /**
  * Config of a `reports` row with reportType 'eval' (AM-FEAT-019), and the body of the eval report routes.
@@ -44,6 +45,34 @@ const metricId = z.string().min(1).max(METRIC_KEY_MAX_LENGTH).regex(METRIC_ID);
 
 const metricKeyList = z.array(metricId).max(MAX_METRICS);
 
+export const RESULT_NOTE_MAX_LENGTH = 200;
+
+/**
+ * AM-FEAT-033: the coach's own words for one result, or a flag that the result is not representative of the day
+ * (hides its chip, trend and note). Same wording rules as a family-facing metric meaning.
+ */
+const resultNoteText = z
+  .string()
+  .transform(stripControlChars)
+  .pipe(z.string().max(RESULT_NOTE_MAX_LENGTH))
+  .superRefine((text, ctx) => {
+    const message = findMeaningViolation(text);
+    if (message) ctx.addIssue({ code: "custom", message });
+  });
+
+/** Keyed by logical metric key or measured metric code; an entry with no text and no flag is dropped. */
+export const resultNotesOverrideSchema = z
+  .record(metricId, z.object({ text: resultNoteText.optional(), hidden: z.boolean().optional() }).strict())
+  .refine((entries) => Object.keys(entries).length <= MAX_METRICS, { message: `At most ${MAX_METRICS} metrics` })
+  .transform((entries) =>
+    Object.fromEntries(
+      Object.entries(entries).flatMap(([id, { text, hidden }]) => {
+        const kept = { ...(text ? { text } : {}), ...(hidden ? { hidden } : {}) };
+        return Object.keys(kept).length > 0 ? [[id, kept]] : [];
+      }),
+    ),
+  );
+
 /** What the coach chose on the selection screen. Every field is optional; the preset fills the rest. */
 export const evalSelectionInputSchema = z.object({
   preset: evalPresetSchema.optional(),
@@ -78,6 +107,7 @@ export const evalReportRequestSchema = z.object({
   strengthsOverride: metricKeyList.optional(),
   developmentAreasOverride: metricKeyList.optional(),
   limiterOverride: metricId.nullable().optional(),
+  resultNotesOverride: resultNotesOverrideSchema.optional(),
 });
 
 export type EvalSelectionInput = z.infer<typeof evalSelectionInputSchema>;
@@ -110,6 +140,7 @@ export const evalReportConfigSchema = z.object({
   strengthsOverride: metricKeyList.optional(),
   developmentAreasOverride: metricKeyList.optional(),
   limiterOverride: z.string().max(METRIC_KEY_MAX_LENGTH).nullable().optional(),
+  resultNotesOverride: resultNotesOverrideSchema.optional(),
   model: frozenModelSchema,
 });
 

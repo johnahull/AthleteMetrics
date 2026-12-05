@@ -58,7 +58,7 @@ import {
   type EvalFormValues,
   type PresetField,
 } from "@/lib/eval-report-form";
-import { COACH_NOTE_MAX_LENGTH, type EvalReportRequest } from "@shared/eval-report-config";
+import { COACH_NOTE_MAX_LENGTH, RESULT_NOTE_MAX_LENGTH, type EvalReportRequest } from "@shared/eval-report-config";
 import type { EvalReportModelView, Report } from "@/types/report-types";
 
 interface EvalReportDialogProps {
@@ -269,6 +269,15 @@ export function EvalReportDialog({ open, onOpenChange, eventId, organizationId, 
       form.setValue("strengths", inOrder(currentStrengths.filter((x) => x !== id)), { shouldDirty: true });
     }
   };
+
+  /** AM-FEAT-033: the coach's own note for a result, or "not representative of this day"; the server applies it on the next preview */
+  const setResultNote = (id: string, patch: Partial<{ text: string; hidden: boolean }>) => {
+    const current = form.getValues("resultNotes") ?? {};
+    const previous = current[id] ?? { text: "", hidden: false };
+    form.setValue("resultNotes", { ...current, [id]: { ...previous, ...patch } }, { shouldDirty: true });
+  };
+  // A result marked not representative loses its chip in the next preview, so it stays listed to be undone
+  const noteRows = (previewModel?.metrics ?? []).filter((m) => m.band || values.resultNotes?.[m.key ?? m.code]?.hidden);
 
   /** Say why the form did not submit, in the live region as well as next to the field */
   const onInvalid = (errors: FieldErrors<EvalFormValues>) => {
@@ -708,6 +717,47 @@ export function EvalReportDialog({ open, onOpenChange, eventId, organizationId, 
                     </Select>
                   </div>
                 </div>
+              )}
+
+              {noteRows.length > 0 && (
+                <fieldset className="space-y-3">
+                  <legend className="text-sm font-semibold">Result notes</legend>
+                  <p className="text-xs text-muted-foreground">
+                    Each result shows a status and a short note. Write your own note, or mark a result as not representative of the day to hide its
+                    status and note. Press Preview to see your changes.
+                  </p>
+                  {noteRows.map((m) => {
+                    const id = m.key ?? m.code;
+                    const entry = values.resultNotes?.[id] ?? { text: "", hidden: false };
+                    return (
+                      <div key={id} className="space-y-1">
+                        <Label htmlFor={`eval-result-note-${id}`} className="text-sm font-medium">
+                          {m.label}
+                        </Label>
+                        <Textarea
+                          id={`eval-result-note-${id}`}
+                          rows={2}
+                          maxLength={RESULT_NOTE_MAX_LENGTH}
+                          aria-label={`Note for ${m.label}`}
+                          placeholder={m.note ?? ""}
+                          value={entry.text}
+                          onChange={(e) => setResultNote(id, { text: e.target.value })}
+                        />
+                        <div className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            id={`eval-result-hidden-${id}`}
+                            aria-label={`Not representative of this day: ${m.label}`}
+                            checked={entry.hidden}
+                            onCheckedChange={(c) => setResultNote(id, { hidden: c === true })}
+                          />
+                          <Label htmlFor={`eval-result-hidden-${id}`} className="cursor-pointer font-normal" aria-hidden="true">
+                            Not representative of this day
+                          </Label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </fieldset>
               )}
 
               <div className="space-y-1">

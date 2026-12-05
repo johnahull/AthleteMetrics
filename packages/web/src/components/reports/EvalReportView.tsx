@@ -14,6 +14,7 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { exportEventReportPDF } from "@/lib/events-api";
 import { LOAD_LABELS, RESULTS_TITLE, balanceText, formatValue as formatValueWithUnit } from "@shared/eval-report-copy";
+import { UNDER_16_LINE, showGrowthLine } from "@shared/result-note-copy";
 import type { EvalReportModelView, EvalMetricResultView, Report } from "@/types/report-types";
 
 /** "2026-05-01" -> "May 1, 2026" without a timezone shift */
@@ -51,6 +52,23 @@ function collegeText(m: EvalMetricResultView): string | null {
   const c = m.collegeStandard;
   if (!c) return null;
   return c.status === "at_or_better" ? "At or better than the college average" : "Below the college average";
+}
+
+/** Position chip text; the chip is neutral for every band, it states a position and is not a grade. */
+const BAND_LABEL = { ahead: "Ahead", near: "Near average", behind: "Behind" } as const;
+
+/** Models saved before result notes have no trendBand and keep the raw "Improved by ..." line. */
+function trendText(m: EvalMetricResultView): string | null {
+  if (!m.trend) return null;
+  const amount = () => formatValueWithUnit(Math.abs(m.trend!.change), m.unit, m.displayFormat);
+  if (m.trendBand === undefined) {
+    return m.trend.direction === "unchanged"
+      ? "Unchanged since the last evaluation"
+      : `${m.trend.direction === "improved" ? "Improved" : "Declined"} by ${amount()} since the last evaluation`;
+  }
+  if (m.trendBand === null) return null;
+  if (m.trendBand === "about_the_same") return "About the same as the last evaluation";
+  return `${m.trendBand === "improved" ? "Improved" : "Declined"} by ${amount()} since the last evaluation`;
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
@@ -114,16 +132,30 @@ export function EvalReportBody({ model }: { model: EvalReportModelView }) {
         </CardHeader>
         <CardContent className="space-y-4">
           {metrics.map((m) => {
-            const text = comparisonText(m);
+            // A band replaces the binary "at or better / below" line, which could contradict a "Near average" chip
+            const text = m.band ? null : comparisonText(m);
             const progress = tierProgress(m);
             const college = m.collegeGauge === true ? collegeText(m) : null;
+            const trend = sel?.retestTrend !== false ? trendText(m) : null;
             return (
               <div key={m.code} className="space-y-1" data-testid={`eval-metric-${m.code}`}>
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-medium">{m.label}</span>
-                  <span className="tabular-nums">{formatValue(m)}</span>
+                  <span className="font-medium">
+                    {m.label}
+                    {m.band && (
+                      <Badge variant="outline" className="ml-2 align-middle font-normal text-muted-foreground" data-testid={`eval-band-${m.code}`}>
+                        {BAND_LABEL[m.band]}
+                      </Badge>
+                    )}
+                  </span>
+                  <span className="whitespace-nowrap tabular-nums">{formatValue(m)}</span>
                 </div>
                 {text && <p className="text-sm text-muted-foreground">{text}</p>}
+                {m.note && (
+                  <p className="text-sm text-muted-foreground" data-testid={`eval-note-${m.code}`}>
+                    {m.note}
+                  </p>
+                )}
                 {progress !== null && (
                   <>
                     <Progress
@@ -136,16 +168,15 @@ export function EvalReportBody({ model }: { model: EvalReportModelView }) {
                   </>
                 )}
                 {college && <p className="text-sm text-muted-foreground">{college}</p>}
-                {m.trend && sel?.retestTrend !== false && (
-                  <p className="text-xs text-muted-foreground">
-                    {m.trend.direction === "unchanged"
-                      ? "Unchanged since the last evaluation"
-                      : `${m.trend.direction === "improved" ? "Improved" : "Declined"} by ${formatValueWithUnit(Math.abs(m.trend.change), m.unit, m.displayFormat)} since the last evaluation`}
-                  </p>
-                )}
+                {trend && <p className="text-xs text-muted-foreground">{trend}</p>}
               </div>
             );
           })}
+          {showGrowthLine(athlete?.age, metrics.some((m) => !!m.note)) && (
+            <p className="text-xs text-muted-foreground" data-testid="eval-growth-line">
+              {UNDER_16_LINE}
+            </p>
+          )}
         </CardContent>
       </Card>
 

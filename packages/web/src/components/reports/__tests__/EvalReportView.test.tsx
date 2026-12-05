@@ -257,3 +257,62 @@ describe('EvalReportBody: duration (mm:ss) metrics', () => {
     expect(screen.getByText(/Improved by 4.20 s/)).toBeInTheDocument();
   });
 });
+
+describe('EvalReportBody: result notes (AM-FEAT-033)', () => {
+  const withMetric = (over: Partial<EvalMetricResultView>): EvalReportModelView =>
+    ({ ...model, metrics: [{ ...model.metrics[0], ...over }] }) as unknown as EvalReportModelView;
+
+  it('shows the status chip and the note, and hides the binary comparison line a band replaces', () => {
+    render(<EvalReportBody model={withMetric({ band: 'near', note: 'Close to the age-group average in top speed.' })} />);
+    expect(screen.getByTestId('eval-band-DASH_10YD')).toHaveTextContent('Near average');
+    expect(screen.getByTestId('eval-note-DASH_10YD')).toHaveTextContent('Close to the age-group average in top speed.');
+    expect(screen.queryByText('At or better than the age-group average')).not.toBeInTheDocument();
+  });
+
+  it('keeps the comparison line and shows no chip for a metric without a band', () => {
+    render(<EvalReportBody model={withMetric({ band: null, note: null })} />);
+    expect(screen.queryByTestId('eval-band-DASH_10YD')).not.toBeInTheDocument();
+    expect(screen.getByText('At or better than the age-group average')).toBeInTheDocument();
+  });
+
+  it('uses the typical-error trend wording: about the same, or nothing when the tests are too close', () => {
+    const trend = { change: -0.02, direction: 'improved' as const };
+    const { unmount } = render(<EvalReportBody model={withMetric({ trend, trendBand: 'about_the_same' })} />);
+    expect(screen.getByText('About the same as the last evaluation')).toBeInTheDocument();
+    expect(screen.queryByText(/Improved by/)).not.toBeInTheDocument();
+    unmount();
+    render(<EvalReportBody model={withMetric({ trend, trendBand: null })} />);
+    expect(screen.queryByText(/last evaluation/)).not.toBeInTheDocument();
+  });
+
+  it('still lists the raw trend for a model saved before result notes', () => {
+    render(<EvalReportBody model={withMetric({ trend: { change: -0.1, direction: 'improved' } })} />);
+    expect(screen.getByText(/Improved by .* since the last evaluation/)).toBeInTheDocument();
+  });
+});
+
+describe('EvalReportBody: the growth-timing line (AM-FEAT-033)', () => {
+  const LINE = 'Growth timing affects these results; compare to your own past tests first.';
+  const noted = (age: number | null, note: string | null = 'Close to the age-group average in top speed.'): EvalReportModelView =>
+    ({
+      ...model,
+      athlete: { ...model.athlete, age },
+      metrics: [{ ...model.metrics[0], band: 'near', note }, { ...model.metrics[1], code: 'OTHER', band: 'ahead', note: 'Jump height is ahead of the age-group average.' }],
+    }) as unknown as EvalReportModelView;
+
+  it('shows it once for an athlete under 16, however many results carry a note', () => {
+    render(<EvalReportBody model={noted(15)} />);
+    expect(screen.getAllByText(LINE)).toHaveLength(1);
+  });
+
+  it('shows nothing for a 16-year-old, an unknown age, or when no result has a note', () => {
+    const { unmount } = render(<EvalReportBody model={noted(16)} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    unmount();
+    const { unmount: unmount2 } = render(<EvalReportBody model={noted(null)} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    unmount2();
+    render(<EvalReportBody model={{ ...noted(15), metrics: [{ ...model.metrics[0] }] } as unknown as EvalReportModelView} />);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+});

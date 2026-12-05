@@ -475,6 +475,34 @@ describe('eval report routes', () => {
     expect(res.body.model.developmentAreas).toEqual(['CMJ_HOH']);
   });
 
+  it('applies the coach result-note override on preview, hides a result marked not representative, and rejects injury wording', async () => {
+    const own = await preview('coachA', eventA, u.athlete.id, { resultNotesOverride: { DASH_10: { text: 'Great first ten yards.' } } });
+    expect(own.status).toBe(200);
+    expect(own.body.model.metrics.find((m: any) => m.code === 'DASH_10YD').note).toBe('Great first ten yards.');
+
+    const hidden = await preview('coachA', eventA, u.athlete.id, { resultNotesOverride: { DASH_10: { hidden: true } } });
+    const dash = hidden.body.model.metrics.find((m: any) => m.code === 'DASH_10YD');
+    expect(dash.band).toBeNull();
+    expect(dash.trendBand).toBeNull();
+    expect(dash.note).toBeNull();
+
+    expect((await preview('coachA', eventA, u.athlete.id, { resultNotesOverride: { DASH_10: { text: 'Watch the injury.' } } })).status).toBe(400);
+    expect((await save('coachA', eventA, u.athlete.id, { resultNotesOverride: { DASH_10: { text: 'x'.repeat(201) } } })).status).toBe(400);
+  });
+
+  it('freezes the result-note override in the saved config and model', async () => {
+    const res = await save('coachA', eventA, u.athlete.id, {
+      resultNotesOverride: { DASH_10: { text: 'Great first ten yards.' }, CMJ_HOH: { hidden: true } },
+    });
+    expect(res.status).toBe(201);
+    const [row] = await db.select().from(reports).where(eq(reports.id, res.body.report.id));
+    const config = row.config as any;
+    expect(config.resultNotesOverride).toEqual({ DASH_10: { text: 'Great first ten yards.' }, CMJ_HOH: { hidden: true } });
+    expect(evalReportConfigSchema.safeParse(config).success).toBe(true);
+    expect(config.model.metrics.find((m: any) => m.code === 'DASH_10YD').note).toBe('Great first ten yards.');
+    expect(config.model.metrics.find((m: any) => m.code === 'JUMP_CMJ_HOH').note).toBeNull();
+  });
+
   it('requires a session', async () => {
     const res = await request(app).post(`/api/events/${eventA}/athletes/${u.athlete.id}/eval-report/preview`).send({});
     expect(res.status).toBe(401);
