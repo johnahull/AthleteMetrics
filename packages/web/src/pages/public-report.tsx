@@ -565,13 +565,13 @@ export default function PublicReport() {
                                             ? formatFly10Dual(b.benchmarkValue)
                                             : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
                                           {!resultNote && (
-<Badge
-                                            variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                            className="ml-2"
-                                          >
-                                            {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                          </Badge>
-)}
+                                            <Badge
+                                              variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                              className="ml-2"
+                                            >
+                                              {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                            </Badge>
+                                          )}
                                         </div>
                                       )}
                                     </div>

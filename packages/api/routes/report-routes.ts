@@ -2041,7 +2041,7 @@ export function registerReportRoutes(app: Express) {
       const patch = resultNotesPatchSchema.parse(req.body);
 
       // The metrics that currently have a result, with their current band
-      const current = (await reportService.generateIndividualReport(report.id, user.id, athleteId)).athlete.resultNotes ?? {};
+      const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId);
       const unknownCodes = Object.keys(patch).filter((code) => !current[code]);
       if (unknownCodes.length > 0) {
         return res.status(400).json({ message: `No result note for: ${unknownCodes.join(', ')}` });

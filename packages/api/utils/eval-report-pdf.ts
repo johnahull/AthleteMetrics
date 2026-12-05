@@ -173,6 +173,7 @@ function buildMetricRow(doc: jsPDF, m: EvalMetricResult, showCollege: boolean, p
   const college = showCollege ? m.collegeStandard : null;
   const gaugeHeight = avg ? (college ? ROW_H_COLLEGE : ROW_H) : college ? ROW_H_PLAIN + 3 : ROW_H_PLAIN;
   // AM-FEAT-033: the status sentence sits under the row, across the full width
+  // doc is used only to measure the wrapped text here, nothing is drawn; NOTE_FONT is passed so the wrap does not depend on doc's current font
   const noteLines = m.note ? textLines(doc, m.note, CONTENT_W, NOTE_FONT) : [];
   const height = gaugeHeight + (noteLines.length > 0 ? noteLines.length * NOTE_LINE_H + 3.5 : 0);
   return {
