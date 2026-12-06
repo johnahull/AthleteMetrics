@@ -83,6 +83,7 @@ describe("formToTemplate", () => {
       distribution: true,
       fvProfile: true,
       sprintRuns: true,
+      flyRuns: false,
     });
   });
 
@@ -91,6 +92,19 @@ describe("formToTemplate", () => {
     expect(out.charts.individual?.sprintRuns).toBe(false);
     const { values } = templateToFormValues({ ...template, charts: out.charts }, "individual", available);
     expect(values.charts.sprintRuns).toBe(false);
+  });
+});
+
+describe("flyRuns in templates", () => {
+  it("round-trips a saved flyRuns choice, and a template saved without it leaves it off", () => {
+    const form = {
+      metrics: ["FLY10_TIME"], benchmarkSetIds: [], siteBenchmarks: [], customBenchmarks: [],
+      charts: { ...DEFAULT_CHART_SELECTION, flyRuns: true },
+    };
+    const out = formToTemplate(form, "individual", undefined);
+    expect(out.charts.individual?.flyRuns).toBe(true);
+    expect(templateToFormValues({ ...template, charts: out.charts }, "individual", available).values.charts.flyRuns).toBe(true);
+    expect(templateToFormValues({ ...template, charts: { individual: { sprintRuns: true } } }, "individual", available).values.charts.flyRuns).toBe(false);
   });
 });
 
@@ -105,7 +119,7 @@ describe("setTemplateCharts", () => {
   it("writes only the keys the report type uses", () => {
     const next = setTemplateCharts({}, "individual", DEFAULT_CHART_SELECTION);
     expect(Object.keys(next.individual!).sort()).toEqual(
-      ["benchmarkStanding", "distribution", "fvProfile", "radar", "sprintRuns", "trends"],
+      ["benchmarkStanding", "distribution", "flyRuns", "fvProfile", "radar", "sprintRuns", "trends"],
     );
     expect(next.team).toBeUndefined();
   });

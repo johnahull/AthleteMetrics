@@ -89,6 +89,25 @@ describe('insertReportSchema / updateReportSchema — config.charts', () => {
   });
 });
 
+describe('insertReportSchema / updateReportSchema — config.charts.flyRuns', () => {
+  it('insert and update schemas retain charts.flyRuns (no silent stripping)', () => {
+    const inserted = insertReportSchema.parse({
+      organizationId: 'org-1',
+      name: 'Individual Report',
+      reportType: 'individual',
+      config: {
+        timeframe: { type: 'preset', preset: 'season' },
+        metrics: ['FLY10_TIME'],
+        charts: { flyRuns: true },
+      },
+    });
+    expect(inserted.config.charts).toEqual({ flyRuns: true });
+
+    const updated = updateReportSchema.parse({ config: { charts: { flyRuns: false } } });
+    expect(updated.config?.charts).toEqual({ flyRuns: false });
+  });
+});
+
 describe('insertReportSchema / updateReportSchema — config.groupComparison', () => {
   const base = { organizationId: 'org-1', name: 'R', reportType: 'individual' as const };
   const timeframe = { type: 'preset' as const, preset: 'season' as const };

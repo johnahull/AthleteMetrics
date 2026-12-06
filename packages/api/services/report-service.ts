@@ -41,14 +41,16 @@ import { computeDistribution } from './report-distributions';
 import { assembleTeamTrends, computeTeamDistribution } from './report-team-charts';
 import { buildCohortLabel } from './cohort-label';
 import { pickLatestInWindow, toReportFvProfile } from './report-fv';
-import { toReportSprintRunRow, REPORT_SPRINT_RUN_ROW_CAP } from './report-sprint-runs';
+import { toReportSprintRunRow, REPORT_SPRINT_RUN_ROW_CAP, toReportFlyRunRow, REPORT_FLY_RUN_ROW_CAP } from './report-sprint-runs';
+import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
+import { MetricType as MetricCodes } from '@shared/schema/constants';
 import { SprintFvService } from './sprint-fv-service';
 import { checkSprintFvEnabled } from '../middleware/require-sprint-fv-enabled';
 import { stripMediaUrlDeep } from '../utils/measurement-redaction';
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection, type ChartSelection } from '@shared/report-charts';
 import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDistributions } from '@shared/report-trends-types';
 import type { ReportFvProfile } from '@shared/report-fv-types';
-import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import { wasUnder13At } from '@shared/coppa-utils';
 import type { MeasurementFormat } from '@shared/duration-format';
@@ -181,6 +183,8 @@ interface IndividualReportData {
   fvProfile?: ReportFvProfile; // present only when charts.fvProfile is selected and the sprint-FV flag is on
   /** Verified dash rows in the report window; present only when charts.sprintRuns is selected and the athlete has some */
   sprintRunMeasurements?: SprintRunMeasurement[];
+  /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
+  flyRunMeasurements?: FlyRunMeasurement[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
 
@@ -809,6 +813,45 @@ export class ReportService extends BaseService {
       if (runRows.length > 0) sprintRunMeasurements = runRows.map(toReportSprintRunRow);
     }
 
+    // Fly drills in the report window, when selected: own query and cap, separate from the dash rows. A Flying 20
+    // comes as its FLY20_TIME drill plus its two split legs (isSplit), one runId. Flies derived from dash gates
+    // (FLY10s and FLY20_TIME) are dropped here, since the slim rows do not carry calculationMetadata.
+    // Known limit (accepted, no backfill): derivedFrom only marks imports since #791; dash-derived flies imported
+    // before it carry no marker and are served as standalone device flies, so those days can count a fly twice.
+    let flyRunMeasurements: FlyRunMeasurement[] | undefined;
+    if (chartSelection.flyRuns) {
+      const flyConditions = [
+        eq(measurements.userId, athleteId),
+        eq(measurements.organizationId, report.organizationId),
+        eq(measurements.isVerified, true),
+        gte(measurements.date, startDate),
+        lte(measurements.date, endDate),
+        inArray(measurements.metric, [...Object.keys(FLY10_RUN_IN_YD), MetricCodes.FLY10M_TIME, MetricCodes.FLY20_TIME]),
+        sql`(${measurements.calculationMetadata}->>'derivedFrom') IS NULL`,
+      ];
+      if (config.eventId) flyConditions.push(eq(measurements.eventId, config.eventId));
+      const flyRows = await db
+        .select({
+          metric: measurements.metric,
+          value: measurements.value,
+          date: measurements.date,
+          isVerified: measurements.isVerified,
+          organizationId: measurements.organizationId,
+          importBatchId: measurements.importBatchId,
+          importSource: measurements.importSource,
+          notes: measurements.notes,
+          calculationMetadata: measurements.calculationMetadata,
+        })
+        .from(measurements)
+        .where(and(...flyConditions))
+        // Deterministic, so the cap always cuts at the same row: newest date first, a run's rows together. The cap
+        // can still cut inside a Flying 20 run (by design: no run-aware cap), so readers must tolerate a run with
+        // a row missing.
+        .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
+        .limit(REPORT_FLY_RUN_ROW_CAP);
+      if (flyRows.length > 0) flyRunMeasurements = flyRows.map(toReportFlyRunRow);
+    }
+
     // Human label for the peer cohort (names the group in the "Where You Stand"
     // caption). Undefined when no filter narrows the cohort → frontend says "your group".
     const comparisonLabel = groupComparison
@@ -884,6 +927,7 @@ export class ReportService extends BaseService {
       distributions,
       fvProfile,
       sprintRunMeasurements,
+      flyRunMeasurements,
       comparisonLabel,
     };
   }

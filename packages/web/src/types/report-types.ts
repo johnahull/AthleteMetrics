@@ -1,7 +1,7 @@
 import type { MetricExplanation } from '@shared/metric-explanations';
 import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDistributions } from '@shared/report-trends-types';
 import type { ReportFvProfile } from '@shared/report-fv-types';
-import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 import type { MetricGroup } from '@shared/metric-order';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import type { ChartSelection, TeamChartSelection } from '@shared/report-charts';
@@ -178,6 +178,8 @@ export interface IndividualReportData {
   fvProfile?: ReportFvProfile; // present only when charts.fvProfile is selected and the sprint-FV flag is on
   /** Verified dash rows in the report window; present only when charts.sprintRuns is selected and there are some */
   sprintRunMeasurements?: SprintRunMeasurement[];
+  /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
+  flyRunMeasurements?: FlyRunMeasurement[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
   /** Metric groups in display order; absent on data from before grouping existed */
   metricGroups?: MetricGroup[];

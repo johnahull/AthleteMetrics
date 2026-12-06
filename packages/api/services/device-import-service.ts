@@ -25,6 +25,7 @@ import { DashrCsvParser } from './parsers/dashr-csv-parser';
 import { DerivedMetricCalculator } from './derived-metric-calculator';
 import { groupEarlierRuns, decideDuplicate } from './device-import-duplicates';
 import { MetricType } from '@shared/schema/constants';
+import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
 import type { DeviceImportParser, ParsedImportData, ParsedSessionData } from './parsers/types';
 
 // Drizzle transaction type (same query interface as db)
@@ -526,7 +527,7 @@ export class DeviceImportService {
                 isVerified: true, // Device imports committed by coach/admin are considered verified (same policy as manual coach entry)
                 teamContextAuto: false,
                 calculationMetadata: {
-                  formula: 'direct_import_split',
+                  formula: DIRECT_IMPORT_SPLIT_FORMULA,
                   parentMetric: drill.metric,
                   runId,
                   runIndex: drill.runIndex,
