@@ -76,8 +76,9 @@ function flyLabel(rep: FlyRep): string {
 const TILE_LABEL = (t: FlyTile) => (t.kind === 'fly20' ? '20 yd fly' : t.kind === 'fly10m' ? '10 m fly' : `${t.runInYd} yd run-in`);
 
 function FlyTiles({ summary }: { summary: FlySummary }) {
+  // Two per row on a phone; wider screens fit as many 9.5rem tiles as the card allows, so "20.7 mph" never spills
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3">
       {summary.tiles.map(t => {
         const label = TILE_LABEL(t);
         return (
@@ -239,6 +240,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
     </div>
   );
 
+  // Keep this early return before any use of `collapsed`: a report never collapses, whatever the stored state
   if (reportMode) {
     return (
       <Card className={cn('bg-white', className)}>
@@ -270,26 +272,27 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
       : fly20
         ? `Best 20 yd fly ${formatMph(fly20.bestMph)} mph · `
         : '';
+  // "(all time)" means every row the page loaded: /api/measurements returns at most 1000 (same as the Sprint card)
   const headline = `${best}${reps(summary.headline.repCount)} (all time)`;
 
   return (
     <Collapsible open={!collapsed} onOpenChange={(open) => setCollapsed(!open)} asChild>
       <Card className={cn('bg-white', className)}>
         <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+          <div className="shrink-0">
             <div className="flex items-baseline gap-2">
               <h2 className="text-xl font-semibold text-gray-900">
                 <CollapsibleTrigger asChild>
                   <button
                     type="button"
-                    className="flex items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex items-center gap-2 whitespace-nowrap rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <ChevronDown className={cn('h-5 w-5 text-gray-600 transition-transform', collapsed && '-rotate-90')} aria-hidden />
                     Flying runs
                   </button>
                 </CollapsibleTrigger>
               </h2>
-              <span className="text-sm text-gray-600">Max velocity</span>
+              <span className="whitespace-nowrap text-sm text-gray-600">Max velocity</span>
             </div>
             {collapsed && <p className="mt-1 text-sm text-gray-600 tabular-nums">{headline}</p>}
           </div>
