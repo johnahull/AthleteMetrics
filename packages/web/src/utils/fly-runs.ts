@@ -38,7 +38,10 @@ export interface FlySession {
   key: string;
   date: string;
   source: FlyRunMeasurement['source'];
-  /** Input order: the payload carries no time of day, so reps keep the order the rows arrived in */
+  /**
+   * Input order, which within a date is server order (run id, then row id), NOT run order: the payload has no
+   * time of day. That holds for reps without a run id too. Callers must not number reps by position.
+   */
   reps: FlyRep[];
   repCount: number;
   bestTopMph: number;
@@ -56,7 +59,7 @@ export interface FlyTile {
   bestMph: number;
   /** Date of the best leg; the earliest on a tie */
   prDate: string;
-  /** Best mph minus the first (oldest) run's mph; null when the best is the first run */
+  /** Best mph minus the fastest mph on the oldest date; null when the best is on the oldest date */
   trendMph: number | null;
   runCount: number;
 }
@@ -112,15 +115,22 @@ function parseLegs(rows: FlyRunMeasurement[], unit: SprintUnit): ParsedLeg[] {
   return out;
 }
 
-function toRep(key: string, legs: FlyLeg[]): FlyRep {
-  legs.sort((a, b) => (a.runInYd ?? 0) - (b.runInYd ?? 0));
+function toRep(key: string, rowLegs: FlyLeg[]): FlyRep {
+  // A re-imported duplicate under one run id repeats a run-in: keep its fastest leg
+  const byRunIn = new Map<number | null, FlyLeg>();
+  for (const l of rowLegs) {
+    const cur = byRunIn.get(l.runInYd);
+    if (!cur || l.time < cur.time) byRunIn.set(l.runInYd, l);
+  }
+  const legs = [...byRunIn.values()].sort((a, b) => (a.runInYd ?? 0) - (b.runInYd ?? 0));
+  const isZone = legs.length === 2 && legs[0].runInYd !== null && legs[1].runInYd === legs[0].runInYd + 10;
   const columns: FlyRep['columns'] = {};
   for (const l of legs) if (l.column && l.column !== 'other') columns[l.column] = l;
   return {
     key,
     legs,
     topMph: Math.max(...legs.map(l => l.mph)),
-    kind: legs.length > 1 ? 'zone20' : 'fly10',
+    kind: isZone ? 'zone20' : 'fly10',
     startsAt: legs[0].runInYd,
     columns,
     other: legs.filter(l => l.column === 'other'),
@@ -162,7 +172,8 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
       repCount: reps.length,
       bestTopMph: best,
       lowestTopMph: lowest,
-      lowestPctOfBest: Math.round((lowest / best) * 100),
+      // floor: 100 only when the lowest equals the best
+      lowestPctOfBest: Math.floor((lowest / best) * 100),
       single: reps.length === 1,
     });
   }
@@ -188,13 +199,15 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
       // Oldest first (stable), so a strict < keeps the earliest of tied bests
       const ordered = [...group].sort((a, b) => a.date.localeCompare(b.date));
       const best = ordered.reduce((a, b) => (b.time < a.time ? b : a));
-      const first = ordered[0];
+      // Rows within a date are in server order, not run order, so compare against the oldest date's fastest
+      const oldest = ordered[0].date;
+      const firstBest = ordered.filter(r => r.date === oldest).reduce((a, b) => (b.time < a.time ? b : a));
       return {
         runInYd,
         bestTime: best.time,
         bestMph: best.mph,
         prDate: best.date,
-        trendMph: best === first ? null : best.mph - first.mph,
+        trendMph: best.date === oldest ? null : best.mph - firstBest.mph,
         runCount: group.length,
       };
     });
