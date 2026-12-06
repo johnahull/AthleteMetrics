@@ -19,15 +19,26 @@ export interface FlyLeg {
   column: FlyColumn | null;
 }
 
+/** A Flying 20's 20 yd drill time (FLY20_TIME, the run's Final Time); not a leg */
+export interface FlyDrill {
+  time: number;
+  /** Average over the 20 yd */
+  mph: number;
+}
+
 export interface FlyRep {
   key: string;
-  /** Legs ordered by run-in */
+  /**
+   * 'fly20': a DashR Flying 20 (a FLY20_TIME drill and/or its split legs under one run id; the row cap can cut
+   * either side, so the drill or legs may be missing). 'fly10': a single 10 yd fly.
+   */
+  kind: 'fly10' | 'fly20';
+  /** 10 yd legs ordered by run-in (FLY10* rows only) */
   legs: FlyLeg[];
-  /** Fastest leg */
-  topMph: number;
-  kind: 'fly10' | 'zone20';
-  /** First leg's run-in; null for a 10 m fly */
-  startsAt: number | null;
+  /** null for a single fly, or a Flying 20 whose drill row was cut */
+  drill: FlyDrill | null;
+  /** Fastest 10 yd leg; null when the rep has no legs (a drill whose legs were cut). Never the drill's mph */
+  topMph: number | null;
   /** Legs in the 10–20 / 20–30 / 30–40 columns */
   columns: Partial<Record<Exclude<FlyColumn, 'other'>, FlyLeg>>;
   /** Legs under "Other run-in", in run-in order */
@@ -44,20 +55,24 @@ export interface FlySession {
    */
   reps: FlyRep[];
   repCount: number;
-  bestTopMph: number;
-  lowestTopMph: number;
-  /** Lowest rep's Top mph as a whole % of the best */
-  lowestPctOfBest: number;
+  /** Over reps with a Top mph; null when no rep has one */
+  bestTopMph: number | null;
+  lowestTopMph: number | null;
+  /** Lowest rep's Top mph as a whole % of the best, rounded down (100 only when equal) */
+  lowestPctOfBest: number | null;
   /** One rep: rendered as one row, no summary line */
   single: boolean;
 }
 
 export interface FlyTile {
-  /** null for the 10 m fly */
+  /** 'runIn': best 10 yd fly at one run-in; 'fly20': best Flying 20 drill; 'fly10m': the 10 m fly (meters) */
+  kind: 'runIn' | 'fly20' | 'fly10m';
+  /** Set for 'runIn' tiles only */
   runInYd: number | null;
   bestTime: number;
+  /** Over 10 yd / 10 m, or 20 yd for the 'fly20' tile */
   bestMph: number;
-  /** Date of the best leg; the earliest on a tie */
+  /** Date of the best run; the earliest on a tie */
   prDate: string;
   /** Best mph minus the fastest mph on the oldest date; null when the best is on the oldest date */
   trendMph: number | null;
@@ -66,7 +81,8 @@ export interface FlyTile {
 
 export interface FlySummary {
   tiles: FlyTile[];
-  headline: { bestTopMph: number; repCount: number };
+  /** bestTopMph is null when no rep has a 10 yd leg */
+  headline: { bestTopMph: number | null; repCount: number };
 }
 
 const YD_PER_S_TO_MPH = 3600 / 1760;
@@ -81,30 +97,41 @@ export function segmentMph(distance: number, seconds: number, unit: SprintUnit):
 
 export const formatMph = (mph: number | null): string => (mph === null ? '–' : mph.toFixed(1));
 
-/** Top mph of a dash run: its fastest segment, never the 0–10 start; null when only that one exists */
+/** Top mph of a dash run: its fastest 10-wide segment after the 0–10 start; null when it has none */
 export function dashTopMph(intervals: SprintInterval[], unit: SprintUnit): number | null {
   let top: number | null = null;
   for (const i of intervals) {
-    if (i.from === 0) continue;
-    const mph = segmentMph(i.to - i.from, i.time, unit);
+    if (i.from === 0 || i.to - i.from !== 10) continue;
+    const mph = segmentMph(10, i.time, unit);
     if (mph !== null && (top === null || mph > top)) top = mph;
   }
   return top;
 }
 
-interface ParsedLeg {
+const FLY20_DRILL = 'FLY20_TIME';
+
+interface ParsedRow {
   row: FlyRunMeasurement;
-  leg: FlyLeg;
+  leg?: FlyLeg;
+  drill?: FlyDrill;
 }
 
-/** Verified fly rows of one unit as legs; FLY10M_TIME is meters, the FLY10_TIME* codes yards */
-function parseLegs(rows: FlyRunMeasurement[], unit: SprintUnit): ParsedLeg[] {
-  const out: ParsedLeg[] = [];
+/**
+ * Verified fly rows of one unit: FLY10M_TIME is a meters leg; the FLY10_TIME* codes are yards legs; FLY20_TIME
+ * (yards) is a Flying 20 drill. Bad values are dropped.
+ */
+function parseRows(rows: FlyRunMeasurement[], unit: SprintUnit): ParsedRow[] {
+  const out: ParsedRow[] = [];
   for (const row of rows) {
     if (!row.isVerified) continue;
+    const time = parseFloat(row.value);
+    if (unit === 'YD' && row.metric === FLY20_DRILL) {
+      const mph = segmentMph(20, time, unit);
+      if (mph !== null) out.push({ row, drill: { time, mph } });
+      continue;
+    }
     const runInYd = unit === 'YD' ? FLY10_RUN_IN_YD[row.metric] : row.metric === 'FLY10M_TIME' ? null : undefined;
     if (runInYd === undefined) continue;
-    const time = parseFloat(row.value);
     const mph = segmentMph(10, time, unit);
     if (mph === null) continue;
     const from = runInYd;
@@ -115,37 +142,47 @@ function parseLegs(rows: FlyRunMeasurement[], unit: SprintUnit): ParsedLeg[] {
   return out;
 }
 
-function toRep(key: string, rowLegs: FlyLeg[]): FlyRep {
-  // A re-imported duplicate under one run id repeats a run-in: keep its fastest leg
+const fastest = <T extends { time: number }>(items: T[]): T => items.reduce((a, b) => (b.time < a.time ? b : a));
+
+interface RepDraft {
+  legs: FlyLeg[];
+  drills: FlyDrill[];
+  split: boolean;
+}
+
+function toRep(key: string, draft: RepDraft): FlyRep {
+  // A re-imported duplicate under one run id repeats a run-in (or the drill): keep the fastest
   const byRunIn = new Map<number | null, FlyLeg>();
-  for (const l of rowLegs) {
+  for (const l of draft.legs) {
     const cur = byRunIn.get(l.runInYd);
     if (!cur || l.time < cur.time) byRunIn.set(l.runInYd, l);
   }
   const legs = [...byRunIn.values()].sort((a, b) => (a.runInYd ?? 0) - (b.runInYd ?? 0));
-  const isZone = legs.length === 2 && legs[0].runInYd !== null && legs[1].runInYd === legs[0].runInYd + 10;
+  const drill = draft.drills.length ? fastest(draft.drills) : null;
   const columns: FlyRep['columns'] = {};
   for (const l of legs) if (l.column && l.column !== 'other') columns[l.column] = l;
   return {
     key,
+    // Split legs without their drill (cut by the row cap) are still a Flying 20
+    kind: drill || draft.split ? 'fly20' : 'fly10',
     legs,
-    topMph: Math.max(...legs.map(l => l.mph)),
-    kind: isZone ? 'zone20' : 'fly10',
-    startsAt: legs[0].runInYd,
+    drill,
+    topMph: legs.length ? Math.max(...legs.map(l => l.mph)) : null,
     columns,
     other: legs.filter(l => l.column === 'other'),
   };
 }
 
 /**
- * Group one athlete's fly drill rows into sessions, newest first. A rep is one run: rows sharing a run id are
- * the legs of one 20 yd zone; a row without one is its own rep. A session is every device rep on one calendar
- * date; a manual or photo fly is always its own one-rep session.
+ * Group one athlete's fly drill rows into sessions, newest first. A rep is one run: device rows sharing a run id
+ * (a Flying 20's drill and split legs); a row without one is its own rep. Legacy two-leg pairs have separate run
+ * ids, so they are two single flies. A session is every device rep on one calendar date; a manual or photo fly
+ * is always its own one-rep session.
  */
 export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): FlySession[] {
-  const sessions = new Map<string, { date: string; source: FlySession['source']; reps: Map<string, FlyLeg[]> }>();
+  const sessions = new Map<string, { date: string; source: FlySession['source']; reps: Map<string, RepDraft> }>();
   let i = 0;
-  for (const { row, leg } of parseLegs(rows, unit)) {
+  for (const { row, leg, drill } of parseRows(rows, unit)) {
     i += 1;
     const device = row.source === 'device';
     const sessionKey = device ? `device|${row.date}` : `${row.source}|${i}`;
@@ -155,15 +192,22 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
       session = { date: row.date, source: row.source, reps: new Map() };
       sessions.set(sessionKey, session);
     }
-    session.reps.set(repKey, [...(session.reps.get(repKey) ?? []), leg]);
+    let rep = session.reps.get(repKey);
+    if (!rep) {
+      rep = { legs: [], drills: [], split: false };
+      session.reps.set(repKey, rep);
+    }
+    if (leg) rep.legs.push(leg);
+    if (drill) rep.drills.push(drill);
+    if (row.isSplit) rep.split = true;
   }
 
   const out: FlySession[] = [];
   for (const [key, s] of sessions) {
-    const reps = [...s.reps].map(([k, legs]) => toRep(k, legs));
-    const tops = reps.map(r => r.topMph);
-    const best = Math.max(...tops);
-    const lowest = Math.min(...tops);
+    const reps = [...s.reps].map(([k, draft]) => toRep(k, draft));
+    const tops = reps.flatMap(r => (r.topMph === null ? [] : [r.topMph]));
+    const best = tops.length ? Math.max(...tops) : null;
+    const lowest = tops.length ? Math.min(...tops) : null;
     out.push({
       key,
       date: s.date,
@@ -173,7 +217,7 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
       bestTopMph: best,
       lowestTopMph: lowest,
       // floor: 100 only when the lowest equals the best
-      lowestPctOfBest: Math.floor((lowest / best) * 100),
+      lowestPctOfBest: best === null || lowest === null ? null : Math.floor((lowest / best) * 100),
       single: reps.length === 1,
     });
   }
@@ -181,44 +225,56 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
   return out.sort((a, b) => b.date.localeCompare(a.date));
 }
 
+type Timed = { time: number; mph: number; date: string };
+
+function toTile(kind: FlyTile['kind'], runInYd: number | null, group: Timed[]): FlyTile {
+  // Oldest first (stable), so a strict < keeps the earliest of tied bests
+  const ordered = [...group].sort((a, b) => a.date.localeCompare(b.date));
+  const best = fastest(ordered);
+  // Rows within a date are in server order, not run order, so compare against the oldest date's fastest
+  const oldest = ordered[0].date;
+  const firstBest = fastest(ordered.filter(r => r.date === oldest));
+  return {
+    kind,
+    runInYd,
+    bestTime: best.time,
+    bestMph: best.mph,
+    prDate: best.date,
+    trendMph: best.date === oldest ? null : best.mph - firstBest.mph,
+    runCount: group.length,
+  };
+}
+
 /**
- * Tiles (best per run-in, or the one 10 m fly) and the collapsed-card headline. Uses every verified fly leg
- * from every source; pass all rows, not range-filtered ones. Null when the athlete has no fly drills in `unit`.
+ * Tiles (best per run-in, then the best Flying 20 drill; or the one 10 m fly) and the collapsed-card headline.
+ * Split legs of a Flying 20 count toward the 20 and 30 yd run-in tiles like any fly. Uses every verified fly from
+ * every source; pass all rows, not range-filtered ones. Null when the athlete has no fly drills in `unit`.
  */
 export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): FlySummary | null {
-  // Legs from the reps, so a duplicate leg of one run id counts once, the same as in the history
+  // From the reps, so a duplicate row of one run id counts once, the same as in the history
   const sessions = groupFlyDrills(rows, unit);
   if (sessions.length === 0) return null;
 
-  const byRunIn = new Map<number | null, { time: number; mph: number; date: string }[]>();
+  const byRunIn = new Map<number | null, Timed[]>();
+  const drills: Timed[] = [];
   for (const s of sessions) {
-    for (const leg of s.reps.flatMap(r => r.legs)) {
-      byRunIn.set(leg.runInYd, [...(byRunIn.get(leg.runInYd) ?? []), { time: leg.time, mph: leg.mph, date: s.date }]);
+    for (const rep of s.reps) {
+      for (const leg of rep.legs) {
+        byRunIn.set(leg.runInYd, [...(byRunIn.get(leg.runInYd) ?? []), { time: leg.time, mph: leg.mph, date: s.date }]);
+      }
+      if (rep.drill) drills.push({ ...rep.drill, date: s.date });
     }
   }
   const tiles = [...byRunIn]
     .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
-    .map(([runInYd, group]): FlyTile => {
-      // Oldest first (stable), so a strict < keeps the earliest of tied bests
-      const ordered = [...group].sort((a, b) => a.date.localeCompare(b.date));
-      const best = ordered.reduce((a, b) => (b.time < a.time ? b : a));
-      // Rows within a date are in server order, not run order, so compare against the oldest date's fastest
-      const oldest = ordered[0].date;
-      const firstBest = ordered.filter(r => r.date === oldest).reduce((a, b) => (b.time < a.time ? b : a));
-      return {
-        runInYd,
-        bestTime: best.time,
-        bestMph: best.mph,
-        prDate: best.date,
-        trendMph: best.date === oldest ? null : best.mph - firstBest.mph,
-        runCount: group.length,
-      };
-    });
+    .map(([runInYd, group]) => toTile(runInYd === null ? 'fly10m' : 'runIn', runInYd, group));
+  if (drills.length) tiles.push(toTile('fly20', null, drills));
 
+  const tops = sessions.flatMap(s => (s.bestTopMph === null ? [] : [s.bestTopMph]));
   return {
     tiles,
     headline: {
-      bestTopMph: Math.max(...sessions.map(s => s.bestTopMph)),
+      bestTopMph: tops.length ? Math.max(...tops) : null,
       repCount: sessions.reduce((n, s) => n + s.repCount, 0),
     },
   };
