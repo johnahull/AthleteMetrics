@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SprintRunsCard } from '../SprintRunsCard';
@@ -53,6 +53,10 @@ describe('SprintRunsCard', () => {
   });
   afterAll(() => {
     vi.useRealTimers();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it('renders nothing when the athlete has no dash runs', () => {
@@ -299,6 +303,68 @@ describe('SprintRunsCard', () => {
       expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Show all time' }));
       expect(screen.getAllByRole('row').slice(1)).toHaveLength(1);
+    });
+  });
+
+  describe('collapse', () => {
+    const KEY = 'athletemetrics:card-collapsed:sprint-runs';
+    const ANCIENT = dash40('ancient', '2024-01-01', [1.95, 3.4, 4.7, 6.0]);
+
+    it('starts open with a real toggle button', () => {
+      render(<SprintRunsCard measurements={NEW} />);
+      const toggle = screen.getByRole('button', { name: 'Collapse Sprint runs' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('table')).toBeInTheDocument();
+    });
+
+    it('hides the controls, cards and table and shows a one-line summary of every run of the unit', async () => {
+      const user = userEvent.setup();
+      render(<SprintRunsCard measurements={[...ANCIENT, ...NEW]} />);
+      await user.click(screen.getByRole('button', { name: 'Collapse Sprint runs' }));
+
+      const toggle = screen.getByRole('button', { name: 'Expand Sprint runs' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Runs recorded' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Time range' })).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
+      // Both runs, though the default range shows only one
+      expect(screen.getByText('Best 40 yd 5.49 s · 2 runs')).toBeInTheDocument();
+
+      await user.click(toggle);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByText('Best 40 yd 5.49 s · 2 runs')).not.toBeInTheDocument();
+    });
+
+    it('summarizes a pooled-only unit by its run count', () => {
+      window.localStorage.setItem(KEY, 'collapsed');
+      render(<SprintRunsCard measurements={[m({ metric: 'DASH_40YD', value: 5.6, date: '2026-10-17' })]} />);
+      expect(screen.getByText('1 run')).toBeInTheDocument();
+    });
+
+    it('remembers the collapsed state across mounts', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<SprintRunsCard measurements={NEW} />);
+      await user.click(screen.getByRole('button', { name: 'Collapse Sprint runs' }));
+      unmount();
+
+      const again = render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('button', { name: 'Expand Sprint runs' })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Expand Sprint runs' }));
+      again.unmount();
+
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+    });
+
+    it('renders open when storage throws', () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Collapse Sprint runs' })).toHaveAttribute('aria-expanded', 'true');
     });
   });
 

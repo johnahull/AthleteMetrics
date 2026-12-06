@@ -109,6 +109,18 @@ describe('SprintRunsCard reportMode', () => {
     expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
+  it('ignores a stored collapsed state: the PDF capture needs the content', () => {
+    window.localStorage.setItem('athletemetrics:card-collapsed:sprint-runs', 'collapsed');
+    try {
+      render(<SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sprint runs' }).parentElement?.tagName).not.toBe('BUTTON');
+    } finally {
+      window.localStorage.clear();
+    }
+  });
+
   it('does not add capture markers on the dashboard', () => {
     const { container } = render(<SprintRunsCard measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
     expect(container.querySelector('[data-report-chart]')).toBeNull();
