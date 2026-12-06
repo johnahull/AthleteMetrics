@@ -112,7 +112,7 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
   const [siteIds, setSiteIds] = useState<string[]>(template?.siteBenchmarkIds ?? []);
   const [customIds, setCustomIds] = useState<string[]>(template?.customBenchmarkIds ?? []);
   // A new template starts Sprint runs at Summary, like a new report; a stored one keeps what it has
-  const [charts, setCharts] = useState<ReportTemplateCharts>(template?.charts ?? { individual: { sprintRunsDetail: "summary" } });
+  const [charts, setCharts] = useState<ReportTemplateCharts>(template?.charts ?? { individual: { sprintRuns: true, sprintRunsDetail: "summary" } });
   const [error, setError] = useState<string | null>(null);
 
   const metricsQuery = useOrganizationMetrics(organizationId, true);

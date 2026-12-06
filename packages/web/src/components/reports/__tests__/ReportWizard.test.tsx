@@ -1034,10 +1034,12 @@ describe('ReportWizard Component', () => {
       expect(charts).toMatchObject({ sprintRuns: true, sprintRunsDetail: 'full' });
     });
 
-    it('turning Flying runs on gives Summary', async () => {
+    it('Flying runs offers no Every run, and turning it on gives Summary', async () => {
       renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
       await goToFilters('individual');
       next();
+      const flying = await screen.findByRole('radiogroup', { name: /Flying runs/i });
+      expect(within(flying).queryByRole('radio', { name: 'Every run' })).not.toBeInTheDocument();
       fireEvent.click(await runLevelRadio(/Flying runs/i, 'Summary'));
       const charts = await createWithCharts();
       expect(charts).toMatchObject({ flyRuns: true, flyRunsDetail: 'summary' });

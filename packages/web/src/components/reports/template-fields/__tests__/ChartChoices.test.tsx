@@ -75,6 +75,15 @@ describe("ChartChoices", () => {
       expect(within(sprint()).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Off", "Summary", "Every run"]);
       expect(within(sprint()).getByRole("radio", { name: "Summary" })).toHaveAttribute("aria-checked", "true");
       expect(within(fly()).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+      // Flying has no run list yet: Off / Summary only
+      expect(within(fly()).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Off", "Summary"]);
+    });
+
+    it("shows a stored flying full level as Summary, so a radio is always checked", () => {
+      render(<ChartChoices items={items} value={{ sprintRuns: false, flyRuns: true, flyRunsDetail: "full" }} onChange={() => {}} onLevelChange={() => {}} />);
+      expect(within(fly()).queryByRole("radio", { name: "Every run" })).toBeNull();
+      expect(within(fly()).getByRole("radio", { name: "Summary" })).toHaveAttribute("aria-checked", "true");
+      expect(screen.queryByRole("status")).toBeNull();
     });
 
     it("shows the legacy level when a section is on without one: sprint every run, fly summary", () => {
@@ -107,9 +116,14 @@ describe("ChartChoices", () => {
         <ChartChoices items={items} value={{ sprintRuns: true, sprintRunsDetail: "summary" }} onChange={() => {}} onLevelChange={() => {}} />,
       );
       expect(screen.getByText(/Summary: best and change tiles/)).toBeInTheDocument();
+      expect(screen.queryByText(/same tiles for now/)).toBeNull();
       expect(screen.queryByText(/Public links.*every run/i)).toBeNull();
+      const hint = screen.getByText(/Summary: best and change tiles/);
+      expect(sprint().getAttribute("aria-describedby")).toBe(hint.id);
       rerender(<ChartChoices items={items} value={{ sprintRuns: true, sprintRunsDetail: "full" }} onChange={() => {}} onLevelChange={() => {}} />);
-      expect(screen.getByText(/Public links.*every run/i)).toBeInTheDocument();
+      const warning = screen.getByRole("status");
+      expect(warning).toHaveTextContent(/Public links.*every run/i);
+      expect(sprint().getAttribute("aria-describedby")?.split(" ")).toEqual([hint.id, warning.id]);
     });
   });
 });
