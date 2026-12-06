@@ -25,3 +25,15 @@ describe('scripts/seed-default-metrics.ts seeds the FLY10 run-in variants consis
     expect(seed).toContain("label: '10-Yard Fly, 20 yd run-in'");
   });
 });
+
+describe('scripts/seed-default-metrics.ts seeds FLY20_TIME consistently with migration 0191', () => {
+  const migration0191 = fs.readFileSync(path.join(root, 'migrations/0191_add_fly20_time.sql'), 'utf-8');
+  it('uses the migration label and description', () => {
+    const block = seed.slice(seed.indexOf("code: 'FLY20_TIME'")).slice(0, 700);
+    expect(seed).toContain("code: 'FLY20_TIME'");
+    expect(migration0191).toContain("'20-Yard Fly, 20 yd run-in'");
+    expect(block).toContain("label: '20-Yard Fly, 20 yd run-in'");
+    expect(block).toContain("metricType: 'lower_is_better'");
+    expect(migration0191).toContain(block.match(/description: '([^']+)'/)![1]);
+  });
+});
