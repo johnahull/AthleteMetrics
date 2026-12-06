@@ -287,6 +287,11 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
   };
 }
 
+/** True when the rows give at least one fly result in either unit (unverified, zero or garbage rows do not count) */
+export function hasUsableFlyRows(rows: FlyRunMeasurement[] | undefined): boolean {
+  return !!rows?.length && (summarizeFlyDrills(rows, 'YD') !== null || summarizeFlyDrills(rows, 'M') !== null);
+}
+
 /** Sessions in range, with the Sprint runs card's rule (same day 6 or 12 months back, month-end clamped) */
 export function filterSessionsByRange(sessions: FlySession[], range: SprintRange, today: string): FlySession[] {
   // Reused so the month maths has one home

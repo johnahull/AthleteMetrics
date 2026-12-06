@@ -161,4 +161,9 @@ describe('public report: sprint runs', () => {
     show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '1.30', runId: null, source: 'manual' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
   });
+
+  it('keeps them when no fly drill row in the snapshot is usable', () => {
+    show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '0', runId: null, source: 'manual' }] });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
+  });
 });

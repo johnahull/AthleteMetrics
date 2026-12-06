@@ -66,6 +66,7 @@ import { useTeams } from "@/hooks/use-teams";
 import type { Report, TeamReportData, TeamStatistic, AthleteRanking, PdfFormat, IndividualReportData, BenchmarkComparison, TeamReportConfig } from "@/types/report-types";
 import { isGroupComparisonOn, resolveChartSelection } from "@shared/report-charts";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { hasUsableFlyRows } from "@/utils/fly-runs";
 import { ReadOnlyCoachingInsights } from "./ReadOnlyCoachingInsights";
 
 interface AthleteReportViewProps {
@@ -308,7 +309,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
       )}
 
       {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode showBestFlies={!reportData.flyRunMeasurements?.length} />
+        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode showBestFlies={!hasUsableFlyRows(reportData.flyRunMeasurements)} />
       )}
     </div>
   );

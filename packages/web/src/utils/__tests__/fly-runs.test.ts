@@ -4,6 +4,7 @@ import {
   filterSessionsByRange,
   formatMph,
   groupFlyDrills,
+  hasUsableFlyRows,
   segmentMph,
   summarizeFlyDrills,
   type FlyRunMeasurement,
@@ -79,6 +80,25 @@ describe('segmentMph', () => {
   it('is formatted to 1 decimal, a dash for null', () => {
     expect(formatMph(20.6612)).toBe('20.7');
     expect(formatMph(null)).toBe('–');
+  });
+});
+
+describe('hasUsableFlyRows', () => {
+  it('is false without rows or when no row gives a fly result', () => {
+    expect(hasUsableFlyRows(undefined)).toBe(false);
+    expect(hasUsableFlyRows([])).toBe(false);
+    expect(
+      hasUsableFlyRows([
+        f({ metric: 'FLY10_TIME_RI10', value: 'NaN', source: 'manual' }),
+        f({ metric: 'FLY10_TIME_RI10', value: 0, source: 'manual' }),
+        f({ metric: 'FLY10_TIME_RI10', value: 1.2, source: 'manual', verified: false }),
+      ]),
+    ).toBe(false);
+  });
+
+  it('is true with one usable yards or meters row', () => {
+    expect(hasUsableFlyRows([f({ metric: 'FLY10_TIME_RI10', value: 1.2, source: 'manual' })])).toBe(true);
+    expect(hasUsableFlyRows([f({ metric: 'FLY10M_TIME', value: 1.1, source: 'manual' })])).toBe(true);
   });
 });
 

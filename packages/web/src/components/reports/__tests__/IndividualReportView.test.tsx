@@ -250,6 +250,12 @@ describe('IndividualReportView — sprint runs section', () => {
     expect(screen.queryByRole('group', { name: 'Best fly 10 (RI10)' })).not.toBeInTheDocument();
   });
 
+  it('keeps the best fly 10 cards when no fly drill row is usable', () => {
+    const bad = { metric: 'FLY10_TIME_RI10', value: '0', date: '2026-09-01', isVerified: true, organizationId: 'org-1', source: 'manual' };
+    renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows, flyRunMeasurements: [bad, { ...bad, value: 'NaN' }] });
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+  });
+
   it('hides it when the chart is not selected', () => {
     renderWith({ charts: { sprintRuns: false } }, undefined, { sprintRunMeasurements: rows });
     expect(screen.queryByRole('heading', { name: /sprint runs/i })).not.toBeInTheDocument();
