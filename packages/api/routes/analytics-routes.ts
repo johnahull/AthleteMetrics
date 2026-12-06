@@ -28,7 +28,7 @@ import {
 } from "@shared/schema";
 import { eq, and, asc, inArray } from "drizzle-orm";
 import { getAthleteTierStandings } from "../services/athlete-tier-standing";
-import { writerOrgIds } from "../permissions/measurement-helpers";
+import { readerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import {
   getPresetDateRange,
@@ -823,6 +823,9 @@ export function registerAnalyticsRoutes(app: Express) {
       const metric = req.query.metric;
       const metricsParam = req.query.metrics;
       const isBatch = metricsParam !== undefined;
+      if (isBatch && metric !== undefined) {
+        return res.status(400).json({ message: "Send either metric or metrics, not both" });
+      }
       if (!athleteId || (!isBatch && (typeof metric !== "string" || !metric))) {
         return res.status(400).json({ message: "athleteId and metric are required" });
       }
@@ -859,8 +862,7 @@ export function registerAnalyticsRoutes(app: Express) {
 
       // The athlete reads all their own organizations; anyone else needs coach / org admin there (site admins: all)
       const isSelf = user.id === athleteId;
-      // writerOrgIds is a measurement-write helper reused as a read gate: coach and org admin are the roles that may see tier standings
-      const readable = isSelf || isSiteAdmin(user) ? new Set(athleteOrgIds) : await writerOrgIds(user, athleteOrgIds);
+      const readable = isSelf || isSiteAdmin(user) ? new Set(athleteOrgIds) : await readerOrgIds(user, athleteOrgIds);
       const organizationId = athleteOrgIds.find((id) => readable.has(id)) ?? null;
       // The athlete always resolves an organization here unless they have none (independent athlete): allowed, no tiers
       if (!organizationId && !isSelf && !isSiteAdmin(user)) {

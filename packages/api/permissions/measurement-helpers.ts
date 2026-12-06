@@ -84,6 +84,26 @@ export async function writerOrgIds(
 }
 
 /**
+ * The organizations (among orgIds) where the user may read another athlete's tier standing: coach, org admin there,
+ * or site admin. Its own rule, so tightening who may WRITE measurements never silently changes who may read this.
+ */
+export async function readerOrgIds(
+  user: Pick<UserForPermission, 'id' | 'isSiteAdmin' | 'role'>,
+  orgIds: string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(orgIds)];
+  if (unique.length === 0) return new Set();
+  if (isSiteAdmin(user)) return new Set(unique);
+  const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
+  return new Set(
+    unique.filter((id) => {
+      const role = memberships.find((m: any) => m.organizationId === id)?.role;
+      return role === 'org_admin' || role === 'coach';
+    })
+  );
+}
+
+/**
  * Check if user has permission to create a measurement for a target user.
  *
  * Rules:

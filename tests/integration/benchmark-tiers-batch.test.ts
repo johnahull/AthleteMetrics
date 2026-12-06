@@ -267,6 +267,12 @@ describe('GET /api/analytics/benchmark-tiers?metrics=', () => {
     expect(res.status).toBe(403);
   });
 
+  it('400 when both metric and metrics are sent: one form per request', async () => {
+    const res = await get(athleteCookie, { athleteId: athlete.id, metric: 'FLY10_TIME', metrics: 'FLY10_TIME' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/either metric or metrics/i);
+  });
+
   it('400 above 30 codes and for an empty list', async () => {
     const codes = Array.from({ length: 31 }, (_, i) => `CODE_${i}`).join(',');
     expect((await get(athleteCookie, { athleteId: athlete.id, metrics: codes })).status).toBe(400);
