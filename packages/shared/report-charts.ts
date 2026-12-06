@@ -130,6 +130,7 @@ export function withRunLevel<T extends Partial<ChartSelection> & ChartRunDetail>
 
 /** Resolved level of each run section of an individual report, so callers never handle an absent key. */
 export function resolveRunDetail(config: ChartConfigInput | undefined | null): Record<RunSection, RunLevel> {
+  // Level keys survive from the left (resolveChartSelection never emits them); the resolved booleans on the right win
   const charts = { ...config?.charts, ...resolveChartSelection(config) };
   return { sprintRuns: runLevel(charts, 'sprintRuns'), flyRuns: runLevel(charts, 'flyRuns') };
 }
