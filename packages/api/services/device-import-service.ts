@@ -59,7 +59,7 @@ export interface CommitOptions {
 
 export interface CommitResult {
   measurementsCreated: number;
-  runsCreated: number; // Runs inserted (drill rows, not derived flies or RSI); measurementsCreated counts every row
+  runsCreated: number; // Runs inserted (distinct run ids of drill rows: a 20 yd fly zone is one run; not derived flies or RSI); measurementsCreated counts every row
   measurementsSkipped: number;
   measurementsReplaced: number;
   athletesImported: number;
@@ -353,7 +353,7 @@ export class DeviceImportService {
     };
 
     let created = 0;
-    let runsCreated = 0;
+    const createdRunIds = new Set<string>(); // one run per run id: both legs of a 20 yd fly zone share one
     let skipped = 0;
     let replaced = 0;
     const importedAthleteIds = new Set<string>();
@@ -506,7 +506,7 @@ export class DeviceImportService {
             },
           });
           created++;
-          if (!drill.derivedFrom && drill.metric !== MetricType.RSI) runsCreated++;
+          if (!drill.derivedFrom && drill.metric !== MetricType.RSI) createdRunIds.add(runId);
           recalcPairs.add(`${athleteId}|${drill.metric}`);
 
           // Also insert split measurements inside the same transaction
@@ -588,7 +588,7 @@ export class DeviceImportService {
 
     return {
       measurementsCreated: created,
-      runsCreated,
+      runsCreated: createdRunIds.size,
       measurementsSkipped: skipped,
       measurementsReplaced: replaced,
       athletesImported: importedAthleteIds.size,

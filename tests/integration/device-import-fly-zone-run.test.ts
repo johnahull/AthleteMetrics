@@ -9,7 +9,7 @@ process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
 import { eq, inArray } from 'drizzle-orm';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { db } from '../../packages/api/db';
 import { DeviceImportService } from '../../packages/api/services/device-import-service';
 import { importBatches, measurements, organizations, userOrganizations, users } from '@shared/schema';
@@ -58,6 +58,27 @@ describe('device import: one run id for both legs of a 20 yd fly zone', () => {
       { userId: athleteId, organizationId: orgId, role: 'athlete' },
       { userId: coachId, organizationId: orgId, role: 'coach' },
     ]);
+  });
+
+  beforeEach(async () => {
+    await db.delete(measurements).where(eq(measurements.userId, athleteId));
+  });
+
+  const importRows = async (rows: string[]) => {
+    const parsed = await importer.parseAndMatch(Buffer.from([HEADER, ...rows].join('\n')), 'fly.csv', 'dashr', orgId, coachId, undefined, DATE);
+    return importer.commitBatch({
+      batchId: parsed.batchId,
+      duplicateStrategy: 'replace',
+      addMissingEventMetrics: false,
+      athletes: [{ csvName: `Lucy ${lastName}`, matchedAthleteId: athleteId, included: true }],
+      committedBy: coachId,
+      organizationId: orgId,
+    });
+  };
+
+  it('counts a 20 yd zone as one run: one zone + one 10 yd fly is 2 runs from 3 rows', async () => {
+    const result = await importRows([flying('10:00:00', 20, 20, 2.2, 1.12), flying('10:10:00', 10, 10, 1.2)]);
+    expect(result).toMatchObject({ runsCreated: 2, measurementsCreated: 3 });
   });
 
   afterAll(async () => {
