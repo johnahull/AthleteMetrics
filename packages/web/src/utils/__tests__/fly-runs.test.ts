@@ -4,6 +4,7 @@ import {
   filterSessionsByRange,
   formatMph,
   groupFlyDrills,
+  hasFlyRunInTiles,
   segmentMph,
   summarizeFlyDrills,
   type FlyRunMeasurement,
@@ -79,6 +80,30 @@ describe('segmentMph', () => {
   it('is formatted to 1 decimal, a dash for null', () => {
     expect(formatMph(20.6612)).toBe('20.7');
     expect(formatMph(null)).toBe('–');
+  });
+});
+
+describe('hasFlyRunInTiles', () => {
+  it('is false without rows or when no row gives a fly result', () => {
+    expect(hasFlyRunInTiles(undefined)).toBe(false);
+    expect(hasFlyRunInTiles([])).toBe(false);
+    expect(
+      hasFlyRunInTiles([
+        f({ metric: 'FLY10_TIME_RI10', value: 'NaN', source: 'manual' }),
+        f({ metric: 'FLY10_TIME_RI10', value: 0, source: 'manual' }),
+        f({ metric: 'FLY10_TIME_RI10', value: 1.2, source: 'manual', verified: false }),
+      ]),
+    ).toBe(false);
+  });
+
+  it('is false when the only flies give no yard run-in tile (10 m fly, Flying 20 drill without legs)', () => {
+    expect(hasFlyRunInTiles([f({ metric: 'FLY10M_TIME', value: 1.1, source: 'manual' })])).toBe(false);
+    expect(hasFlyRunInTiles([f({ metric: 'FLY20_TIME', value: 2.0, runId: 'z' })])).toBe(false);
+  });
+
+  it('is true for a yard fly with a run-in and for a Flying 20 with its legs', () => {
+    expect(hasFlyRunInTiles([f({ metric: 'FLY10_TIME_RI10', value: 1.2, source: 'manual' })])).toBe(true);
+    expect(hasFlyRunInTiles(fly20('a', 2.03, 1.03, 1.0))).toBe(true);
   });
 });
 

@@ -45,11 +45,12 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
     sprintRunMeasurements: extra.sprintRunMeasurements,
+    flyRunMeasurements: extra.flyRunMeasurements,
     unrankedMetrics: extra.unrankedMetrics,
     distributions: extra.distributions,
     reportType: 'individual',
@@ -238,6 +239,27 @@ describe('IndividualReportView — sprint runs section', () => {
     renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows });
     expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: /Sep 1, 2026/ })).toBeInTheDocument();
+  });
+
+  it('keeps the best fly 10 cards only when the payload has no fly drill rows', () => {
+    const { unmount } = renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows });
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+    unmount();
+    const fly = { metric: 'FLY10_TIME_RI10', value: '1.30', date: '2026-09-01', isVerified: true, organizationId: 'org-1', source: 'device' };
+    renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows, flyRunMeasurements: [fly] });
+    expect(screen.queryByRole('group', { name: 'Best fly 10 (RI10)' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the best fly 10 cards when the only fly is a 10 m fly (no yard run-in tile)', () => {
+    const fly10m = { metric: 'FLY10M_TIME', value: '1.10', date: '2026-09-01', isVerified: true, organizationId: 'org-1', source: 'manual' };
+    renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows, flyRunMeasurements: [fly10m] });
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+  });
+
+  it('keeps the best fly 10 cards when no fly drill row is usable', () => {
+    const bad = { metric: 'FLY10_TIME_RI10', value: '0', date: '2026-09-01', isVerified: true, organizationId: 'org-1', source: 'manual' };
+    renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows, flyRunMeasurements: [bad, { ...bad, value: 'NaN' }] });
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
   it('hides it when the chart is not selected', () => {

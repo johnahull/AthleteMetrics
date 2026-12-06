@@ -64,6 +64,8 @@ describe('AthleteReportView hook order', () => {
     };
     render(<AthleteReportView report={report('individual')} />);
     await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    // No fly drill rows in the payload: the card keeps its own best fly 10 cards
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
   it('shows the growth line once when flagged and a note is visible, nothing without the flag', async () => {
@@ -76,6 +78,54 @@ describe('AthleteReportView hook order', () => {
     render(<AthleteReportView report={report('individual')} />);
     await waitFor(() => expect(screen.getByText('Lucy Ortiz')).toBeInTheDocument());
     expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+
+  it('drops the best fly 10 cards when the payload has fly drill rows', async () => {
+    const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
+      metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,
+      calculationMetadata: { formula: 'direct_import', runId: 'r1', ...extra },
+    });
+    payload = {
+      ...individualData,
+      reportConfig: { metrics: ['FLY10_TIME'], charts: { sprintRuns: true } },
+      sprintRunMeasurements: [row('DASH_20YD', '3.30'), row('DASH_10YD', '1.90', { formula: 'direct_import_split', parentMetric: 'DASH_20YD' })],
+      flyRunMeasurements: [{ metric: 'FLY10_TIME_RI10', value: '1.30', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, runId: null, source: 'manual' }],
+    };
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    expect(screen.queryByRole('group', { name: 'Best fly 10 (RI10)' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the best fly 10 cards when the only fly is a 10 m fly (no yard run-in tile)', async () => {
+    const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
+      metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,
+      calculationMetadata: { formula: 'direct_import', runId: 'r1', ...extra },
+    });
+    payload = {
+      ...individualData,
+      reportConfig: { metrics: ['FLY10_TIME'], charts: { sprintRuns: true } },
+      sprintRunMeasurements: [row('DASH_20YD', '3.30'), row('DASH_10YD', '1.90', { formula: 'direct_import_split', parentMetric: 'DASH_20YD' })],
+      flyRunMeasurements: [{ metric: 'FLY10M_TIME', value: '1.10', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, runId: null, source: 'manual' }],
+    };
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+  });
+
+  it('keeps the best fly 10 cards when no fly drill row is usable', async () => {
+    const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
+      metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,
+      calculationMetadata: { formula: 'direct_import', runId: 'r1', ...extra },
+    });
+    payload = {
+      ...individualData,
+      reportConfig: { metrics: ['FLY10_TIME'], charts: { sprintRuns: true } },
+      sprintRunMeasurements: [row('DASH_20YD', '3.30'), row('DASH_10YD', '1.90', { formula: 'direct_import_split', parentMetric: 'DASH_20YD' })],
+      flyRunMeasurements: [{ metric: 'FLY10_TIME_RI10', value: 'NaN', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, runId: null, source: 'manual' }],
+    };
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
   it('renders a team report once its data arrives', async () => {

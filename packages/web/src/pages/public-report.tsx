@@ -33,6 +33,7 @@ import { PercentileRadarSection } from "@/components/reports/PercentileRadarSect
 import { DistributionSection } from "@/components/reports/DistributionSection";
 import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { hasFlyRunInTiles, type FlyRunMeasurement } from "@/utils/fly-runs";
 import type { SprintRunMeasurement } from "@shared/report-sprint-runs-types";
 import type { ReportFvProfile } from "@shared/report-fv-types";
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
@@ -103,6 +104,8 @@ export default function PublicReport() {
   const fvProfile = snapshotData.fvProfile as ReportFvProfile | undefined;
   // Snapshots taken before sprint runs existed have no rows, so the section stays hidden
   const sprintRunMeasurements = snapshotData.sprintRunMeasurements as SprintRunMeasurement[] | undefined;
+  // Keep the dash-split fly bests unless the Flying runs card shows yard run-in tiles (older snapshots have no fly rows)
+  const hasFlyRunRows = hasFlyRunInTiles(snapshotData.flyRunMeasurements as FlyRunMeasurement[] | undefined);
   const sel = resolveChartSelection(snapshotData.reportConfig);
   const showComparison = isGroupComparisonOn(snapshotData.reportConfig as { groupComparison?: boolean } | undefined);
   // Team charts: separate resolver + payload fields (mirrors TeamReportView).
@@ -677,7 +680,7 @@ export default function PublicReport() {
             )}
 
             {sel.sprintRuns && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
-              <SprintRunsCard measurements={sprintRunMeasurements} reportMode />
+              <SprintRunsCard measurements={sprintRunMeasurements} reportMode showBestFlies={!hasFlyRunRows} />
             )}
 
             {/* Glossary of metrics (Individual) */}

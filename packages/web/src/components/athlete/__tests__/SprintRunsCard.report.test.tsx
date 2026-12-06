@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { SprintRunsCard } from '../SprintRunsCard';
 import type { SprintRunMeasurement } from '@/utils/sprint-runs';
@@ -31,11 +31,12 @@ const day = (i: number) => `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0
 
 describe('SprintRunsCard reportMode', () => {
   // The dashboard's default 12 month window is relative to today; report mode must ignore it
-  beforeAll(() => {
+  // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 9, 21, 12, 0, 0));
   });
-  afterAll(() => {
+  afterEach(() => {
     vi.useRealTimers();
   });
 
@@ -91,6 +92,34 @@ describe('SprintRunsCard reportMode', () => {
   it('still badges the fastest run in the given window as PR', () => {
     render(<SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.4), ...run('b', '2026-09-08', 1.8, 3.2)]} />);
     expect(screen.getAllByText('PR')).toHaveLength(1);
+  });
+
+  it('shows the Top 10 yd mph column', () => {
+    render(<SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
+    expect(screen.getByRole('columnheader', { name: 'Top 10 yd mph' })).toBeInTheDocument();
+    // 10–20 in 1.4 s
+    expect(screen.getByRole('table').querySelector('[data-column="top-mph"]')?.textContent).toBe('14.6');
+  });
+
+  it('shows the best fly 10 cards only with showBestFlies (snapshots from before fly rows)', () => {
+    const rows = [...run('a', '2026-09-01', 1.9, 3.3)];
+    const { unmount } = render(<SprintRunsCard reportMode measurements={rows} />);
+    expect(screen.queryByRole('group', { name: 'Best fly 10 (RI10)' })).not.toBeInTheDocument();
+    unmount();
+    render(<SprintRunsCard reportMode showBestFlies measurements={rows} />);
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+  });
+
+  it('ignores a stored collapsed state: the PDF capture needs the content', () => {
+    window.localStorage.setItem('athletemetrics:card-collapsed:sprint-runs', 'collapsed');
+    try {
+      render(<SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sprint runs' }).parentElement?.tagName).not.toBe('BUTTON');
+    } finally {
+      window.localStorage.clear();
+    }
   });
 
   it('does not add capture markers on the dashboard', () => {

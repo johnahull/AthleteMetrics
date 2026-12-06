@@ -245,7 +245,7 @@ function monthsBefore(today: string, months: number): string {
 }
 
 /** Runs on or after the same day `range` ago; calendar-date string compare, no timezone math */
-export function filterRunsByRange(runs: SprintRun[], range: SprintRange, today: string): SprintRun[] {
+export function filterRunsByRange<T extends { date: string }>(runs: T[], range: SprintRange, today: string): T[] {
   if (range === 'all') return runs;
   const cutoff = monthsBefore(today, range === '6m' ? 6 : 12);
   return runs.filter(r => r.date >= cutoff);

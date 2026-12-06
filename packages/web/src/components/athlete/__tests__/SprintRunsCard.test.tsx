@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SprintRunsCard } from '../SprintRunsCard';
@@ -47,12 +47,15 @@ const NEW = dash40('new', '2026-10-17', [1.85, 3.15, 4.35, 5.49]);
 
 describe('SprintRunsCard', () => {
   // Only Date is faked (userEvent needs real timers): the range filter is relative to today
-  beforeAll(() => {
+  // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 9, 21, 12, 0, 0));
   });
-  afterAll(() => {
+  afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it('renders nothing when the athlete has no dash runs', () => {
@@ -172,18 +175,13 @@ describe('SprintRunsCard', () => {
     expect(screen.getByRole('columnheader', { name: '10 m' })).toBeInTheDocument();
   });
 
-  it('shows summary cards: best final, best fly 10, biggest gain and runs recorded', () => {
+  it('shows summary cards: best final, biggest gain and runs recorded, and no fly cards by default', () => {
     render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
     const best = screen.getByRole('group', { name: 'Best 40 yd' });
     expect(within(best).getByText('5.49 s')).toBeInTheDocument();
     expect(within(best).getByText('−0.22 s since Aug 29, 2026')).toBeInTheDocument();
-
-    // one card per run-in
-    const fly = screen.getByRole('group', { name: 'Best fly 10 (RI20)' });
-    expect(within(fly).getByText('1.20 s')).toBeInTheDocument();
-    expect(within(fly).getByText('−0.04 s since Aug 29, 2026')).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).getByText('1.30 s')).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI30)' })).getByText('1.14 s')).toBeInTheDocument();
+    // The Flying runs card shows fly bests now
+    expect(screen.queryByRole('group', { name: /^Best fly 10/ })).not.toBeInTheDocument();
 
     const gain = screen.getByRole('group', { name: 'Biggest gain' });
     expect(within(gain).getByText('10–20 yd')).toBeInTheDocument();
@@ -192,6 +190,16 @@ describe('SprintRunsCard', () => {
     const count = screen.getByRole('group', { name: 'Runs recorded' });
     expect(within(count).getByText('2')).toBeInTheDocument();
     expect(within(count).getByText('Aug 29, 2026 – Oct 17, 2026')).toBeInTheDocument();
+  });
+
+  it('shows a best fly 10 card per run-in with showBestFlies', () => {
+    render(<SprintRunsCard measurements={[...OLD, ...NEW]} showBestFlies />);
+    // one card per run-in
+    const fly = screen.getByRole('group', { name: 'Best fly 10 (RI20)' });
+    expect(within(fly).getByText('1.20 s')).toBeInTheDocument();
+    expect(within(fly).getByText('−0.04 s since Aug 29, 2026')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).getByText('1.30 s')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI30)' })).getByText('1.14 s')).toBeInTheDocument();
   });
 
   it('explains the faster marker only when there are two or more runs to compare', () => {
@@ -217,6 +225,51 @@ describe('SprintRunsCard', () => {
     expect(screen.getByRole('group', { name: 'Best 40 m' })).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /yards/i }));
     expect(screen.getByRole('group', { name: 'Best 40 yd' })).toBeInTheDocument();
+  });
+
+  describe('Top 10 yd mph', () => {
+    const topCell = (row: HTMLElement) => row.querySelector('[data-column="top-mph"]')?.textContent;
+
+    it('shows the fastest 10 yd segment of each run as mph', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      expect(screen.getByRole('columnheader', { name: 'Top 10 yd mph' })).toBeInTheDocument();
+      const rows = screen.getAllByRole('row').slice(1);
+      // NEW: 30–40 in 1.14 s; OLD: 30–40 in 1.19 s
+      expect(topCell(rows[0])).toBe('17.9');
+      expect(topCell(rows[1])).toBe('17.2');
+    });
+
+    it('uses meters per second for a meters run', () => {
+      render(<SprintRunsCard measurements={dash40('m', '2026-10-18', [1.9, 3.2, 4.4, 5.6], 'M')} />);
+      expect(screen.getByRole('columnheader', { name: 'Top 10 m mph' })).toBeInTheDocument();
+      // 10 m in 1.2 s
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('18.6');
+    });
+
+    it('shows a dash for a run whose only segment is not 10 yd wide (5–10, 10–40)', () => {
+      const fiveTen = [
+        m({ metric: 'DASH_10YD', value: 1.9, date: '2026-10-20', runId: 'a' }),
+        m({ metric: 'DASH_5YD', value: 1.1, date: '2026-10-20', runId: 'a', split: true, parentMetric: 'DASH_10YD' }),
+      ];
+      const { unmount } = render(<SprintRunsCard measurements={fiveTen} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+      unmount();
+      const tenForty = [
+        m({ metric: 'DASH_40YD', value: 5.0, date: '2026-10-20', runId: 'b' }),
+        m({ metric: 'DASH_10YD', value: 1.8, date: '2026-10-20', runId: 'b', split: true, parentMetric: 'DASH_40YD' }),
+      ];
+      render(<SprintRunsCard measurements={tenForty} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+    });
+
+    it('shows a dash for a run with only the start segment and for a pooled run', () => {
+      const startOnly = [m({ metric: 'DASH_10YD', value: 1.9, date: '2026-10-20', runId: 's' })];
+      const { unmount } = render(<SprintRunsCard measurements={startOnly} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+      unmount();
+      render(<SprintRunsCard measurements={[m({ metric: 'DASH_40YD', value: 5.6, date: '2026-10-17' })]} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+    });
   });
 
   describe('time range', () => {
@@ -268,6 +321,71 @@ describe('SprintRunsCard', () => {
     });
   });
 
+  describe('collapse', () => {
+    const KEY = 'athletemetrics:card-collapsed:sprint-runs';
+    const ANCIENT = dash40('ancient', '2024-01-01', [1.95, 3.4, 4.7, 6.0]);
+
+    it('starts open with a real toggle button inside the heading, named by the title', () => {
+      render(<SprintRunsCard measurements={NEW} />);
+      const toggle = screen.getByRole('button', { name: 'Sprint runs' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('heading', { name: 'Sprint runs' })).toContainElement(toggle);
+      // the table is still labelled by the heading
+      expect(screen.getByRole('table', { name: 'Sprint runs' })).toBeInTheDocument();
+      expect(screen.getByRole('table')).toBeInTheDocument();
+    });
+
+    it('hides the controls, cards and table and shows a one-line summary of every run of the unit', async () => {
+      const user = userEvent.setup();
+      render(<SprintRunsCard measurements={[...ANCIENT, ...NEW]} />);
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
+
+      const toggle = screen.getByRole('button', { name: 'Sprint runs' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Runs recorded' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Time range' })).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
+      // Both runs, though the default range shows only one
+      expect(screen.getByText('Best 40 yd 5.49 s · 2 runs (all time)')).toBeInTheDocument();
+
+      await user.click(toggle);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByText('Best 40 yd 5.49 s · 2 runs (all time)')).not.toBeInTheDocument();
+    });
+
+    it('summarizes a pooled-only unit by its run count', () => {
+      window.localStorage.setItem(KEY, 'collapsed');
+      render(<SprintRunsCard measurements={[m({ metric: 'DASH_40YD', value: 5.6, date: '2026-10-17' })]} />);
+      expect(screen.getByText('1 run (all time)')).toBeInTheDocument();
+    });
+
+    it('remembers the collapsed state across mounts', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<SprintRunsCard measurements={NEW} />);
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
+      unmount();
+
+      const again = render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('button', { name: 'Sprint runs' })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
+      again.unmount();
+
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+    });
+
+    it('renders open when storage throws', () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sprint runs' })).toHaveAttribute('aria-expanded', 'true');
+    });
+  });
+
   describe('run detail', () => {
     it('expands a run to show how each interval was derived, and collapses again', async () => {
       const user = userEvent.setup();
@@ -312,8 +430,8 @@ describe('SprintRunsCard', () => {
       await user.click(toggle);
       const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!;
       expect(detail).toBeInTheDocument();
-      // date + 4 gates + 3 intervals
-      expect(detail.querySelector('td')).toHaveAttribute('colspan', '8');
+      // date + 4 gates + 3 intervals + Top mph
+      expect(detail.querySelector('td')).toHaveAttribute('colspan', '9');
     });
   });
 });
