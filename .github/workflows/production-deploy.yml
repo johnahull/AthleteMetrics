@@ -246,37 +246,53 @@ jobs:
           echo "🚀 Deploying to Railway Production..."
 
           # Capture current deployment ID for potential rollback (BEFORE deploying)
-          CURRENT_DEPLOYMENT=$(railway deployments list --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --json | jq -r '.data[0].id' || echo "")
+          CURRENT_DEPLOYMENT=$(railway deployments list --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --json | jq -r 'if type == "array" then .[0].id else .data[0].id end // empty' || echo "")
           echo "current_deployment_id=$CURRENT_DEPLOYMENT" >> "$GITHUB_OUTPUT"
           echo "📝 Current deployment (pre-deploy): $CURRENT_DEPLOYMENT"
 
           # Deploy the application (migrations already applied above)
-          railway up --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --environment production --detach
+          UP_OUTPUT=$(railway up --service "${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}" --environment production --detach 2>&1) || { echo "$UP_OUTPUT"; exit 1; }
+          echo "$UP_OUTPUT"
+
+          # `railway up` prints the new deployment's URL (...?id=<uuid>); the wait step follows exactly that deployment
+          DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE '[?&]id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1 | cut -d= -f2 || true)
+          if [ -z "$DEPLOYMENT_ID" ]; then
+            echo "::warning::Could not read the deployment id from railway up; waiting for the newest deployment instead"
+          fi
+          echo "deployment_id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
 
           echo "✅ Deployment initiated"
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
 
       - name: Wait for Railway deployment
+        id: wait
         run: node scripts/wait-for-deployment.js
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
           RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
           DEPLOYMENT_POLL_INTERVAL: 5
-          DEPLOYMENT_TIMEOUT: 300
+          # 15 minutes on purpose: a real build takes ~3 min plus the healthcheck. A hung or dead deploy holds the job this
+          # long before the rollback instructions print.
+          DEPLOYMENT_TIMEOUT: 900
         continue-on-error: true
 
       - name: Run health check
         id: health-check
+        if: steps.wait.outcome == 'success'
         run: node scripts/health-check.js
         env:
           HEALTH_CHECK_URL: ${{ secrets.PRODUCTION_URL }}
           HEALTH_CHECK_TIMEOUT: 60000
           HEALTH_CHECK_RETRIES: 5
+          EXPECTED_VERSION: ${{ github.event.release.tag_name }}
         continue-on-error: true
 
       - name: Run smoke tests
         id: smoke-tests
+        # Health check only runs after the wait step succeeded, so smoke tests never run against an unfinished deploy
         if: steps.health-check.outcome == 'success'
         run: node scripts/smoke-tests.js
         env:
@@ -284,9 +300,9 @@ jobs:
         continue-on-error: true
 
       - name: Automated rollback on failure
-        if: steps.health-check.outcome == 'failure' || steps.smoke-tests.outcome == 'failure'
+        if: steps.wait.outcome == 'failure' || steps.health-check.outcome == 'failure' || steps.smoke-tests.outcome == 'failure'
         run: |
-          echo "⚠️ Health check or smoke tests failed!"
+          echo "⚠️ The deployment did not finish, or the health check or smoke tests failed!"
           echo "🔄 Initiating automated rollback..."
 
           PREVIOUS_DEPLOYMENT="${{ steps.deploy.outputs.current_deployment_id }}"
@@ -305,6 +321,7 @@ jobs:
             echo "5. Confirm the rollback"
             echo ""
             echo "📊 Deployment Health Status:"
+            echo "   - Deployment: ${{ steps.wait.outcome }}"
             echo "   - Health Check: ${{ steps.health-check.outcome }}"
             echo "   - Smoke Tests: ${{ steps.smoke-tests.outcome }}"
             echo ""
@@ -344,22 +361,25 @@ jobs:
           script: |
             const status = '${{ job.status }}';
             const release = context.payload.release;
+            const wait = '${{ steps.wait.outcome }}';
             const healthCheck = '${{ steps.health-check.outcome }}';
             const smokeTests = '${{ steps.smoke-tests.outcome }}';
-            const rollbackAttempted = (healthCheck === 'failure' || smokeTests === 'failure');
+            const checksFailed = (wait === 'failure' || healthCheck === 'failure' || smokeTests === 'failure');
+            const label = (outcome) => outcome === 'success' ? '✅ Passed' : outcome === 'skipped' ? '⏭️ Skipped' : '❌ Failed';
 
             let body = `## 🚀 Production Deployment ${status === 'success' ? '✅' : '❌'}\n\n`;
             body += `**Release:** ${release.tag_name}\n`;
             body += `**URL:** ${{ secrets.PRODUCTION_URL }}\n`;
-            body += `**Health Check:** ${healthCheck === 'success' ? '✅ Passed' : '❌ Failed'}\n`;
-            body += `**Smoke Tests:** ${smokeTests === 'success' ? '✅ Passed' : smokeTests === 'skipped' ? '⏭️ Skipped' : '❌ Failed'}\n`;
+            body += `**Deployment:** ${wait === 'success' ? '✅ Live' : wait === 'skipped' ? '⏭️ Skipped' : '❌ Did not finish'}\n`;
+            body += `**Health Check:** ${label(healthCheck)}\n`;
+            body += `**Smoke Tests:** ${label(smokeTests)}\n`;
             body += `**Final Status:** ${status}\n`;
 
-            if (rollbackAttempted) {
-              body += `\n### 🔄 Automated Rollback\n`;
-              body += `Deployment health checks failed. Automated rollback was initiated.\n`;
-              body += `Previous deployment was restored to maintain service stability.\n`;
-              body += `\n**Action Required:** Investigate failure and retry deployment.\n`;
+            if (checksFailed) {
+              body += `\n### ⚠️ Deployment needs attention\n`;
+              body += `The deployment did not finish, or its health check or smoke tests failed. No automatic rollback was performed.\n`;
+              body += `The new build may still go live; check ${{ secrets.PRODUCTION_URL }}/api/health for the running version.\n`;
+              body += `\n**Action Required:** Follow the manual rollback steps in the job log if needed, then investigate and retry.\n`;
             } else if (status !== 'success') {
               body += `\n⚠️ Deployment failed before health checks. No rollback performed.\n`;
               body += `Check Railway dashboard: https://railway.app/project/${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}\n`;
