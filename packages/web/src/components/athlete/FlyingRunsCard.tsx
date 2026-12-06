@@ -88,7 +88,7 @@ function RepRow({ session, rep, grouped }: { session: FlySession; rep: FlyRep; g
       <TableHead scope="row" className="whitespace-nowrap font-normal text-foreground">
         {grouped ? <span className="sr-only">{formatDate(session.date)}</span> : formatDate(session.date)}
       </TableHead>
-      <TableCell className={cn(grouped && 'pl-7')}>
+      <TableCell className={cn('whitespace-nowrap', grouped && 'pl-7')}>
         <div>{flyLabel(rep)}</div>
         {source && <div className="text-xs text-gray-600">{source}</div>}
       </TableCell>
@@ -119,7 +119,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
   return (
     <>
       {/* Fixed widths and a minimum width: the table scrolls sideways inside its box on a phone */}
-      <Table aria-label="Fly drill history" className="table-fixed min-w-[760px]">
+      <Table aria-label="Fly drill history" className="table-fixed min-w-[840px]">
         <TableHeader>
           <TableRow>
             <TableHead scope="col" className="w-[13%]">Date</TableHead>
@@ -155,14 +155,21 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
           )}
         </TableBody>
       </Table>
-      <p className="mt-3 text-sm text-gray-600">
-        “From N” is the run-in: the yards run before the timed 10 begins. Each timed 10 yd sits under the dash
-        segment it covers (0–10 stays blank: a fly never times the start), and a 20 yd zone fills two. Flies from a 5
-        or 15 yd run-in (5–15, 15–25) do not line up with those columns and are listed under Other run-in. Tinted
-        cells are the timed flies. A session line gives the reps on that date, the best and lowest Top 10 yd mph, and
-        the lowest as a % of the best (a coach can stop a session when reps fall below about 97% of best). Reps within
-        a session are not listed in run order.
-      </p>
+      {unit === 'M' ? (
+        <p className="mt-3 text-sm text-gray-600">
+          A 10 m fly has no run-in on record, so it is not placed in the yard segment columns. Its Top 10 m mph is the
+          average speed over the fly.
+        </p>
+      ) : (
+        <p className="mt-3 text-sm text-gray-600">
+          “From N” is the run-in: the yards run before the timed 10 begins. Each timed 10 yd sits under the dash
+          segment it covers (0–10 stays blank: a fly never times the start), and a 20 yd zone fills two. Flies from a 5
+          or 15 yd run-in (5–15, 15–25) do not line up with those columns and are listed under Other run-in. Tinted
+          cells are the timed flies. A session line gives the reps on that date, the best and lowest Top 10 yd mph, and
+          the lowest as a % of the best (a coach can stop a session when reps fall below about 97% of best). Reps within
+          a session are not listed in run order.
+        </p>
+      )}
     </>
   );
 }
