@@ -125,7 +125,7 @@ export function withRunLevel<T extends Partial<ChartSelection> & ChartRunDetail>
   const next: Partial<ChartSelection> & ChartRunDetail = { ...charts, [section]: level !== 'off' };
   if (level === 'off') delete next[`${section}Detail`];
   else next[`${section}Detail`] = level;
-  return next as T;
+  return next as T; // intentional: the result only adds or removes optional level keys of T
 }
 
 /** Resolved level of each run section of an individual report, so callers never handle an absent key. */

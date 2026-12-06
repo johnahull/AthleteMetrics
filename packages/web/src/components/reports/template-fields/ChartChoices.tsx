@@ -34,9 +34,10 @@ export function ChartChoices({ items, value, onChange, onLevelChange, isDisabled
       {items.map(([key, title, desc]) => {
         const id = `${idPrefix ? `${idPrefix}-` : ""}chart-${key}`;
         if (isRunSection(key)) {
-          // Callers pass a fully resolved charts object; reading a missing key as on only mirrors the
-          // checkbox default below and is not a general default for run sections
-          const level = runLevel({ ...value, [key]: value?.[key] ?? true }, key);
+          // Callers pass a fully resolved charts object. An absent key means ON (mirroring the checkbox default
+          // below) and then resolves to the LEGACY level (sprint Every run, flying Summary), never Off.
+          const effectiveOn = value?.[key] ?? true;
+          const level = runLevel({ ...value, [key]: effectiveOn }, key);
           // A stored flying 'full' (API or old template) shows as Summary, which is what it renders
           const shown = level === "full" && key === "flyRuns" ? "summary" : level;
           const hintId = `${id}-hint`;

@@ -13,7 +13,7 @@ import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { organizations, reports, userOrganizations, users } from '@shared/schema';
+import { organizations, reportTemplates, reports, userOrganizations, users } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -39,6 +39,7 @@ describe('report run levels', () => {
   let athleteId: string;
   let cookie: string;
   const reportIds: string[] = [];
+  const templateIds: string[] = [];
 
   const config = (charts?: Record<string, unknown>) => ({
     timeframe: { type: 'preset', preset: 'year' },
@@ -84,6 +85,8 @@ describe('report run levels', () => {
 
   afterAll(async () => {
     if (reportIds.length) await db.delete(reports).where(inArray(reports.id, reportIds));
+    // Also removed by the organization cascade; deleted explicitly so cleanup does not depend on it
+    if (templateIds.length) await db.delete(reportTemplates).where(inArray(reportTemplates.id, templateIds));
     await purgeTestRows({ usernameLike: [`${PREFIX}-%`], orgNameLike: [`${PREFIX}-%`] });
   });
 
@@ -115,9 +118,12 @@ describe('report run levels', () => {
   });
 
   it('templates store the levels for individual charts and keep a template without them unchanged', async () => {
-    const post = (name: string, charts: Record<string, unknown>) =>
-      request(app).post(`/api/organizations/${orgId}/report-templates`).set('Cookie', cookie)
+    const post = async (name: string, charts: Record<string, unknown>) => {
+      const res = await request(app).post(`/api/organizations/${orgId}/report-templates`).set('Cookie', cookie)
         .send({ name: `${PREFIX}-${name}`, metrics: ['DASH_40YD'], charts });
+      if (res.body?.id) templateIds.push(res.body.id);
+      return res;
+    };
 
     const withLevels = await post('levels', { individual: { sprintRuns: true, sprintRunsDetail: 'summary', flyRunsDetail: 'full' } });
     expect(withLevels.status).toBe(201);
