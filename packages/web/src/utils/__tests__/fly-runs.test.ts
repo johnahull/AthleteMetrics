@@ -203,6 +203,75 @@ describe('groupFlyDrills', () => {
   it('returns nothing for empty input', () => {
     expect(groupFlyDrills([], 'YD')).toEqual([]);
   });
+
+  it('keeps the fastest leg of a re-imported duplicate under one run id, and it is not a zone', () => {
+    const [s] = groupFlyDrills(
+      [f({ metric: 'FLY10_TIME_RI30', value: 1.02, runId: 'r1' }), f({ metric: 'FLY10_TIME_RI30', value: 0.99, runId: 'r1' })],
+      'YD',
+    );
+    expect(s.repCount).toBe(1);
+    expect(s.reps[0].kind).toBe('fly10');
+    expect(s.reps[0].legs.map(l => l.time)).toEqual([0.99]);
+  });
+
+  it('keeps a zone when a duplicate leg sits beside the other leg', () => {
+    const [s] = groupFlyDrills(
+      [
+        f({ metric: 'FLY10_TIME_RI10', value: 1.12, runId: 'z1' }),
+        f({ metric: 'FLY10_TIME_RI10', value: 1.1, runId: 'z1' }),
+        f({ metric: 'FLY10_TIME', value: 1.02, runId: 'z1' }),
+      ],
+      'YD',
+    );
+    expect(s.reps[0].kind).toBe('zone20');
+    expect(s.reps[0].legs.map(l => [l.runInYd, l.time])).toEqual([
+      [10, 1.1],
+      [20, 1.02],
+    ]);
+  });
+
+  it('is not a zone when two legs under one run id are not 10 yd apart', () => {
+    const [s] = groupFlyDrills(
+      [f({ metric: 'FLY10_TIME_RI10', value: 1.1, runId: 'r1' }), f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'r1' })],
+      'YD',
+    );
+    expect(s.reps[0].kind).toBe('fly10');
+  });
+
+  it('floors the lowest rep as % of best: 100 only when equal', () => {
+    const pct = (a: number, b: number) =>
+      groupFlyDrills([f({ metric: 'FLY10_TIME', value: a, runId: 'a' }), f({ metric: 'FLY10_TIME', value: b, runId: 'b' })], 'YD')[0]
+        .lowestPctOfBest;
+    expect(pct(1.0, 1.004)).toBe(99);
+    expect(pct(1.0, 1.0)).toBe(100);
+  });
+
+  it('splits one run id seen on two dates into two sessions of one-leg reps', () => {
+    const sessions = groupFlyDrills(
+      [f({ metric: 'FLY10_TIME_RI10', value: 1.1, runId: 'r1', date: '2026-12-01' }), f({ metric: 'FLY10_TIME', value: 1.02, runId: 'r1' })],
+      'YD',
+    );
+    expect(sessions.map(s => [s.date, s.repCount, s.reps[0].legs.length])).toEqual([
+      ['2026-12-02', 1, 1],
+      ['2026-12-01', 1, 1],
+    ]);
+  });
+
+  it('mixes run id reps and reps without a run id in one device session', () => {
+    const [s] = groupFlyDrills(
+      [
+        f({ metric: 'FLY10_TIME_RI10', value: 1.1, runId: 'z1' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 0.99 }),
+        f({ metric: 'FLY10_TIME', value: 1.02, runId: 'z1' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.01 }),
+      ],
+      'YD',
+    );
+    expect(s.repCount).toBe(3);
+    // row order within a date is server order, not run order: compare the set of reps
+    const reps = s.reps.map(r => `${r.kind}:${r.legs.map(l => `${l.runInYd}@${l.time}`).join(',')}`).sort();
+    expect(reps).toEqual(['fly10:30@0.99', 'fly10:30@1.01', 'zone20:10@1.1,20@1.02']);
+  });
 });
 
 describe('summarizeFlyDrills', () => {
@@ -221,7 +290,7 @@ describe('summarizeFlyDrills', () => {
     expect(ri10.bestMph).toBeCloseTo(fly10ToMph(1.1), 10);
     expect(ri10.trendMph).toBeCloseTo(fly10ToMph(1.1) - fly10ToMph(1.15), 10);
 
-    // tie on 0.99: the earliest date (the photo fly) is the PR, and it is also the first run
+    // tie on 0.99: the earliest date (the photo fly) is the PR, and that is the oldest date, so no trend
     const ri30 = s.tiles.find(t => t.runInYd === 30)!;
     expect(ri30).toMatchObject({ bestTime: 0.99, prDate: '2026-11-04', runCount: 3, trendMph: null });
 
@@ -230,6 +299,31 @@ describe('summarizeFlyDrills', () => {
 
     expect(s.headline.bestTopMph).toBeCloseTo(fly10ToMph(0.99), 10);
     expect(s.headline.repCount).toBe(7);
+  });
+
+  it('has no trend when every run is on one date, whatever the row order', () => {
+    const s = summarizeFlyDrills(
+      [
+        f({ metric: 'FLY10_TIME_RI30', value: 1.05 }),
+        f({ metric: 'FLY10_TIME_RI30', value: 0.99 }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.02 }),
+      ],
+      'YD',
+    )!;
+    expect(s.tiles[0]).toMatchObject({ bestTime: 0.99, trendMph: null, runCount: 3 });
+  });
+
+  it('measures the trend against the fastest run on the oldest date', () => {
+    const s = summarizeFlyDrills(
+      [
+        f({ metric: 'FLY10_TIME_RI30', value: 1.08, date: '2026-10-01' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.03, date: '2026-10-01' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.06, date: '2026-10-01' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 0.99, date: '2026-11-01' }),
+      ],
+      'YD',
+    )!;
+    expect(s.tiles[0].trendMph).toBeCloseTo(fly10ToMph(0.99) - fly10ToMph(1.03), 10);
   });
 
   it('gives one 10 m tile without a run-in for meters', () => {
