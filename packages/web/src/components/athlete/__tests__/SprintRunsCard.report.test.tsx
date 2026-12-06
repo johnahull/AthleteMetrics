@@ -93,6 +93,13 @@ describe('SprintRunsCard reportMode', () => {
     expect(screen.getAllByText('PR')).toHaveLength(1);
   });
 
+  it('shows the Top 10 yd mph column', () => {
+    render(<SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
+    expect(screen.getByRole('columnheader', { name: 'Top 10 yd mph' })).toBeInTheDocument();
+    // 10–20 in 1.4 s
+    expect(screen.getByRole('table').querySelector('[data-column="top-mph"]')?.textContent).toBe('14.6');
+  });
+
   it('does not add capture markers on the dashboard', () => {
     const { container } = render(<SprintRunsCard measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
     expect(container.querySelector('[data-report-chart]')).toBeNull();
