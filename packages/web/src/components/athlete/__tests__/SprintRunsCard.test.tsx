@@ -247,6 +247,22 @@ describe('SprintRunsCard', () => {
       expect(topCell(screen.getAllByRole('row')[1])).toBe('18.6');
     });
 
+    it('shows a dash for a run whose only segment is not 10 yd wide (5–10, 10–40)', () => {
+      const fiveTen = [
+        m({ metric: 'DASH_10YD', value: 1.9, date: '2026-10-20', runId: 'a' }),
+        m({ metric: 'DASH_5YD', value: 1.1, date: '2026-10-20', runId: 'a', split: true, parentMetric: 'DASH_10YD' }),
+      ];
+      const { unmount } = render(<SprintRunsCard measurements={fiveTen} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+      unmount();
+      const tenForty = [
+        m({ metric: 'DASH_40YD', value: 5.0, date: '2026-10-20', runId: 'b' }),
+        m({ metric: 'DASH_10YD', value: 1.8, date: '2026-10-20', runId: 'b', split: true, parentMetric: 'DASH_40YD' }),
+      ];
+      render(<SprintRunsCard measurements={tenForty} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+    });
+
     it('shows a dash for a run with only the start segment and for a pooled run', () => {
       const startOnly = [m({ metric: 'DASH_10YD', value: 1.9, date: '2026-10-20', runId: 's' })];
       const { unmount } = render(<SprintRunsCard measurements={startOnly} />);
@@ -310,48 +326,51 @@ describe('SprintRunsCard', () => {
     const KEY = 'athletemetrics:card-collapsed:sprint-runs';
     const ANCIENT = dash40('ancient', '2024-01-01', [1.95, 3.4, 4.7, 6.0]);
 
-    it('starts open with a real toggle button', () => {
+    it('starts open with a real toggle button inside the heading, named by the title', () => {
       render(<SprintRunsCard measurements={NEW} />);
-      const toggle = screen.getByRole('button', { name: 'Collapse Sprint runs' });
+      const toggle = screen.getByRole('button', { name: 'Sprint runs' });
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('heading', { name: 'Sprint runs' })).toContainElement(toggle);
+      // the table is still labelled by the heading
+      expect(screen.getByRole('table', { name: 'Sprint runs' })).toBeInTheDocument();
       expect(screen.getByRole('table')).toBeInTheDocument();
     });
 
     it('hides the controls, cards and table and shows a one-line summary of every run of the unit', async () => {
       const user = userEvent.setup();
       render(<SprintRunsCard measurements={[...ANCIENT, ...NEW]} />);
-      await user.click(screen.getByRole('button', { name: 'Collapse Sprint runs' }));
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
 
-      const toggle = screen.getByRole('button', { name: 'Expand Sprint runs' });
+      const toggle = screen.getByRole('button', { name: 'Sprint runs' });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Runs recorded' })).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Time range' })).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
       // Both runs, though the default range shows only one
-      expect(screen.getByText('Best 40 yd 5.49 s · 2 runs')).toBeInTheDocument();
+      expect(screen.getByText('Best 40 yd 5.49 s · 2 runs (all time)')).toBeInTheDocument();
 
       await user.click(toggle);
       expect(screen.getByRole('table')).toBeInTheDocument();
-      expect(screen.queryByText('Best 40 yd 5.49 s · 2 runs')).not.toBeInTheDocument();
+      expect(screen.queryByText('Best 40 yd 5.49 s · 2 runs (all time)')).not.toBeInTheDocument();
     });
 
     it('summarizes a pooled-only unit by its run count', () => {
       window.localStorage.setItem(KEY, 'collapsed');
       render(<SprintRunsCard measurements={[m({ metric: 'DASH_40YD', value: 5.6, date: '2026-10-17' })]} />);
-      expect(screen.getByText('1 run')).toBeInTheDocument();
+      expect(screen.getByText('1 run (all time)')).toBeInTheDocument();
     });
 
     it('remembers the collapsed state across mounts', async () => {
       const user = userEvent.setup();
       const { unmount } = render(<SprintRunsCard measurements={NEW} />);
-      await user.click(screen.getByRole('button', { name: 'Collapse Sprint runs' }));
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
       unmount();
 
       const again = render(<SprintRunsCard measurements={NEW} />);
-      expect(screen.getByRole('button', { name: 'Expand Sprint runs' })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByRole('button', { name: 'Sprint runs' })).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Expand Sprint runs' }));
+      await user.click(screen.getByRole('button', { name: 'Sprint runs' }));
       again.unmount();
 
       render(<SprintRunsCard measurements={NEW} />);
@@ -364,7 +383,7 @@ describe('SprintRunsCard', () => {
       });
       render(<SprintRunsCard measurements={NEW} />);
       expect(screen.getByRole('table')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Collapse Sprint runs' })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: 'Sprint runs' })).toHaveAttribute('aria-expanded', 'true');
     });
   });
 
