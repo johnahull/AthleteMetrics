@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { toReportSprintRunRow, toReportFlyRunRow } from '../report-sprint-runs';
+import { classifyFlyRunSource } from '@shared/report-sprint-runs-types';
 
 const row = {
   metric: 'DASH_10YD',
@@ -96,5 +97,23 @@ describe('toReportFlyRunRow', () => {
     expect(toReportFlyRunRow({ ...base, notes: 'OCR Import - Raw: 1.12 (Confidence: 90%)' })).toMatchObject({ source: 'photo', runId: null });
     expect(toReportFlyRunRow({ ...base, notes: 'windy' })).toMatchObject({ source: 'manual', runId: null });
     expect(toReportFlyRunRow({ ...base, notes: null })).toMatchObject({ source: 'manual', runId: null });
+  });
+});
+
+describe('classifyFlyRunSource', () => {
+  it('is device when the row has an import source, whatever the note', () => {
+    expect(classifyFlyRunSource({ importSource: 'dashr_csv', notes: 'OCR Import - Raw: x' })).toBe('device');
+    expect(classifyFlyRunSource({ importSource: 'dashr_csv', notes: null })).toBe('device');
+  });
+
+  it("is photo for the photo import's 'OCR Import' note prefix", () => {
+    expect(classifyFlyRunSource({ importSource: null, notes: 'OCR Import - Raw: 1.12 (Confidence: 90%)' })).toBe('photo');
+  });
+
+  it('is manual otherwise', () => {
+    expect(classifyFlyRunSource({ importSource: null, notes: 'hand timed' })).toBe('manual');
+    expect(classifyFlyRunSource({ importSource: null, notes: null })).toBe('manual');
+    expect(classifyFlyRunSource({})).toBe('manual');
+    expect(classifyFlyRunSource({ notes: 'Edited: OCR Import - Raw' })).toBe('manual');
   });
 });

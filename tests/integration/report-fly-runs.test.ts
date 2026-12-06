@@ -123,6 +123,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
       units: 's',
       organizationId: testOrg.id,
       isVerified: true,
+      importSource: 'dashr_csv', // a device fly unless the test says otherwise
       ...over,
     }).returning();
     return row;
@@ -149,7 +150,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
       await seedFly({ metric, value: '1.200', date: '2026-03-10', ...device, calculationMetadata: importMeta(`run-${metric}`) });
     }
     await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', ...device, calculationMetadata: importMeta('zone-1') });
-    await seedFly({ metric: 'FLY10_TIME', value: '1.150', date: '2026-03-11', notes: 'OCR Import - Raw: hamstring note' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.150', date: '2026-03-11', importSource: null, notes: 'OCR Import - Raw: hamstring note' });
     // Excluded: derived from dash gates, unverified, a dash row, outside the window, another organization
     await seedFly({ metric: 'FLY10_TIME_RI10', value: '1.050', date: '2026-03-10', ...device, calculationMetadata: importMeta('run-d', { derivedFrom: 'DASH_30YD splits' }) });
     await seedFly({ metric: 'FLY10_TIME', value: '1.000', date: '2026-03-12', isVerified: false });
@@ -181,7 +182,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
   });
 
   it('has its own cap (REPORT_FLY_RUN_ROW_CAP), keeps the newest, and leaves the dash rows alone', async () => {
-    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, metric: 'FLY10_TIME' };
+    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv', metric: 'FLY10_TIME' };
     const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP }, (_, i) => ({
       ...base,
       value: '1.200',
@@ -205,7 +206,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
   });
 
   it('orders by date then run id, so the cap cuts at a predictable row (splitting a zone between its legs is intended)', async () => {
-    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true };
+    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv' };
     // CAP - 1 newer rows, then two zones on one older date: the one slot left goes to the run that sorts first,
     // whatever the insert order. Only one leg of that zone is served: intended, readers tolerate a one-leg zone.
     const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP - 1 }, () => ({ ...base, metric: 'FLY10_TIME_RI10', value: '1.200', date: '2026-03-20' }));
@@ -272,13 +273,43 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(created.status).toBe(201);
     const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
     expect((snapshot.snapshotData as any).flyRunMeasurements).toEqual([
-      { metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id, importBatchId: null, runId: null, source: 'manual' },
+      { metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id, importBatchId: null, runId: null, source: 'device' },
     ]);
 
     const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
     expect(served.status).toBe(200);
     expect(served.body.snapshotData.flyRunMeasurements).toHaveLength(1);
     expect(JSON.stringify(served.body)).not.toContain('felt quick');
+  });
+
+  it('counts typed-in (manual) flies: payload and snapshot carry them with device and photo flies', async () => {
+    await seedFly({ metric: 'FLY10_TIME', value: '1.100', date: '2026-03-10' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.200', date: '2026-03-10', importSource: null, notes: 'OCR Import - Raw: 1.20 (Confidence: 90%)' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.300', date: '2026-03-10', importSource: null, notes: 'hand timed' });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.400', date: '2026-03-10', importSource: null });
+    const report = await createIndividualReport(flyConfig({ athleteId: testAthlete.id }));
+
+    const created = await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({});
+    expect(created.status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    const frozen = (snapshot.snapshotData as any).flyRunMeasurements as any[];
+    expect(frozen.map(r => `${r.value}:${r.source}`).sort()).toEqual(['1.100:device', '1.200:photo', '1.300:manual', '1.400:manual']);
+    expect(JSON.stringify(frozen)).not.toContain('hand timed');
+
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    expect((served.body.snapshotData.flyRunMeasurements as any[]).filter(r => r.source === 'manual')).toHaveLength(2);
+  });
+
+  it('carries the payload when the only flies are manual', async () => {
+    await seedFly({ metric: 'FLY10_TIME', value: '1.300', date: '2026-03-10', importSource: null });
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    expect(response.body.flyRunMeasurements).toEqual([
+      expect.objectContaining({ metric: 'FLY10_TIME', value: '1.300', source: 'manual', runId: null }),
+    ]);
   });
 
   it('serves an old snapshot without the field', async () => {

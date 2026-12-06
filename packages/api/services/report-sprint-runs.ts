@@ -1,6 +1,6 @@
 // packages/api/services/report-sprint-runs.ts
 import type { Measurement } from '@shared/schema';
-import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import { classifyFlyRunSource, type FlyRunMeasurement, type SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 
 /**
  * Most dash rows one report carries. The payload is frozen into public snapshots, so it is bounded here, not only
@@ -56,8 +56,7 @@ export function toReportFlyRunRow(
     organizationId: row.organizationId,
     importBatchId: row.importBatchId,
     runId: row.calculationMetadata?.runId ?? null,
-    // 'photo' is best-effort, from the photo import's 'OCR Import' note prefix: an edited note or a CSV import
-    // falls back to 'manual'. Readers only use source to keep non-device flies out of device sessions.
-    source: row.importSource ? 'device' : row.notes?.startsWith('OCR Import') ? 'photo' : 'manual',
+    // Readers use source to keep non-device flies out of device sessions
+    source: classifyFlyRunSource(row),
   };
 }
