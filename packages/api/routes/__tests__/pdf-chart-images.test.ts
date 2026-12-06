@@ -124,3 +124,27 @@ describe('addTrendChartsToPdf repeated titles', () => {
     expect(titlesDrawn([run, run, run]).filter((t) => t === 'Sprint runs — Yards')).toHaveLength(2);
   });
 });
+
+describe('normalizeChartImages image cap', () => {
+  const dataUrl = 'data:image/png;base64,AAAA';
+
+  it('keeps the first 60 images in page order, so the last sections (Flying runs) are cut first', () => {
+    const images = Array.from({ length: 70 }, (_, i) => ({
+      metricCode: i < 68 ? `M${i}` : 'flyRuns',
+      dataUrl,
+      title: i < 68 ? `Chart ${i}` : 'Flying runs',
+    }));
+    const out = normalizeChartImages(images);
+    expect(out).toHaveLength(60);
+    expect(out.map((o) => o.metricCode)).toEqual(images.slice(0, 60).map((o) => o.metricCode));
+    expect(out.some((o) => o.title === 'Flying runs')).toBe(false);
+  });
+
+  it('keeps a Flying runs image that is within the first 60', () => {
+    const images = [
+      ...Array.from({ length: 58 }, (_, i) => ({ metricCode: `M${i}`, dataUrl })),
+      { metricCode: 'flyRuns', dataUrl, title: 'Flying runs' },
+    ];
+    expect(normalizeChartImages(images).map((o) => o.title)).toContain('Flying runs');
+  });
+});
