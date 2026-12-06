@@ -127,24 +127,22 @@ describe('addTrendChartsToPdf repeated titles', () => {
 
 describe('normalizeChartImages image cap', () => {
   const dataUrl = 'data:image/png;base64,AAAA';
+  // What the report page really sends for the Flying runs section (FlyingRunsCard report mode)
+  const flyTiles = { metricCode: 'flyRuns:YD:tiles', dataUrl, title: 'Flying runs \u2014 Yards' };
+  const chart = (i: number) => ({ metricCode: `M${i}`, dataUrl, title: `Chart ${i}` });
 
-  it('keeps the first 60 images in page order, so the last sections (Flying runs) are cut first', () => {
-    const images = Array.from({ length: 70 }, (_, i) => ({
-      metricCode: i < 68 ? `M${i}` : 'flyRuns',
-      dataUrl,
-      title: i < 68 ? `Chart ${i}` : 'Flying runs',
-    }));
+  it('keeps the first 60 entries in page order, so the last sections (Flying runs) are cut first', () => {
+    const images = [...Array.from({ length: 68 }, (_, i) => chart(i)), flyTiles, { ...flyTiles, metricCode: 'flyRuns:M:tiles' }];
     const out = normalizeChartImages(images);
     expect(out).toHaveLength(60);
     expect(out.map((o) => o.metricCode)).toEqual(images.slice(0, 60).map((o) => o.metricCode));
-    expect(out.some((o) => o.title === 'Flying runs')).toBe(false);
+    expect(out.some((o) => o.metricCode.startsWith('flyRuns'))).toBe(false);
   });
 
-  it('keeps a Flying runs image that is within the first 60', () => {
-    const images = [
-      ...Array.from({ length: 58 }, (_, i) => ({ metricCode: `M${i}`, dataUrl })),
-      { metricCode: 'flyRuns', dataUrl, title: 'Flying runs' },
-    ];
-    expect(normalizeChartImages(images).map((o) => o.title)).toContain('Flying runs');
+  it('keeps a Flying runs image that is the 60th entry, and cuts it as the 61st', () => {
+    const sixtieth = [...Array.from({ length: 59 }, (_, i) => chart(i)), flyTiles];
+    expect(normalizeChartImages(sixtieth).map((o) => o.metricCode)).toContain('flyRuns:YD:tiles');
+    const sixtyFirst = [...Array.from({ length: 60 }, (_, i) => chart(i)), flyTiles];
+    expect(normalizeChartImages(sixtyFirst).map((o) => o.metricCode)).not.toContain('flyRuns:YD:tiles');
   });
 });
