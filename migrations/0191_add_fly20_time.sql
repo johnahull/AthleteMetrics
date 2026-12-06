@@ -1,4 +1,4 @@
--- Migration 0190: FLY20_TIME (number provisional; renumber at merge)
+-- Migration 0191: FLY20_TIME (number provisional; renumber at merge)
 --
 -- A DashR "Flying 20" row (Start Distance 20, gate at 10, Final Distance 20) is one run: 20 yards timed after a
 -- 20-yard run-in. It is stored as FLY20_TIME with its two 10 yd legs as splits (FLY10_TIME and FLY10_TIME_RI30).
@@ -53,5 +53,5 @@ ON CONFLICT (organization_id, metric_code) DO NOTHING;
 
 DO $$
 BEGIN
-  RAISE NOTICE 'Migration 0190: FLY20_TIME seeded.';
+  RAISE NOTICE 'Migration 0191: FLY20_TIME seeded.';
 END $$;
