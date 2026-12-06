@@ -18,13 +18,14 @@ function f(o: {
   split?: boolean;
   source?: FlyRunMeasurement['source'];
   verified?: boolean;
+  org?: string | null;
 }): FlyRunMeasurement {
   return {
     metric: o.metric,
     value: String(o.value),
     date: o.date ?? '2026-12-02',
     isVerified: o.verified ?? true,
-    organizationId: 'org-1',
+    organizationId: o.org === undefined ? 'org-1' : o.org,
     importBatchId: o.source && o.source !== 'device' ? null : 'batch-1',
     runId: o.runId ?? null,
     isSplit: o.split ?? false,
@@ -185,6 +186,24 @@ describe('groupFlyDrills', () => {
       'YD',
     );
     expect(repSet(s.reps)).toEqual(['fly10:-:10@1.1', 'fly10:-:20@1.02']);
+  });
+
+  it('keeps device flies of different organizations on one date in separate sessions', () => {
+    const sessions = groupFlyDrills(
+      [
+        f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'a', org: 'org-a' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.01, runId: 'b', org: 'org-b' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.02, runId: 'c', org: 'org-a' }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.03, runId: 'd', org: null }),
+        f({ metric: 'FLY10_TIME_RI30', value: 1.04, runId: 'e', org: null }),
+      ],
+      'YD',
+    );
+    expect(sessions.map(s => [s.date, s.repCount, s.reps.map(r => r.legs[0].time).sort()]).sort()).toEqual([
+      ['2026-12-02', 1, [1.01]],
+      ['2026-12-02', 2, [1.0, 1.02]],
+      ['2026-12-02', 2, [1.03, 1.04]],
+    ]);
   });
 
   it('makes each device row without a run id its own rep', () => {

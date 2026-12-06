@@ -46,6 +46,10 @@ export interface FlyRep {
 }
 
 export interface FlySession {
+  /**
+   * A device session is one organization + one date: the athlete profile loads every organization's rows
+   * together, and two organizations' runs on one day are not one session. A null organization is its own bucket.
+   */
   key: string;
   date: string;
   source: FlyRunMeasurement['source'];
@@ -177,8 +181,8 @@ function toRep(key: string, draft: RepDraft): FlyRep {
 /**
  * Group one athlete's fly drill rows into sessions, newest first. A rep is one run: device rows sharing a run id
  * (a Flying 20's drill and split legs); a row without one is its own rep. Legacy two-leg pairs have separate run
- * ids, so they are two single flies. A session is every device rep on one calendar date; a manual or photo fly
- * is always its own one-rep session.
+ * ids, so they are two single flies. A session is every device rep of one organization on one calendar date; a
+ * manual or photo fly is always its own one-rep session.
  */
 export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): FlySession[] {
   const sessions = new Map<string, { date: string; source: FlySession['source']; reps: Map<string, RepDraft> }>();
@@ -186,7 +190,7 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
   for (const { row, leg, drill } of parseRows(rows, unit)) {
     i += 1;
     const device = row.source === 'device';
-    const sessionKey = device ? `device|${row.date}` : `${row.source}|${i}`;
+    const sessionKey = device ? `device|${row.organizationId ?? ''}|${row.date}` : `${row.source}|${i}`;
     const repKey = device && row.runId ? `run|${row.runId}` : `row|${i}`;
     let session = sessions.get(sessionKey);
     if (!session) {
