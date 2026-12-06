@@ -16,7 +16,7 @@ import { loginAsDefaultUser } from './helpers/auth';
  * stores no import source: a plain one counts as a typed-in (manual) entry, one whose note starts with
  * "OCR Import" as a photo fly. All of them count in reports.
  *
- * Screenshots go to screenshots/flying-runs-e2e-profile-{desktop,mobile}.png.
+ * Screenshots go to test-results/flying-runs-profile-{desktop,mobile}.png (not committed).
  */
 
 const STAGING_URL = process.env.STAGING_URL || 'http://localhost:5000';
@@ -45,18 +45,27 @@ function dashrFlying20Csv(dashrDate: string, firstName: string, lastName: string
   return `${header}\n${cols.join(',')}\n`;
 }
 
-/** An organization the logged-in user can add athletes to (org admin or coach there) */
-async function writableOrgId(page: any): Promise<string | null> {
+/**
+ * The organization everything in this spec is created in, picked like report-sprint-runs.spec.ts: the app's
+ * organization context, else the user's first membership (the one the batch endpoint checks athletes against).
+ */
+async function resolveOrgId(page: any): Promise<string | null> {
+  const lsOrg = await page.evaluate(() => {
+    const auth = localStorage.getItem('auth');
+    return auth ? JSON.parse(auth).organizationContext || null : null;
+  });
+  if (lsOrg) return lsOrg;
   const mine = await page.request.get(`${STAGING_URL}/api/auth/me/organizations`);
   if (!mine.ok()) return null;
-  const memberships: Array<{ organizationId: string; role: string }> = await mine.json();
-  return memberships.find(m => m.role === 'org_admin' || m.role === 'coach')?.organizationId ?? null;
+  const memberships: Array<{ organizationId: string }> = await mine.json();
+  return memberships[0]?.organizationId ?? null;
 }
 
 test.describe('Flying runs card (athlete profile + report)', () => {
   let orgId: string | null;
   let athleteId: string;
   let teamId: string;
+  let batchId: string;
   let athleteFirstName: string;
   let createdReportIds: string[] = [];
   const runDate = recentLocalDate();
@@ -90,18 +99,20 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     createdReportIds = [];
     athleteId = '';
     teamId = '';
-    const homeOrg = await writableOrgId(page);
-    expect(homeOrg, 'an organization the user coaches in is required').toBeTruthy();
+    batchId = '';
+    // One organization for the athlete, the device import, the batch rows and the report
+    orgId = await resolveOrgId(page);
+    expect(orgId, 'an organization is required').toBeTruthy();
 
     const suffix = uid();
     athleteFirstName = `FlyAthlete_${suffix}`;
     const teamRes = await page.request.post(`${STAGING_URL}/api/teams`, {
-      data: { name: `FlyTeam_${suffix}`, organizationId: homeOrg, level: 'Club' },
+      data: { name: `FlyTeam_${suffix}`, organizationId: orgId, level: 'Club' },
     });
     teamId = (await teamRes.json()).id;
 
     const athleteRes = await page.request.post(`${STAGING_URL}/api/athletes`, {
-      data: { firstName: athleteFirstName, lastName, birthDate: '2000-01-01', emails: [], organizationId: homeOrg },
+      data: { firstName: athleteFirstName, lastName, birthDate: '2000-01-01', emails: [], organizationId: orgId },
     });
     expect(athleteRes.status(), 'athlete was created').toBe(201);
     athleteId = (await athleteRes.json()).id;
@@ -111,7 +122,7 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     const parse = await page.request.post(`${STAGING_URL}/api/import/device/parse`, {
       multipart: {
         source: 'dashr',
-        organizationId: homeOrg!,
+        organizationId: orgId!,
         file: {
           name: `flying20-${suffix}.csv`,
           mimeType: 'text/csv',
@@ -120,11 +131,11 @@ test.describe('Flying runs card (athlete profile + report)', () => {
       },
     });
     expect(parse.status(), `DashR file was parsed (HTTP ${parse.status()})`).toBe(200);
-    const { batchId } = await parse.json();
+    batchId = (await parse.json()).batchId;
     const commit = await page.request.post(`${STAGING_URL}/api/import/device/commit`, {
       data: {
         batchId,
-        organizationId: homeOrg,
+        organizationId: orgId,
         duplicateStrategy: 'skip',
         addMissingEventMetrics: false,
         athletes: [{ csvName: `${athleteFirstName} ${lastName}`, matchedAthleteId: athleteId, included: true }],
@@ -134,7 +145,7 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     // The drill and its two splits
     expect((await commit.json()).measurementsCreated).toBe(3);
 
-    // Single flies: the batch endpoint has its own rate-limit bucket (the single-create one is used up by then)
+    // Single flies through the batch endpoint, which has its own rate-limit bucket
     const fly = (metric: string, value: number, notes?: string) => ({ userId: athleteId, metric, value, date: runDate.iso, teamId, ...(notes ? { notes } : {}) });
     const m = await page.request.post(`${STAGING_URL}/api/measurements/batch`, {
       data: {
@@ -147,18 +158,24 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     // 201 only when every row was created (207 is a partial success)
     expect(m.status(), `fly measurements were created (HTTP ${m.status()})`).toBe(201);
 
-    // The report must be in the organization the measurements landed in
+    // Every row (3 imported + 2 batch) must be in the report's organization
     const rows = await page.request.get(`${STAGING_URL}/api/measurements?athleteId=${athleteId}`);
     expect(rows.ok(), 'measurements were read back').toBeTruthy();
     const body = await rows.json();
     const list: Array<{ organizationId: string | null }> = Array.isArray(body) ? body : body?.measurements ?? body?.data ?? [];
-    orgId = list[0]?.organizationId ?? null;
-    expect(orgId, 'the measurements belong to an organization').toBeTruthy();
+    expect(list).toHaveLength(5);
+    expect(new Set(list.map(row => row.organizationId))).toEqual(new Set([orgId]));
   });
 
   test.afterEach(async ({ page }) => {
     for (const id of createdReportIds) {
       await page.request.delete(`${STAGING_URL}/api/reports/${id}`).catch(() => undefined);
+    }
+    // Roll the import back first: it owns the drill and split rows
+    if (batchId) {
+      await page.request
+        .post(`${STAGING_URL}/api/import/device/batches/${batchId}/rollback`, { data: { organizationId: orgId } })
+        .catch(() => undefined);
     }
     if (athleteId) await page.request.delete(`${STAGING_URL}/api/athletes/${athleteId}`).catch(() => undefined);
     if (teamId) await page.request.delete(`${STAGING_URL}/api/teams/${teamId}`).catch(() => undefined);
@@ -176,9 +193,9 @@ test.describe('Flying runs card (athlete profile + report)', () => {
 
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('heading', { name: 'Flying runs' }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: 'screenshots/flying-runs-e2e-profile-desktop.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/flying-runs-profile-desktop.png', fullPage: true });
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.screenshot({ path: 'screenshots/flying-runs-e2e-profile-mobile.png', fullPage: true });
+    await page.screenshot({ path: 'test-results/flying-runs-profile-mobile.png', fullPage: true });
 
     const toggle = page.getByRole('button', { name: 'Flying runs' });
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
