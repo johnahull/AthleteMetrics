@@ -185,6 +185,14 @@ interface IndividualReportData {
   sprintRunMeasurements?: SprintRunMeasurement[];
   /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
   flyRunMeasurements?: FlyRunMeasurement[];
+  /** Set with sprintRunMeasurements: true when the row cap dropped older rows */
+  sprintRunsCapped?: boolean;
+  /** Oldest date kept, only when sprintRunsCapped */
+  sprintRunsFrom?: string;
+  /** Set with flyRunMeasurements: true when the row cap dropped older rows */
+  flyRunsCapped?: boolean;
+  /** Oldest date kept, only when flyRunsCapped */
+  flyRunsFrom?: string;
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
 
@@ -785,6 +793,8 @@ export class ReportService extends BaseService {
     // Device-imported dash runs in the report window, when selected. Not limited to config.metrics: a run's
     // gates span several DASH_* codes. Slimmed because the payload is frozen into public snapshots.
     let sprintRunMeasurements: SprintRunMeasurement[] | undefined;
+    let sprintRunsCapped: boolean | undefined;
+    let sprintRunsFrom: string | undefined;
     if (chartSelection.sprintRuns) {
       const runConditions = [
         eq(measurements.userId, athleteId),
@@ -809,8 +819,14 @@ export class ReportService extends BaseService {
         .from(measurements)
         .where(and(...runConditions))
         .orderBy(desc(measurements.date))
-        .limit(REPORT_SPRINT_RUN_ROW_CAP);
-      if (runRows.length > 0) sprintRunMeasurements = runRows.map(toReportSprintRunRow);
+        // One row over the cap tells a full window from a capped one
+        .limit(REPORT_SPRINT_RUN_ROW_CAP + 1);
+      if (runRows.length > 0) {
+        sprintRunsCapped = runRows.length > REPORT_SPRINT_RUN_ROW_CAP;
+        const kept = runRows.slice(0, REPORT_SPRINT_RUN_ROW_CAP);
+        if (sprintRunsCapped) sprintRunsFrom = kept[kept.length - 1].date;
+        sprintRunMeasurements = kept.map(toReportSprintRunRow);
+      }
     }
 
     // Fly drills in the report window, when selected: own query and cap, separate from the dash rows. A Flying 20
@@ -819,6 +835,8 @@ export class ReportService extends BaseService {
     // Known limit (accepted, no backfill): derivedFrom only marks imports since #791; dash-derived flies imported
     // before it carry no marker and are served as standalone device flies, so those days can count a fly twice.
     let flyRunMeasurements: FlyRunMeasurement[] | undefined;
+    let flyRunsCapped: boolean | undefined;
+    let flyRunsFrom: string | undefined;
     if (chartSelection.flyRuns) {
       const flyConditions = [
         eq(measurements.userId, athleteId),
@@ -848,8 +866,13 @@ export class ReportService extends BaseService {
         // can still cut inside a Flying 20 run (by design: no run-aware cap), so readers must tolerate a run with
         // a row missing.
         .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
-        .limit(REPORT_FLY_RUN_ROW_CAP);
-      if (flyRows.length > 0) flyRunMeasurements = flyRows.map(toReportFlyRunRow);
+        .limit(REPORT_FLY_RUN_ROW_CAP + 1);
+      if (flyRows.length > 0) {
+        flyRunsCapped = flyRows.length > REPORT_FLY_RUN_ROW_CAP;
+        const kept = flyRows.slice(0, REPORT_FLY_RUN_ROW_CAP);
+        if (flyRunsCapped) flyRunsFrom = kept[kept.length - 1].date;
+        flyRunMeasurements = kept.map(toReportFlyRunRow);
+      }
     }
 
     // Human label for the peer cohort (names the group in the "Where You Stand"
@@ -928,6 +951,10 @@ export class ReportService extends BaseService {
       fvProfile,
       sprintRunMeasurements,
       flyRunMeasurements,
+      sprintRunsCapped,
+      sprintRunsFrom,
+      flyRunsCapped,
+      flyRunsFrom,
       comparisonLabel,
     };
   }
