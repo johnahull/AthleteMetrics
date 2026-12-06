@@ -128,6 +128,19 @@ describe('AthleteReportView hook order', () => {
     expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
+  it('shows the flying runs card to the athlete when the report selected it', async () => {
+    payload = {
+      ...individualData,
+      reportConfig: { metrics: ['FLY10_TIME'], charts: { flyRuns: true } },
+      flyRunMeasurements: [
+        { metric: 'FLY10_TIME', value: '1.02', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', isSplit: false, source: 'device' },
+      ],
+    };
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Flying runs' })).toBeInTheDocument());
+    expect(screen.getByRole('group', { name: '20 yd run-in' })).toBeInTheDocument();
+  });
+
   it('renders a team report once its data arrives', async () => {
     payload = teamData;
     render(<AthleteReportView report={report('team')} />);

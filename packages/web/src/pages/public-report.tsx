@@ -33,8 +33,9 @@ import { PercentileRadarSection } from "@/components/reports/PercentileRadarSect
 import { DistributionSection } from "@/components/reports/DistributionSection";
 import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
-import { hasFlyRunInTiles, type FlyRunMeasurement } from "@/utils/fly-runs";
-import type { SprintRunMeasurement } from "@shared/report-sprint-runs-types";
+import { hasFlyRunInTiles } from "@/utils/fly-runs";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import type { FlyRunMeasurement, SprintRunMeasurement } from "@shared/report-sprint-runs-types";
 import type { ReportFvProfile } from "@shared/report-fv-types";
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
@@ -105,7 +106,8 @@ export default function PublicReport() {
   // Snapshots taken before sprint runs existed have no rows, so the section stays hidden
   const sprintRunMeasurements = snapshotData.sprintRunMeasurements as SprintRunMeasurement[] | undefined;
   // Keep the dash-split fly bests unless the Flying runs card shows yard run-in tiles (older snapshots have no fly rows)
-  const hasFlyRunRows = hasFlyRunInTiles(snapshotData.flyRunMeasurements as FlyRunMeasurement[] | undefined);
+  const flyRunMeasurements = snapshotData.flyRunMeasurements as FlyRunMeasurement[] | undefined;
+  const hasFlyRunRows = hasFlyRunInTiles(flyRunMeasurements);
   const sel = resolveChartSelection(snapshotData.reportConfig);
   const showComparison = isGroupComparisonOn(snapshotData.reportConfig as { groupComparison?: boolean } | undefined);
   // Team charts: separate resolver + payload fields (mirrors TeamReportView).
@@ -682,6 +684,8 @@ export default function PublicReport() {
             {sel.sprintRuns && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
               <SprintRunsCard measurements={sprintRunMeasurements} reportMode showBestFlies={!hasFlyRunRows} />
             )}
+
+            {sel.flyRuns && (flyRunMeasurements?.length ?? 0) > 0 && <FlyingRunsCard flyRows={flyRunMeasurements} reportMode />}
 
             {/* Glossary of metrics (Individual) */}
             {Object.keys(metricExplanations).length > 0 && (

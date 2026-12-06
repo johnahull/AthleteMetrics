@@ -18,6 +18,7 @@ vi.mock('@/components/reports/PercentileRadarSection', () => ({ PercentileRadarS
 vi.mock('@/components/reports/DistributionSection', () => ({ DistributionSection: (p: unknown) => sectionProps('DistributionSection', p) }));
 vi.mock('@/components/reports/FvProfileSection', () => ({ FvProfileSection: () => null }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: (p: unknown) => sectionProps('SprintRunsCard', p) }));
+vi.mock('@/components/athlete/FlyingRunsCard', () => ({ FlyingRunsCard: (p: unknown) => sectionProps('FlyingRunsCard', p) }));
 vi.mock('@/components/charts/TierProgressChart', () => ({ TierProgressChart: () => null }));
 vi.mock('@/components/charts/BenchmarkStandingBar', () => ({ BenchmarkStandingBar: () => null }));
 vi.mock('@/components/reports/TeamTrendSection', () => ({ TeamTrendSection: () => null }));
@@ -170,5 +171,38 @@ describe('public report: sprint runs', () => {
   it('keeps them when no fly drill row in the snapshot is usable', () => {
     show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '0', runId: null, source: 'manual' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
+  });
+
+  it('sets showBestFlies to false whenever the snapshot has fly rows, device rows included', () => {
+    show({ ...withSprints, flyRunMeasurements: [{ metric: 'FLY10_TIME', value: '1.02', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', isSplit: false, source: 'device' }] });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
+  });
+});
+
+describe('public report: flying runs', () => {
+  const flyProps = () =>
+    sectionProps.mock.calls.filter(([n]) => n === 'FlyingRunsCard').map(([, p]) => p as Record<string, unknown>);
+  const fly = { metric: 'FLY10_TIME_RI10', value: '1.10', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', isSplit: false, source: 'device' };
+
+  beforeEach(() => sectionProps.mockClear());
+
+  it('passes the fly rows in report mode when the report selected flying runs', () => {
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } }, flyRunMeasurements: [fly] });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly] });
+  });
+
+  it('renders the Flying runs card and keeps the best fly 10 cards when the only fly row is a 10 m fly', () => {
+    const dash = { metric: 'DASH_20YD', value: '3.30', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null, calculationMetadata: null };
+    const meters = { ...fly, metric: 'FLY10M_TIME', runId: null };
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true, sprintRuns: true } }, sprintRunMeasurements: [dash], flyRunMeasurements: [meters] });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [meters] });
+    const sprint = sectionProps.mock.calls.filter(([n]) => n === 'SprintRunsCard').map(([, p]) => p as Record<string, unknown>);
+    expect(sprint.slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
+  });
+
+  it('leaves the card out when flying runs is off or there are no fly rows', () => {
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: false } }, flyRunMeasurements: [fly] });
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } } });
+    expect(flyProps()).toHaveLength(0);
   });
 });
