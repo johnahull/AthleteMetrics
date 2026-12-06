@@ -22,6 +22,7 @@ import {
   type FlyTile,
 } from '@/utils/fly-runs';
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
+import type { RunDetail } from '@shared/report-charts';
 
 interface FlyingRunsCardProps {
   /** Live pages: the athlete's raw measurement rows; fly drills are picked out, unverified and derived ones dropped */
@@ -34,6 +35,10 @@ interface FlyingRunsCardProps {
    * unit's tiles carry data-report-chart so the PDF capture takes them as an image.
    */
   reportMode?: boolean;
+  /** Report mode only: just 'summary' (the tiles) exists so far, so 'full' shows the same */
+  detail?: RunDetail;
+  /** Report mode only: the payload hit its row cap, so runs before this date are missing */
+  cappedFrom?: string;
 }
 
 const UNIT_NAME: Record<SprintUnit, string> = { YD: 'Yards', M: 'Meters' };
@@ -212,7 +217,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
   );
 }
 
-export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false }: FlyingRunsCardProps) {
+export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false, cappedFrom }: FlyingRunsCardProps) {
   const rows = useMemo(() => flyRows ?? toFlyRunRows(measurements ?? []), [flyRows, measurements]);
   const summaries = useMemo(() => ({ YD: summarizeFlyDrills(rows, 'YD'), M: summarizeFlyDrills(rows, 'M') }), [rows]);
   const [picked, setPicked] = useState<SprintUnit | null>(null);
@@ -254,6 +259,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
                 {hasBoth && <h3 className="text-lg font-medium text-gray-900">{UNIT_NAME[u]}</h3>}
                 <div data-report-chart={`flyRuns:${u}:tiles`} data-report-chart-title={`Flying runs — ${UNIT_NAME[u]}`} className="bg-white">
                   <FlyTiles summary={summary} />
+                  {cappedFrom && <p className="mt-2 text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included.`}</p>}
                 </div>
               </div>
             );

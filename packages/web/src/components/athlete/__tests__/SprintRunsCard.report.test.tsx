@@ -122,6 +122,71 @@ describe('SprintRunsCard reportMode', () => {
     }
   });
 
+  describe('summary level', () => {
+    const year = [
+      ...run('a1', '2026-01-05', 1.9, 3.4),
+      ...run('a2', '2026-01-05', 1.9, 3.3), // first session's best
+      ...run('b', '2026-03-01', 1.85, 3.25),
+      ...run('c', '2026-05-01', 1.8, 3.1), // best of the last two sessions
+      ...run('d', '2026-06-01', 1.75, 3.15),
+    ];
+
+    it('shows the tiles, a best Top 10 mph tile and the change over the window, with no run table', () => {
+      const { container } = render(<SprintRunsCard reportMode detail="summary" measurements={year} />);
+      expect(screen.getByRole('group', { name: 'Best 20 yd' })).toHaveTextContent('3.10 s');
+      expect(screen.getByRole('group', { name: 'Runs recorded' })).toHaveTextContent('5');
+      // Run c: 10–20 in 1.3 s, the fastest segment
+      const top = screen.getByRole('group', { name: 'Best Top 10 yd mph' });
+      expect(top).toHaveTextContent('15.7 mph');
+      expect(top).toHaveTextContent('May 1, 2026');
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent(
+        'Change at 20 yd: −0.20 s (−6.1%), faster. Best of the first session 3.30 s (Jan 5, 2026); best of the last 2 sessions 3.10 s (May 1, 2026 – Jun 1, 2026).',
+      );
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Cumulative gate times/)).not.toBeInTheDocument();
+      expect([...container.querySelectorAll('[data-report-chart]')].map(e => e.getAttribute('data-report-chart'))).toEqual(['sprintRuns:YD:summary']);
+    });
+
+    it('calls a change under 2% within normal variation', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.9, 3.28)]} />);
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent(
+        'Change at 20 yd: within normal variation (−0.6%). Best of the first session 3.30 s (Jan 5, 2026); best of the last session 3.28 s (Feb 5, 2026).',
+      );
+    });
+
+    it('has no change line with one session', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-01-05', 1.8, 3.2)]} />);
+      expect(screen.queryByText(/^Change at/)).not.toBeInTheDocument();
+    });
+
+    it('labels the Top mph tile by unit', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3, 'M')]} />);
+      expect(screen.getByRole('group', { name: 'Best Top 10 m mph' })).toBeInTheDocument();
+    });
+
+    it('when capped says where the runs start and drops the change line', () => {
+      render(<SprintRunsCard reportMode detail="summary" cappedFrom="2026-01-05" measurements={year} />);
+      expect(screen.getByText('From Jan 5, 2026: older runs are not included.')).toBeInTheDocument();
+      expect(screen.queryByText(/^Change at/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('every run level', () => {
+    it('is the default: tables, no Top mph tile or change line', () => {
+      render(<SprintRunsCard reportMode measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.8, 3.1)]} />);
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Best Top 10 yd mph' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Change at/)).not.toBeInTheDocument();
+    });
+
+    it('when capped says where the runs start, in the captured summary block', () => {
+      const { container } = render(<SprintRunsCard reportMode detail="full" cappedFrom="2026-01-05" measurements={[...run('a', '2026-01-05', 1.9, 3.3)]} />);
+      const summary = container.querySelector<HTMLElement>('[data-report-chart="sprintRuns:YD:summary"]')!;
+      expect(within(summary).getByText('From Jan 5, 2026: older runs are not included.')).toBeInTheDocument();
+      expect(screen.getByRole('table')).toBeInTheDocument();
+    });
+  });
+
   it('does not add capture markers on the dashboard', () => {
     const { container } = render(<SprintRunsCard measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
     expect(container.querySelector('[data-report-chart]')).toBeNull();
