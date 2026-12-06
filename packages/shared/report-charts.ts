@@ -20,6 +20,22 @@ export interface ChartSelection {
   boxSwarm?: boolean;
 }
 
+/** How much of a run section an individual report shows when it is on. */
+export const RUN_DETAILS = ['summary', 'full'] as const;
+export type RunDetail = (typeof RUN_DETAILS)[number];
+export type RunLevel = 'off' | RunDetail;
+export type RunSection = 'sprintRuns' | 'flyRuns';
+
+/**
+ * Level keys for the run sections, kept beside ChartSelection (not in it: chart keys are booleans).
+ * The booleans stay the on/off switch; these only say how much a section that is on shows.
+ * Rollback: a server without these keys rejects them in templates (strict schema) and drops them on report save.
+ */
+export interface ChartRunDetail {
+  sprintRunsDetail?: RunDetail;
+  flyRunsDetail?: RunDetail;
+}
+
 /** Default chart selection for new reports — all charts on. */
 export const DEFAULT_CHART_SELECTION: ChartSelection = {
   radar: true, benchmarkStanding: true, trends: true, distribution: true, fvProfile: true, sprintRuns: true,
@@ -49,7 +65,7 @@ export interface TeamChartSelection {
 
 /** Config subset this resolver reads. */
 interface ChartConfigInput {
-  charts?: Partial<ChartSelection>;
+  charts?: Partial<ChartSelection> & ChartRunDetail;
   showTrends?: boolean;
   groupComparison?: boolean;
 }
@@ -93,6 +109,29 @@ function resolveChartSelectionRaw(config: ChartConfigInput | undefined | null): 
     sprintRuns: false,
     flyRuns: false,
   };
+}
+
+/** Level of a section that is on without a level key: what reports, snapshots and templates saved before levels show. */
+const LEGACY_RUN_DETAIL: Record<RunSection, RunDetail> = { sprintRuns: 'full', flyRuns: 'summary' };
+
+/** Level of one run section in a charts object: off when its boolean is off, else its level key or the legacy level. */
+export function runLevel(charts: Partial<ChartSelection> & ChartRunDetail, section: RunSection): RunLevel {
+  if (!charts[section]) return 'off';
+  return charts[`${section}Detail`] ?? LEGACY_RUN_DETAIL[section];
+}
+
+/** Charts with one run section set to a level: off clears the boolean and drops the level key. */
+export function withRunLevel<T extends Partial<ChartSelection> & ChartRunDetail>(charts: T, section: RunSection, level: RunLevel): T {
+  const next: Partial<ChartSelection> & ChartRunDetail = { ...charts, [section]: level !== 'off' };
+  if (level === 'off') delete next[`${section}Detail`];
+  else next[`${section}Detail`] = level;
+  return next as T;
+}
+
+/** Resolved level of each run section of an individual report, so callers never handle an absent key. */
+export function resolveRunDetail(config: ChartConfigInput | undefined | null): Record<RunSection, RunLevel> {
+  const charts = { ...config?.charts, ...resolveChartSelection(config) };
+  return { sprintRuns: runLevel(charts, 'sprintRuns'), flyRuns: runLevel(charts, 'flyRuns') };
 }
 
 /**

@@ -131,3 +131,24 @@ describe('insertReportSchema / updateReportSchema — config.groupComparison', (
     })).toThrow();
   });
 });
+
+describe('insertReportSchema / updateReportSchema — run level keys', () => {
+  const insert = (charts: object) => insertReportSchema.safeParse({
+    organizationId: 'org-1',
+    name: 'Individual Report',
+    reportType: 'individual',
+    config: { timeframe: { type: 'preset', preset: 'year' }, metrics: ['DASH_40YD'], charts },
+  });
+
+  it('retains sprintRunsDetail and flyRunsDetail (no silent stripping)', () => {
+    const charts = { sprintRuns: true, sprintRunsDetail: 'summary', flyRuns: true, flyRunsDetail: 'full' };
+    const inserted = insert(charts);
+    expect(inserted.success && inserted.data.config.charts).toEqual(charts);
+    expect(updateReportSchema.parse({ config: { charts } }).config?.charts).toEqual(charts);
+  });
+
+  it('rejects a level that is not summary or full', () => {
+    expect(insert({ sprintRuns: true, sprintRunsDetail: 'off' }).success).toBe(false);
+    expect(updateReportSchema.safeParse({ config: { charts: { flyRunsDetail: 'every' } } }).success).toBe(false);
+  });
+});
