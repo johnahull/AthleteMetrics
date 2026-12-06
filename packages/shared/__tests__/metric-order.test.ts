@@ -45,6 +45,10 @@ describe("groupMetricCodes", () => {
     const groups = groupMetricCodes(["FLY20_TIME", "FLY10M_TIME", "FLY10_TIME_RI30", "DASH_40YD"], {});
     expect(groups[0]).toMatchObject({ group: "speed", codes: ["DASH_40YD", "FLY10_TIME_RI30", "FLY10M_TIME", "FLY20_TIME"] });
   });
+  it("puts DASH_50YD and DASH_60YD in speed, right after the 40 yd dash", () => {
+    const groups = groupMetricCodes(["DASH_60YD", "FLY10_TIME", "DASH_50YD", "DASH_40YD"], {});
+    expect(groups[0]).toMatchObject({ group: "speed", codes: ["DASH_40YD", "DASH_50YD", "DASH_60YD", "FLY10_TIME"] });
+  });
   it("keeps the 10/5 hop height and contact time in power, right after RSI_105 (height first)", () => {
     const groups = groupMetricCodes(["RSI_105_GCT", "RSI_105_HEIGHT", "RSI_105", "JUMP_CMJ_HOH"], {});
     expect(groups.map((g) => g.group)).toEqual(["power"]);

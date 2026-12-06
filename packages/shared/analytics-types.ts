@@ -475,6 +475,8 @@ const LOWER_IS_BETTER_METRICS: readonly string[] = [
   'DASH_5YD',
   'DASH_20YD',
   'DASH_30YD',
+  'DASH_50YD',
+  'DASH_60YD',
   'DASH_10M',
   'DASH_20M',
   'DASH_30M',

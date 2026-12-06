@@ -19,7 +19,7 @@ const MEANINGS: Array<{ codes: string[]; meaning: string }> = [
     meaning: 'How well speed keeps building as the athlete nears top speed. Links the start to top speed and hints at where top speed arrives.',
   },
   {
-    codes: ['DASH_40YD', 'DASH_40M'],
+    codes: ['DASH_40YD', 'DASH_40M', 'DASH_50YD', 'DASH_60YD'],
     meaning: 'Overall straight-line speed. A slow time can come from the start, from top speed, or both; the splits tell which. Read the splits before choosing what to train.',
   },
   {
