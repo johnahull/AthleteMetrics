@@ -155,7 +155,8 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
         <SummaryStat
           label={`Best ${summary.bestFinal.distance} ${suffix}`}
           value={`${summary.bestFinal.time.toFixed(2)} s`}
-          note={summary.bestFinal.delta !== null ? `${minus(summary.bestFinal.delta)} since ${formatDate(summary.bestFinal.sinceDate)}` : undefined}
+          // With the change line shown, a second since-first-run number beside it would confuse
+          note={summary.bestFinal.delta !== null && !change ? `${minus(summary.bestFinal.delta)} since ${formatDate(summary.bestFinal.sinceDate)}` : undefined}
         />
       )}
       {showBestFlies && summary.bestFlies.map(fly => (
@@ -310,11 +311,14 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   }
 
   const cappedNote = cappedFrom && (
-    <p className="text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included.`}</p>
+    <p className="text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>
   );
 
   if (summaryLevel) {
-    const signed = (n: number, digits: number) => `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(digits)}`;
+    const signed = (n: number, digits: number) => {
+      const text = Math.abs(n).toFixed(digits);
+      return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
+    };
     const recentSessions = change && change.recent.fromDate !== change.recent.toDate;
     return (
       <div className="space-y-3">
@@ -325,7 +329,8 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
             <p className="text-sm text-gray-800 mb-2">
               {`Change at ${change.distance} ${suffix}: `}
               {change.withinNoise
-                ? `within normal variation (${signed(change.pct, 1)}%). `
+                // Two decimals: the 2% rule uses the unrounded value, so 1.98% must not print as 2.0%
+                ? `within normal variation (${signed(change.pct, 2)}%). `
                 : `${signed(change.change, 2)} s (${signed(change.pct, 1)}%), ${change.change < 0 ? 'faster' : 'slower'}. `}
               {`Best of the first session ${change.first.time.toFixed(2)} s (${formatDate(change.first.date)}); `}
               {recentSessions

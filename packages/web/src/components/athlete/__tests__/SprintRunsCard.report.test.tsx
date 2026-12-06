@@ -150,8 +150,41 @@ describe('SprintRunsCard reportMode', () => {
     it('calls a change under 2% within normal variation', () => {
       render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.9, 3.28)]} />);
       expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent(
-        'Change at 20 yd: within normal variation (−0.6%). Best of the first session 3.30 s (Jan 5, 2026); best of the last session 3.28 s (Feb 5, 2026).',
+        'Change at 20 yd: within normal variation (−0.61%). Best of the first session 3.30 s (Jan 5, 2026); best of the last session 3.28 s (Feb 5, 2026).',
       );
+    });
+
+    it('shows two decimals under the 2% rule, so just under 2% does not read as 2.0%', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 5.0), ...run('b', '2026-02-05', 1.9, 4.901)]} />);
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: within normal variation (−1.98%).');
+    });
+
+    it('never prints a signed zero for no change', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.9, 3.3)]} />);
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: within normal variation (0.00%).');
+    });
+
+    it('drops the best tile\'s since-first-run note when the change line is shown, keeps it otherwise', () => {
+      const { unmount } = render(<SprintRunsCard reportMode detail="summary" measurements={year} />);
+      expect(screen.getByRole('group', { name: 'Best 20 yd' })).not.toHaveTextContent(/since/);
+      unmount();
+      const { unmount: u2 } = render(<SprintRunsCard reportMode detail="summary" cappedFrom="2026-01-05" measurements={year} />);
+      expect(screen.getByRole('group', { name: 'Best 20 yd' })).toHaveTextContent('−0.20 s since Jan 5, 2026');
+      u2();
+      render(<SprintRunsCard reportMode detail="full" measurements={year} />);
+      expect(screen.getByRole('group', { name: 'Best 20 yd' })).toHaveTextContent('−0.20 s since Jan 5, 2026');
+    });
+
+    it('with both units, renders each named and keeps the capped note inside each captured summary block', () => {
+      const both = [...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-01-06', 2.0, 3.5, 'M')];
+      const { container } = render(<SprintRunsCard reportMode detail="summary" cappedFrom="2026-01-05" measurements={both} />);
+      expect(screen.getByRole('heading', { name: 'Yards' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Meters' })).toBeInTheDocument();
+      for (const unit of ['YD', 'M']) {
+        const block = container.querySelector<HTMLElement>(`[data-report-chart="sprintRuns:${unit}:summary"]`)!;
+        expect(within(block).getByText('From Jan 5, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
+      }
+      expect(container.querySelectorAll('[data-report-chart]')).toHaveLength(2);
     });
 
     it('has no change line with one session', () => {
@@ -166,7 +199,7 @@ describe('SprintRunsCard reportMode', () => {
 
     it('when capped says where the runs start and drops the change line', () => {
       render(<SprintRunsCard reportMode detail="summary" cappedFrom="2026-01-05" measurements={year} />);
-      expect(screen.getByText('From Jan 5, 2026: older runs are not included.')).toBeInTheDocument();
+      expect(screen.getByText('From Jan 5, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
       expect(screen.queryByText(/^Change at/)).not.toBeInTheDocument();
     });
   });
@@ -182,7 +215,7 @@ describe('SprintRunsCard reportMode', () => {
     it('when capped says where the runs start, in the captured summary block', () => {
       const { container } = render(<SprintRunsCard reportMode detail="full" cappedFrom="2026-01-05" measurements={[...run('a', '2026-01-05', 1.9, 3.3)]} />);
       const summary = container.querySelector<HTMLElement>('[data-report-chart="sprintRuns:YD:summary"]')!;
-      expect(within(summary).getByText('From Jan 5, 2026: older runs are not included.')).toBeInTheDocument();
+      expect(within(summary).getByText('From Jan 5, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
       expect(screen.getByRole('table')).toBeInTheDocument();
     });
   });

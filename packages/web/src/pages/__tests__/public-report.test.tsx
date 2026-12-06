@@ -200,7 +200,8 @@ describe('public report: flying runs', () => {
 
   it('passes the fly rows in report mode when the report selected flying runs', () => {
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } }, flyRunMeasurements: [fly] });
-    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly], detail: 'summary', cappedFrom: undefined });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly], cappedFrom: undefined });
+    expect(flyProps().slice(-1)[0]).not.toHaveProperty('detail');
   });
 
   it('passes the oldest date kept when the fly rows were capped', () => {

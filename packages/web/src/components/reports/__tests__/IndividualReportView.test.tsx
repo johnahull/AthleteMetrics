@@ -256,7 +256,7 @@ describe('IndividualReportView — sprint runs section', () => {
   it('shows the run table at the Every run level, with the capped note when the payload was capped', () => {
     renderWith({ charts: { sprintRuns: true, sprintRunsDetail: 'full' } }, undefined, { sprintRunMeasurements: rows, sprintRunsCapped: true, sprintRunsFrom: '2026-09-01' });
     expect(screen.getByRole('rowheader', { name: /Sep 1, 2026/ })).toBeInTheDocument();
-    expect(screen.getByText('From Sep 1, 2026: older runs are not included.')).toBeInTheDocument();
+    expect(screen.getByText('From Sep 1, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
   });
 
   it('keeps the best fly 10 cards only when the payload has no fly drill rows', () => {
@@ -320,7 +320,7 @@ describe('IndividualReportView — flying runs section', () => {
 
   it('says older runs are not included when the fly payload was capped', () => {
     renderWith({ charts: { flyRuns: true } }, undefined, { flyRunMeasurements: [fly], flyRunsCapped: true, flyRunsFrom: '2026-09-01' });
-    expect(screen.getByText('From Sep 1, 2026: older runs are not included.')).toBeInTheDocument();
+    expect(screen.getByText('From Sep 1, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
   });
 
   it('hides it when the chart is not selected or the payload has no fly rows', () => {
