@@ -59,6 +59,8 @@
 
 > 0190 (`reports.result_notes` jsonb, nullable: coach overrides of the automatic result notes on individual reports, AM-FEAT-033 PR 2; `_down` drops the column) is provisional: renumber at merge if another branch lands 0190 first (file, `_down`, test `migration-0190-report-result-notes`, tracking row, this line).
 
+> 0191 (`FLY20_TIME` site metric, 20 yd timed after a 20 yd run-in, plus an `organization_metrics` row for every organization that enables `FLY10_TIME`; `_down` removes them and refuses while any measurement, goal, report benchmark or event metric references the code) is provisional: renumber at merge if another branch lands 0191 first (file, `_down`, test `tests/migrations/0191-fly20-time`, tracking row, this line).
+
 ## Current State (2025-10-30)
 
 ### Overview
