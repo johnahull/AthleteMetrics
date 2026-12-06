@@ -1,6 +1,6 @@
 import type { FlyRunMeasurement } from '@shared/report-sprint-runs-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
+import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintUnit } from './sprint-runs';
 
 export type { FlyRunMeasurement };
 
@@ -289,6 +289,6 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
 
 /** Sessions in range, with the Sprint runs card's rule (same day 6 or 12 months back, month-end clamped) */
 export function filterSessionsByRange(sessions: FlySession[], range: SprintRange, today: string): FlySession[] {
-  // filterRunsByRange reads only `date` and returns the same objects; reused so the month maths has one home
-  return filterRunsByRange(sessions as unknown as SprintRun[], range, today) as unknown as FlySession[];
+  // Reused so the month maths has one home
+  return filterRunsByRange(sessions, range, today);
 }
