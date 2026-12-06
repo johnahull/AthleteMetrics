@@ -31,6 +31,18 @@ export interface FlyRunMeasurement {
   importBatchId: string | null;
   /** Device import run id; both legs of one 20 yd zone share it. Null for photo and manual flies */
   runId: string | null;
-  /** How the fly was recorded: a device import (gates), a photo (OCR) import or manual entry */
-  source: 'device' | 'photo' | 'manual';
+  /** How the fly was recorded: a device import (gates), a photo (OCR) import or manual entry (see classifyFlyRunSource) */
+  source: FlyRunSource;
+}
+
+export type FlyRunSource = 'device' | 'photo' | 'manual';
+
+/**
+ * How a fly row was recorded: a device import when it has an import source, a photo import when its note starts
+ * with the photo import's 'OCR Import' prefix, otherwise manual. 'photo' is best-effort: an edited note or a CSV
+ * import falls back to 'manual'. Shared by the server payload and the web card so the two cannot drift.
+ */
+export function classifyFlyRunSource(row: { importSource?: string | null; notes?: string | null }): FlyRunSource {
+  if (row.importSource) return 'device';
+  return row.notes?.startsWith('OCR Import') ? 'photo' : 'manual';
 }

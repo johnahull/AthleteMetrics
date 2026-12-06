@@ -848,7 +848,10 @@ export class ReportService extends BaseService {
         // tolerate a one-leg zone.
         .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
         .limit(REPORT_FLY_RUN_ROW_CAP);
-      if (flyRows.length > 0) flyRunMeasurements = flyRows.map(toReportFlyRunRow);
+      // Manual (hand-timed) entries are never shown in family-facing reports. Dropped after the cap, so a report
+      // with many manual flies can carry fewer than REPORT_FLY_RUN_ROW_CAP rows.
+      const shown = flyRows.map(toReportFlyRunRow).filter(r => r.source !== 'manual');
+      if (shown.length > 0) flyRunMeasurements = shown;
     }
 
     // Human label for the peer cohort (names the group in the "Where You Stand"
