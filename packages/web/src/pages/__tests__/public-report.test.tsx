@@ -173,7 +173,7 @@ describe('public report: sprint runs', () => {
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
   });
 
-  it('drops them too when the fly drill rows are device rows', () => {
+  it('sets showBestFlies to false whenever the snapshot has fly rows, device rows included', () => {
     show({ ...withSprints, flyRunMeasurements: [{ metric: 'FLY10_TIME', value: '1.02', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', isSplit: false, source: 'device' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
   });
