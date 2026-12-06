@@ -53,6 +53,8 @@ describe('segmentMph', () => {
 
   it('converts meters: m/s x 2.23694', () => {
     expect(segmentMph(10, 1, 'M')).toBeCloseTo(22.3694, 4);
+    // 10 m in 1.2 s = 8.3333 m/s x 2.23694
+    expect(segmentMph(10, 1.2, 'M')).toBeCloseTo(18.6412, 4);
   });
 
   it('returns null for zero, negative or non-finite input', () => {
@@ -88,6 +90,7 @@ describe('dashTopMph', () => {
 
   it('uses meters for a meters run', () => {
     expect(dashTopMph([{ from: 10, to: 20, time: 1 }], 'M')).toBeCloseTo(22.3694, 4);
+    expect(dashTopMph([{ from: 10, to: 20, time: 1.2 }], 'M')).toBeCloseTo(18.6412, 4);
   });
 });
 
@@ -337,8 +340,24 @@ describe('summarizeFlyDrills', () => {
     )!;
     expect(s.tiles).toHaveLength(1);
     expect(s.tiles[0]).toMatchObject({ runInYd: null, bestTime: 1.0, prDate: '2026-11-01', runCount: 2 });
-    expect(s.tiles[0].trendMph).toBeCloseTo(segmentMph(10, 1.0, 'M')! - segmentMph(10, 1.1, 'M')!, 10);
+    // 22.3694 mph (1.0 s) minus 20.3358 mph (1.1 s)
+    expect(s.tiles[0].bestMph).toBeCloseTo(22.3694, 4);
+    expect(s.tiles[0].trendMph).toBeCloseTo(2.0336, 4);
     expect(s.headline.repCount).toBe(2);
+  });
+
+  it('counts a duplicate leg of one run id once, each run id separately', () => {
+    const dup = summarizeFlyDrills(
+      [f({ metric: 'FLY10_TIME_RI30', value: 1.02, runId: 'r1' }), f({ metric: 'FLY10_TIME_RI30', value: 0.99, runId: 'r1' })],
+      'YD',
+    )!;
+    expect(dup.tiles[0]).toMatchObject({ runCount: 1, bestTime: 0.99 });
+
+    const two = summarizeFlyDrills(
+      [f({ metric: 'FLY10_TIME_RI30', value: 1.02, runId: 'r1' }), f({ metric: 'FLY10_TIME_RI30', value: 0.99, runId: 'r2' })],
+      'YD',
+    )!;
+    expect(two.tiles[0].runCount).toBe(2);
   });
 
   it('is null when there are no fly drills in that unit', () => {
