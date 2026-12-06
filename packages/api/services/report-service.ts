@@ -24,6 +24,7 @@ import {
   type ReportBenchmark,
   type MetricType,
 } from '@shared/schema';
+import { buildIndividualResultNotes, applyResultNoteOverrides, isUnder16, type MetricResultNote } from './result-note';
 import { isUnder13OrUnknownDob } from '@shared/coppa-utils';
 import { eq, and, or, isNull, gte, lte, inArray, desc, sql, like } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -106,6 +107,10 @@ interface AthletePerformance {
   teamAverages: Record<string, number>;
   compositeIndex?: number;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Individual reports only: status chip band and note per metric (AM-FEAT-033); absent on older reports and snapshots */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True when the growth-timing line is shown once under the results (athlete under 16 on the report date) */
+  resultNotesGrowthLine?: boolean;
 }
 
 interface TeamStatistics {
@@ -544,6 +549,37 @@ export class ReportService extends BaseService {
   }
 
   /**
+   * The automatic result notes (band and note per metric) that generateIndividualReport would show, without the
+   * percentiles, trends and charts. For a note save, which only needs to know the metrics and their current band.
+   */
+  async getCurrentResultNotes(reportId: string, userId: string, athleteId: string): Promise<Record<string, MetricResultNote>> {
+    this.metricInfoCache.clear();
+    const [report] = await db.select().from(reports).where(eq(reports.id, reportId)).limit(1);
+    if (!report) throw new Error('Report not found');
+    if (!(await this.validateOrganizationAccess(userId, report.organizationId))) throw new Error('Access denied to this report');
+    const config = report.config as ReportConfig;
+    const { startDate, endDate } = this.calculateDateRange(config.timeframe);
+    const conditions = [
+      eq(measurements.userId, athleteId),
+      eq(measurements.organizationId, report.organizationId),
+      gte(measurements.date, startDate),
+      lte(measurements.date, endDate),
+      inArray(measurements.metric, config.metrics),
+      ...(config.eventId ? [eq(measurements.eventId, config.eventId)] : []),
+    ];
+    const rows = await db.select().from(measurements).where(and(...conditions));
+    const bestPerformances: Record<string, number> = {};
+    for (const metric of config.metrics) {
+      const values = rows.filter((m) => m.metric === metric).map((m) => parseFloat(m.value));
+      if (values.length === 0) continue;
+      const info = await this.getMetricInfo(metric, report.organizationId);
+      bestPerformances[metric] = info.lowerIsBetter ? Math.min(...values) : Math.max(...values);
+    }
+    const comparisons = await this.getBenchmarkComparisons(athleteId, report.organizationId, reportId, bestPerformances, config);
+    return buildIndividualResultNotes(comparisons);
+  }
+
+  /**
    * Generate an individual athlete report with percentiles and benchmarks
    */
   async generateIndividualReport(
@@ -577,6 +613,8 @@ export class ReportService extends BaseService {
 
     // Calculate date range
     const { startDate, endDate } = this.calculateDateRange(config.timeframe);
+
+    const todayYmd = new Date().toISOString().slice(0, 10);
 
     // Get athlete data
     const athlete = await db
@@ -793,6 +831,9 @@ export class ReportService extends BaseService {
       eventPercentiles,
       teamAverages,
       benchmarkComparisons,
+      resultNotes: applyResultNoteOverrides(buildIndividualResultNotes(benchmarkComparisons), report.resultNotes),
+      // Age when the results were taken: the end of the report window, not today (an athlete who was 15 then is still shown the line)
+      resultNotesGrowthLine: isUnder16(athlete.birthDate, endDate < todayYmd ? endDate : todayYmd),
     };
 
     // Get metric display labels and units

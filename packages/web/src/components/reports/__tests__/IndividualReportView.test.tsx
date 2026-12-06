@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IndividualReportView } from '../IndividualReportView';
 import { useGenerateReport } from '@/hooks/use-reports';
@@ -45,7 +45,7 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number> } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
@@ -64,7 +64,9 @@ function renderWith(
       measurements,
       percentiles: extra.percentiles ?? { VERTICAL_JUMP: 80 },
       teamAverages: extra.teamAverages ?? { VERTICAL_JUMP: 24 },
-      benchmarkComparisons: {},
+      benchmarkComparisons: extra.benchmarkComparisons ?? {},
+      resultNotes: extra.resultNotes,
+      resultNotesGrowthLine: extra.resultNotesGrowthLine,
     },
   };
   vi.mocked(useGenerateReport).mockReturnValue({
@@ -265,5 +267,118 @@ describe('IndividualReportView — unranked metrics (issue #805)', () => {
     const last = (name: string) => sectionProps.mock.calls.filter(([n]) => n === name).slice(-1)[0]?.[1] as { unrankedMetrics?: string[] };
     expect(last('PercentileRadarSection').unrankedMetrics).toEqual(['BODY_WEIGHT']);
     expect(last('DistributionSection').unrankedMetrics).toEqual(['BODY_WEIGHT']);
+  });
+});
+
+describe('IndividualReportView — result notes', () => {
+  const missed = [{ benchmarkName: 'D1 Jump', benchmarkValue: 30, athleteValue: 27.5, meetsOrExceeds: false, percentageDiff: -8, comparisonOperator: 'gte' }];
+
+  it('shows the chip and note in place of the Meets/Below badge', () => {
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Jump height is building toward the target.' } },
+    });
+    expect(screen.getByTestId('result-chip')).toHaveTextContent('Behind');
+    expect(screen.getByTestId('result-chip').className).not.toMatch(/red/);
+    expect(screen.getByText('Jump height is building toward the target.')).toBeInTheDocument();
+    expect(screen.queryByText(/Below/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the Meets/Below badge and renders no chip when the report has no result notes', () => {
+    renderWith({}, undefined, { benchmarkComparisons: { VERTICAL_JUMP: missed } });
+    expect(screen.queryByTestId('result-note')).not.toBeInTheDocument();
+    expect(screen.getByText(/Below/)).toBeInTheDocument();
+  });
+
+  it('renders the chip without a note line when the note is null', () => {
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'near', note: null } },
+    });
+    expect(screen.getByTestId('result-chip')).toHaveTextContent('Near');
+    expect(screen.queryByTestId('result-note-text')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — growth line', () => {
+  const notes = { VERTICAL_JUMP: { band: 'behind', note: 'Building.' } };
+  it('shows the line once under the table when flagged and a note is visible', () => {
+    renderWith({}, undefined, { resultNotes: notes, resultNotesGrowthLine: true });
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
+    expect(screen.getByTestId('growth-line')).toHaveTextContent(/Growth timing affects these results/);
+  });
+  it('shows nothing without the flag, or when every note is hidden', () => {
+    renderWith({}, undefined, { resultNotes: notes });
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+  it('shows nothing when the only note is hidden', () => {
+    renderWith({}, undefined, { resultNotes: { VERTICAL_JUMP: { ...notes.VERTICAL_JUMP, hidden: true } }, resultNotesGrowthLine: true });
+    expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — result note editing', () => {
+  const missed = [{ benchmarkName: 'D1 Jump', benchmarkValue: 30, athleteValue: 27.5, meetsOrExceeds: false, percentageDiff: -8, comparisonOperator: 'gte' }];
+  const setAuth = (user: any, userOrganizations: any) => { authState.value = { user, userOrganizations }; };
+
+  it('a coach saves custom text; the PATCH carries text and hidden and the row shows the response', async () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ stored: {}, resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Coach words', autoNote: 'Auto words' } } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto words' } },
+    });
+    fireEvent.click(screen.getByText('Edit note'));
+    const box = screen.getByLabelText('Result note for VERTICAL_JUMP');
+    expect(box).toHaveAttribute('placeholder', 'Auto words');
+    fireEvent.change(box, { target: { value: 'Coach words' } });
+    expect(screen.getByTestId('result-note-counter')).toHaveTextContent('11/200');
+    expect(screen.queryByText('Reset to automatic')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words'));
+    expect(fetchMock).toHaveBeenCalledWith('/api/reports/report-1/result-notes', expect.objectContaining({
+      method: 'PATCH', body: JSON.stringify({ VERTICAL_JUMP: { text: 'Coach words', hidden: false } }),
+    }));
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the stale indicator and a reset button, and reset sends null', async () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ stored: null, resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto' } } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto', stale: true } },
+    });
+    expect(screen.getByTestId('result-note-stale')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Edit note'));
+    fireEvent.click(screen.getByText('Reset to automatic'));
+    await waitFor(() => expect(screen.queryByTestId('result-note-stale')).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls.find((c) => String(c[0]).includes('result-notes'))![1].body).toBe(JSON.stringify({ VERTICAL_JUMP: null }));
+    vi.unstubAllGlobals();
+  });
+
+  it('a hidden metric shows no chip, but the coach sees the hidden marker', () => {
+    setAuth({ role: 'coach' }, [{ organizationId: 'org-1', role: 'coach' }]);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto', autoNote: 'Auto', hidden: true } },
+    });
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('result-note-hidden')).toBeInTheDocument();
+  });
+
+  it('an athlete in the report org gets no editor', () => {
+    setAuth({ role: 'athlete' }, [{ organizationId: 'org-1', role: 'athlete' }]);
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto' } },
+    });
+    expect(screen.getByTestId('result-chip')).toBeInTheDocument();
+    expect(screen.queryByText('Edit note')).not.toBeInTheDocument();
   });
 });

@@ -121,6 +121,8 @@ export interface ExportBundle {
     organizationId: string;
     reportName: string;
     coachNotes: unknown;
+    /** Coach edits of the result notes (AM-FEAT-033); these are shown to the family on the report */
+    resultNotes: unknown;
   }>;
   /** Coaching notes about this athlete, every organization (coach-authored data about the child; not shown to athletes in-app) */
   athleteNotes: Array<{
@@ -467,12 +469,13 @@ export class CoppaExportService extends BaseService {
       organizationId: reports.organizationId,
       reportName: reports.name,
       coachNotes: reports.coachNotes,
+      resultNotes: reports.resultNotes,
     })
       .from(reports)
       .where(and(
         eq(reports.reportType, 'individual'),
         sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
-        sql`${reports.coachNotes} IS NOT NULL`,
+        sql`(${reports.coachNotes} IS NOT NULL OR ${reports.resultNotes} IS NOT NULL)`,
       ));
 
     const athleteNoteRows = await db.select({
