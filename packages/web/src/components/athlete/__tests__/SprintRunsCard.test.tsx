@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SprintRunsCard } from '../SprintRunsCard';
@@ -47,14 +47,13 @@ const NEW = dash40('new', '2026-10-17', [1.85, 3.15, 4.35, 5.49]);
 
 describe('SprintRunsCard', () => {
   // Only Date is faked (userEvent needs real timers): the range filter is relative to today
-  beforeAll(() => {
+  // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 9, 21, 12, 0, 0));
   });
-  afterAll(() => {
-    vi.useRealTimers();
-  });
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     window.localStorage.clear();
   });

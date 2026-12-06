@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { SprintRunsCard } from '../SprintRunsCard';
 import type { SprintRunMeasurement } from '@/utils/sprint-runs';
@@ -31,11 +31,12 @@ const day = (i: number) => `2026-${String(1 + Math.floor(i / 28)).padStart(2, '0
 
 describe('SprintRunsCard reportMode', () => {
   // The dashboard's default 12 month window is relative to today; report mode must ignore it
-  beforeAll(() => {
+  // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 9, 21, 12, 0, 0));
   });
-  afterAll(() => {
+  afterEach(() => {
     vi.useRealTimers();
   });
 
