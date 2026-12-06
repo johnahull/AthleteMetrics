@@ -36,7 +36,8 @@ export function toReportSprintRunRow(
 
 /**
  * Most standalone fly rows one report carries; separate from the dash cap so neither crowds out the other. A fly
- * rep is one row (two for a 20 yd zone), so this is far more than the flying runs display shows.
+ * rep is one row (two for a 20 yd zone), so this is far more than the flying runs display shows. The cap can cut
+ * between the two legs of a zone, so readers must tolerate a one-leg zone.
  */
 export const REPORT_FLY_RUN_ROW_CAP = 1000;
 
@@ -55,6 +56,8 @@ export function toReportFlyRunRow(
     organizationId: row.organizationId,
     importBatchId: row.importBatchId,
     runId: row.calculationMetadata?.runId ?? null,
+    // 'photo' is best-effort, from the photo import's 'OCR Import' note prefix: an edited note or a CSV import
+    // falls back to 'manual'. Readers only use source to keep non-device flies out of device sessions.
     source: row.importSource ? 'device' : row.notes?.startsWith('OCR Import') ? 'photo' : 'manual',
   };
 }
