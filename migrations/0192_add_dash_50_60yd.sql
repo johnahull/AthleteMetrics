@@ -1,4 +1,4 @@
--- Migration 0191: DASH_50YD, DASH_60YD and TOP_SPEED_MPH for dash imports (number provisional; renumber at merge)
+-- Migration 0192: DASH_50YD, DASH_60YD and TOP_SPEED_MPH for dash imports (number provisional; renumber at merge)
 --
 -- A DashR 60 yd dash is stored as DASH_60YD with its gates (10-50 yd) as splits; the 50 yd gate is DASH_50YD.
 -- Device imports now also derive TOP_SPEED_MPH from the fastest 10 yards of a yard dash, so the metric must exist
@@ -86,5 +86,5 @@ ON CONFLICT (organization_id, metric_code) DO NOTHING;
 
 DO $$
 BEGIN
-  RAISE NOTICE 'Migration 0191: DASH_50YD, DASH_60YD seeded; TOP_SPEED_MPH ensured.';
+  RAISE NOTICE 'Migration 0192: DASH_50YD, DASH_60YD seeded; TOP_SPEED_MPH ensured.';
 END $$;

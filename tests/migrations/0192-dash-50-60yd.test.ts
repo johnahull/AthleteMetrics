@@ -1,5 +1,5 @@
 /**
- * Migration 0191: DASH_50YD and DASH_60YD (DashR 60 yd dash with a 50 yd gate), and TOP_SPEED_MPH set up for the
+ * Migration 0192: DASH_50YD and DASH_60YD (DashR 60 yd dash with a 50 yd gate), and TOP_SPEED_MPH set up for the
  * top speed derived from dash gates. Live checks run in a rolled-back transaction and only on a disposable test DB.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -10,15 +10,15 @@ import postgres from 'postgres';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../../migrations', f), 'utf-8');
-const UP = read('0191_add_dash_50_60yd.sql');
-const DOWN = read('0191_add_dash_50_60yd_down.sql');
+const UP = read('0192_add_dash_50_60yd.sql');
+const DOWN = read('0192_add_dash_50_60yd_down.sql');
 const DASHES = ['DASH_50YD', 'DASH_60YD'];
 
 const dbUrl = process.env.DATABASE_URL || '';
 const isDisposableTestDb =
   process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
-describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
+describe('Migration 0192: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
   it('has static guards: upsert, org enablement, down guard', () => {
     for (const code of [...DASHES, 'TOP_SPEED_MPH']) expect(UP).toContain(`'${code}'`);
     expect(UP).toMatch(/ON CONFLICT \(code\) DO UPDATE/);
@@ -31,7 +31,7 @@ describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
 
   it('down forgets the manual_migrations tracking row and never deletes TOP_SPEED_MPH', () => {
     expect(DOWN).toMatch(/to_regclass\('manual_migrations'\) IS NOT NULL/);
-    expect(DOWN).toMatch(/DELETE FROM manual_migrations WHERE migration_name = '0191_add_dash_50_60yd'/);
+    expect(DOWN).toMatch(/DELETE FROM manual_migrations WHERE migration_name = '0192_add_dash_50_60yd'/);
     expect(DOWN).not.toMatch(/DELETE FROM site_metrics WHERE code[^;]*TOP_SPEED_MPH/);
   });
 
@@ -61,7 +61,7 @@ describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
       }
     };
 
-    // Back to the pre-0191 state inside the (rolled-back) transaction
+    // Back to the pre-0192 state inside the (rolled-back) transaction
     const resetToPre = async (tx: any) => {
       await tx`DELETE FROM measurements WHERE metric IN ${tx(DASHES)}`;
       await tx`DELETE FROM goals WHERE metric IN ${tx(DASHES)}`;
@@ -124,14 +124,14 @@ describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
       await rollbackable(async (tx) => {
         await resetToPre(tx);
         await ensureDash40(tx);
-        await tx`INSERT INTO organizations (id, name) VALUES ('org-0191-on', 'on'), ('org-0191-off', 'off'), ('org-0191-dis', 'dis')`;
+        await tx`INSERT INTO organizations (id, name) VALUES ('org-0192-on', 'on'), ('org-0192-off', 'off'), ('org-0192-dis', 'dis')`;
         await tx`INSERT INTO organization_metrics (organization_id, metric_code, is_enabled) VALUES
-          ('org-0191-on', 'DASH_40YD', true), ('org-0191-dis', 'DASH_40YD', false)`;
+          ('org-0192-on', 'DASH_40YD', true), ('org-0192-dis', 'DASH_40YD', false)`;
         await tx.unsafe(UP);
         for (const code of [...DASHES, 'TOP_SPEED_MPH']) {
-          const on = await tx`SELECT is_enabled FROM organization_metrics WHERE organization_id = 'org-0191-on' AND metric_code = ${code}`;
+          const on = await tx`SELECT is_enabled FROM organization_metrics WHERE organization_id = 'org-0192-on' AND metric_code = ${code}`;
           expect(on).toEqual([{ is_enabled: true }]);
-          for (const org of ['org-0191-off', 'org-0191-dis']) {
+          for (const org of ['org-0192-off', 'org-0192-dis']) {
             expect(await tx`SELECT 1 FROM organization_metrics WHERE organization_id = ${org} AND metric_code = ${code}`).toHaveLength(0);
           }
         }
@@ -142,8 +142,8 @@ describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
       await rollbackable(async (tx) => {
         await resetToPre(tx);
         await ensureDash40(tx);
-        await tx`INSERT INTO organizations (id, name) VALUES ('org-0191-rt', 'rt')`;
-        await tx`INSERT INTO organization_metrics (organization_id, metric_code) VALUES ('org-0191-rt', 'DASH_40YD')`;
+        await tx`INSERT INTO organizations (id, name) VALUES ('org-0192-rt', 'rt')`;
+        await tx`INSERT INTO organization_metrics (organization_id, metric_code) VALUES ('org-0192-rt', 'DASH_40YD')`;
         await tx.unsafe(UP);
         await tx.unsafe(DOWN);
         expect(await tx`SELECT 1 FROM site_metrics WHERE code IN ${tx(DASHES)}`).toHaveLength(0);
@@ -160,7 +160,7 @@ describe('Migration 0191: DASH_50YD, DASH_60YD, TOP_SPEED_MPH', () => {
         await ensureDash40(tx);
         await tx.unsafe(UP);
         await tx`INSERT INTO measurements (user_id, submitted_by, date, age, metric, value, units)
-                 VALUES ('u-0191', 'c-0191', '2026-12-03', 17, 'DASH_60YD', '7.2', 's')`;
+                 VALUES ('u-0192', 'c-0192', '2026-12-03', 17, 'DASH_60YD', '7.2', 's')`;
         await tx.unsafe('SAVEPOINT g');
         await expect(tx.unsafe(DOWN)).rejects.toThrow(/refused.*1 measurements/s);
         await tx.unsafe('ROLLBACK TO SAVEPOINT g');

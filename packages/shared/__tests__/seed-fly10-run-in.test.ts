@@ -38,8 +38,8 @@ describe('scripts/seed-default-metrics.ts seeds FLY20_TIME consistently with mig
   });
 });
 
-describe('scripts/seed-default-metrics.ts seeds DASH_50YD, DASH_60YD and TOP_SPEED_MPH consistently with migration 0191', () => {
-  const migration0191 = fs.readFileSync(path.join(root, 'migrations/0191_add_dash_50_60yd.sql'), 'utf-8');
+describe('scripts/seed-default-metrics.ts seeds DASH_50YD, DASH_60YD and TOP_SPEED_MPH consistently with migration 0192', () => {
+  const migration0192 = fs.readFileSync(path.join(root, 'migrations/0192_add_dash_50_60yd.sql'), 'utf-8');
   it.each([
     ['DASH_50YD', '50-Yard Dash', 'lower_is_better'],
     ['DASH_60YD', '60-Yard Dash', 'lower_is_better'],
@@ -47,7 +47,7 @@ describe('scripts/seed-default-metrics.ts seeds DASH_50YD, DASH_60YD and TOP_SPE
   ])('%s is seeded with its label and direction', (code, label, metricType) => {
     expect(seed).toContain(`code: '${code}'`);
     const block = seed.slice(seed.indexOf(`code: '${code}'`)).slice(0, 700);
-    expect(migration0191).toContain(`'${code}'`);
+    expect(migration0192).toContain(`'${code}'`);
     expect(block).toContain(`label: '${label}'`);
     expect(block).toContain(`metricType: '${metricType}'`);
   });

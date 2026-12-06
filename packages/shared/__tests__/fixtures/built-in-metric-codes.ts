@@ -1,6 +1,6 @@
 /**
  * Every built-in site metric code, taken from the site_metrics seeds in migrations/ (0022, 0107, 0123, 0125, 0128,
- * 0131, 0135, 0136, 0144, 0145, 0146, 0150, 0152, 0156, 0158, 0159, 0161, 0169, 0174-0176, 0190, 0191) at authoring time.
+ * 0131, 0135, 0136, 0144, 0145, 0146, 0150, 0152, 0156, 0158, 0159, 0161, 0169, 0174-0176, 0190, 0192) at authoring time.
  * Checked in on purpose: the CI database has no seeded metrics, so a database test would pass vacuously.
  * Add a code here when a migration seeds a new built-in metric; the coverage test then asks for its meaning.
  */
