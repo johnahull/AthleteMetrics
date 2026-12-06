@@ -57,6 +57,8 @@
 
 > 0189 (athlete_form_reviews table, AM-FEAT-028 sprint form reviews: athlete_id and organization_id ON DELETE CASCADE, author_id and event_id ON DELETE SET NULL, unique (organization, athlete, video); plus the `push_form_reviews` / `email_form_reviews` notification preference columns; `_down` drops the table and the columns) is provisional: renumber at merge if another branch lands 0189 first (file, `_down`, test `migration-0189-athlete-form-reviews`, tracking row, this line). Needs `users`, `organizations` and `events`.
 
+> 0190 (`reports.result_notes` jsonb, nullable: coach overrides of the automatic result notes on individual reports, AM-FEAT-033 PR 2; `_down` drops the column) is provisional: renumber at merge if another branch lands 0190 first (file, `_down`, test `migration-0190-report-result-notes`, tracking row, this line).
+
 ## Current State (2025-10-30)
 
 ### Overview

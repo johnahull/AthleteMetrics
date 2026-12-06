@@ -17,14 +17,13 @@ import { TierBadge } from "@/components/benchmarks/TierBadge";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement, type MeasurementFormat } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
-import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { format } from "date-fns";
 import { captureTrendCharts } from "@/lib/chartExport";
 import { Lock } from "lucide-react";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useToast } from "@/hooks/use-toast";
 import { MetricExplanation } from "@/components/reports/MetricExplanation";
-import { ResultNote } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "@/components/reports/MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups, type MetricGroup } from "@shared/metric-order";
@@ -588,7 +587,7 @@ export default function PublicReport() {
                       </TableBody>
                     ))}
                   </Table>
-                  <ResultNotesGrowthLine athlete={athlete} />
+                  <ResultGrowthLine athlete={athlete} />
                 </CardContent>
               </Card>
             )}
