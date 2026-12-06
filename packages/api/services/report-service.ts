@@ -813,8 +813,9 @@ export class ReportService extends BaseService {
       if (runRows.length > 0) sprintRunMeasurements = runRows.map(toReportSprintRunRow);
     }
 
-    // Standalone fly drills in the report window, when selected: own query and cap, separate from the dash rows.
-    // Flies derived from dash gates are dropped here, since the slim rows do not carry calculationMetadata.
+    // Fly drills in the report window, when selected: own query and cap, separate from the dash rows. A Flying 20
+    // comes as its FLY20_TIME drill plus its two split legs (isSplit), one runId. Flies derived from dash gates
+    // (FLY10s and FLY20_TIME) are dropped here, since the slim rows do not carry calculationMetadata.
     // Known limit (accepted, no backfill): derivedFrom only marks imports since #791; dash-derived flies imported
     // before it carry no marker and are served as standalone device flies, so those days can count a fly twice.
     let flyRunMeasurements: FlyRunMeasurement[] | undefined;
@@ -825,7 +826,7 @@ export class ReportService extends BaseService {
         eq(measurements.isVerified, true),
         gte(measurements.date, startDate),
         lte(measurements.date, endDate),
-        inArray(measurements.metric, [...Object.keys(FLY10_RUN_IN_YD), MetricCodes.FLY10M_TIME]),
+        inArray(measurements.metric, [...Object.keys(FLY10_RUN_IN_YD), MetricCodes.FLY10M_TIME, MetricCodes.FLY20_TIME]),
         sql`(${measurements.calculationMetadata}->>'derivedFrom') IS NULL`,
       ];
       if (config.eventId) flyConditions.push(eq(measurements.eventId, config.eventId));
@@ -844,8 +845,8 @@ export class ReportService extends BaseService {
         .from(measurements)
         .where(and(...flyConditions))
         // Deterministic, so the cap always cuts at the same row: newest date first, a run's rows together. The cap
-        // can still cut between the two legs of a 20 yd zone (by design: no zone-aware cap), so readers must
-        // tolerate a one-leg zone.
+        // can still cut inside a Flying 20 run (by design: no run-aware cap), so readers must tolerate a run with
+        // a row missing.
         .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
         .limit(REPORT_FLY_RUN_ROW_CAP);
       if (flyRows.length > 0) flyRunMeasurements = flyRows.map(toReportFlyRunRow);

@@ -35,9 +35,9 @@ export function toReportSprintRunRow(
 }
 
 /**
- * Most standalone fly rows one report carries; separate from the dash cap so neither crowds out the other. A fly
- * rep is one row (two for a 20 yd zone), so this is far more than the flying runs display shows. The cap can cut
- * between the two legs of a zone, so readers must tolerate a one-leg zone.
+ * Most fly rows one report carries; separate from the dash cap so neither crowds out the other. A fly rep is one
+ * row (three for a Flying 20: drill and two split legs), so this is far more than the flying runs display shows.
+ * The cap can cut inside a Flying 20 run, so readers must tolerate a drill with a leg missing (or legs alone).
  */
 export const REPORT_FLY_RUN_ROW_CAP = 1000;
 
@@ -56,6 +56,7 @@ export function toReportFlyRunRow(
     organizationId: row.organizationId,
     importBatchId: row.importBatchId,
     runId: row.calculationMetadata?.runId ?? null,
+    isSplit: row.calculationMetadata?.formula === 'direct_import_split',
     // Readers use source to keep non-device flies out of device sessions
     source: classifyFlyRunSource(row),
   };

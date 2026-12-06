@@ -18,7 +18,9 @@ export interface SprintRunMeasurement {
 }
 
 /**
- * One standalone fly drill row (FLY10_TIME* / FLY10M_TIME) as the flying runs display needs it. Frozen verbatim
+ * One fly row (FLY10_TIME*, FLY10M_TIME, FLY20_TIME) as the flying runs display needs it. A DashR Flying 20 run is
+ * a FLY20_TIME drill row plus its two 10 yd legs as split rows (FLY10_TIME, FLY10_TIME_RI30), all with one runId;
+ * older imports stored those legs as two unlinked single flies, which show as such. Frozen verbatim
  * into public snapshots like SprintRunMeasurement, so it carries no notes, file names or coach ids. Reports only
  * carry verified rows that are not derived from dash gates (filtered on the server before slimming).
  */
@@ -29,8 +31,10 @@ export interface FlyRunMeasurement {
   isVerified: boolean;
   organizationId: string | null;
   importBatchId: string | null;
-  /** Device import run id; both legs of one 20 yd zone share it. Null for photo and manual flies */
+  /** Device import run id; a Flying 20 drill and its split legs share it. Null for photo and manual flies */
   runId: string | null;
+  /** A split leg of a device drill (a Flying 20's FLY10_TIME / FLY10_TIME_RI30), not a fly run of its own */
+  isSplit: boolean;
   /** How the fly was recorded: a device import (gates), a photo (OCR) import or manual entry (see classifyFlyRunSource) */
   source: FlyRunSource;
 }

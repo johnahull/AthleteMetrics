@@ -81,6 +81,7 @@ describe('toReportFlyRunRow', () => {
       importBatchId: 'batch-1',
       runId: 'zone-run-1',
       source: 'device',
+      isSplit: false,
     });
   });
 
@@ -115,5 +116,24 @@ describe('classifyFlyRunSource', () => {
     expect(classifyFlyRunSource({ importSource: null, notes: null })).toBe('manual');
     expect(classifyFlyRunSource({})).toBe('manual');
     expect(classifyFlyRunSource({ notes: 'Edited: OCR Import - Raw' })).toBe('manual');
+  });
+});
+
+describe('toReportFlyRunRow isSplit', () => {
+  const leg = {
+    metric: 'FLY10_TIME_RI30', value: '1.080', date: '2026-03-01', isVerified: true, organizationId: 'org-1',
+    importBatchId: 'batch-1', importSource: 'dashr_csv', notes: 'Split from FLY20_TIME — imported from f.csv',
+    calculationMetadata: {
+      formula: 'direct_import_split', parentMetric: 'FLY20_TIME', runId: 'fly20-run', sourceValues: {}, calculatedAt: '2026-03-01T00:00:00Z',
+    },
+  };
+
+  it('flags a split leg of a Flying 20 run and keeps its run id', () => {
+    expect(toReportFlyRunRow(leg)).toMatchObject({ isSplit: true, runId: 'fly20-run', source: 'device' });
+  });
+
+  it('is false for a drill row and for rows without metadata', () => {
+    expect(toReportFlyRunRow({ ...leg, metric: 'FLY20_TIME', calculationMetadata: { ...leg.calculationMetadata, formula: 'direct_import', parentMetric: undefined } }).isSplit).toBe(false);
+    expect(toReportFlyRunRow({ ...leg, importSource: null, notes: null, calculationMetadata: null }).isSplit).toBe(false);
   });
 });

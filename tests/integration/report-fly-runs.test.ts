@@ -170,7 +170,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     ]);
     expect(rows.find(r => r.value === '1.120')).toEqual({
       metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id,
-      importBatchId: 'batch-1', runId: 'zone-1', source: 'device',
+      importBatchId: 'batch-1', runId: 'zone-1', source: 'device', isSplit: false,
     });
     expect(rows.find(r => r.value === '1.150')).toMatchObject({ source: 'photo', runId: null, importBatchId: null });
     const body = JSON.stringify(rows);
@@ -179,6 +179,40 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(body).not.toContain(testCoach.id);
     // The dash section is off: no dash rows ride along
     expect(response.body.sprintRunMeasurements).toBeUndefined();
+  });
+
+  it('carries a Flying 20 run as its FLY20_TIME drill plus its two split legs under one run id', async () => {
+    const device = { importBatchId: 'batch-20', importSource: 'dashr_csv', notes: 'Imported from f.csv' };
+    // As the import writes a DashR Flying 20 (Start 20, gate at 10): the drill row and two split rows of one run
+    await seedFly({ metric: 'FLY20_TIME', value: '2.200', date: '2026-03-10', ...device, calculationMetadata: importMeta('fly20-run', { runIndex: 0, runAt: '2026-03-10T10:00:00' }) });
+    for (const [metric, value] of [['FLY10_TIME', '1.120'], ['FLY10_TIME_RI30', '1.080']]) {
+      await seedFly({
+        metric, value, date: '2026-03-10', ...device, notes: 'Split from FLY20_TIME — imported from f.csv',
+        calculationMetadata: importMeta('fly20-run', { formula: 'direct_import_split', parentMetric: 'FLY20_TIME', runIndex: 0 }),
+      });
+    }
+    // Excluded: a FLY20_TIME derived from a 40 yd dash
+    await seedFly({ metric: 'FLY20_TIME', value: '2.100', date: '2026-03-10', ...device, calculationMetadata: importMeta('dash-run', { derivedFrom: 'DASH_40YD splits' }) });
+    // A #831 pair (two separate legs, own run ids, no FLY20_TIME) stays two ordinary single flies
+    await seedFly({ metric: 'FLY10_TIME', value: '1.130', date: '2026-03-09', ...device, calculationMetadata: importMeta('old-leg-1', { runIndex: 0 }) });
+    await seedFly({ metric: 'FLY10_TIME_RI30', value: '1.090', date: '2026-03-09', ...device, calculationMetadata: importMeta('old-leg-2', { runIndex: 0 }) });
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.flyRunMeasurements as any[];
+    expect(rows.filter(r => r.runId === 'fly20-run').map(r => `${r.metric}:${r.value}:${r.isSplit}`).sort()).toEqual([
+      'FLY10_TIME:1.120:true', 'FLY10_TIME_RI30:1.080:true', 'FLY20_TIME:2.200:false',
+    ]);
+    expect(rows.some(r => r.value === '2.100')).toBe(false);
+    expect(rows.filter(r => r.date === '2026-03-09').map(r => `${r.metric}:${r.runId}:${r.isSplit}`).sort()).toEqual([
+      'FLY10_TIME:old-leg-1:false', 'FLY10_TIME_RI30:old-leg-2:false',
+    ]);
+    // The run's three rows are adjacent (date, then run id), so a cap never interleaves them with another run
+    const at = rows.map((r, i) => (r.runId === 'fly20-run' ? i : -1)).filter(i => i >= 0);
+    expect(at[2] - at[0]).toBe(2);
+    expect(JSON.stringify(rows)).not.toContain('Split from');
+    expect(JSON.stringify(rows)).not.toContain('parentMetric');
   });
 
   it('has its own cap (REPORT_FLY_RUN_ROW_CAP), keeps the newest, and leaves the dash rows alone', async () => {
@@ -205,15 +239,16 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(response.body.sprintRunMeasurements.map((r: any) => r.metric)).toEqual(['DASH_40YD']);
   });
 
-  it('orders by date then run id, so the cap cuts at a predictable row (splitting a zone between its legs is intended)', async () => {
+  it('orders by date then run id, so the cap cuts at a predictable row (cutting inside a Flying 20 run is intended)', async () => {
     const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv' };
-    // CAP - 1 newer rows, then two zones on one older date: the one slot left goes to the run that sorts first,
-    // whatever the insert order. Only one leg of that zone is served: intended, readers tolerate a one-leg zone.
-    const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP - 1 }, () => ({ ...base, metric: 'FLY10_TIME_RI10', value: '1.200', date: '2026-03-20' }));
+    // CAP - 2 newer rows, then two Flying 20 runs (3 rows each) on one older date: the two slots left go to the run
+    // that sorts first, whatever the insert order. That run is served with a row missing: intended, readers cope.
+    const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP - 2 }, () => ({ ...base, metric: 'FLY10_TIME_RI10', value: '1.200', date: '2026-03-20' }));
     await db.insert(measurements).values(filler);
-    for (const runId of ['zone-b', 'zone-a']) {
+    for (const runId of ['run-b', 'run-a']) {
+      await seedFly({ metric: 'FLY20_TIME', value: '2.200', date: '2026-03-10', importBatchId: 'b', calculationMetadata: importMeta(runId) });
       for (const metric of ['FLY10_TIME', 'FLY10_TIME_RI30']) {
-        await seedFly({ metric, value: '1.100', date: '2026-03-10', importSource: 'dashr_csv', importBatchId: 'b', calculationMetadata: importMeta(runId) });
+        await seedFly({ metric, value: '1.100', date: '2026-03-10', importBatchId: 'b', calculationMetadata: importMeta(runId, { formula: 'direct_import_split', parentMetric: 'FLY20_TIME' }) });
       }
     }
 
@@ -221,8 +256,8 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
 
     expect(response.status).toBe(200);
     const kept = (response.body.flyRunMeasurements as any[]).filter(r => r.date === '2026-03-10');
-    expect(kept).toHaveLength(1);
-    expect(kept[0].runId).toBe('zone-a');
+    expect(kept).toHaveLength(2);
+    expect(kept.every(r => r.runId === 'run-a')).toBe(true);
   });
 
   it('pins the accepted legacy limit: a device fly with no derivedFrom marker is served as a standalone fly', async () => {
@@ -273,7 +308,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(created.status).toBe(201);
     const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
     expect((snapshot.snapshotData as any).flyRunMeasurements).toEqual([
-      { metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id, importBatchId: null, runId: null, source: 'device' },
+      { metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id, importBatchId: null, runId: null, source: 'device', isSplit: false },
     ]);
 
     const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
