@@ -81,11 +81,11 @@ export function segmentMph(distance: number, seconds: number, unit: SprintUnit):
 
 export const formatMph = (mph: number | null): string => (mph === null ? '–' : mph.toFixed(1));
 
-/** Top mph of a dash run: its fastest segment, never the 0–10 start; null when only that one exists */
+/** Top mph of a dash run: its fastest 10-wide segment, never the 0–10 start; null when it has none */
 export function dashTopMph(intervals: SprintInterval[], unit: SprintUnit): number | null {
   let top: number | null = null;
   for (const i of intervals) {
-    if (i.from === 0) continue;
+    if (i.from === 0 || i.to - i.from !== 10) continue;
     const mph = segmentMph(i.to - i.from, i.time, unit);
     if (mph !== null && (top === null || mph > top)) top = mph;
   }

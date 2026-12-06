@@ -71,16 +71,24 @@ describe('segmentMph', () => {
 });
 
 describe('dashTopMph', () => {
-  it('takes the fastest segment but never the 0-10 one', () => {
+  it('takes the fastest 10-wide segment, never the 0-10 one even when it is the fastest', () => {
     const top = dashTopMph(
       [
         { from: 0, to: 10, time: 0.5 },
-        { from: 10, to: 20, time: 1.1, runInYd: 10 },
-        { from: 20, to: 40, time: 2.0 },
+        { from: 10, to: 20, time: 1.2, runInYd: 10 },
+        { from: 20, to: 30, time: 1.1, runInYd: 20 },
       ],
       'YD',
     );
-    expect(top).toBeCloseTo(segmentMph(20, 2.0, 'YD')!, 10);
+    expect(top).toBeCloseTo(segmentMph(10, 1.1, 'YD')!, 10);
+  });
+
+  it('ignores segments that are not 10 wide (the column is Top 10 yd mph)', () => {
+    // 20-40 at 10 yd/s would beat 10-20 at ~9.1 yd/s
+    const top = dashTopMph([{ from: 10, to: 20, time: 1.1, runInYd: 10 }, { from: 20, to: 40, time: 2.0 }], 'YD');
+    expect(top).toBeCloseTo(segmentMph(10, 1.1, 'YD')!, 10);
+    expect(dashTopMph([{ from: 5, to: 10, time: 0.4 }], 'YD')).toBeNull();
+    expect(dashTopMph([{ from: 10, to: 40, time: 3.5 }], 'M')).toBeNull();
   });
 
   it('is null when a run has only a 0-10 segment', () => {

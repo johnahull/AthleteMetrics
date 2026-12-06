@@ -379,26 +379,25 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
 
   const runCountLabel = `${allSummary.runCount} ${allSummary.runCount === 1 ? 'run' : 'runs'}`;
   const collapsedSummary = allSummary.bestFinal
-    ? `Best ${allSummary.bestFinal.distance} ${UNIT_SUFFIX[unit]} ${allSummary.bestFinal.time.toFixed(2)} s · ${runCountLabel}`
-    : runCountLabel;
+    ? `Best ${allSummary.bestFinal.distance} ${UNIT_SUFFIX[unit]} ${allSummary.bestFinal.time.toFixed(2)} s · ${runCountLabel} (all time)`
+    : `${runCountLabel} (all time)`;
 
   return (
     <Collapsible open={!collapsed} onOpenChange={(open) => setCollapsed(!open)} asChild>
       <Card className={cn("bg-white", className)}>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <h2 id="sprint-runs-heading" className="text-xl font-semibold text-gray-900">
               <CollapsibleTrigger asChild>
                 <button
                   type="button"
-                  aria-label={collapsed ? 'Expand Sprint runs' : 'Collapse Sprint runs'}
-                  className="rounded-sm text-gray-600 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <ChevronDown className={cn('h-5 w-5 transition-transform', collapsed && '-rotate-90')} aria-hidden />
+                  <ChevronDown className={cn('h-5 w-5 text-gray-600 transition-transform', collapsed && '-rotate-90')} aria-hidden />
+                  Sprint runs
                 </button>
               </CollapsibleTrigger>
-              <h2 id="sprint-runs-heading" className="text-xl font-semibold text-gray-900">Sprint runs</h2>
-            </div>
+            </h2>
             {collapsed && <p className="mt-1 text-sm text-gray-600 tabular-nums">{collapsedSummary}</p>}
           </div>
           {!collapsed && (
