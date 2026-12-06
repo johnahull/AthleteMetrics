@@ -56,7 +56,7 @@ export function toReportFlyRunRow(
     organizationId: row.organizationId,
     importBatchId: row.importBatchId,
     runId: row.calculationMetadata?.runId ?? null,
-    // Readers use source to keep non-device flies out of device sessions; reports drop 'manual' rows
+    // Readers use source to keep non-device flies out of device sessions
     source: classifyFlyRunSource(row),
   };
 }

@@ -123,7 +123,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
       units: 's',
       organizationId: testOrg.id,
       isVerified: true,
-      importSource: 'dashr_csv', // a device fly unless the test says otherwise: manual flies never reach the payload
+      importSource: 'dashr_csv', // a device fly unless the test says otherwise
       ...over,
     }).returning();
     return row;
@@ -282,7 +282,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(JSON.stringify(served.body)).not.toContain('felt quick');
   });
 
-  it('keeps manual (hand-timed) flies out of the payload and the snapshot; device and photo flies stay', async () => {
+  it('counts typed-in (manual) flies: payload and snapshot carry them with device and photo flies', async () => {
     await seedFly({ metric: 'FLY10_TIME', value: '1.100', date: '2026-03-10' });
     await seedFly({ metric: 'FLY10_TIME', value: '1.200', date: '2026-03-10', importSource: null, notes: 'OCR Import - Raw: 1.20 (Confidence: 90%)' });
     await seedFly({ metric: 'FLY10_TIME', value: '1.300', date: '2026-03-10', importSource: null, notes: 'hand timed' });
@@ -293,16 +293,23 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(created.status).toBe(201);
     const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
     const frozen = (snapshot.snapshotData as any).flyRunMeasurements as any[];
-    expect(frozen.map(r => `${r.value}:${r.source}`).sort()).toEqual(['1.100:device', '1.200:photo']);
+    expect(frozen.map(r => `${r.value}:${r.source}`).sort()).toEqual(['1.100:device', '1.200:photo', '1.300:manual', '1.400:manual']);
+    expect(JSON.stringify(frozen)).not.toContain('hand timed');
+
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    expect((served.body.snapshotData.flyRunMeasurements as any[]).filter(r => r.source === 'manual')).toHaveLength(2);
   });
 
-  it('leaves the payload out when the only flies are manual', async () => {
+  it('carries the payload when the only flies are manual', async () => {
     await seedFly({ metric: 'FLY10_TIME', value: '1.300', date: '2026-03-10', importSource: null });
 
     const response = await generate((await createIndividualReport(flyConfig())).id);
 
     expect(response.status).toBe(200);
-    expect(response.body.flyRunMeasurements).toBeUndefined();
+    expect(response.body.flyRunMeasurements).toEqual([
+      expect.objectContaining({ metric: 'FLY10_TIME', value: '1.300', source: 'manual', runId: null }),
+    ]);
   });
 
   it('serves an old snapshot without the field', async () => {
