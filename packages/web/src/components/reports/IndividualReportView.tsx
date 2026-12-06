@@ -26,9 +26,11 @@ import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
+import { ResultNote } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups } from "@shared/metric-order";
+import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { ReportMetricsGlossary } from "./ReportMetricsGlossary";
 import { TrendSection } from "@/components/reports/TrendSection";
 import { PercentileRadarSection } from "@/components/reports/PercentileRadarSection";
@@ -238,6 +240,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                   const percentile = athlete.percentiles[metricCode];
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
+                  const resultNote = athlete.resultNotes?.[metricCode];
                   const metricLabel = metricLabels?.[metricCode] || metricCode;
                   const unit = metricUnits?.[metricCode] || '';
                   const durationFormat = metricFormats?.[metricCode];
@@ -282,6 +285,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                       <TableCell>
                         {benchmarks.length > 0 ? (
                           <div className="space-y-2">
+                            <ResultNote result={resultNote} />
                             {benchmarks.map((b: any, idx: number) => (
                               <div key={idx}>
                                 {b.tierName ? (
@@ -313,12 +317,14 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                                       : isFly10Metric(metricCode)
                                       ? formatFly10Dual(b.benchmarkValue)
                                       : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
-                                    <Badge
-                                      variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                      className="ml-2"
-                                    >
-                                      {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                    </Badge>
+                                    {!resultNote && (
+                                      <Badge
+                                        variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                        className="ml-2"
+                                      >
+                                        {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                      </Badge>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -334,6 +340,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                 </TableBody>
               ))}
             </Table>
+            <ResultNotesGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}

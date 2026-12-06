@@ -24,6 +24,7 @@ import {
   type ReportBenchmark,
   type MetricType,
 } from '@shared/schema';
+import { buildIndividualResultNotes, isUnder16, type MetricResultNote } from './result-note';
 import { isUnder13OrUnknownDob } from '@shared/coppa-utils';
 import { eq, and, or, isNull, gte, lte, inArray, desc, sql, like } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -106,6 +107,10 @@ interface AthletePerformance {
   teamAverages: Record<string, number>;
   compositeIndex?: number;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Individual reports only: status chip band and note per metric (AM-FEAT-033); absent on older reports and snapshots */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True when the growth-timing line is shown once under the results (athlete under 16 on the report date) */
+  resultNotesGrowthLine?: boolean;
 }
 
 interface TeamStatistics {
@@ -578,6 +583,8 @@ export class ReportService extends BaseService {
     // Calculate date range
     const { startDate, endDate } = this.calculateDateRange(config.timeframe);
 
+    const todayYmd = new Date().toISOString().slice(0, 10);
+
     // Get athlete data
     const athlete = await db
       .select()
@@ -793,6 +800,9 @@ export class ReportService extends BaseService {
       eventPercentiles,
       teamAverages,
       benchmarkComparisons,
+      resultNotes: buildIndividualResultNotes(benchmarkComparisons),
+      // Age when the results were taken: the end of the report window, not today (an athlete who was 15 then is still shown the line)
+      resultNotesGrowthLine: isUnder16(athlete.birthDate, endDate < todayYmd ? endDate : todayYmd),
     };
 
     // Get metric display labels and units

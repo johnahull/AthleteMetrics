@@ -41,11 +41,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
+import { ResultNote } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
+import { ResultNotesGrowthLine } from "@/components/reports/ResultNotesGrowthLine";
 import { MetricGroupRowHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { isLowerBetter, sortAthletesByMetric, sortAthletesByName, getBenchmarkLabel } from "@/lib/report-utils";
@@ -238,6 +240,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                   const percentile = athlete.percentiles[metricCode];
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
+                  const resultNote = athlete.resultNotes?.[metricCode];
                   const metricLabel = resolveLabel(metricCode);
                   const unit = metricUnits?.[metricCode] || "";
 
@@ -272,18 +275,21 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                       <TableCell>
                         {benchmarks.length > 0 ? (
                           <div className="space-y-1">
+                            <ResultNote result={resultNote} />
                             {benchmarks.map((b: BenchmarkComparison, idx: number) => (
                               <div key={idx} className="text-sm">
                                 <span className="font-medium">{b.benchmarkName}:</span>{" "}
                                 {isFly10Metric(metricCode)
                                   ? formatFly10Dual(b.benchmarkValue)
                                   : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ""}`)}
-                                <Badge
-                                  variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                  className="ml-2"
-                                >
-                                  {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                </Badge>
+                                {!resultNote && (
+                                  <Badge
+                                    variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                    className="ml-2"
+                                  >
+                                    {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                  </Badge>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -297,6 +303,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                 </TableBody>
               ))}
             </Table>
+            <ResultNotesGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}
