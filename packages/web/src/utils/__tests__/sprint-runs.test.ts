@@ -5,6 +5,7 @@ import {
   groupSprintRuns,
   localDateString,
   summarizeSprintRuns,
+  summarizeWindowChange,
   type SprintRunMeasurement,
 } from '../sprint-runs';
 
@@ -405,5 +406,88 @@ describe('describeInterval', () => {
       'YD',
     )[0];
     expect(describeInterval(r, r.intervals[0])).toBe('5–10 yd span: 1.840 − 1.030 = 0.810 s');
+  });
+});
+
+describe('summarizeWindowChange', () => {
+  /** A 40 yd dash with only the final time that matters here */
+  const d40 = (runId: string, date: string, final: number) => dash40(runId, date, [1.85, 3.15, 4.35, final]);
+  const change = (rows: SprintRunMeasurement[], unit: 'YD' | 'M' = 'YD') => summarizeWindowChange(groupSprintRuns(rows, unit));
+
+  it('compares the best of the first session with the best of the last two sessions', () => {
+    const c = change([
+      ...d40('a1', '2026-01-10', 5.6),
+      ...d40('a2', '2026-01-10', 5.5), // the first session's best: its cold first rep is not the start
+      ...d40('b', '2026-03-01', 5.45),
+      ...d40('c', '2026-05-01', 5.3),
+      ...d40('d', '2026-06-01', 5.35),
+    ]);
+    expect(c).toEqual({
+      distance: 40,
+      first: { date: '2026-01-10', time: 5.5 },
+      recent: { fromDate: '2026-05-01', toDate: '2026-06-01', time: 5.3 },
+      change: -0.2,
+      pct: expect.closeTo(-3.636, 3),
+      withinNoise: false,
+    });
+  });
+
+  it('is null with fewer than two sessions, even with several runs on one date', () => {
+    expect(change([...d40('a', '2026-01-10', 5.6), ...d40('b', '2026-01-10', 5.5)])).toBeNull();
+    expect(change([])).toBeNull();
+  });
+
+  it('with two sessions compares the first with the second only', () => {
+    const c = change([...d40('a', '2026-01-10', 5.5), ...d40('b', '2026-02-10', 5.7)]);
+    expect(c?.recent).toEqual({ fromDate: '2026-02-10', toDate: '2026-02-10', time: 5.7 });
+    expect(c?.change).toBeCloseTo(0.2, 10);
+    expect(c?.withinNoise).toBe(false);
+  });
+
+  it('calls a change under 2% within normal variation, and exactly 2% a real change', () => {
+    expect(change([...d40('a', '2026-01-10', 5.0), ...d40('b', '2026-02-10', 4.901)])?.withinNoise).toBe(true);
+    expect(change([...d40('a', '2026-01-10', 5.0), ...d40('b', '2026-02-10', 4.9)])?.withinNoise).toBe(false);
+    expect(change([...d40('a', '2026-01-10', 5.0), ...d40('b', '2026-02-10', 5.1)])?.withinNoise).toBe(false);
+    expect(change([...d40('a', '2026-01-10', 5.0), ...d40('b', '2026-02-10', 5.0)])).toMatchObject({ change: 0, pct: 0, withinNoise: true });
+  });
+
+  it('on a tie keeps the same time either way', () => {
+    const c = change([...d40('a', '2026-01-10', 5.4), ...d40('b', '2026-01-10', 5.4), ...d40('c', '2026-02-10', 5.4), ...d40('d', '2026-03-10', 5.4)]);
+    expect(c).toMatchObject({ first: { date: '2026-01-10', time: 5.4 }, recent: { time: 5.4 }, change: 0 });
+  });
+
+  it('leaves pooled rows out', () => {
+    const c = change([
+      m({ metric: 'DASH_40YD', value: 4.0, date: '2026-01-01' }), // manual entry: pooled, no Final Time
+      ...d40('a', '2026-01-10', 5.5),
+      ...d40('b', '2026-02-10', 5.3),
+    ]);
+    expect(c?.first).toEqual({ date: '2026-01-10', time: 5.5 });
+  });
+
+  it('uses the distance with most runs and never mixes distances', () => {
+    const d20 = (runId: string, date: string, final: number) => [
+      m({ metric: 'DASH_20YD', value: final, date, runId }),
+      m({ metric: 'DASH_10YD', value: 1.8, date, runId, split: true, parentMetric: 'DASH_20YD' }),
+    ];
+    const c = change([
+      ...d20('x', '2025-12-01', 2.9), // a 20 yd run older than every 40: not the start
+      ...d40('a', '2026-01-10', 5.5),
+      ...d40('b', '2026-02-10', 5.4),
+      ...d40('c', '2026-03-10', 5.3),
+      ...d20('y', '2026-04-01', 2.8),
+    ]);
+    expect(c?.distance).toBe(40);
+    expect(c?.first.date).toBe('2026-01-10');
+    expect(c?.recent).toEqual({ fromDate: '2026-02-10', toDate: '2026-03-10', time: 5.3 });
+  });
+
+  it('works on meters', () => {
+    const m30 = (runId: string, date: string, final: number) => [
+      m({ metric: 'DASH_30M', value: final, date, runId }),
+      m({ metric: 'DASH_10M', value: 1.9, date, runId, split: true, parentMetric: 'DASH_30M' }),
+    ];
+    const c = change([...m30('a', '2026-01-10', 4.4), ...m30('b', '2026-02-10', 4.2)], 'M');
+    expect(c).toMatchObject({ distance: 30, first: { time: 4.4 }, recent: { time: 4.2 }, withinNoise: false });
   });
 });

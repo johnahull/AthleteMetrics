@@ -1,6 +1,6 @@
 import type { FlyRunMeasurement } from '@shared/report-sprint-runs-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintUnit } from './sprint-runs';
+import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
 
 export type { FlyRunMeasurement };
 
@@ -110,6 +110,16 @@ export function dashTopMph(intervals: SprintInterval[], unit: SprintUnit): numbe
     if (mph !== null && (top === null || mph > top)) top = mph;
   }
   return top;
+}
+
+/** Fastest Top 10 mph over dash runs (newest first), with its date; the older run on a tie; null when none has one */
+export function bestTopMph(runs: SprintRun[]): { mph: number; date: string } | null {
+  let best: { mph: number; date: string } | null = null;
+  for (const run of runs) {
+    const mph = run.pooled ? null : dashTopMph(run.intervals, run.unit);
+    if (mph !== null && (best === null || mph >= best.mph)) best = { mph, date: run.date };
+  }
+  return best;
 }
 
 const FLY20_DRILL = 'FLY20_TIME';
