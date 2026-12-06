@@ -151,7 +151,8 @@ interface RepDraft {
 }
 
 function toRep(key: string, draft: RepDraft): FlyRep {
-  // A re-imported duplicate under one run id repeats a run-in (or the drill): keep the fastest
+  // A re-imported duplicate under one run id repeats a run-in (or the drill): keep the fastest of each on its own,
+  // so the drill and the legs may come from different imports of the same run
   const byRunIn = new Map<number | null, FlyLeg>();
   for (const l of draft.legs) {
     const cur = byRunIn.get(l.runInYd);
@@ -216,8 +217,8 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
       repCount: reps.length,
       bestTopMph: best,
       lowestTopMph: lowest,
-      // floor: 100 only when the lowest equals the best
-      lowestPctOfBest: best === null || lowest === null ? null : Math.floor((lowest / best) * 100),
+      // floor: 100 only when the lowest equals the best; 1e-9 keeps 96% from becoming 95.999... -> 95
+      lowestPctOfBest: best === null || lowest === null ? null : Math.floor((lowest / best) * 100 + 1e-9),
       single: reps.length === 1,
     });
   }
@@ -260,7 +261,9 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
   for (const s of sessions) {
     for (const rep of s.reps) {
       for (const leg of rep.legs) {
-        byRunIn.set(leg.runInYd, [...(byRunIn.get(leg.runInYd) ?? []), { time: leg.time, mph: leg.mph, date: s.date }]);
+        const group = byRunIn.get(leg.runInYd) ?? [];
+        group.push({ time: leg.time, mph: leg.mph, date: s.date });
+        byRunIn.set(leg.runInYd, group);
       }
       if (rep.drill) drills.push({ ...rep.drill, date: s.date });
     }

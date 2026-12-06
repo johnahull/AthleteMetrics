@@ -260,7 +260,7 @@ describe('groupFlyDrills', () => {
     expect(groupFlyDrills([], 'YD')).toEqual([]);
   });
 
-  it('keeps the fastest leg and the fastest drill of a re-imported duplicate under one run id', () => {
+  it('keeps the fastest leg and the fastest drill of a re-imported duplicate separately (they may mix imports)', () => {
     const [s] = groupFlyDrills([...fly20('a', 2.05, 1.03, 1.02), ...fly20('a', 2.01, 1.04, 0.99)], 'YD');
     expect(s.repCount).toBe(1);
     expect(s.reps[0].drill!.time).toBe(2.01);
@@ -275,6 +275,10 @@ describe('groupFlyDrills', () => {
       groupFlyDrills([f({ metric: 'FLY10_TIME', value: a, runId: 'a' }), f({ metric: 'FLY10_TIME', value: b, runId: 'b' })], 'YD')[0]
         .lowestPctOfBest;
     expect(pct(1.0, 1.004)).toBe(99);
+    // whole percentages must survive float error (0.96 / 1.0 is 95.999... in floating point)
+    expect(pct(0.96, 1.0)).toBe(96);
+    expect(pct(0.99, 1.1)).toBe(90);
+    expect(pct(1.02, 1.36)).toBe(75);
     expect(pct(1.0, 1.0)).toBe(100);
   });
 
