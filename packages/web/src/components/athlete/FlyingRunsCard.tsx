@@ -77,7 +77,7 @@ const TILE_LABEL = (t: FlyTile) => (t.kind === 'fly20' ? '20 yd fly' : t.kind ==
 
 function FlyTiles({ summary }: { summary: FlySummary }) {
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       {summary.tiles.map(t => {
         const label = TILE_LABEL(t);
         return (
@@ -148,12 +148,12 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
   const yards = unit === 'YD';
   return (
     <>
-      {/* Yards: fixed widths and a minimum width, so the table scrolls sideways inside its box on a phone */}
-      <Table aria-label="Fly drill history" className={cn(yards && 'table-fixed min-w-[840px]')}>
+      {/* Fixed widths and a minimum width, so the table scrolls sideways inside its box on a phone */}
+      <Table aria-label="Fly drill history" className={cn('table-fixed', yards ? 'min-w-[840px]' : 'min-w-[560px]')}>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col" className={cn(yards && 'w-[13%]')}>Date</TableHead>
-            <TableHead scope="col" className={cn(yards && 'w-[23%]')}>Fly</TableHead>
+            <TableHead scope="col" className={yards ? 'w-[13%]' : 'w-[22%]'}>Date</TableHead>
+            <TableHead scope="col" className={yards ? 'w-[23%]' : 'w-[58%]'}>Fly</TableHead>
             {yards && (
               <>
                 <TableHead scope="col" className="w-[7%] text-right text-gray-500">0–10</TableHead>
@@ -163,7 +163,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
               </>
             )}
             {/* An average over the 10 yd (or m) fly, not peak speed */}
-            <TableHead scope="col" className={cn('text-right', yards && 'w-[11%]')}>{`Top 10 ${yards ? 'yd' : 'm'} mph`}</TableHead>
+            <TableHead scope="col" className={cn('text-right', yards ? 'w-[11%]' : 'w-[20%]')}>{`Top 10 ${yards ? 'yd' : 'm'} mph`}</TableHead>
             {yards && <TableHead scope="col" className="w-[19%]">Other run-in</TableHead>}
           </TableRow>
         </TableHeader>
