@@ -227,3 +227,29 @@ describe("a saved eval whose stored selection is empty", () => {
     expect(buildInitialValues({ defaults: saved, settings: undefined, age: null }).preset).toBe("high_school");
   });
 });
+
+describe("toRequest: result notes (AM-FEAT-033)", () => {
+  const ctx = { offered, hasPrior: true };
+
+  it("sends the coach's note and the not-representative flag for selected metrics only", () => {
+    const built = toRequest(
+      { ...base, resultNotes: { DASH_10: { text: "Great start.", hidden: false }, CMJ_HOH: { text: "", hidden: true }, GONE: { text: "Not selected.", hidden: false } } },
+      ctx,
+    );
+    expect(built.ok).toBe(true);
+    if (built.ok) expect(built.body.resultNotesOverride).toEqual({ DASH_10: { text: "Great start." }, CMJ_HOH: { hidden: true } });
+  });
+
+  it("sends nothing when no note was edited", () => {
+    const built = toRequest({ ...base, resultNotes: { DASH_10: { text: "", hidden: false } } }, ctx);
+    expect(built.ok).toBe(true);
+    if (built.ok) expect(built.body.resultNotesOverride).toEqual({});
+    const none = toRequest(base, ctx);
+    if (none.ok) expect(none.body.resultNotesOverride).toBeUndefined();
+  });
+
+  it("rejects a note with injury wording", () => {
+    const built = toRequest({ ...base, resultNotes: { DASH_10: { text: "Watch the injury.", hidden: false } } }, ctx);
+    expect(built.ok).toBe(false);
+  });
+});

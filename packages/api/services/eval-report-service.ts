@@ -13,6 +13,7 @@ import type { DisplayFormat } from "@shared/duration-format";
 import { eventCalendarDate } from "./event-measurements-service";
 import { selectSameRunSources } from "./same-run-sources";
 import { movementBand } from "./eval-report/mqi-band";
+import { autoResultNote, resultBand, trendBand } from "./result-note";
 import {
   EVAL_METRIC_CODES,
   METRIC_LABELS,
@@ -69,7 +70,13 @@ export interface EvalAssemblyInput {
   selection: EvalSelectionInput;
   load: LoadLevel | null;
   coachNote: string | null;
-  overrides: { strengths?: readonly string[]; developmentAreas?: readonly string[]; limiter?: string | null };
+  overrides: {
+    strengths?: readonly string[];
+    developmentAreas?: readonly string[];
+    limiter?: string | null;
+    /** AM-FEAT-033: the coach's own note, or "not representative" (hidden), keyed by logical key or metric code */
+    resultNotes?: Readonly<Record<string, { text?: string; hidden?: boolean }>>;
+  };
 }
 
 const KNOWN_KEYS = new Set<string>(Object.keys(EVAL_METRIC_CODES));
@@ -90,6 +97,12 @@ function scopedBests(input: EvalAssemblyInput, eventId: string, rows: readonly E
 function ageOf(input: EvalAssemblyInput): number | null {
   const age = input.athlete.birthDate ? ageAtDate(input.athlete.birthDate, input.event.date) : Number.NaN;
   return Number.isFinite(age) ? age : null;
+}
+
+/** Whole days from `from` to `to`, both calendar dates (YYYY-MM-DD); null when either is malformed. */
+function daysBetween(from: string, to: string): number | null {
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  return Number.isFinite(days) ? Math.round(days) : null;
 }
 
 function presetOf(input: EvalAssemblyInput) {
@@ -140,6 +153,19 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
     const lowerIsBetter = input.metricMeta.get(code)?.lowerIsBetter ?? false;
     const priorValue = sectionOn.retestTrend && prior ? prior.bests.get(code) : undefined;
     const isDuration = input.metricMeta.get(code)?.displayFormat === "duration";
+    const comparison = sectionOn.ageGroupComparison
+      ? matchTierGroup({
+          metricCode: code, value, lowerIsBetter, athlete: tierAthlete, eventDate: event.date, candidates: input.benchmarks,
+        })
+      : null;
+    const trend =
+      priorValue === undefined || !prior
+        ? null
+        : retestTrend({ code, unit, value }, { code, unit: unitOf(code, prior.scoped), value: priorValue }, lowerIsBetter);
+    const coach = input.overrides.resultNotes?.[key ?? code] ?? input.overrides.resultNotes?.[code];
+    // "Not representative of this day" hides the chip, the trend and the note; the coach's own text replaces the note
+    const band = coach?.hidden ? null : resultBand(code, comparison);
+    const daysApart = input.priorEvent ? daysBetween(input.priorEvent.event.date, event.date) : null;
     return {
       key,
       code,
@@ -147,17 +173,13 @@ export function assembleEvalReportModel(input: EvalAssemblyInput): EvalReportMod
       value,
       unit,
       ...(isDuration ? { displayFormat: "duration" as const } : {}),
-      comparison: sectionOn.ageGroupComparison
-        ? matchTierGroup({
-            metricCode: code, value, lowerIsBetter, athlete: tierAthlete, eventDate: event.date, candidates: input.benchmarks,
-          })
-        : null,
+      comparison,
       collegeStandard: matchCollegeStandard({ metricCode: code, value, athlete: tierAthlete, candidates: input.benchmarks }),
       collegeGauge: selection.metricCollegeGauge?.[key ?? code] ?? collegeGauge,
-      trend:
-        priorValue === undefined || !prior
-          ? null
-          : retestTrend({ code, unit, value }, { code, unit: unitOf(code, prior.scoped), value: priorValue }, lowerIsBetter),
+      trend,
+      band,
+      trendBand: coach?.hidden ? null : trendBand(code, trend, daysApart),
+      note: coach?.hidden ? null : (coach?.text ?? autoResultNote({ code, band })),
     };
   });
 

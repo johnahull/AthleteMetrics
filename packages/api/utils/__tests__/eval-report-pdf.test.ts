@@ -318,3 +318,69 @@ describe('eval report PDF: duration (mm:ss) metrics', () => {
     expect(text).toBe(pdfText(buildEvalReportPdf(model(0, true, { metrics: [mile({ displayFormat: 'decimal' })] }), org).doc));
   });
 });
+
+describe('eval report PDF: result notes (AM-FEAT-033)', () => {
+  const NOTE = 'Quick to stop and turn compared with the age group.';
+
+  it('draws the status chip and the note under a metric, and cleans the note to WinAnsi', () => {
+    const m = metric(3, true, { band: 'near', note: 'Doesn’t slow down early.' });
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [m] }), org).doc);
+    expect(text).toContain('Near average');
+    expect(text).toContain("Doesn't slow down early.");
+  });
+
+  it('draws the note for a metric with no gauge, and keeps every row inside the page', () => {
+    const m = metric(3, false, { band: 'ahead', note: NOTE });
+    const { doc, blocks } = buildEvalReportPdf(model(0, false, { metrics: [m] }), org);
+    expect(pdfText(doc)).toContain(NOTE);
+    for (const b of blocks) expect(b.bottom).toBeLessThanOrEqual(EVAL_PDF_BOTTOM_LIMIT);
+  });
+
+  it('draws nothing extra for a model saved before result notes existed', () => {
+    const text = pdfText(buildEvalReportPdf(model(3, true), org).doc);
+    expect(text).not.toContain('Near average');
+    expect(text).not.toContain(NOTE);
+  });
+
+  it('lists a retest trend only when its band says it beats the typical error, "about the same" otherwise', () => {
+    const trend = { change: -0.02, direction: 'improved' as const };
+    const same = metric(1, true, { trend, trendBand: 'about_the_same' });
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [same] }), org).doc);
+    expect(text).toContain('About the same as the last evaluation');
+    expect(text).not.toContain('Improved by');
+
+    const hidden = metric(1, true, { trend, trendBand: null });
+    expect(pdfText(buildEvalReportPdf(model(0, true, { metrics: [hidden] }), org).doc)).not.toContain('Since the last evaluation');
+  });
+});
+
+describe('eval report PDF: a band replaces the binary status word (AM-FEAT-033)', () => {
+  it('does not print "ahead of or at the average" over the bar of a result whose chip says near average', () => {
+    const m = metric(1, true, { band: 'near', note: 'Close to the age-group average in top speed.' });
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [m] }), org).doc);
+    expect(text).toContain('Near average');
+    expect(text).not.toContain('Ahead of or at the age-group average');
+    expect(text).not.toContain('Behind the age-group average');
+  });
+
+  it('keeps the status word for a result with no band', () => {
+    const text = pdfText(buildEvalReportPdf(model(0, true, { metrics: [metric(0, true)] }), org).doc);
+    expect(text).toContain('Ahead of or at the age-group average');
+  });
+});
+
+describe('eval report PDF: the growth-timing line (AM-FEAT-033)', () => {
+  const LINE = 'Growth timing affects these results; compare to your own past tests first.';
+  const count = (text: string) => text.split(LINE).length - 1;
+  const noted = [metric(1, true, { band: 'near', note: 'Close to the age-group average in top speed.' }), metric(3, true, { band: 'behind', note: 'Stopping and turning is a focus area.' })];
+
+  it('prints it once for an athlete under 16, however many results carry a note', () => {
+    expect(count(pdfText(buildEvalReportPdf(model(0, true, { metrics: noted }), org).doc))).toBe(1);
+  });
+
+  it('prints nothing for a 16-year-old, or when no result carries a note', () => {
+    const sixteen = { name: 'Sam Rivera', age: 16, graduationYear: 2027, sport: 'Soccer', team: null };
+    expect(count(pdfText(buildEvalReportPdf(model(0, true, { metrics: noted, athlete: sixteen }), org).doc))).toBe(0);
+    expect(count(pdfText(buildEvalReportPdf(model(3, true), org).doc))).toBe(0);
+  });
+});

@@ -8,6 +8,7 @@ import {
   type EvalMeasurementRow,
 } from '../eval-report-service';
 import type { TierCandidateRow } from '../eval-report';
+import { UNDER_16_LINE } from '../result-note';
 
 const ORG = 'org-1';
 const EVENT = 'event-now';
@@ -600,5 +601,76 @@ describe('assembleEvalReportModel: display format', () => {
     );
     expect(metric(model, 'MILE_RUN')!.displayFormat).toBe('duration');
     expect(metric(model, 'DASH_10YD')!).not.toHaveProperty('displayFormat');
+  });
+});
+
+describe('assembleEvalReportModel: result notes (AM-FEAT-033)', () => {
+  const flyBenchmarks = [average('FLY10_TIME', '1.5', 'lte')];
+  const fly = (value: number, over: Partial<EvalAssemblyInput> = {}) =>
+    input({ rows: [row('FLY10_TIME', value)], benchmarks: flyBenchmarks, ...over });
+
+  it('gives a metric a band and a status note, without the growth line (shown once per report)', () => {
+    const m = metric(assembleEvalReportModel(fly(1.4)), 'FLY10_TIME')!;
+    expect(m.band).toBe('ahead');
+    expect(m.note).toMatch(/top speed/i);
+    expect(m.note).not.toContain(UNDER_16_LINE);
+  });
+
+  it('gives a 17-year-old the same note', () => {
+    const seventeen = { id: ATHLETE, name: 'Ava Test', birthDate: '2009-01-01', gender: 'Female', graduationYear: 2027, sport: 'Soccer' };
+    const m = metric(assembleEvalReportModel(fly(1.6, { athlete: seventeen })), 'FLY10_TIME')!;
+    expect(m.band).toBe('behind');
+    expect(m.note).toMatch(/top speed/i);
+  });
+
+  it('has no band or note for a metric without a typical error', () => {
+    const m = metric(assembleEvalReportModel(input()), 'DASH_10YD')!;
+    expect(m.band).toBeNull();
+    expect(m.note).toBeNull();
+  });
+
+  it('has no band when the age-group comparison is switched off', () => {
+    const model = assembleEvalReportModel(fly(1.4, { selection: { sections: { ageGroupComparison: false } } }));
+    expect(metric(model, 'FLY10_TIME')!.band).toBeNull();
+  });
+
+  it('reports a trend only when the change beats the typical error and the tests are far enough apart', () => {
+    const prior = (value: number, date: string) => ({
+      event: { id: 'event-earlier', date, userId: ATHLETE, organizationId: ORG },
+      rows: [row('FLY10_TIME', value, { eventId: 'event-earlier' })],
+    });
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.6, '2026-03-01') })), 'FLY10_TIME')!.trendBand).toBe('improved');
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.41, '2026-03-01') })), 'FLY10_TIME')!.trendBand).toBe('about_the_same');
+    expect(metric(assembleEvalReportModel(fly(1.4, { priorEvent: prior(1.6, '2026-04-20') })), 'FLY10_TIME')!.trendBand).toBeNull();
+  });
+});
+
+describe('assembleEvalReportModel: coach result-note overrides (AM-FEAT-033)', () => {
+  const fly = (over: Partial<EvalAssemblyInput['overrides']>) =>
+    input({ rows: [row('FLY10_TIME', 1.4)], benchmarks: [average('FLY10_TIME', '1.5', 'lte')], overrides: over });
+
+  it("replaces the automatic note with the coach's own words, keyed by logical key", () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY_10: { text: 'Great first ten yards today.' } } })), 'FLY10_TIME')!;
+    expect(m.note).toBe('Great first ten yards today.');
+    expect(m.band).toBe('ahead');
+  });
+
+  it('accepts a measured metric code as the key', () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY10_TIME: { text: 'Coded key.' } } })), 'FLY10_TIME')!;
+    expect(m.note).toBe('Coded key.');
+  });
+
+  it('hides the chip, the trend and the note when the coach marks a result not representative', () => {
+    const m = metric(assembleEvalReportModel(fly({ resultNotes: { FLY_10: { hidden: true } } })), 'FLY10_TIME')!;
+    expect(m.band).toBeNull();
+    expect(m.trendBand).toBeNull();
+    expect(m.note).toBeNull();
+  });
+
+  it('leaves other metrics alone', () => {
+    const model = assembleEvalReportModel(
+      input({ rows: [row('FLY10_TIME', 1.4), row('JUMP_CMJ_HOH', 14)], benchmarks: [average('FLY10_TIME', '1.5', 'lte')], overrides: { resultNotes: { FLY_10: { hidden: true } } } }),
+    );
+    expect(metric(model, 'JUMP_CMJ_HOH')).toBeDefined();
   });
 });

@@ -5,6 +5,8 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CoachNotes } from "@shared/coach-notes";
+import type { StoredResultNotes } from "@shared/result-notes";
+import type { MetricResultNote } from "@/types/report-types";
 
 // ============================================================================
 // API Response Types
@@ -160,5 +162,61 @@ export function useUpdateCoachNotes(reportId: string) {
         old ? { ...old, coachNotes: data.coachNotes } : old
       );
     },
+  });
+}
+
+export type ResultNotesChange = Record<string, { text?: string; hidden?: boolean } | null>;
+
+async function updateResultNotes(reportId: string, change: ResultNotesChange): Promise<{ stored: StoredResultNotes | null; resultNotes: Record<string, MetricResultNote> }> {
+  const response = await fetch(`/api/reports/${reportId}/result-notes`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(change),
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.message || "Failed to save result note");
+  }
+  return response.json();
+}
+
+/**
+ * Hook to save coach edits of the result notes of an individual report. The response carries the resolved notes
+ * (stale handling included); the caller puts them into the report data it holds.
+ */
+export function useUpdateResultNotes(reportId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (change: ResultNotesChange) => updateResultNotes(reportId, change),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["/api/reports", reportId], (old: any) => (old ? { ...old, resultNotes: data.stored } : old));
+    },
+  });
+}
+
+/** Cache key of the unsaved AI drafts of one report's result notes ({ code: text }); the row editors read it. */
+export const resultNoteDraftsKey = (reportId: string) => ["result-note-drafts", reportId] as const;
+
+async function generateResultNoteDrafts(reportId: string): Promise<{ drafts: Record<string, string> }> {
+  const response = await fetch(`/api/reports/${reportId}/result-notes/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: "{}",
+  });
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.message || "Failed to draft notes");
+  }
+  return response.json();
+}
+
+/** Asks the AI for result-note drafts. Nothing is saved: the drafts go to the cache for the coach to review. */
+export function useGenerateResultNoteDrafts(reportId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => generateResultNoteDrafts(reportId),
+    onSuccess: (data) => queryClient.setQueryData(resultNoteDraftsKey(reportId), data.drafts),
   });
 }

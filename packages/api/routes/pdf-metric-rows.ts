@@ -1,4 +1,5 @@
 import type { MetricGroup } from '@shared/metric-order';
+import { BAND_LABEL, type MetricResultNote } from '../services/result-note';
 
 export type PdfCell = string | { content: string; colSpan: number; styles: { fontStyle: 'bold'; fillColor: [number, number, number] } };
 export type PdfRow = PdfCell[];
@@ -43,11 +44,15 @@ export function buildMeasurementRows(args: {
   metricGroups?: MetricGroup[];
   /** Tracking metrics: never ranked, so a dash instead of a percentile */
   unranked?: string[];
+  /** Individual reports: status chip and note, printed under the metric label. Absent on older data. */
+  resultNotes?: Record<string, MetricResultNote>;
 }): PdfRow[] {
-  const { measurements, percentiles, labels, units, showPercentile, durationText, metricGroups, unranked } = args;
+  const { measurements, percentiles, labels, units, showPercentile, durationText, metricGroups, unranked, resultNotes } = args;
   const out: PdfRow[] = [];
   groupedRows(measurements, metricGroups, showPercentile ? 3 : 2, (metric, value) => {
-    const label = labels[metric] || metric;
+    const found = resultNotes?.[metric];
+    const result = found?.hidden ? undefined : found;
+    const label = (labels[metric] || metric) + (result ? `\n${BAND_LABEL[result.band]}${result.note ? `: ${result.note}` : ''}` : '');
     const unit = units[metric] || '';
     const formatted = durationText(metric, value) ?? `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`;
     const percentile = unranked?.includes(metric) ? '-' : percentiles?.[metric]?.toFixed(1) || 'N/A';

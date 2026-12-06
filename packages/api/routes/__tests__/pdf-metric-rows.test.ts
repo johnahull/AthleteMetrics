@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { reportGrowthLine } from '@shared/result-note-copy';
 import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from '../pdf-metric-rows';
 
 const groups = [
@@ -198,5 +199,47 @@ describe('buildBenchmarkRows tier distance', () => {
       labels, units, durationText,
     });
     expect(tierRows[0][2]).toBe('JV (1.23 in to Varsity)');
+  });
+});
+
+describe('buildMeasurementRows result notes', () => {
+  it('prints the chip and note under the label; metrics without one are unchanged', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.7, DASH_20YD: 2.9 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+      resultNotes: { DASH_10YD: { band: 'behind', note: 'Top speed is below the benchmark today.' }, DASH_20YD: { band: 'near', note: null } },
+    });
+    expect(rows).toEqual([
+      ['10 yd\nBehind: Top speed is below the benchmark today.', '1.70 s'],
+      ['20 yd\nNear', '2.90 s'],
+    ]);
+  });
+
+  it('prints neither chip nor note for a hidden metric', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+      resultNotes: { DASH_10YD: { band: 'behind', note: 'auto', hidden: true } },
+    });
+    expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+
+  it('ignores resultNotes when absent', () => {
+    const rows = buildMeasurementRows({ measurements: { DASH_10YD: 1.7 }, percentiles: {}, labels, units, showPercentile: false, durationText });
+    expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+});
+
+describe('reportGrowthLine (individual PDF)', () => {
+  const note = { band: 'behind', note: 'Building.' } as any;
+  it('returns the line when the flag is set and a note is visible', () => {
+    expect(reportGrowthLine(true, { A: note })).toMatch(/Growth timing/);
+  });
+  it.each([
+    ['flag false', false, { A: note }],
+    ['flag absent (old snapshot)', undefined, { A: note }],
+    ['no notes', true, undefined],
+    ['only hidden notes', true, { A: { ...note, hidden: true } }],
+    ['chip without note text', true, { A: { band: 'near', note: null } }],
+  ])('returns null: %s', (_n, flag, notes) => {
+    expect(reportGrowthLine(flag as any, notes as any)).toBeNull();
   });
 });

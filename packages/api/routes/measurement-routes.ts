@@ -32,6 +32,7 @@ import { eq, and, inArray, sql } from "drizzle-orm";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import { PAGINATION } from "../constants/pagination";
 import { storage } from "../storage";
+import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { clipViewer, omitClipsHiddenFromViewer } from "../utils/measurement-redaction";
 import type { MeasurementVisibilityScope } from "../services/derived-metric-calculator";
 
@@ -42,6 +43,8 @@ const measurementLimiter = rateLimit({
   message: { message: "Too many measurement requests, please try again later." },
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  // Same bypass as the other limiters: the E2E suite seeds more measurements from one IP than this allows
+  skip: (req) => shouldSkipRateLimiting(req, 'general'),
 });
 
 // Stricter rate limiting for delete operations
