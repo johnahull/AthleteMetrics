@@ -33,6 +33,7 @@ import { WellnessStatusCard } from '@/components/athlete/WellnessStatusCard';
 import { PendingTasksBanner } from '@/components/athlete/PendingTasksBanner';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
 import { SprintRunsCard } from '@/components/athlete/SprintRunsCard';
+import { FlyingRunsCard } from '@/components/athlete/FlyingRunsCard';
 import { AchievementsCard } from '@/components/athlete/AchievementsCard';
 import { GoalProgressCard } from '@/components/athlete/GoalProgressCard';
 import { PeerComparisonCard } from '@/components/athlete/PeerComparisonCard';
@@ -288,6 +289,7 @@ export default function MyDashboardPage() {
       <FourWeekRecapCard measurements={dashboardData.measurements} />
 
       <SprintRunsCard measurements={dashboardData.measurements} className="mb-8" />
+      <FlyingRunsCard measurements={dashboardData.measurements} className="mb-8" />
 
       {/* Goals Section */}
       <div className="space-y-4">

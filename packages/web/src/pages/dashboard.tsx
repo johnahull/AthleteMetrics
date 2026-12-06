@@ -15,6 +15,7 @@ import { formatMeasurement } from "@shared/duration-format";
 import { useAthleteDashboardData } from "@/hooks/useAthleteDashboardData";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
 import { useDashboardTrends } from "@/hooks/use-dashboard-trends";
 import { KPICardWithTrend } from "@/components/kpi-card-with-trend";
 import { KPICardSkeleton, ChartSkeleton } from "@/components/ui/loading-states";
@@ -578,9 +579,12 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Sprint runs - athlete view only; renders nothing without dash runs */}
+      {/* Sprint runs and flying runs - athlete view only; each renders nothing without its runs */}
       {effectiveOrganizationId && scope.view === 'athlete' && athleteDashboardData && (
-        <SprintRunsCard measurements={athleteDashboardData.measurements} className="mb-8" />
+        <>
+          <SprintRunsCard measurements={athleteDashboardData.measurements} className="mb-8" />
+          <FlyingRunsCard measurements={athleteDashboardData.measurements} className="mb-8" />
+        </>
       )}
 
       {/* Charts Section - Only show when org is selected */}
