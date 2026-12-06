@@ -103,8 +103,24 @@ describe('FlyingRunsCard', () => {
     // 0.99 s on Dec 2 against 1.00 s on Sep 30, 2025
     expect(within(t30).getByText('+0.2 mph')).toBeInTheDocument();
     expect(within(t30).getByText('PR Dec 2, 2026')).toBeInTheDocument();
-    // One date only: no trend
+    // One date only: no trend, announced in words
     expect(within(tile('5 yd run-in')).getByText('–')).toBeInTheDocument();
+    expect(within(tile('5 yd run-in')).getByText('No trend yet')).toBeInTheDocument();
+  });
+
+  it('shows a dash, not +0.0, for a trend that rounds to zero', () => {
+    render(
+      <FlyingRunsCard
+        measurements={[
+          m({ metric: 'FLY10_TIME_RI10', value: 1.1, date: '2026-10-01', runId: 'a' }),
+          m({ metric: 'FLY10_TIME_RI10', value: 1.099, date: '2026-12-01', runId: 'b' }),
+        ]}
+      />,
+    );
+    const t = tile('10 yd run-in');
+    expect(within(t).queryByText(/0\.0 mph/)).not.toBeInTheDocument();
+    expect(within(t).getByText('–')).toBeInTheDocument();
+    expect(within(t).getByText('No change')).toBeInTheDocument();
   });
 
   it('groups the history by session with a summary line, reps labelled by their fly, never numbered', () => {
@@ -122,6 +138,8 @@ describe('FlyingRunsCard', () => {
     expect(within(rows[1]).getByText('1.10')).toBeInTheDocument();
     expect(within(rows[1]).getByText('1.02')).toBeInTheDocument();
     expect(within(rows[2]).getByText('10 yd fly · from 30')).toBeInTheDocument();
+    // Grouped reps carry their date for screen readers: the summary row and its 3 reps
+    expect(screen.getAllByRole('rowheader', { name: 'Dec 2, 2026' })).toHaveLength(4);
     expect(screen.queryByText(/Rep \d/)).not.toBeInTheDocument();
     // Fly cells are tinted; the 0-10 column is always a dash
     expect(rows[1].querySelectorAll('[data-fly="true"]')).toHaveLength(2);
@@ -167,6 +185,24 @@ describe('FlyingRunsCard', () => {
     expect(within(historyRows()[0]).getByText('Sep 30, 2025')).toBeInTheDocument();
   });
 
+  it('shows a row dated exactly on the range boundary, not the day before', async () => {
+    const user = userEvent.setup();
+    render(
+      <FlyingRunsCard
+        measurements={[
+          m({ metric: 'FLY10_TIME', value: 1.02, date: '2025-12-05', runId: 'in12' }),
+          m({ metric: 'FLY10_TIME', value: 1.03, date: '2025-12-04', runId: 'out12' }),
+          m({ metric: 'FLY10_TIME', value: 1.04, date: '2026-06-05', runId: 'in6' }),
+          m({ metric: 'FLY10_TIME', value: 1.05, date: '2026-06-04', runId: 'out6' }),
+        ]}
+      />,
+    );
+    const dates = () => historyRows().map(r => within(r).getByRole('rowheader').textContent);
+    expect(dates()).toEqual(['Jun 5, 2026', 'Jun 4, 2026', 'Dec 5, 2025']);
+    await user.click(screen.getByRole('radio', { name: 'Last 6 months' }));
+    expect(dates()).toEqual(['Jun 5, 2026']);
+  });
+
   it('offers yards/meters only when both units have flies; Meters shows the 10 m fly', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<FlyingRunsCard measurements={DEC2} />);
@@ -182,33 +218,39 @@ describe('FlyingRunsCard', () => {
     expect(within(t).getByText('PR Dec 1, 2026')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: '30 yd run-in' })).not.toBeInTheDocument();
     expect(within(historyRows()[0]).getByText('10 m fly · 1.20 s')).toBeInTheDocument();
+    // Meters history: Date, Fly and Top 10 m mph only
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Date', 'Fly', 'Top 10 m mph']);
+    expect(historyRows()[0].querySelectorAll('[data-column]')).toHaveLength(0);
+    expect(within(historyRows()[0]).getAllByRole('cell')).toHaveLength(2);
   });
 
   describe('collapse', () => {
     it('is a real button that hides tiles and history and shows the headline', async () => {
       const user = userEvent.setup();
       render(<FlyingRunsCard measurements={ALL} />);
-      await user.click(screen.getByRole('button', { name: 'Collapse Flying runs' }));
-      const toggle = screen.getByRole('button', { name: 'Expand Flying runs' });
+      const toggle = screen.getByRole('button', { name: 'Flying runs' });
+      expect(screen.getByRole('heading', { name: 'Flying runs' })).toContainElement(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await user.click(toggle);
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: '30 yd run-in' })).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Time range' })).not.toBeInTheDocument();
       // Every rep, though the default range hides Sep 30, 2025
-      expect(screen.getByText('Best 20.7 mph · 6 reps')).toBeInTheDocument();
+      expect(screen.getByText('Best 20.7 mph · 6 reps (all time)')).toBeInTheDocument();
     });
 
     it('remembers the collapsed state', () => {
       window.localStorage.setItem(KEY, 'collapsed');
       render(<FlyingRunsCard measurements={DEC2} />);
-      expect(screen.getByRole('button', { name: 'Expand Flying runs' })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByRole('button', { name: 'Flying runs' })).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
     });
 
     it('stores the choice when toggled', async () => {
       const user = userEvent.setup();
       render(<FlyingRunsCard measurements={DEC2} />);
-      await user.click(screen.getByRole('button', { name: 'Collapse Flying runs' }));
+      await user.click(screen.getByRole('button', { name: 'Flying runs' }));
       expect(window.localStorage.getItem(KEY)).toBe('collapsed');
     });
   });

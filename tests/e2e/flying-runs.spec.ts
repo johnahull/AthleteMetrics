@@ -23,31 +23,28 @@ function uid(): string {
   return Date.now().toString(36) + Math.random().toString(36).substring(2);
 }
 
-async function resolveOrgId(page: any): Promise<string | null> {
-  const lsOrg = await page.evaluate(() => {
-    const auth = localStorage.getItem('auth');
-    return auth ? JSON.parse(auth).organizationContext || null : null;
-  });
-  if (lsOrg) return lsOrg;
-  // The org POST /api/athletes puts a new athlete in (the user's first membership)
+/** A local calendar date a few days back: inside every range, and the same day the card's local "today" uses */
+function recentLocalDate(daysBack = 3): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysBack);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** An organization the logged-in user can add athletes to (org admin or coach there) */
+async function writableOrgId(page: any): Promise<string | null> {
   const mine = await page.request.get(`${STAGING_URL}/api/auth/me/organizations`);
-  if (mine.ok()) {
-    const memberships = await mine.json();
-    if (memberships?.[0]?.organizationId) return memberships[0].organizationId;
-  }
-  const res = await page.request.get(`${STAGING_URL}/api/organizations`);
-  if (!res.ok()) return null;
-  const body = await res.json();
-  const orgs = Array.isArray(body) ? body : body?.organizations;
-  return orgs?.[0]?.id || null;
+  if (!mine.ok()) return null;
+  const memberships: Array<{ organizationId: string; role: string }> = await mine.json();
+  return memberships.find(m => m.role === 'org_admin' || m.role === 'coach')?.organizationId ?? null;
 }
 
 test.describe('Flying runs card (athlete profile + report)', () => {
   let orgId: string | null;
   let athleteId: string;
+  let teamId: string;
   let athleteFirstName: string;
   let createdReportIds: string[] = [];
-  const runDate = new Date().toISOString().split('T')[0];
+  const runDate = recentLocalDate();
 
   async function createReport(page: any, flyRuns: boolean): Promise<string> {
     const res = await page.request.post(`${STAGING_URL}/api/reports`, {
@@ -75,19 +72,22 @@ test.describe('Flying runs card (athlete profile + report)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsDefaultUser(page);
     createdReportIds = [];
-    orgId = await resolveOrgId(page);
-    expect(orgId, 'an organization is required').toBeTruthy();
+    athleteId = '';
+    teamId = '';
+    const homeOrg = await writableOrgId(page);
+    expect(homeOrg, 'an organization the user coaches in is required').toBeTruthy();
 
     const suffix = uid();
     athleteFirstName = `FlyAthlete_${suffix}`;
     const teamRes = await page.request.post(`${STAGING_URL}/api/teams`, {
-      data: { name: `FlyTeam_${suffix}`, organizationId: orgId, level: 'Club' },
+      data: { name: `FlyTeam_${suffix}`, organizationId: homeOrg, level: 'Club' },
     });
-    const teamId = (await teamRes.json()).id;
+    teamId = (await teamRes.json()).id;
 
     const athleteRes = await page.request.post(`${STAGING_URL}/api/athletes`, {
-      data: { firstName: athleteFirstName, lastName: 'Flies', birthDate: '2000-01-01', emails: [] },
+      data: { firstName: athleteFirstName, lastName: 'Flies', birthDate: '2000-01-01', emails: [], organizationId: homeOrg },
     });
+    expect(athleteRes.status(), 'athlete was created').toBe(201);
     athleteId = (await athleteRes.json()).id;
     await page.request.post(`${STAGING_URL}/api/teams/${teamId}/members`, { data: { userId: athleteId } });
 
@@ -102,13 +102,24 @@ test.describe('Flying runs card (athlete profile + report)', () => {
         ],
       },
     });
-    expect(m.ok(), `fly measurements were created (HTTP ${m.status()})`).toBeTruthy();
+    // 201 only when every row was created (207 is a partial success)
+    expect(m.status(), `fly measurements were created (HTTP ${m.status()})`).toBe(201);
+
+    // The report must be in the organization the measurements landed in
+    const rows = await page.request.get(`${STAGING_URL}/api/measurements?athleteId=${athleteId}`);
+    expect(rows.ok(), 'measurements were read back').toBeTruthy();
+    const body = await rows.json();
+    const list: Array<{ organizationId: string | null }> = Array.isArray(body) ? body : body?.measurements ?? body?.data ?? [];
+    orgId = list[0]?.organizationId ?? null;
+    expect(orgId, 'the measurements belong to an organization').toBeTruthy();
   });
 
   test.afterEach(async ({ page }) => {
     for (const id of createdReportIds) {
       await page.request.delete(`${STAGING_URL}/api/reports/${id}`).catch(() => undefined);
     }
+    if (athleteId) await page.request.delete(`${STAGING_URL}/api/athletes/${athleteId}`).catch(() => undefined);
+    if (teamId) await page.request.delete(`${STAGING_URL}/api/teams/${teamId}`).catch(() => undefined);
   });
 
   test('shows the card on the athlete profile and remembers collapse', async ({ page }) => {
@@ -125,13 +136,15 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.screenshot({ path: 'screenshots/flying-runs-mobile.png', fullPage: true });
 
-    await page.getByRole('button', { name: 'Collapse Flying runs' }).click();
+    const toggle = page.getByRole('button', { name: 'Flying runs' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
     await expect(page.getByRole('table', { name: 'Fly drill history' })).toHaveCount(0);
-    await expect(page.getByText(/^Best 20\.7 mph · 3 reps$/)).toBeVisible();
+    await expect(page.getByText(/^Best 20\.7 mph · 3 reps \(all time\)$/)).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Expand Flying runs' })).toHaveAttribute('aria-expanded', 'false', { timeout: 30000 });
-    await page.getByRole('button', { name: 'Expand Flying runs' }).click();
+    await expect(page.getByRole('button', { name: 'Flying runs' })).toHaveAttribute('aria-expanded', 'false', { timeout: 30000 });
+    await page.getByRole('button', { name: 'Flying runs' }).click();
     await expect(page.getByRole('table', { name: 'Fly drill history' })).toBeVisible();
   });
 
@@ -144,7 +157,8 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     // The 10 yd run-in fly is a manual entry: family-facing reports leave it out
     await expect(page.getByRole('group', { name: '10 yd run-in' })).toHaveCount(0);
     await expect(page.getByRole('table', { name: 'Fly drill history' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Flying runs/ })).toHaveCount(0);
+    // Reports never collapse: the title is plain text, not a button
+    await expect(page.getByRole('button', { name: 'Flying runs' })).toHaveCount(0);
   });
 
   test('omits the card from a report with flying runs off', async ({ page }) => {

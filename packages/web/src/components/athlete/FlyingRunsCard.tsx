@@ -49,7 +49,18 @@ const FLY_TINT = 'bg-green-100 text-gray-900';
 const formatDate = (date: string) =>
   toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
-const formatTrend = (mph: number | null) => (mph === null ? '–' : `${mph < 0 ? '−' : '+'}${Math.abs(mph).toFixed(1)} mph`);
+/** A trend that rounds to 0.0 mph reads as no change; the dash is spoken in words */
+function Trend({ mph }: { mph: number | null }) {
+  if (mph === null || Math.abs(mph) < 0.05) {
+    return (
+      <>
+        <span aria-hidden="true">–</span>
+        <span className="sr-only">{mph === null ? 'No trend yet' : 'No change'}</span>
+      </>
+    );
+  }
+  return <>{`${mph < 0 ? '−' : '+'}${Math.abs(mph).toFixed(1)} mph`}</>;
+}
 
 const reps = (n: number) => `${n} ${n === 1 ? 'rep' : 'reps'}`;
 
@@ -69,8 +80,8 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
             <div className="text-sm font-medium text-gray-600">{label}</div>
             <div className="text-2xl font-bold text-gray-900 tabular-nums whitespace-nowrap">{`${formatMph(t.bestMph)} mph`}</div>
             <div className="text-sm text-gray-700 tabular-nums">{`${t.bestTime.toFixed(2)} s`}</div>
-            <div className={cn('text-sm font-medium tabular-nums', t.trendMph !== null && t.trendMph > 0 ? 'text-green-700' : 'text-gray-600')}>
-              {formatTrend(t.trendMph)}
+            <div className={cn('text-sm font-medium tabular-nums', t.trendMph !== null && t.trendMph >= 0.05 ? 'text-green-700' : 'text-gray-600')}>
+              <Trend mph={t.trendMph} />
             </div>
             <div className="mt-1 text-xs text-gray-600">{`PR ${formatDate(t.prDate)}`}</div>
           </div>
@@ -80,18 +91,26 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
   );
 }
 
-function RepRow({ session, rep, grouped }: { session: FlySession; rep: FlyRep; grouped: boolean }) {
+function RepRow({ session, rep, grouped, unit }: { session: FlySession; rep: FlyRep; grouped: boolean; unit: SprintUnit }) {
   const source = SOURCE_LABEL[session.source];
   const segment = (leg: FlyLeg | undefined) => (leg ? leg.time.toFixed(2) : '–');
-  return (
-    <TableRow>
+  const lead = (
+    <>
       <TableHead scope="row" className="whitespace-nowrap font-normal text-foreground">
         {grouped ? <span className="sr-only">{formatDate(session.date)}</span> : formatDate(session.date)}
       </TableHead>
-      <TableCell className={cn('whitespace-nowrap', grouped && 'pl-7')}>
+      <TableCell className={cn('whitespace-nowrap', grouped && 'pl-6')}>
         <div>{flyLabel(rep)}</div>
         {source && <div className="text-xs text-gray-600">{source}</div>}
       </TableCell>
+    </>
+  );
+  const top = <TableCell className="text-right tabular-nums font-medium">{formatMph(rep.topMph)}</TableCell>;
+  // A 10 m fly has no run-in, so the yard segment and Other run-in columns do not apply
+  if (unit === 'M') return <TableRow>{lead}{top}</TableRow>;
+  return (
+    <TableRow>
+      {lead}
       <TableCell data-column="0-10" className="text-right text-gray-500">–</TableCell>
       {SEGMENTS.map(s => (
         <TableCell
@@ -103,7 +122,7 @@ function RepRow({ session, rep, grouped }: { session: FlySession; rep: FlyRep; g
           {segment(rep.columns[s])}
         </TableCell>
       ))}
-      <TableCell className="text-right tabular-nums font-medium">{formatMph(rep.topMph)}</TableCell>
+      {top}
       <TableCell
         data-column="other"
         data-fly={rep.other.length > 0 ? 'true' : undefined}
@@ -116,39 +135,44 @@ function RepRow({ session, rep, grouped }: { session: FlySession; rep: FlyRep; g
 }
 
 function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUnit }) {
+  const yards = unit === 'YD';
   return (
     <>
-      {/* Fixed widths and a minimum width: the table scrolls sideways inside its box on a phone */}
-      <Table aria-label="Fly drill history" className="table-fixed min-w-[840px]">
+      {/* Yards: fixed widths and a minimum width, so the table scrolls sideways inside its box on a phone */}
+      <Table aria-label="Fly drill history" className={cn(yards && 'table-fixed min-w-[840px]')}>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col" className="w-[13%]">Date</TableHead>
-            <TableHead scope="col" className="w-[20%]">Fly</TableHead>
-            <TableHead scope="col" className="w-[7%] text-right text-gray-500">0–10</TableHead>
-            <TableHead scope="col" className="w-[9%] text-right">10–20</TableHead>
-            <TableHead scope="col" className="w-[9%] text-right">20–30</TableHead>
-            <TableHead scope="col" className="w-[9%] text-right">30–40</TableHead>
+            <TableHead scope="col" className={cn(yards && 'w-[13%]')}>Date</TableHead>
+            <TableHead scope="col" className={cn(yards && 'w-[23%]')}>Fly</TableHead>
+            {yards && (
+              <>
+                <TableHead scope="col" className="w-[7%] text-right text-gray-500">0–10</TableHead>
+                <TableHead scope="col" className="w-[9%] text-right">10–20</TableHead>
+                <TableHead scope="col" className="w-[9%] text-right">20–30</TableHead>
+                <TableHead scope="col" className="w-[9%] text-right">30–40</TableHead>
+              </>
+            )}
             {/* An average over the 10 yd (or m) fly, not peak speed */}
-            <TableHead scope="col" className="w-[11%] text-right">{`Top 10 ${unit === 'YD' ? 'yd' : 'm'} mph`}</TableHead>
-            <TableHead scope="col" className="w-[22%]">Other run-in</TableHead>
+            <TableHead scope="col" className={cn('text-right', yards && 'w-[11%]')}>{`Top 10 ${yards ? 'yd' : 'm'} mph`}</TableHead>
+            {yards && <TableHead scope="col" className="w-[19%]">Other run-in</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
           {sessions.map(s =>
             s.single ? (
-              <RepRow key={s.key} session={s} rep={s.reps[0]} grouped={false} />
+              <RepRow key={s.key} session={s} rep={s.reps[0]} grouped={false} unit={unit} />
             ) : (
               <Fragment key={s.key}>
                 <TableRow className="bg-gray-100 hover:bg-gray-100">
                   <TableHead scope="row" className="whitespace-nowrap font-bold text-foreground">{formatDate(s.date)}</TableHead>
-                  <TableCell colSpan={5} className="font-medium text-gray-700">
+                  <TableCell colSpan={yards ? 5 : 1} className="font-medium text-gray-700">
                     {`${reps(s.repCount)} · best ${formatMph(s.bestTopMph)} mph · lowest ${formatMph(s.lowestTopMph)} mph · lowest is ${s.lowestPctOfBest}% of best`}
                   </TableCell>
                   <TableCell className="text-right tabular-nums font-bold">{formatMph(s.bestTopMph)}</TableCell>
-                  <TableCell />
+                  {yards && <TableCell />}
                 </TableRow>
                 {s.reps.map(r => (
-                  <RepRow key={r.key} session={s} rep={r} grouped />
+                  <RepRow key={r.key} session={s} rep={r} grouped unit={unit} />
                 ))}
               </Fragment>
             ),
@@ -157,8 +181,8 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
       </Table>
       {unit === 'M' ? (
         <p className="mt-3 text-sm text-gray-600">
-          A 10 m fly has no run-in on record, so it is not placed in the yard segment columns. Its Top 10 m mph is the
-          average speed over the fly.
+          Top 10 m mph is the average speed over the 10 m fly. A session line gives the reps on that date, the best and
+          lowest Top 10 m mph, and the lowest as a % of the best.
         </p>
       ) : (
         <p className="mt-3 text-sm text-gray-600">
@@ -177,7 +201,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
 export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false }: FlyingRunsCardProps) {
   const rows = useMemo(() => {
     const all = flyRows ?? toFlyRunRows(measurements ?? []);
-    // Family-facing reports: no manual entries
+    // Family-facing reports: no manual entries (the server already drops them from the payload; kept as a backstop)
     return reportMode ? all.filter(r => r.source !== 'manual') : all;
   }, [flyRows, measurements, reportMode]);
   const summaries = useMemo(() => ({ YD: summarizeFlyDrills(rows, 'YD'), M: summarizeFlyDrills(rows, 'M') }), [rows]);
@@ -201,7 +225,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
 
   const title = (
     <div className="flex items-baseline gap-2">
-      <h2 id="flying-runs-heading" className="text-xl font-semibold text-gray-900">Flying runs</h2>
+      <h2 className="text-xl font-semibold text-gray-900">Flying runs</h2>
       <span className="text-sm text-gray-600">Max velocity</span>
     </div>
   );
@@ -229,24 +253,26 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
   }
 
   const summary = summaries[unit]!;
-  const headline = `Best ${formatMph(summary.headline.bestTopMph)} mph · ${reps(summary.headline.repCount)}`;
+  const headline = `Best ${formatMph(summary.headline.bestTopMph)} mph · ${reps(summary.headline.repCount)} (all time)`;
 
   return (
     <Collapsible open={!collapsed} onOpenChange={(open) => setCollapsed(!open)} asChild>
       <Card className={cn('bg-white', className)}>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={collapsed ? 'Expand Flying runs' : 'Collapse Flying runs'}
-                  className="rounded-sm text-gray-600 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <ChevronDown className={cn('h-5 w-5 transition-transform', collapsed && '-rotate-90')} aria-hidden />
-                </button>
-              </CollapsibleTrigger>
-              {title}
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-xl font-semibold text-gray-900">
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronDown className={cn('h-5 w-5 text-gray-600 transition-transform', collapsed && '-rotate-90')} aria-hidden />
+                    Flying runs
+                  </button>
+                </CollapsibleTrigger>
+              </h2>
+              <span className="text-sm text-gray-600">Max velocity</span>
             </div>
             {collapsed && <p className="mt-1 text-sm text-gray-600 tabular-nums">{headline}</p>}
           </div>

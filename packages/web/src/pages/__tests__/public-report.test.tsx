@@ -162,6 +162,11 @@ describe('public report: sprint runs', () => {
     show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '1.30', runId: null, source: 'manual' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
   });
+
+  it('drops them too when the fly drill rows are device rows', () => {
+    show({ ...withSprints, flyRunMeasurements: [{ metric: 'FLY10_TIME', value: '1.02', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', source: 'device' }] });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
+  });
 });
 
 describe('public report: flying runs', () => {

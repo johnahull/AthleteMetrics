@@ -1,5 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { classifyFlyRunSource } from '@shared/report-sprint-runs-types';
 import { toFlyRunRows, type FlyRunSourceRow } from '../fly-run-rows';
+
+// The source rule lives in shared code used by the server mapper too: spy on it to prove the web mapper uses it
+vi.mock('@shared/report-sprint-runs-types', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/report-sprint-runs-types')>();
+  return { ...actual, classifyFlyRunSource: vi.fn(actual.classifyFlyRunSource) };
+});
 
 function row(o: Partial<FlyRunSourceRow> & { metric: string }): FlyRunSourceRow {
   return {
@@ -72,5 +79,12 @@ describe('toFlyRunRows', () => {
     expect(photo).toMatchObject({ runId: null, source: 'photo' });
     expect(manual).toMatchObject({ runId: null, source: 'manual' });
     expect(manual).not.toHaveProperty('notes');
+  });
+
+  it('takes the source from the shared classifier the server uses', () => {
+    vi.mocked(classifyFlyRunSource).mockClear();
+    const source = row({ metric: 'FLY10_TIME', notes: 'OCR Import from photo' });
+    toFlyRunRows([source]);
+    expect(classifyFlyRunSource).toHaveBeenCalledWith(source);
   });
 });

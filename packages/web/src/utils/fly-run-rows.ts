@@ -1,5 +1,5 @@
 import type { Measurement } from '@shared/schema';
-import type { FlyRunMeasurement } from '@shared/report-sprint-runs-types';
+import { classifyFlyRunSource, type FlyRunMeasurement } from '@shared/report-sprint-runs-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
 
 /** The measurement fields a live page's fly drill row needs; a full Measurement row is assignable */
@@ -25,6 +25,6 @@ export function toFlyRunRows(measurements: FlyRunSourceRow[]): FlyRunMeasurement
       organizationId: m.organizationId,
       importBatchId: m.importBatchId,
       runId: m.calculationMetadata?.runId ?? null,
-      source: m.importSource ? 'device' : m.notes?.startsWith('OCR Import') ? 'photo' : 'manual',
+      source: classifyFlyRunSource(m),
     }));
 }
