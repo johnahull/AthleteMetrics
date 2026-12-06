@@ -1006,6 +1006,18 @@ describe('ReportWizard Component', () => {
       expect(mockCreateReportMutate.mock.calls[0][0].config.charts.sprintRuns).toBe(false);
     });
 
+    it('individual report sends charts.flyRuns false by default, and true once its checkbox is ticked', async () => {
+      renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      await goToFilters('individual');
+      next();
+      const checkbox = await screen.findByRole('checkbox', { name: /Flying runs/i });
+      expect(checkbox).not.toBeChecked();
+      fireEvent.click(checkbox);
+      fireEvent.click(screen.getByRole('button', { name: /Create Report/i }));
+      await waitFor(() => expect(mockCreateReportMutate).toHaveBeenCalled());
+      expect(mockCreateReportMutate.mock.calls[0][0].config.charts.flyRuns).toBe(true);
+    });
+
     it('team report does not offer the sprint runs chart', async () => {
       renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
       await goToFilters('team');
