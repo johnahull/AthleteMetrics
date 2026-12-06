@@ -1,10 +1,13 @@
 import { Fragment, useMemo, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
+import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
 import { dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
@@ -336,6 +339,9 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
   // PR and the faster marker use every run; the range only limits what is shown
   const allRuns = runsByUnit[unit];
   const runs = useMemo(() => filterRunsByRange(allRuns, range, localDateString()), [allRuns, range]);
+  // Live page only: a report always shows its content
+  const [collapsed, setCollapsed] = useCollapsedCard('athletemetrics:card-collapsed:sprint-runs');
+  const allSummary = useMemo(() => summarizeSprintRuns(allRuns), [allRuns]);
 
   if (runsByUnit.YD.length === 0 && runsByUnit.M.length === 0) return null;
 
@@ -371,48 +377,73 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
     );
   }
 
+  const runCountLabel = `${allSummary.runCount} ${allSummary.runCount === 1 ? 'run' : 'runs'}`;
+  const collapsedSummary = allSummary.bestFinal
+    ? `Best ${allSummary.bestFinal.distance} ${UNIT_SUFFIX[unit]} ${allSummary.bestFinal.time.toFixed(2)} s · ${runCountLabel}`
+    : runCountLabel;
+
   return (
-    <Card className={cn("bg-white", className)}>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <h2 id="sprint-runs-heading" className="text-xl font-semibold text-gray-900">Sprint runs</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          {hasBoth && (
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={unit}
-              onValueChange={(v) => v && setPicked(v as SprintUnit)}
-              aria-label="Distance unit"
-            >
-              <ToggleGroupItem value="YD">Yards</ToggleGroupItem>
-              <ToggleGroupItem value="M">Meters</ToggleGroupItem>
-            </ToggleGroup>
-          )}
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            value={range}
-            onValueChange={(v) => v && setRange(v as SprintRange)}
-            aria-label="Time range"
-          >
-            {(Object.keys(RANGE_LABEL) as SprintRange[]).map(r => (
-              <ToggleGroupItem key={r} value={r}>{RANGE_LABEL[r]}</ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {runs.length === 0 ? (
-          <div className="flex flex-col items-start gap-2 py-2">
-            <p className="text-gray-700">{`No runs in the ${RANGE_LABEL[range].toLowerCase()}`}</p>
-            <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
+    <Collapsible open={!collapsed} onOpenChange={(open) => setCollapsed(!open)} asChild>
+      <Card className={cn("bg-white", className)}>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={collapsed ? 'Expand Sprint runs' : 'Collapse Sprint runs'}
+                  className="rounded-sm text-gray-600 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ChevronDown className={cn('h-5 w-5 transition-transform', collapsed && '-rotate-90')} aria-hidden />
+                </button>
+              </CollapsibleTrigger>
+              <h2 id="sprint-runs-heading" className="text-xl font-semibold text-gray-900">Sprint runs</h2>
+            </div>
+            {collapsed && <p className="mt-1 text-sm text-gray-600 tabular-nums">{collapsedSummary}</p>}
           </div>
-        ) : (
-          <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} showBestFlies={showBestFlies} />
-        )}
-      </CardContent>
-    </Card>
+          {!collapsed && (
+            <div className="flex flex-wrap items-center gap-2">
+              {hasBoth && (
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  value={unit}
+                  onValueChange={(v) => v && setPicked(v as SprintUnit)}
+                  aria-label="Distance unit"
+                >
+                  <ToggleGroupItem value="YD">Yards</ToggleGroupItem>
+                  <ToggleGroupItem value="M">Meters</ToggleGroupItem>
+                </ToggleGroup>
+              )}
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                value={range}
+                onValueChange={(v) => v && setRange(v as SprintRange)}
+                aria-label="Time range"
+              >
+                {(Object.keys(RANGE_LABEL) as SprintRange[]).map(r => (
+                  <ToggleGroupItem key={r} value={r}>{RANGE_LABEL[r]}</ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+          )}
+        </CardHeader>
+        <CollapsibleContent>
+          <CardContent>
+            {runs.length === 0 ? (
+              <div className="flex flex-col items-start gap-2 py-2">
+                <p className="text-gray-700">{`No runs in the ${RANGE_LABEL[range].toLowerCase()}`}</p>
+                <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
+              </div>
+            ) : (
+              <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} showBestFlies={showBestFlies} />
+            )}
+          </CardContent>
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
   );
 }
