@@ -186,12 +186,15 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
  * from every source; pass all rows, not range-filtered ones. Null when the athlete has no fly drills in `unit`.
  */
 export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): FlySummary | null {
-  const legs = parseLegs(rows, unit);
-  if (legs.length === 0) return null;
+  // Legs from the reps, so a duplicate leg of one run id counts once, the same as in the history
+  const sessions = groupFlyDrills(rows, unit);
+  if (sessions.length === 0) return null;
 
   const byRunIn = new Map<number | null, { time: number; mph: number; date: string }[]>();
-  for (const { row, leg } of legs) {
-    byRunIn.set(leg.runInYd, [...(byRunIn.get(leg.runInYd) ?? []), { time: leg.time, mph: leg.mph, date: row.date }]);
+  for (const s of sessions) {
+    for (const leg of s.reps.flatMap(r => r.legs)) {
+      byRunIn.set(leg.runInYd, [...(byRunIn.get(leg.runInYd) ?? []), { time: leg.time, mph: leg.mph, date: s.date }]);
+    }
   }
   const tiles = [...byRunIn]
     .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0))
@@ -212,7 +215,6 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
       };
     });
 
-  const sessions = groupFlyDrills(rows, unit);
   return {
     tiles,
     headline: {
