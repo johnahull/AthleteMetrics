@@ -9,18 +9,20 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
-import { dashTopMph, formatMph } from '@/utils/fly-runs';
+import { bestTopMph, dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
   describeInterval,
   filterRunsByRange,
   groupSprintRuns,
   localDateString,
   summarizeSprintRuns,
+  summarizeWindowChange,
   type SprintRange,
   type SprintRun,
   type SprintRunMeasurement,
   type SprintUnit,
 } from '@/utils/sprint-runs';
+import type { RunDetail } from '@shared/report-charts';
 
 interface SprintRunsCardProps {
   measurements: SprintRunMeasurement[];
@@ -36,6 +38,10 @@ interface SprintRunsCardProps {
    * for payloads from before fly drill rows were included, which have no Flying runs card.
    */
   showBestFlies?: boolean;
+  /** Report mode only: 'summary' is the tiles, the best Top mph and the change over the window; 'full' adds the run tables */
+  detail?: RunDetail;
+  /** Report mode only: the payload hit its row cap, so runs before this date are missing */
+  cappedFrom?: string;
 }
 
 const UNIT_SUFFIX: Record<SprintUnit, string> = { YD: 'yd', M: 'm' };
@@ -98,9 +104,11 @@ interface SprintUnitBodyProps {
   /** Report mode with both units: name the unit above its summary */
   showUnitName?: boolean;
   showBestFlies?: boolean;
+  detail?: RunDetail;
+  cappedFrom?: string;
 }
 
-function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false, showBestFlies = false }: SprintUnitBodyProps) {
+function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false, showBestFlies = false, detail = 'full', cappedFrom }: SprintUnitBodyProps) {
   const suffix = UNIT_SUFFIX[unit];
   const unitName = UNIT_NAME[unit];
 
@@ -119,6 +127,10 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
 
   const prKeys = useMemo(() => personalBestKeys(allRuns), [allRuns]);
   const summary = useMemo(() => summarizeSprintRuns(runs), [runs]);
+  const summaryLevel = reportMode && detail === 'summary';
+  const topMph = useMemo(() => (summaryLevel ? bestTopMph(runs) : null), [summaryLevel, runs]);
+  // A capped payload starts after the window does, so its first session is not the window's
+  const change = useMemo(() => (summaryLevel && !cappedFrom ? summarizeWindowChange(runs) : null), [summaryLevel, cappedFrom, runs]);
   const indexByKey = useMemo(() => new Map(allRuns.map((r, i) => [r.key, i])), [allRuns]);
 
   // Seconds faster than the same interval in the next-older run (an earlier date) that has it, as displayed (2 dp)
@@ -154,6 +166,9 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
           note={fly.delta !== null ? `${minus(fly.delta)} since ${formatDate(fly.sinceDate)}` : undefined}
         />
       ))}
+      {topMph && (
+        <SummaryStat label={`Best Top 10 ${suffix} mph`} value={`${formatMph(topMph.mph)} mph`} note={formatDate(topMph.date)} />
+      )}
       {summary.biggestGain && (
         <SummaryStat
           label="Biggest gain"
@@ -294,6 +309,36 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
     );
   }
 
+  const cappedNote = cappedFrom && (
+    <p className="text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included.`}</p>
+  );
+
+  if (summaryLevel) {
+    const signed = (n: number, digits: number) => `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(digits)}`;
+    const recentSessions = change && change.recent.fromDate !== change.recent.toDate;
+    return (
+      <div className="space-y-3">
+        {showUnitName && <h3 className="text-lg font-medium text-gray-900">{unitName}</h3>}
+        <div data-report-chart={`sprintRuns:${unit}:summary`} data-report-chart-title={`Sprint runs — ${unitName}`} className="bg-white">
+          {summaryStats}
+          {change && (
+            <p className="text-sm text-gray-800 mb-2">
+              {`Change at ${change.distance} ${suffix}: `}
+              {change.withinNoise
+                ? `within normal variation (${signed(change.pct, 1)}%). `
+                : `${signed(change.change, 2)} s (${signed(change.pct, 1)}%), ${change.change < 0 ? 'faster' : 'slower'}. `}
+              {`Best of the first session ${change.first.time.toFixed(2)} s (${formatDate(change.first.date)}); `}
+              {recentSessions
+                ? `best of the last 2 sessions ${change.recent.time.toFixed(2)} s (${formatDate(change.recent.fromDate)} – ${formatDate(change.recent.toDate)}).`
+                : `best of the last session ${change.recent.time.toFixed(2)} s (${formatDate(change.recent.toDate)}).`}
+            </p>
+          )}
+          {cappedNote}
+        </div>
+      </div>
+    );
+  }
+
   const chunks: SprintRun[][] = [];
   for (let i = 0; i < shownRuns.length; i += REPORT_TABLE_CHUNK) chunks.push(shownRuns.slice(i, i + REPORT_TABLE_CHUNK));
   const title = `Sprint runs — ${unitName}`;
@@ -304,6 +349,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
       <div data-report-chart={`sprintRuns:${unit}:summary`} data-report-chart-title={title} className="bg-white">
         {summaryStats}
         {hint}
+        {cappedNote}
       </div>
       {/* The screen scrolls sideways on a narrow window; each block grows to its full width so the capture is not cut off */}
       <div className="overflow-x-auto">
@@ -322,7 +368,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   );
 }
 
-export function SprintRunsCard({ measurements, className, reportMode = false, showBestFlies = false }: SprintRunsCardProps) {
+export function SprintRunsCard({ measurements, className, reportMode = false, showBestFlies = false, detail = 'full', cappedFrom }: SprintRunsCardProps) {
   const runsByUnit = useMemo(
     () => ({ YD: groupSprintRuns(measurements, 'YD'), M: groupSprintRuns(measurements, 'M') }),
     [measurements],
@@ -370,6 +416,8 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
               reportMode
               showUnitName={hasBoth}
               showBestFlies={showBestFlies}
+              detail={detail}
+              cappedFrom={cappedFrom}
             />
           ))}
         </CardContent>
