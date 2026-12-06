@@ -4,10 +4,11 @@
  * Displays the athlete's dynamic performance data (verified results only):
  * - Welcome hero with streak tracking
  * - Last session in plain sentences
- * - Metric progress cards, most recently tested first; tests older than 180 days collapsed
+ * - Metric progress cards, most recently tested first; tests older than 180 days collapsed;
+ *   each says where the best result stands (tier / peers at 14+, above or below average under 14)
  * - 4-week recap
  * - Goal tracking in main area
- * - Achievements, peer comparison and wellness status (compact row)
+ * - Achievements, peer comparison (14+ only) and wellness status (compact row)
  *
  * This page is for athletes viewing their own performance data.
  * Static info (name, contact) is on /my-profile.
@@ -19,6 +20,7 @@ import { useAuth } from '@/lib/auth';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
 import { useAthleteDashboardData, type DashboardData } from '@/hooks/useAthleteDashboardData';
 import { useAthleteProfile } from '@/hooks/useAthleteProfile';
+import { useAthleteMetricStanding } from '@/hooks/useAthleteMetricStanding';
 import { useAthleteWellnessStatus } from '@/hooks/useAthleteWellnessStatus';
 import { useActiveGoals, GoalStatus, GoalType } from '@/hooks/useGoals';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
@@ -120,6 +122,15 @@ export default function MyDashboardPage() {
     () => orderMetricsByRecency(dashboardData?.measurements ?? []),
     [dashboardData?.measurements],
   );
+  const testedMetrics = useMemo(() => [...metricOrder.recent, ...metricOrder.older], [metricOrder]);
+
+  // Where each best result stands: one batch request for every tested metric
+  const { standings } = useAthleteMetricStanding({
+    athleteId,
+    userId: user?.id,
+    metrics: testedMetrics,
+    birthDate: athlete?.birthDate,
+  });
 
   // Redirect if not logged in
   if (!authLoading && !user) {
@@ -219,6 +230,7 @@ export default function MyDashboardPage() {
         explanation={explanations[metric]}
         metricType={metricConfig?.metricType}
         isYouth={isYouth}
+        standing={standings[metric]}
         ageConfirmed={!!athlete}
       />
     );
@@ -330,12 +342,12 @@ export default function MyDashboardPage() {
 
       {/* Compact Cards Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Peer Comparison (How You Compare) */}
-        {user?.id && athleteId && (
+        {/* Peer Comparison (How You Compare): never under 14 or without a birth date (server guard: #828) */}
+        {user?.id && athleteId && !isYouth && (
           <PeerComparisonCard
             userId={user.id}
             athleteId={athleteId}
-            availableMetrics={[...metricOrder.recent, ...metricOrder.older]}
+            availableMetrics={testedMetrics}
             compact
           />
         )}

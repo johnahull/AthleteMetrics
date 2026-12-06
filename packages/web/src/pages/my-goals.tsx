@@ -3,13 +3,13 @@
  *
  * Dedicated page for athlete goal management:
  * - View active and completed goals
- * - Create new goals with wizard
+ * - Create new goals with wizard (?metric=&target= opens it prefilled, from "Set as goal" on the dashboard)
  * - Track goal progress
  *
  * This page is for athletes managing their personal goals.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '@/lib/auth';
 import { useAthleteDashboardData } from '@/hooks/useAthleteDashboardData';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
@@ -22,7 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2, AlertCircle, Target, Plus, Trophy, Archive } from 'lucide-react';
-import { Redirect, Link } from 'wouter';
+import { Redirect, Link, useLocation, useSearch } from 'wouter';
 import type { Goal } from '@shared/schema';
 
 /**
@@ -52,6 +52,31 @@ export default function MyGoalsPage() {
 
   // Fetch dashboard data for measurements (needed for goal wizard)
   const { data: dashboardData, isLoading: dashboardLoading } = useAthleteDashboardData(athleteId);
+
+  // ?metric=&target= from the URL: only a metric the athlete has and a finite number; anything else is ignored
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const prefill = useMemo(() => {
+    const params = new URLSearchParams(search);
+    const metric = params.get('metric');
+    const target = Number(params.get('target') || Number.NaN);
+    if (!metric || !Number.isFinite(target) || !(dashboardData?.availableMetrics ?? []).includes(metric)) return null;
+    return { metric, target };
+  }, [search, dashboardData?.availableMetrics]);
+  const wizardOpen = showGoalWizard || !!prefill;
+  const setWizardOpen = (open: boolean) => {
+    setShowGoalWizard(open);
+    // Closing (cancel or done) drops ?metric=&target= (other params stay), so a reload or "Set New Goal" does not prefill again
+    if (!open) {
+      const params = new URLSearchParams(search);
+      if (params.has('metric') || params.has('target')) {
+        params.delete('metric');
+        params.delete('target');
+        const rest = params.toString();
+        navigate(rest ? `/my-goals?${rest}` : '/my-goals', { replace: true });
+      }
+    }
+  };
 
   // Fetch goals
   const { data: activeGoals = [], isLoading: activeLoading } = useActiveGoals();
@@ -92,7 +117,7 @@ export default function MyGoalsPage() {
       baselineValue: goalData.baselineValue,
       targetDate: goalData.targetDate,
     });
-    setShowGoalWizard(false);
+    setWizardOpen(false);
   };
 
   // Redirect if not logged in
@@ -210,19 +235,24 @@ export default function MyGoalsPage() {
       </div>
 
       {/* Goal Creation Wizard Modal */}
-      <Dialog open={showGoalWizard} onOpenChange={setShowGoalWizard}>
+      <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
         <DialogContent className="sm:max-w-lg p-0 overflow-hidden">
           <DialogTitle className="sr-only">Create New Goal</DialogTitle>
-          <GoalCreationWizard
-            measurements={dashboardData?.measurements || []}
-            availableMetrics={dashboardData?.availableMetrics || []}
-            durationMetrics={durationMetrics}
-            metricTypes={metricTypes}
-            metricTypesLoading={metricTypesLoading}
-            metricTypesError={!!metricTypesError}
-            onCreateGoal={handleCreateGoal}
-            onCancel={() => setShowGoalWizard(false)}
-          />
+          {/* The wizard reads its prefill once when it mounts, so it mounts only after the metric list has loaded */}
+          {dashboardData?.availableMetrics && (
+            <GoalCreationWizard
+              measurements={dashboardData.measurements || []}
+              availableMetrics={dashboardData.availableMetrics}
+              durationMetrics={durationMetrics}
+              metricTypes={metricTypes}
+              metricTypesLoading={metricTypesLoading}
+              metricTypesError={!!metricTypesError}
+              onCreateGoal={handleCreateGoal}
+              onCancel={() => setWizardOpen(false)}
+              initialMetric={prefill?.metric}
+              initialTarget={prefill?.target}
+            />
+          )}
         </DialogContent>
       </Dialog>
     </div>

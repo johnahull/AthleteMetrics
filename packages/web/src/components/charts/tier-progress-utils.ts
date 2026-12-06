@@ -1,5 +1,6 @@
 import type { BenchmarkComparison, TierInfo } from '@shared/benchmark-types';
 import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { nextTierBoundary } from '@shared/benchmark-utils';
 
 /** Tiers ordered worst->best (descending tierOrder) for left->right bars. */
 export function tierSegments(cmp: BenchmarkComparison): TierInfo[] {
@@ -196,11 +197,9 @@ export function evaluateTierStanding(
     const next = sorted[idx - 1]; // one step better (ascending order, lower index = better)
     if (next) {
       nextTierName = next.tierName;
-      // Direction-aware boundary: the value must move toward the NEXT
-      // (better) tier's own boundary — its maxValue if lower-is-better
-      // (need to decrease), its minValue if higher-is-better (need to
-      // increase). Matches evaluateTierBenchmark's distanceToNextTier logic.
-      const boundary = lowerIsBetter ? (next.maxValue ?? next.minValue) : (next.minValue ?? next.maxValue);
+      // Direction-aware boundary (shared with the server's dashboard standing).
+      // Matches evaluateTierBenchmark's distanceToNextTier logic.
+      const boundary = nextTierBoundary(sorted, matched.tierOrder, lowerIsBetter);
       if (boundary != null) distanceToNextTier = Math.round(Math.abs(boundary - value) * 100) / 100;
     }
   }

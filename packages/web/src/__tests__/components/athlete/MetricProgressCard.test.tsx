@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
@@ -602,6 +602,74 @@ describe('MetricProgressCard', () => {
       );
       expect(screen.getByTestId('current-value')).toHaveTextContent(/^6:42\.5$/);
       expect(screen.getByTestId('pr-value')).toHaveTextContent(/^6:42\.5$/);
+    });
+  });
+
+  describe('Standing line and Set as goal', () => {
+    const vj = [{ value: 27.5, date: '2026-10-02' }];
+    const recent = '2026-10-02';
+    const tier = (overrides: Record<string, unknown> = {}) => ({
+      kind: 'tier' as const,
+      bestValue: 27.5,
+      bestDate: recent,
+      nextTierBoundary: 30,
+      comparison: {
+        benchmarkName: 'VJ', benchmarkValue: 27.5, athleteValue: 27.5, meetsOrExceeds: true, percentageDiff: 0,
+        comparisonOperator: 'range', tierName: 'Good', nextTierName: 'Elite', distanceToNextTier: 2.5, isBestTier: false,
+      },
+      ...overrides,
+    });
+    const renderCard = (props: Record<string, unknown>) =>
+      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={vj} units="in" {...props} />);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-03T12:00:00'));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('14+: tier name and distance to the next tier, from the best result, and a Set as goal link', () => {
+      renderCard({ standing: tier() });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): Good, 2.5 in to Elite');
+      expect(screen.getByTestId('standing-line')).not.toHaveTextContent('over 6 months old');
+      expect(screen.getByRole('link', { name: /set as goal/i })).toHaveAttribute('href', '/my-goals?metric=VERTICAL_JUMP&target=30');
+    });
+
+    it('notes a best result older than 6 months', () => {
+      renderCard({ standing: tier({ bestDate: '2026-05-01' }) });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('(May 1, over 6 months old)');
+    });
+
+    it('14+ without a tier: peer percentile text', () => {
+      renderCard({ standing: { kind: 'peer', percentile: 80, bestDate: recent } });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): TOP 25%: Better than 3 out of 4 peers');
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('under 14: above / below average for your age only, no tier names or goal link', () => {
+      renderCard({ isYouth: true, standing: { kind: 'average', status: 'below', bestDate: recent } });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): Below average for your age');
+
+      renderCard({ isYouth: true, standing: tier() });
+      expect(screen.getAllByTestId('standing-line')).toHaveLength(1); // a tier standing is never shown under 14
+      expect(screen.queryByText(/Elite|Good/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('no standing: no line, no goal link', () => {
+      renderCard({});
+      expect(screen.queryByTestId('standing-line')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('hides Set as goal when the next tier is within the noise band, or at the top tier', () => {
+      // vertical jump noise band is 1.0 in: 27.5 -> 28.3 is noise
+      renderCard({ standing: tier({ nextTierBoundary: 28.3 }) });
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+
+      renderCard({ standing: tier({ nextTierBoundary: null, comparison: { ...tier().comparison, isBestTier: true, nextTierName: null } }) });
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('standing-line')[1]).toHaveTextContent('Good, Top tier ✓');
     });
   });
 });
