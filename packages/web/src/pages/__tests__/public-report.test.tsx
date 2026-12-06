@@ -173,6 +173,18 @@ describe('public report: sprint runs', () => {
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
   });
 
+  it('passes the resolved level: Every run for a snapshot saved before levels, else the chosen one', () => {
+    show(withSprints);
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ detail: 'full', cappedFrom: undefined });
+    show({ ...withSprints, reportConfig: { ...withSprints.reportConfig, charts: { sprintRuns: true, sprintRunsDetail: 'summary' } } });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ detail: 'summary' });
+  });
+
+  it('passes the oldest date kept when the snapshot was capped', () => {
+    show({ ...withSprints, sprintRunsCapped: true, sprintRunsFrom: '2026-09-01' });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ cappedFrom: '2026-09-01' });
+  });
+
   it('sets showBestFlies to false whenever the snapshot has fly rows, device rows included', () => {
     show({ ...withSprints, flyRunMeasurements: [{ metric: 'FLY10_TIME', value: '1.02', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', isSplit: false, source: 'device' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
@@ -188,7 +200,12 @@ describe('public report: flying runs', () => {
 
   it('passes the fly rows in report mode when the report selected flying runs', () => {
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } }, flyRunMeasurements: [fly] });
-    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly] });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly], detail: 'summary', cappedFrom: undefined });
+  });
+
+  it('passes the oldest date kept when the fly rows were capped', () => {
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } }, flyRunMeasurements: [fly], flyRunsCapped: true, flyRunsFrom: '2026-09-01' });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ cappedFrom: '2026-09-01' });
   });
 
   it('renders the Flying runs card and keeps the best fly 10 cards when the only fly row is a 10 m fly', () => {
