@@ -61,6 +61,12 @@ const intervalKey = (from: number, to: number) => `${from}-${to}`;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** A change with its sign, rounded to `digits`; a value that rounds to zero has no sign (never "−0.00") */
+export function signed(n: number, digits: number): string {
+  const text = Math.abs(n).toFixed(digits);
+  return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
+}
+
 const minus = (seconds: number) => `−${Math.abs(seconds).toFixed(2)} s`;
 
 function SummaryStat({ label, value, note }: { label: string; value: string; note?: string }) {
@@ -315,10 +321,6 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   );
 
   if (summaryLevel) {
-    const signed = (n: number, digits: number) => {
-      const text = Math.abs(n).toFixed(digits);
-      return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
-    };
     const recentSessions = change && change.recent.fromDate !== change.recent.toDate;
     return (
       <div className="space-y-3">

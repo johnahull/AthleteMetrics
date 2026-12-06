@@ -111,12 +111,29 @@ const config = (charts: Record<string, boolean>, extra: Record<string, any> = {}
   ...extra,
 });
 
+/**
+ * One verified device row of the test athlete, as the importer stores it (an import batch). With `runId` it carries
+ * import metadata: a drill row, or a split of `parentMetric` when `split`.
+ */
+function row(metric: string, value: string, date: string, opts: { runId?: string; split?: boolean; parentMetric?: string; importBatchId?: string } = {}) {
+  const { runId, split = false, parentMetric, importBatchId = 'batch-1' } = opts;
+  return {
+    userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true,
+    importSource: 'dashr_csv', importBatchId, metric, value, date,
+    calculationMetadata: runId
+      ? {
+          formula: split ? 'direct_import_split' : 'direct_import', sourceValues: {}, calculatedAt: '2026-03-10T00:00:00Z', runId,
+          ...(split && parentMetric ? { parentMetric } : {}), triggeredBy: { event: 'bulk_import' as const, userId: testCoach.id },
+        }
+      : null,
+  };
+}
+
 /** `count` rows of `metric` on 2026-03-05, plus one older row on 2026-03-01 when `older` */
 async function seedRows(metric: string, count: number, older: boolean) {
-  const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv', metric };
   await db.insert(measurements).values([
-    ...Array.from({ length: count }, () => ({ ...base, value: '1.500', date: '2026-03-05' })),
-    ...(older ? [{ ...base, value: '1.111', date: '2026-03-01' }] : []),
+    ...Array.from({ length: count }, () => row(metric, '1.500', '2026-03-05')),
+    ...(older ? [row(metric, '1.111', '2026-03-01')] : []),
   ]);
 }
 
@@ -160,12 +177,11 @@ describe('POST /api/reports/:id/generate — run payload cap flags', () => {
   });
 
   it('pins the oldest kept date when the kept rows span several dates (sprint and fly)', async () => {
-    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv' };
     for (const [metric, cap] of [['DASH_40YD', REPORT_SPRINT_RUN_ROW_CAP], ['FLY10_TIME', REPORT_FLY_RUN_ROW_CAP]] as const) {
       await db.insert(measurements).values([
-        ...Array.from({ length: cap - 1 }, () => ({ ...base, metric, value: '1.500', date: '2026-03-05' })),
-        { ...base, metric, value: '1.400', date: '2026-03-03' },
-        { ...base, metric, value: '1.111', date: '2026-03-01' }, // cut
+        ...Array.from({ length: cap - 1 }, () => row(metric, '1.500', '2026-03-05')),
+        row(metric, '1.400', '2026-03-03'),
+        row(metric, '1.111', '2026-03-01'), // cut
       ]);
     }
     const response = await generate((await createIndividualReport(config({ sprintRuns: true, flyRuns: true }))).id);
@@ -174,18 +190,13 @@ describe('POST /api/reports/:id/generate — run payload cap flags', () => {
   });
 
   it('sprint: the cap cuts at the same rows every time, keeping the rows of a run together (only the last run kept can be cut)', async () => {
-    const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true, importSource: 'dashr_csv' };
-    const meta = (runId: string, split: boolean) => ({
-      formula: split ? 'direct_import_split' : 'direct_import', sourceValues: {}, calculatedAt: '2026-03-10T00:00:00Z', runId,
-      ...(split ? { parentMetric: 'DASH_40YD' } : {}), triggeredBy: { event: 'bulk_import' as const, userId: testCoach.id },
-    });
     // CAP - 2 newer rows, then three 3-row runs on one older date, inserted out of order: the 2 slots left go to run-a
-    await db.insert(measurements).values(Array.from({ length: REPORT_SPRINT_RUN_ROW_CAP - 2 }, () => ({ ...base, metric: 'DASH_40YD', value: '5.500', date: '2026-03-20' })));
+    await db.insert(measurements).values(Array.from({ length: REPORT_SPRINT_RUN_ROW_CAP - 2 }, () => row('DASH_40YD', '5.500', '2026-03-20')));
     for (const runId of ['run-c', 'run-a', 'run-b']) {
       await db.insert(measurements).values([
-        { ...base, metric: 'DASH_40YD', value: '5.400', date: '2026-03-10', importBatchId: 'b', calculationMetadata: meta(runId, false) },
-        { ...base, metric: 'DASH_10YD', value: '1.900', date: '2026-03-10', importBatchId: 'b', calculationMetadata: meta(runId, true) },
-        { ...base, metric: 'DASH_20YD', value: '3.200', date: '2026-03-10', importBatchId: 'b', calculationMetadata: meta(runId, true) },
+        row('DASH_40YD', '5.400', '2026-03-10', { runId }),
+        row('DASH_10YD', '1.900', '2026-03-10', { runId, split: true, parentMetric: 'DASH_40YD' }),
+        row('DASH_20YD', '3.200', '2026-03-10', { runId, split: true, parentMetric: 'DASH_40YD' }),
       ]);
     }
     const report = await createIndividualReport(config({ sprintRuns: true }));
