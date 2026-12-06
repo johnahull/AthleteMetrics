@@ -266,6 +266,24 @@ describe('IndividualReportView — sprint runs section', () => {
   });
 });
 
+describe('IndividualReportView — flying runs section', () => {
+  const fly = { metric: 'FLY10_TIME_RI10', value: '1.10', date: '2026-09-01', isVerified: true, organizationId: 'org-1', importBatchId: 'b1', runId: 'r1', source: 'device' };
+
+  it('shows the flying runs tiles when selected and the payload has fly rows', () => {
+    renderWith({ charts: { flyRuns: true } }, undefined, { flyRunMeasurements: [fly] });
+    expect(screen.getByRole('heading', { name: 'Flying runs' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '10 yd run-in' })).toBeInTheDocument();
+  });
+
+  it('hides it when the chart is not selected or the payload has no fly rows', () => {
+    const { unmount } = renderWith({ charts: { flyRuns: false } }, undefined, { flyRunMeasurements: [fly] });
+    expect(screen.queryByRole('heading', { name: 'Flying runs' })).not.toBeInTheDocument();
+    unmount();
+    renderWith({ charts: { flyRuns: true } });
+    expect(screen.queryByRole('heading', { name: 'Flying runs' })).not.toBeInTheDocument();
+  });
+});
+
 describe('IndividualReportView — unranked metrics (issue #805)', () => {
   it('passes the served unranked list to the radar and distribution sections', () => {
     sectionProps.mockClear();

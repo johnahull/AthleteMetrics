@@ -16,6 +16,11 @@ describe("chartItems", () => {
     expect(individual).not.toContain("boxSwarm");
   });
 
+  it("offers flying runs for individual reports only", () => {
+    expect(chartItems("individual", labels, false).map(([k]) => k)).toContain("flyRuns");
+    expect(chartItems("team", labels, false).map(([k]) => k)).not.toContain("flyRuns");
+  });
+
   it("offers fvProfile only when sprint-FV is enabled", () => {
     expect(chartItems("individual", labels, false).map(([k]) => k)).not.toContain("fvProfile");
     expect(chartItems("individual", labels, true).map(([k]) => k)).toContain("fvProfile");

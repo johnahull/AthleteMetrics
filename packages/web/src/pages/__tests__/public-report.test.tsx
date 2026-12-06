@@ -18,6 +18,7 @@ vi.mock('@/components/reports/PercentileRadarSection', () => ({ PercentileRadarS
 vi.mock('@/components/reports/DistributionSection', () => ({ DistributionSection: (p: unknown) => sectionProps('DistributionSection', p) }));
 vi.mock('@/components/reports/FvProfileSection', () => ({ FvProfileSection: () => null }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: (p: unknown) => sectionProps('SprintRunsCard', p) }));
+vi.mock('@/components/athlete/FlyingRunsCard', () => ({ FlyingRunsCard: (p: unknown) => sectionProps('FlyingRunsCard', p) }));
 vi.mock('@/components/charts/TierProgressChart', () => ({ TierProgressChart: () => null }));
 vi.mock('@/components/charts/BenchmarkStandingBar', () => ({ BenchmarkStandingBar: () => null }));
 vi.mock('@/components/reports/TeamTrendSection', () => ({ TeamTrendSection: () => null }));
@@ -160,5 +161,24 @@ describe('public report: sprint runs', () => {
   it('drops them when the snapshot has fly drill rows', () => {
     show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '1.30', runId: null, source: 'manual' }] });
     expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
+  });
+});
+
+describe('public report: flying runs', () => {
+  const flyProps = () =>
+    sectionProps.mock.calls.filter(([n]) => n === 'FlyingRunsCard').map(([, p]) => p as Record<string, unknown>);
+  const fly = { metric: 'FLY10_TIME_RI10', value: '1.10', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: 'b1', runId: 'r1', source: 'device' };
+
+  beforeEach(() => sectionProps.mockClear());
+
+  it('passes the fly rows in report mode when the report selected flying runs', () => {
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } }, flyRunMeasurements: [fly] });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly] });
+  });
+
+  it('leaves the card out when flying runs is off or there are no fly rows', () => {
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: false } }, flyRunMeasurements: [fly] });
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } } });
+    expect(flyProps()).toHaveLength(0);
   });
 });

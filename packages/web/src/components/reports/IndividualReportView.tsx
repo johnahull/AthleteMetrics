@@ -38,6 +38,7 @@ import { PercentileRadarSection } from "@/components/reports/PercentileRadarSect
 import { DistributionSection } from "@/components/reports/DistributionSection";
 import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
 import { isGroupComparisonOn, resolveChartSelection } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
@@ -432,6 +433,10 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
 
       {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
         <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode showBestFlies={!reportData.flyRunMeasurements?.length} />
+      )}
+
+      {sel.flyRuns && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
+        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode />
       )}
 
       {metricExplanations && measurementCodes.length > 0 && (
