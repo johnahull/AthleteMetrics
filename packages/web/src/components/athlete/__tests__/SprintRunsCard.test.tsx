@@ -202,6 +202,35 @@ describe('SprintRunsCard', () => {
     expect(screen.getByRole('group', { name: 'Best 40 yd' })).toBeInTheDocument();
   });
 
+  describe('Top 10 yd mph', () => {
+    const topCell = (row: HTMLElement) => row.querySelector('[data-column="top-mph"]')?.textContent;
+
+    it('shows the fastest 10 yd segment of each run as mph', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      expect(screen.getByRole('columnheader', { name: 'Top 10 yd mph' })).toBeInTheDocument();
+      const rows = screen.getAllByRole('row').slice(1);
+      // NEW: 30–40 in 1.14 s; OLD: 30–40 in 1.19 s
+      expect(topCell(rows[0])).toBe('17.9');
+      expect(topCell(rows[1])).toBe('17.2');
+    });
+
+    it('uses meters per second for a meters run', () => {
+      render(<SprintRunsCard measurements={dash40('m', '2026-10-18', [1.9, 3.2, 4.4, 5.6], 'M')} />);
+      expect(screen.getByRole('columnheader', { name: 'Top 10 m mph' })).toBeInTheDocument();
+      // 10 m in 1.2 s
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('18.6');
+    });
+
+    it('shows a dash for a run with only the start segment and for a pooled run', () => {
+      const startOnly = [m({ metric: 'DASH_10YD', value: 1.9, date: '2026-10-20', runId: 's' })];
+      const { unmount } = render(<SprintRunsCard measurements={startOnly} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+      unmount();
+      render(<SprintRunsCard measurements={[m({ metric: 'DASH_40YD', value: 5.6, date: '2026-10-17' })]} />);
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('–');
+    });
+  });
+
   describe('time range', () => {
     const ANCIENT = dash40('ancient', '2024-01-01', [1.95, 3.4, 4.7, 6.0]);
 
@@ -295,8 +324,8 @@ describe('SprintRunsCard', () => {
       await user.click(toggle);
       const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!;
       expect(detail).toBeInTheDocument();
-      // date + 4 gates + 3 intervals
-      expect(detail.querySelector('td')).toHaveAttribute('colspan', '8');
+      // date + 4 gates + 3 intervals + Top mph
+      expect(detail.querySelector('td')).toHaveAttribute('colspan', '9');
     });
   });
 });

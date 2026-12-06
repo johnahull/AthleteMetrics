@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { toCalendarDate } from '@/utils/date-utils';
+import { dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
   describeInterval,
   filterRunsByRange,
@@ -196,6 +197,8 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
               )}
             </TableHead>
           ))}
+          {/* An average over a 10 yd (or m) segment, not peak speed */}
+          <TableHead scope="col" className="text-right">{`Top 10 ${suffix} mph`}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -245,10 +248,13 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                 </TableCell>
               );
             })}
+            <TableCell className="text-right tabular-nums font-medium" data-column="top-mph">
+              {formatMph(dashTopMph(run.intervals, run.unit))}
+            </TableCell>
           </TableRow>
           {open && (
             <TableRow id={detailId}>
-              <TableCell colSpan={1 + distances.length + intervals.length} className="bg-gray-50">
+              <TableCell colSpan={2 + distances.length + intervals.length} className="bg-gray-50">
                 <div className="flex flex-col gap-1 text-sm text-gray-800">
                   <div>
                     {`Gates: ${run.gates.map(g => `${g.distance} ${suffix} ${g.time.toFixed(3)} s`).join(' · ')}`}
