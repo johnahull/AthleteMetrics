@@ -100,7 +100,8 @@ describe("new template", () => {
     await userEvent.click(save());
     expect(mockCreate).toHaveBeenCalledWith({
       name: "Combine", description: undefined, metrics: ["DASH_40YD"], benchmarkSetIds: ["set-new"],
-      siteBenchmarkIds: ["site-new"], customBenchmarkIds: [], charts: {},
+      // A new template starts Sprint runs at Summary, like a new report
+      siteBenchmarkIds: ["site-new"], customBenchmarkIds: [], charts: { individual: { sprintRunsDetail: "summary" } },
     });
     expect(navigate).toHaveBeenCalledWith("/reports/templates");
   });
@@ -198,6 +199,36 @@ describe("edit template", () => {
     expect(individual.getByRole("checkbox", { name: /radar/ })).not.toBeChecked();
     expect(individual.getByRole("checkbox", { name: /distribution/ })).toBeEnabled();
     expect(individual.queryByRole("checkbox", { name: /Force-Velocity/ })).toBeNull();
+  });
+
+  it("shows the run levels as Off / Summary / Every run; a stored template without a level shows the legacy one", () => {
+    render(<ReportTemplateEdit />);
+    const individual = within(screen.getByText("Individual reports").parentElement!);
+    expect(individual.queryByRole("checkbox", { name: /Sprint runs/ })).toBeNull();
+    expect(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Every run" }))
+      .toHaveAttribute("aria-checked", "true");
+    expect(within(individual.getByRole("radiogroup", { name: /Flying runs/ })).getByRole("radio", { name: "Off" }))
+      .toHaveAttribute("aria-checked", "true");
+    const team = within(screen.getByText("Team reports").parentElement!);
+    expect(team.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("saves a picked level, and Off drops it", async () => {
+    render(<ReportTemplateEdit />);
+    const individual = within(screen.getByText("Individual reports").parentElement!);
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Summary" }));
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Flying runs/ })).getByRole("radio", { name: "Every run" }));
+    expect(screen.getByText(/Public links.*every run/i)).toBeInTheDocument();
+    await userEvent.click(save());
+    expect(mockUpdate.mock.calls[0][0].data.charts.individual).toMatchObject({
+      radar: false, sprintRuns: true, sprintRunsDetail: "summary", flyRuns: true, flyRunsDetail: "full",
+    });
+
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Off" }));
+    await userEvent.click(save());
+    const charts = mockUpdate.mock.calls[1][0].data.charts.individual;
+    expect(charts.sprintRuns).toBe(false);
+    expect(charts).not.toHaveProperty("sprintRunsDetail");
   });
 
   it("shows a not-found card for an id that is not in the list", () => {

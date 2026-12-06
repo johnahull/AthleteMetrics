@@ -43,7 +43,7 @@ import { ChevronLeft, ChevronRight, Trash2, Users } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { TeamAthleteSelector } from "@/components/ui/team-athlete-selector";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
-import { DEFAULT_CHART_SELECTION } from "@shared/report-charts";
+import { DEFAULT_CHART_SELECTION, RUN_DETAILS, withRunLevel } from "@shared/report-charts";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
 import { MetricPicker } from "./template-fields/MetricPicker";
 import { BenchmarkFields } from "./template-fields/BenchmarkFields";
@@ -78,6 +78,9 @@ const reportConfigSchema = z.object({
     fvProfile: z.boolean().default(true),
     sprintRuns: z.boolean().default(true),
     flyRuns: z.boolean().default(false),
+    // Absent = the legacy level (a template saved before levels); new reports start at Summary
+    sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+    flyRunsDetail: z.enum(RUN_DETAILS).optional(),
     leaderboard: z.boolean().default(true),
     tierDistribution: z.boolean().default(true),
     boxSwarm: z.boolean().default(true),
@@ -136,7 +139,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
       positions: [],
       enableCompositeIndex: false,
       groupComparison: false,
-      charts: DEFAULT_CHART_SELECTION,
+      charts: { ...DEFAULT_CHART_SELECTION, sprintRunsDetail: "summary" },
     },
   });
 
@@ -316,6 +319,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
       value={charts}
       isDisabled={comparisonChartOff}
       onChange={(key, checked) => setValue(`charts.${key}` as const, checked)}
+      onLevelChange={(key, level) => setValue("charts", withRunLevel(getValues("charts"), key, level))}
     />
   );
 
@@ -417,6 +421,9 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
           fvProfile: fvEnabled ? data.charts.fvProfile : false,
           sprintRuns: data.charts.sprintRuns,
           flyRuns: data.charts.flyRuns,
+          // Only a section that is on carries a level; none means the legacy level
+          ...(data.charts.sprintRuns && data.charts.sprintRunsDetail && { sprintRunsDetail: data.charts.sprintRunsDetail }),
+          ...(data.charts.flyRuns && data.charts.flyRunsDetail && { flyRunsDetail: data.charts.flyRunsDetail }),
         };
 
     // An individual report without group comparison has no cohort to filter
