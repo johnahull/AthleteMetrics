@@ -191,6 +191,15 @@ describe('public report: flying runs', () => {
     expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [fly] });
   });
 
+  it('renders the Flying runs card and keeps the best fly 10 cards when the only fly row is a 10 m fly', () => {
+    const dash = { metric: 'DASH_20YD', value: '3.30', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null, calculationMetadata: null };
+    const meters = { ...fly, metric: 'FLY10M_TIME', runId: null };
+    show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true, sprintRuns: true } }, sprintRunMeasurements: [dash], flyRunMeasurements: [meters] });
+    expect(flyProps().slice(-1)[0]).toMatchObject({ reportMode: true, flyRows: [meters] });
+    const sprint = sectionProps.mock.calls.filter(([n]) => n === 'SprintRunsCard').map(([, p]) => p as Record<string, unknown>);
+    expect(sprint.slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
+  });
+
   it('leaves the card out when flying runs is off or there are no fly rows', () => {
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: false } }, flyRunMeasurements: [fly] });
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } } });
