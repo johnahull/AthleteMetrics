@@ -204,10 +204,10 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(response.body.sprintRunMeasurements.map((r: any) => r.metric)).toEqual(['DASH_40YD']);
   });
 
-  it('orders by date then run id, so the cap cuts a session at a predictable row', async () => {
+  it('orders by date then run id, so the cap cuts at a predictable row (splitting a zone between its legs is intended)', async () => {
     const base = { userId: testAthlete.id, submittedBy: testCoach.id, age: 17, units: 's', organizationId: testOrg.id, isVerified: true };
     // CAP - 1 newer rows, then two zones on one older date: the one slot left goes to the run that sorts first,
-    // whatever the insert order
+    // whatever the insert order. Only one leg of that zone is served: intended, readers tolerate a one-leg zone.
     const filler = Array.from({ length: REPORT_FLY_RUN_ROW_CAP - 1 }, () => ({ ...base, metric: 'FLY10_TIME_RI10', value: '1.200', date: '2026-03-20' }));
     await db.insert(measurements).values(filler);
     for (const runId of ['zone-b', 'zone-a']) {
@@ -222,6 +222,22 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     const kept = (response.body.flyRunMeasurements as any[]).filter(r => r.date === '2026-03-10');
     expect(kept).toHaveLength(1);
     expect(kept[0].runId).toBe('zone-a');
+  });
+
+  it('pins the accepted legacy limit: a device fly with no derivedFrom marker is served as a standalone fly', async () => {
+    // Dash-derived flies imported before #791 look exactly like this (direct_import, no derivedFrom); the owner
+    // accepted the double count, so the payload must keep including them
+    await seedFly({
+      metric: 'FLY10_TIME_RI10', value: '1.050', date: '2026-03-10', importSource: 'dashr_csv', importBatchId: 'legacy-batch',
+      calculationMetadata: importMeta('legacy-run'),
+    });
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    expect(response.body.flyRunMeasurements).toEqual([
+      expect.objectContaining({ metric: 'FLY10_TIME_RI10', value: '1.050', runId: 'legacy-run', source: 'device' }),
+    ]);
   });
 
   it('is absent when the section is off, for a legacy report, and when there are no flies', async () => {
