@@ -69,8 +69,6 @@ describe('FlyingRunsCard', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
-  });
-  afterEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
@@ -194,6 +192,27 @@ describe('FlyingRunsCard', () => {
     expect(within(rows[1]).getByText('2 reps')).toBeInTheDocument();
     expect(within(rows[2]).getByText('20 yd fly · 2.10 s')).toBeInTheDocument();
     expect(rows[2].querySelector('[data-column="top"]')).toHaveTextContent('–');
+  });
+
+  it('shows a typed-in or photo 20 yd fly as its own one-rep session with no Top mph', () => {
+    render(
+      <FlyingRunsCard
+        measurements={[
+          m({ metric: 'FLY20_TIME', value: 2.05, date: '2026-12-02', source: 'manual' }),
+          m({ metric: 'FLY20_TIME', value: 2.08, date: '2026-12-02', source: 'photo' }),
+        ]}
+      />,
+    );
+    const rows = historyRows();
+    // Two single-row sessions, no session line
+    expect(rows).toHaveLength(2);
+    expect(screen.queryByText(/^\d+ reps/)).not.toBeInTheDocument();
+    expect(within(rows[0]).getByText('20 yd fly · 2.05 s')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('Manual entry')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('20 yd fly · 2.08 s')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Photo')).toBeInTheDocument();
+    for (const row of rows) expect(row.querySelector('[data-column="top"]')).toHaveTextContent('–');
+    expect(within(tile('20 yd fly')).getByText('2.05 s')).toBeInTheDocument();
   });
 
   it('shows a one-rep session as a single row, and manual and photo flies as their own sessions with their source', () => {
