@@ -132,6 +132,18 @@ export interface TeamReportData {
   unrankedMetrics?: string[];
 }
 
+/** Status chip band and one-line note for a metric on an individual report (AM-FEAT-033) */
+export interface MetricResultNote {
+  band: 'ahead' | 'near' | 'behind';
+  note: string | null;
+  /** The automatic note, present when a coach override is in play */
+  autoNote?: string | null;
+  /** Coach marked the metric not representative: readers see no chip and no note */
+  hidden?: boolean;
+  /** The coach's text was written at another band; the automatic note shows (coach view only) */
+  stale?: boolean;
+}
+
 export interface IndividualAthleteData {
   userName: string;
   age?: number;
@@ -145,6 +157,10 @@ export interface IndividualAthleteData {
   percentiles: Record<string, number>;
   teamAverages?: Record<string, number>;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Absent on reports and snapshots generated before result notes existed */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True: show the growth-timing line once under the results */
+  resultNotesGrowthLine?: boolean;
 }
 
 export interface IndividualReportData {
@@ -190,6 +206,10 @@ export interface EvalMetricResultView {
   collegeStandard: { kind: "average"; status: "at_or_better" | "below"; distancePct: number } | null;
   collegeGauge: boolean;
   trend: { change: number; direction: "improved" | "declined" | "unchanged" } | null;
+  /** AM-FEAT-033: absent on models saved before result notes existed */
+  band?: "ahead" | "near" | "behind" | null;
+  trendBand?: "improved" | "declined" | "about_the_same" | null;
+  note?: string | null;
 }
 
 export interface EvalReportModelView {

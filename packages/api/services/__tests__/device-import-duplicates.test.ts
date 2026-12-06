@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { groupEarlierRuns, decideDuplicate, type DuplicateDrill } from '../device-import-duplicates';
+import { groupEarlierRuns, decideDuplicate, YARD_FLY10, type DuplicateDrill } from '../device-import-duplicates';
+import { FLY10_YD_BY_START } from '../parsers/dashr-csv-parser';
 
 const A = 'ath-1';
 const D = '2026-10-20';
@@ -78,6 +79,31 @@ describe('decideDuplicate: a run', () => {
   });
 });
 
+describe('decideDuplicate: a yard fly whose code changed (Start Distance corrected)', () => {
+  // A 20 yd fly zone imported with Start 20 (FLY10_TIME + RI30), then re-imported with Start 10 (RI10 + FLY10_TIME)
+  const earlier = () => [drillRow('FLY10_TIME', 1.12, T9), drillRow('FLY10_TIME_RI30', 1.08, T9)];
+  const leg1: DuplicateDrill = { metric: 'FLY10_TIME_RI10', value: 1.12, runAt: T9 };
+  const leg2: DuplicateDrill = { metric: 'FLY10_TIME', value: 1.08, runAt: T9 };
+
+  it('replace: the first leg deletes every earlier yard fly row of the run time, the second is inserted', () => {
+    const rows = earlier();
+    const first = decide(rows, leg1, 'replace');
+    expect(first.decision).toEqual({ kind: 'insert', deleteIds: [rows[0].id, rows[1].id] });
+    expect(decide([], leg2, 'replace', first.state).decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+
+  it('skip: both legs are skipped as the same run', () => {
+    const first = decide(earlier(), leg1, 'skip');
+    expect(first.decision).toEqual({ kind: 'skip', skipped: 1 });
+    expect(decide([], leg2, 'skip', first.state).decision).toEqual({ kind: 'skip', skipped: 1 });
+  });
+
+  it('does not match a yard fly of another run time, a meter fly or a dash of the same run time', () => {
+    const rows = [drillRow('FLY10_TIME', 1.12, T14), drillRow('FLY10M_TIME', 1.2, T9), drillRow('DASH_20YD', 2.9, T9)];
+    expect(decide(rows, leg1, 'replace').decision).toEqual({ kind: 'insert', deleteIds: [] });
+  });
+});
+
 describe('decideDuplicate: legacy rows (no runAt)', () => {
   const legacy = () => [drillRow('DASH_30YD', 4.4), row('DASH_10YD', 1.9, null, 'Split from DASH_30YD — x')];
 
@@ -150,5 +176,12 @@ describe('decideDuplicate: one value per day (derived fly, RSI)', () => {
 
   it('a skipped one-per-day row counts its splits like any run', () => {
     expect(decide(flies(), { ...fly(1.28), splits: [{}, {}] }, 'skip').decision).toEqual({ kind: 'skip', skipped: 3 });
+  });
+});
+
+describe('YARD_FLY10', () => {
+  // Every yard-fly code the parser can emit (direct 10 yd flies and both two-leg legs) comes from FLY10_YD_BY_START
+  it('equals the set of yard-fly codes the parser maps', () => {
+    expect([...YARD_FLY10].sort()).toEqual(Object.values(FLY10_YD_BY_START).sort());
   });
 });

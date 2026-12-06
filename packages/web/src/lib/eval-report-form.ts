@@ -52,6 +52,8 @@ export const evalFormSchema = z.object({
   developmentAreas: z.array(z.string()).nullable(),
   /** null = not edited; "" = the coach chose no limiter */
   limiter: z.string().nullable(),
+  /** AM-FEAT-033, by metric id: the coach's own note ("" = keep the automatic one) and "not representative of this day" */
+  resultNotes: z.record(z.object({ text: z.string(), hidden: z.boolean() })).optional(),
 });
 
 export type EvalFormValues = z.infer<typeof evalFormSchema>;
@@ -205,6 +207,7 @@ export function toRequest(values: EvalFormValues, ctx: RequestContext): BuiltReq
     ...(values.strengths !== null ? { strengthsOverride: keepRankable(values.strengths) } : {}),
     ...(values.developmentAreas !== null ? { developmentAreasOverride: keepRankable(values.developmentAreas) } : {}),
     ...(values.limiter !== null ? { limiterOverride: values.limiter === "" || !rankable.has(values.limiter) ? null : values.limiter } : {}),
+    ...(values.resultNotes ? { resultNotesOverride: Object.fromEntries(Object.entries(values.resultNotes).filter(([id]) => selected.has(id))) } : {}),
   };
   const parsed = evalReportRequestSchema.safeParse(candidate);
   if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Check the selection" };

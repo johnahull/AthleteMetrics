@@ -33,6 +33,14 @@ export interface DuplicateDrill {
 /** insert: insert the run after deleting deleteIds (replace only). skip: count `skipped` rows and insert nothing. */
 export type DuplicateDecision = { kind: 'insert'; deleteIds: string[] } | { kind: 'skip'; skipped: number };
 
+// A yard fly's code comes from the row's Start Distance, so a re-import with a corrected Start Distance gives the
+// same run another code: these codes match each other within one run time.
+// Keep equal to FLY10_YD_BY_START in parsers/dashr-csv-parser.ts (a test checks it).
+export const YARD_FLY10 = new Set<string>([
+  MetricType.FLY10_TIME_RI5, MetricType.FLY10_TIME_RI10, MetricType.FLY10_TIME_RI15,
+  MetricType.FLY10_TIME, MetricType.FLY10_TIME_RI30,
+]);
+
 // measurements.value is decimal(10,3)
 const sameValue = (a: number, b: number) => Math.round(a * 1000) === Math.round(b * 1000);
 
@@ -75,6 +83,11 @@ export function decideDuplicate(args: {
 }): DuplicateDecision {
   const { earlierByRun, consumedKeys, athleteId, date, drill, strategy } = args;
   const drillKey = `${athleteId}|${date}|${drill.metric}|`;
+  // Earlier rows of this run time: its own code, or every yard fly code for a yard fly
+  const candidateMetrics = YARD_FLY10.has(drill.metric) ? [...YARD_FLY10] : [drill.metric];
+  const runKeys = !drill.runAt
+    ? []
+    : candidateMetrics.map(m => `${athleteId}|${date}|${m}|${drill.runAt}`).filter(k => earlierByRun.has(k));
   let matchedKeys: string[];
   const onePerDay = !!drill.derivedFrom || drill.metric === MetricType.RSI;
   if (onePerDay) {
@@ -83,8 +96,8 @@ export function decideDuplicate(args: {
     matchedKeys = [...earlierByRun.keys()].filter(k => k.startsWith(drillKey));
   } else if (drill.runAt && consumedKeys.has(drillKey + drill.runAt)) {
     matchedKeys = [];
-  } else if (drill.runAt && earlierByRun.has(drillKey + drill.runAt)) {
-    matchedKeys = [drillKey + drill.runAt];
+  } else if (runKeys.length > 0) {
+    matchedKeys = runKeys;
   } else {
     // No earlier row of this run time (or no runAt): a legacy group is the same session only when its
     // drill row has the run's value; otherwise it is another session and is left alone

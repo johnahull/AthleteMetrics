@@ -29,6 +29,7 @@ import {
   type AIPromptOverrides,
   type OrgAIPromptOverrides,
 } from "@shared/ai-prompt-overrides";
+import { buildResultNotesPrompt, validateResultNoteDrafts, type NoteTarget } from "./result-note-ai";
 import { formatStyleExampleBlock, sanitizeStyleExample } from "./ai-style-example";
 
 // AI Model Configurations (selectable models only, derived from the shared registry)
@@ -615,6 +616,44 @@ export async function generateCoachingInsights(
       throw error;
     }
     // Generic fallback for unexpected errors
+    throw new Error("AI service encountered an error. Please try again or contact support.");
+  }
+}
+
+/**
+ * Draft result-note sentences for an individual report (AM-FEAT-033). `bands` = the current band per metric code
+ * (only metrics that have a result note). Returns { code: sentence } for the lines that pass validation; anything
+ * else keeps the automatic note. `send` replaces the provider call (tests).
+ */
+export async function generateResultNotes(
+  modelKey: AIModelKey,
+  reportData: ReportData,
+  bands: Record<string, 'ahead' | 'near' | 'behind'>,
+  send?: (system: string, user: string) => Promise<string>,
+): Promise<Record<string, string>> {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(AI_MODELS, modelKey)) throw new Error(`Invalid AI model: ${modelKey}`);
+    const { metrics } = dropNoMeaningMetrics(reportData);
+    const targets: NoteTarget[] = metrics.flatMap((m) => {
+      const meaning = getMetricMeaning(m.code)?.text;
+      const band = bands[m.code];
+      return band && meaning ? [{ code: m.code, label: m.label, band, meaning }] : [];
+    });
+    if (targets.length === 0) return {};
+
+    const system = buildSystemPrompt();
+    const user = buildResultNotesPrompt(targets, reportData.audience ?? 'parent');
+    const raw = await (send ?? ((s, u) => createProvider(modelKey).generateInsights(s, u)))(system, user);
+    const drafts = validateResultNoteDrafts(raw, targets.map((t) => t.code));
+    // The coach-notes guard sees the joined lines; if it trips, nothing is offered
+    if (leaksCoachNotes(Object.values(drafts).join('\n'), reportData)) {
+      console.warn(`AI result notes rejected: model output repeats the coach notes (model ${modelKey})`);
+      return {};
+    }
+    return Object.fromEntries(Object.entries(drafts).map(([code, text]) => [code, fillFirstName(text, reportData.athleteName)]));
+  } catch (error) {
+    console.error("Error generating result notes:", error);
+    if (error instanceof Error && ["rate limit", "temporarily unavailable", "Contact administrator", "timed out"].some((m) => error.message.includes(m))) throw error;
     throw new Error("AI service encountered an error. Please try again or contact support.");
   }
 }

@@ -37,6 +37,7 @@ const mockPinnedReports: Report[] = [
     coachingInsightsGeneratedAt: null,
     coachingInsightsModel: null,
     coachNotes: null,
+    resultNotes: null,
     archivedAt: null,
   },
   {
@@ -55,6 +56,7 @@ const mockPinnedReports: Report[] = [
     coachingInsightsGeneratedAt: null,
     coachingInsightsModel: null,
     coachNotes: null,
+    resultNotes: null,
     archivedAt: null,
   },
 ];
@@ -194,6 +196,7 @@ describe('PinnedReportsSection', () => {
       coachingInsightsGeneratedAt: null,
       coachingInsightsModel: null,
       coachNotes: null,
+      resultNotes: null,
     archivedAt: null,
     }));
 
@@ -228,6 +231,7 @@ describe('PinnedReportsSection', () => {
       coachingInsightsGeneratedAt: null,
       coachingInsightsModel: null,
       coachNotes: null,
+      resultNotes: null,
     archivedAt: null,
     }));
 

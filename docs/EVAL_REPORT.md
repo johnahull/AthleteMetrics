@@ -86,6 +86,17 @@ Reads use the STANDARD limiter; writes use MUTATION (20 per 15 minutes).
 
 Off: every metric has `comparison: null`. Strengths, areas to develop and the limiter are not suggested (they rank by age-group position), so they are manual-only: the coach can still pick them in the dialog and those overrides are kept, with the same `invalid_override` check as when comparison is on. The web view and PDF title the section "Results" (`RESULTS_TITLE` in `packages/shared/eval-report-copy.ts`) and draw no radar. The college standard gauge keeps its own switch. The org does not remember this choice. The frozen config stays immutable.
 
+## Result notes (AM-FEAT-033)
+
+Each metric row carries `band` (`ahead` / `near` / `behind`, or null), `trendBand` (`improved` / `declined` / `about_the_same`, or null) and `note` (one status sentence, or null). All three are optional in the type: a model saved before this feature has none and renders as before (the web view and PDF fall back to the binary "at or better / below" line and the raw trend line).
+
+- **Source:** `packages/api/services/result-note.ts` (pure, template text, no AI). `resultBand` maps an age-group `average` comparison (Near = within one typical error, `TYPICAL_ERROR`) or a multi-tier set (by position, Near is 0.35 to 0.65). A metric with no typical error and an average comparison gets no band. Body measures, balance and asymmetry, MQI, COD deficit and codes without a vetted meaning never get a band or note.
+- **Trend:** `trendBand` only when the change is larger than the typical error and the two events are 28 or more days apart; a smaller change reads "about the same". When it is null the trend line is not shown.
+- **Rendering:** the chip is neutral grey for every band. A band replaces the binary comparison text in the web view and the status word above the PDF bar, so the two can never contradict. For an athlete under 16 the growth-timing line (`packages/shared/result-note-copy.ts`) is printed once under the results, never inside a note.
+- **Coach edits:** the selection dialog shows a "Result notes" group after a preview, for results that have a chip. The coach can write their own note (200 characters, same wording rules as a family-facing metric meaning) or mark a result "not representative of this day" (hides chip, trend and note). Both travel as `resultNotesOverride` (keyed by logical key or metric code) in the preview and save bodies and are frozen into the saved model and config; the config stays immutable afterwards.
+- **No AI on eval reports** (ADR-002). AI drafting exists only for individual reports.
+- **PDF:** the note is wrapped under its row (`note` is cleaned to WinAnsi with the label), so the row grows with the note.
+
 ## Data model
 
 `reports` row (`packages/shared/schema/tables/reports.ts`), `reportType = 'eval'`, `config` validated by `evalReportConfigSchema`:
