@@ -166,10 +166,6 @@ function bestOf<T extends { time: number; date: string }>(group: T[]) {
   return { best, first, delta: best === first ? null : round2(best.time - first.time) };
 }
 
-/**
- * Headline numbers for a list of runs from groupSprintRuns (newest first, one unit). Pooled rows count as
- * runs but are left out of the bests: they may mix attempts and have no Final Time or intervals.
- */
 /** Final Times (newest first) at the distance with most runs, the longer distance on a tie; pooled and partial runs left out */
 function finalsAtMainDistance(runs: SprintRun[]): [number, { time: number; date: string }[]] | undefined {
   const byDistance = new Map<number, { time: number; date: string }[]>();
@@ -181,6 +177,10 @@ function finalsAtMainDistance(runs: SprintRun[]): [number, { time: number; date:
   return [...byDistance].sort((a, b) => b[1].length - a[1].length || b[0] - a[0])[0];
 }
 
+/**
+ * Headline numbers for a list of runs from groupSprintRuns (newest first, one unit). Pooled rows count as
+ * runs but are left out of the bests: they may mix attempts and have no Final Time or intervals.
+ */
 export function summarizeSprintRuns(runs: SprintRun[]): SprintSummary {
   const measured = runs.filter(r => !r.pooled);
 

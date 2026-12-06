@@ -372,17 +372,10 @@ describe('FlyingRunsCard', () => {
       expect(screen.queryByText('Manual entry')).not.toBeInTheDocument();
     });
 
-    it('shows the same tiles at either level (no every-run view for flies yet)', () => {
-      const { container } = render(<FlyingRunsCard reportMode detail="full" flyRows={asReport([...ALL, ...METERS])} />);
-      expect(tile('30 yd run-in')).toBeInTheDocument();
-      expect(screen.queryByRole('table')).not.toBeInTheDocument();
-      expect([...container.querySelectorAll('[data-report-chart]')].map(e => e.getAttribute('data-report-chart'))).toEqual(['flyRuns:YD:tiles', 'flyRuns:M:tiles']);
-    });
-
     it('says older runs are left out when the payload was capped, inside each captured block', () => {
       const { container, unmount } = render(<FlyingRunsCard reportMode cappedFrom="2026-03-05" flyRows={asReport([...ALL, ...METERS])} />);
       const blocks = [...container.querySelectorAll<HTMLElement>('[data-report-chart]')];
-      for (const b of blocks) expect(within(b).getByText('From Mar 5, 2026: older runs are not included.')).toBeInTheDocument();
+      for (const b of blocks) expect(within(b).getByText('From Mar 5, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
       unmount();
       render(<FlyingRunsCard reportMode flyRows={asReport([...ALL])} />);
       expect(screen.queryByText(/older runs are not included/)).not.toBeInTheDocument();

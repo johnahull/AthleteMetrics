@@ -818,7 +818,9 @@ export class ReportService extends BaseService {
         })
         .from(measurements)
         .where(and(...runConditions))
-        .orderBy(desc(measurements.date))
+        // Deterministic, as for the fly rows: newest date first, a run's rows together, so the cap always cuts at the
+        // same row and only the last run kept can lose rows
+        .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
         // One row over the cap tells a full window from a capped one
         .limit(REPORT_SPRINT_RUN_ROW_CAP + 1);
       if (runRows.length > 0) {

@@ -696,7 +696,7 @@ export default function PublicReport() {
             )}
 
             {runDetail.flyRuns !== 'off' && (flyRunMeasurements?.length ?? 0) > 0 && (
-              <FlyingRunsCard flyRows={flyRunMeasurements} reportMode detail={runDetail.flyRuns} cappedFrom={flyRunsFrom} />
+              <FlyingRunsCard flyRows={flyRunMeasurements} reportMode cappedFrom={flyRunsFrom} />
             )}
 
             {/* Glossary of metrics (Individual) */}

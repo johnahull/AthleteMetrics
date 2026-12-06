@@ -321,7 +321,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
       )}
 
       {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
-        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode detail={runDetail.flyRuns} cappedFrom={reportData.flyRunsFrom} />
+        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
       )}
     </div>
   );

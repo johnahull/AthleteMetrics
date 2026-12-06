@@ -22,7 +22,6 @@ import {
   type FlyTile,
 } from '@/utils/fly-runs';
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
-import type { RunDetail } from '@shared/report-charts';
 
 interface FlyingRunsCardProps {
   /** Live pages: the athlete's raw measurement rows; fly drills are picked out, unverified and derived ones dropped */
@@ -35,8 +34,6 @@ interface FlyingRunsCardProps {
    * unit's tiles carry data-report-chart so the PDF capture takes them as an image.
    */
   reportMode?: boolean;
-  /** Report mode only: just 'summary' (the tiles) exists so far, so 'full' shows the same */
-  detail?: RunDetail;
   /** Report mode only: the payload hit its row cap, so runs before this date are missing */
   cappedFrom?: string;
 }
@@ -259,7 +256,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
                 {hasBoth && <h3 className="text-lg font-medium text-gray-900">{UNIT_NAME[u]}</h3>}
                 <div data-report-chart={`flyRuns:${u}:tiles`} data-report-chart-title={`Flying runs — ${UNIT_NAME[u]}`} className="bg-white">
                   <FlyTiles summary={summary} />
-                  {cappedFrom && <p className="mt-2 text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included.`}</p>}
+                  {cappedFrom && <p className="mt-2 text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>}
                 </div>
               </div>
             );
