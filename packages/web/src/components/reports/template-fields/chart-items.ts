@@ -29,5 +29,6 @@ export function chartItems(type: "team" | "individual", labels: Labels, fvEnable
       ? ([["fvProfile", "Force-Velocity profile", "Latest sprint F-V profile in the report window (KPIs, chart, analysis)"]] as const)
       : []),
     ["sprintRuns", "Sprint runs", "Device-imported dash runs in the report window: gate times, intervals and bests"],
+    ["flyRuns", "Flying runs", "Best 10 yd fly per run-in, the 20 yd fly and the 10 m fly in the report window: mph, time, trend and PR"],
   ];
 }
