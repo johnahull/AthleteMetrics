@@ -1,5 +1,6 @@
 // packages/api/services/report-sprint-runs.ts
 import type { Measurement } from '@shared/schema';
+import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
 import { classifyFlyRunSource, type FlyRunMeasurement, type SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 
 /**
@@ -56,7 +57,7 @@ export function toReportFlyRunRow(
     organizationId: row.organizationId,
     importBatchId: row.importBatchId,
     runId: row.calculationMetadata?.runId ?? null,
-    isSplit: row.calculationMetadata?.formula === 'direct_import_split',
+    isSplit: row.calculationMetadata?.formula === DIRECT_IMPORT_SPLIT_FORMULA,
     // Readers use source to keep non-device flies out of device sessions
     source: classifyFlyRunSource(row),
   };

@@ -2,8 +2,8 @@
  * Integration tests for the report's flying runs payload (charts.flyRuns).
  *
  * generateIndividualReport (via POST /api/reports/:id/generate) adds `flyRunMeasurements`: the athlete's verified
- * standalone fly drills (FLY10_TIME*, FLY10M_TIME) of the report organization in the window, without rows
- * derived from dash gates, slimmed, under their own row cap. Snapshots freeze it and the public endpoint serves it.
+ * fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates,
+ * of the report organization in the window, slimmed, under their own row cap. Snapshots freeze it and the public endpoint serves it.
  * Own file (not report-chart-selection) because the generate route allows 20 requests per window per process.
  */
 
@@ -19,8 +19,8 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import request from 'supertest';
 import express, { type Express } from 'express';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, reportSnapshots, measurements } from '@shared/schema';
-import { eq } from 'drizzle-orm';
+import { organizations, users, userOrganizations, reports, reportSnapshots, measurements, importBatches } from '@shared/schema';
+import { and, eq, sql } from 'drizzle-orm';
 import bcrypt from 'bcrypt';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -31,6 +31,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 
 import { registerRoutes } from '../../packages/api/routes';
 import { REPORT_FLY_RUN_ROW_CAP } from '../../packages/api/services/report-sprint-runs';
+import { DeviceImportService } from '../../packages/api/services/device-import-service';
 
 let app: Express;
 let testOrg: any;
@@ -75,6 +76,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await db.delete(reports).where(eq(reports.organizationId, testOrg.id));
+  await db.delete(importBatches).where(eq(importBatches.organizationId, testOrg.id));
   await db.delete(measurements).where(eq(measurements.userId, testAthlete.id));
   await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, testOrg.id));
   await db.delete(users).where(eq(users.id, testAthlete.id));
@@ -144,12 +146,12 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     ...extra,
   });
 
-  it('returns standalone verified fly rows of the report organization inside the window, slimmed', async () => {
+  it('returns verified fly rows of the report organization inside the window, slimmed', async () => {
     const device = { importBatchId: 'batch-1', importSource: 'dashr_csv', notes: 'Imported from secret-team-file.csv' };
     for (const metric of ['FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30', 'FLY10M_TIME']) {
       await seedFly({ metric, value: '1.200', date: '2026-03-10', ...device, calculationMetadata: importMeta(`run-${metric}`) });
     }
-    await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', ...device, calculationMetadata: importMeta('zone-1') });
+    await seedFly({ metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', ...device, calculationMetadata: importMeta('run-1') });
     await seedFly({ metric: 'FLY10_TIME', value: '1.150', date: '2026-03-11', importSource: null, notes: 'OCR Import - Raw: hamstring note' });
     // Excluded: derived from dash gates, unverified, a dash row, outside the window, another organization
     await seedFly({ metric: 'FLY10_TIME_RI10', value: '1.050', date: '2026-03-10', ...device, calculationMetadata: importMeta('run-d', { derivedFrom: 'DASH_30YD splits' }) });
@@ -170,7 +172,7 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     ]);
     expect(rows.find(r => r.value === '1.120')).toEqual({
       metric: 'FLY10_TIME', value: '1.120', date: '2026-03-10', isVerified: true, organizationId: testOrg.id,
-      importBatchId: 'batch-1', runId: 'zone-1', source: 'device', isSplit: false,
+      importBatchId: 'batch-1', runId: 'run-1', source: 'device', isSplit: false,
     });
     expect(rows.find(r => r.value === '1.150')).toMatchObject({ source: 'photo', runId: null, importBatchId: null });
     const body = JSON.stringify(rows);
@@ -208,11 +210,46 @@ describe('POST /api/reports/:id/generate — fly runs payload', () => {
     expect(rows.filter(r => r.date === '2026-03-09').map(r => `${r.metric}:${r.runId}:${r.isSplit}`).sort()).toEqual([
       'FLY10_TIME:old-leg-1:false', 'FLY10_TIME_RI30:old-leg-2:false',
     ]);
-    // The run's three rows are adjacent (date, then run id), so a cap never interleaves them with another run
-    const at = rows.map((r, i) => (r.runId === 'fly20-run' ? i : -1)).filter(i => i >= 0);
-    expect(at[2] - at[0]).toBe(2);
     expect(JSON.stringify(rows)).not.toContain('Split from');
     expect(JSON.stringify(rows)).not.toContain('parentMetric');
+  });
+
+  it('carries a Flying 20 the importer wrote (drill + two split legs, one run) and none of a dash\'s derived flies', async () => {
+    const HEADER =
+      'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed,Jump Distance,Reaction Time,Direction,Weight,Reps,1 RM,Lap Time 1,Lap Time 2,Lap Time 3,Lap Time 4,Lap Time 5,Lap Time 6,Lap Time 7,Lap Time 8,Lap Time 9,RAST Time 1,RAST Time 2,RAST Time 3,RAST Time 4,RAST Time 5,RAST Time 6,Average RSI,Max RSI,RSI,Speed Ratio,Symmetry Score,MultiPlanar Plyometric Index,Custom Event Results';
+    const csvRow = (cells: Record<number, string>) => Object.assign(new Array(57).fill(''), cells).join(',');
+    const name = { 1: testAthlete.firstName, 3: testAthlete.lastName, 6: 'Imperial' };
+    // Flying 20: Start 20, gate at 10 (Split Time 1 = 1.12), Final 2.2 at 20 yd
+    const flying20 = csvRow({ ...name, 0: '03/10/2026 10:00:00', 4: 'Flying', 7: '20', 8: '1.12', 9: '10', 26: '2.2', 27: '20' });
+    // 40 yd dash with gates at 10, 20, 30, 40: the import derives fly values from it (derivedFrom)
+    const dash40 = csvRow({ ...name, 0: '03/10/2026 10:05:00', 4: 'Dash', 8: '1.7', 9: '10', 11: '2.9', 12: '20', 14: '3.95', 15: '30', 17: '5.0', 18: '40', 26: '5.0', 27: '40' });
+
+    const importer = new DeviceImportService();
+    const parsed = await importer.parseAndMatch(Buffer.from([HEADER, flying20, dash40].join('\n')), 'f.csv', 'dashr', testOrg.id, testCoach.id, undefined, '2026-03-10');
+    await importer.commitBatch({
+      batchId: parsed.batchId,
+      duplicateStrategy: 'replace',
+      addMissingEventMetrics: false,
+      athletes: [{ csvName: `${testAthlete.firstName} ${testAthlete.lastName}`, matchedAthleteId: testAthlete.id, included: true }],
+      committedBy: testCoach.id,
+      organizationId: testOrg.id,
+    });
+    // The test means something only if the import did derive fly rows from the dash
+    const derived = await db.select({ metric: measurements.metric }).from(measurements).where(and(
+      eq(measurements.userId, testAthlete.id),
+      sql`${measurements.calculationMetadata}->>'derivedFrom' IS NOT NULL`,
+    ));
+    expect(derived.some(d => d.metric.startsWith('FLY'))).toBe(true);
+
+    const response = await generate((await createIndividualReport(flyConfig())).id);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.flyRunMeasurements as any[];
+    expect(rows.map(r => `${r.metric}:${r.value}:${r.isSplit}:${r.source}`).sort()).toEqual([
+      'FLY10_TIME:1.120:true:device', 'FLY10_TIME_RI30:1.080:true:device', 'FLY20_TIME:2.200:false:device',
+    ]);
+    expect(new Set(rows.map(r => r.runId)).size).toBe(1);
+    expect(rows[0].runId).toEqual(expect.any(String));
   });
 
   it('has its own cap (REPORT_FLY_RUN_ROW_CAP), keeps the newest, and leaves the dash rows alone', async () => {

@@ -66,7 +66,7 @@ describe('toReportFlyRunRow', () => {
       formula: 'direct_import',
       sourceValues: {},
       calculatedAt: '2026-03-01T00:00:00Z',
-      runId: 'zone-run-1',
+      runId: 'run-1',
       triggeredBy: { event: 'bulk_import' as const, userId: 'coach-secret-id' },
     },
   };
@@ -79,7 +79,7 @@ describe('toReportFlyRunRow', () => {
       isVerified: true,
       organizationId: 'org-1',
       importBatchId: 'batch-1',
-      runId: 'zone-run-1',
+      runId: 'run-1',
       source: 'device',
       isSplit: false,
     });

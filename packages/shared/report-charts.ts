@@ -9,7 +9,7 @@ export interface ChartSelection {
   fvProfile: boolean;
   /** Sprint runs section: device-imported dash runs inside the report window (individual reports only). */
   sprintRuns: boolean;
-  /** Flying runs section: standalone verified fly drills inside the report window (individual reports only). */
+  /** Flying runs section: verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, inside the report window (individual reports only). */
   flyRuns: boolean;
   // Team-only charts (team-report-charts Stage 1). Optional here so
   // resolveChartSelection's existing individual-only return values (which

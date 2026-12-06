@@ -1,4 +1,5 @@
 import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
 
 export type { SprintRunMeasurement };
 
@@ -76,7 +77,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
     const distance = Number(match[1]);
     const meta = row.calculationMetadata;
     const noteParent = row.notes ? SPLIT_NOTE.exec(row.notes)?.[1] : undefined;
-    const isSplit = meta?.formula === 'direct_import_split' || (!meta?.formula && noteParent !== undefined);
+    const isSplit = meta?.formula === DIRECT_IMPORT_SPLIT_FORMULA || (!meta?.formula && noteParent !== undefined);
 
     let key: string;
     let pooled = false;
