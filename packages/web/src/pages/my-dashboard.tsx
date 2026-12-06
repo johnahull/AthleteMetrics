@@ -1,13 +1,13 @@
 /**
  * My Dashboard Page
  *
- * Displays the athlete's dynamic performance data:
+ * Displays the athlete's dynamic performance data (verified results only):
  * - Welcome hero with streak tracking
- * - Metric progress cards with PRs integrated
+ * - Last session in plain sentences
+ * - Metric progress cards, most recently tested first; tests older than 180 days collapsed
+ * - 4-week recap
  * - Goal tracking in main area
- * - Recent activity timeline (compact sidebar)
- * - Achievements (compact sidebar)
- * - Wellness status (compact sidebar)
+ * - Achievements, peer comparison and wellness status (compact row)
  *
  * This page is for athletes viewing their own performance data.
  * Static info (name, contact) is on /my-profile.
@@ -25,7 +25,8 @@ import { useAvailableMetrics } from '@/hooks/use-available-metrics';
 import { useAthleteMetricExplanations } from '@/hooks/useAthleteMetricExplanations';
 import { AthleteHomeHero } from '@/components/athlete/AthleteHomeHero';
 import { FormReviewsCard } from '@/components/athlete/FormReviewsCard';
-import { RecentActivityTimeline } from '@/components/athlete/RecentActivityTimeline';
+import { LastSessionCard } from '@/components/athlete/LastSessionCard';
+import { FourWeekRecapCard } from '@/components/athlete/FourWeekRecapCard';
 import { WellnessStatusCard } from '@/components/athlete/WellnessStatusCard';
 import { PendingTasksBanner } from '@/components/athlete/PendingTasksBanner';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
@@ -35,7 +36,10 @@ import { GoalProgressCard } from '@/components/athlete/GoalProgressCard';
 import { PeerComparisonCard } from '@/components/athlete/PeerComparisonCard';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Loader2, AlertCircle, BarChart3, Target, ArrowRight } from 'lucide-react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Loader2, AlertCircle, BarChart3, Target, ArrowRight, ChevronDown } from 'lucide-react';
+import { orderMetricsByRecency } from '@/utils/athlete-dashboard-utils';
+import { isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
 import { Redirect, Link } from 'wouter';
 import type { Goal, SiteSettings, Organization } from '@shared/schema';
 
@@ -43,13 +47,17 @@ export default function MyDashboardPage() {
   const { user, isLoading: authLoading, organizationContext } = useAuth();
   const { athleteId, isLoading: contextLoading } = useAthleteContext();
 
-  // Fetch dashboard data - include unverified for athlete's own view
+  // Verified results only: every comparison, PR, trend and recap uses coach-verified data.
+  // Self-entered results stay on /my-measurements.
   const { data: dashboardData, isLoading, isError, error } = useAthleteDashboardData(athleteId, {
-    includeUnverified: true,
+    includeUnverified: false,
   });
 
   // Fetch athlete profile for hero component
   const { data: athlete } = useAthleteProfile(athleteId);
+
+  // Under 14 or no birth date (also while the profile loads): youth wording on lower results
+  const isYouth = isUnderAgeOrUnknownDob(athlete?.birthDate, 14);
 
   // Fetch active goals count for summary card
   const { data: activeGoals = [] } = useActiveGoals();
@@ -106,6 +114,12 @@ export default function MyDashboardPage() {
     });
     return grouped;
   }, [dashboardData?.measurements]);
+
+  // Most recently tested first; no test in 180 days goes under "Older tests"
+  const metricOrder = useMemo(
+    () => orderMetricsByRecency(dashboardData?.measurements ?? []),
+    [dashboardData?.measurements],
+  );
 
   // Redirect if not logged in
   if (!authLoading && !user) {
@@ -172,15 +186,43 @@ export default function MyDashboardPage() {
         {/* Empty state message */}
         <div className="mt-8 text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
           <BarChart3 className="h-12 w-12 text-gray-300 mx-auto mb-4" />
-          <h2 className="text-xl font-semibold text-gray-900 mb-2">No Measurements Yet</h2>
+          <h2 className="text-xl font-semibold text-gray-900 mb-2">No verified results yet</h2>
           <p className="text-gray-500 max-w-md mx-auto">
-            Once your coach records some measurements, you'll see your performance data,
-            progress charts, and personal records here.
+            Once your coach records and verifies your results, you'll see your progress,
+            personal records and recaps here.
+          </p>
+          <p className="text-gray-500 max-w-md mx-auto mt-2">
+            Results you entered yourself are on{' '}
+            <Link href="/my-measurements" className="text-blue-600 hover:underline">
+              My Measurements
+            </Link>
+            .
           </p>
         </div>
       </div>
     );
   }
+
+  const renderMetricCard = (metric: string) => {
+    const metricConfig = availableMetrics.find(m => m.code === metric);
+    return (
+      <MetricProgressCard
+        key={metric}
+        metric={metric}
+        displayName={metricConfig?.label || metric}
+        measurements={measurementsByMetric[metric] || []}
+        units={metricConfig?.unit ?? ""}
+        personalRecord={dashboardData.personalRecords.find(pr => pr.metric === metric)}
+        isDerived={metricConfig?.isDerived}
+        dependentMetrics={metricConfig?.dependentMetrics}
+        dependentMetricLabels={metricLabelMap}
+        explanation={explanations[metric]}
+        metricType={metricConfig?.metricType}
+        isYouth={isYouth}
+        ageConfirmed={!!athlete}
+      />
+    );
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
@@ -205,34 +247,35 @@ export default function MyDashboardPage() {
       {/* Pending Tasks Banner - shows wellness questionnaires to complete */}
       {isWellnessEnabled && <PendingTasksBanner />}
 
-      {/* Performance Metrics Grid (includes PRs) */}
-      {dashboardData.availableMetrics.length > 0 && (
+      {/* Last session in plain sentences */}
+      <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
+
+      {/* Performance Metrics Grid (includes PRs), most recently tested first */}
+      {metricOrder.recent.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {dashboardData.availableMetrics.map((metric) => {
-            const metricConfig = availableMetrics.find(m => m.code === metric);
-            return (
-              <MetricProgressCard
-                key={metric}
-                metric={metric}
-                displayName={metricConfig?.label || metric}
-                measurements={measurementsByMetric[metric] || []}
-                units={metricConfig?.unit ?? ""}
-                personalRecord={dashboardData.personalRecords.find(pr => pr.metric === metric)}
-                isDerived={metricConfig?.isDerived}
-                dependentMetrics={metricConfig?.dependentMetrics}
-                dependentMetricLabels={metricLabelMap}
-                explanation={explanations[metric]}
-                metricType={metricConfig?.metricType}
-              />
-            );
-          })}
+          {metricOrder.recent.map(renderMetricCard)}
         </div>
       )}
 
-      <SprintRunsCard measurements={dashboardData.measurements} className="mb-8" />
+      {/* Tests with no result in the last 180 days */}
+      {metricOrder.older.length > 0 && (
+        <Collapsible data-testid="older-tests">
+          <CollapsibleTrigger className="group flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-gray-900">
+            <ChevronDown className="h-4 w-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
+            Older tests ({metricOrder.older.length})
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {metricOrder.older.map(renderMetricCard)}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
 
-      {/* Recent Activity (full size) */}
-      <RecentActivityTimeline activities={dashboardData.activityTimeline} />
+      {/* Rolling 4-week recap */}
+      <FourWeekRecapCard measurements={dashboardData.measurements} />
+
+      <SprintRunsCard measurements={dashboardData.measurements} className="mb-8" />
 
       {/* Goals Section */}
       <div className="space-y-4">
@@ -292,7 +335,7 @@ export default function MyDashboardPage() {
           <PeerComparisonCard
             userId={user.id}
             athleteId={athleteId}
-            availableMetrics={dashboardData.availableMetrics}
+            availableMetrics={[...metricOrder.recent, ...metricOrder.older]}
             compact
           />
         )}

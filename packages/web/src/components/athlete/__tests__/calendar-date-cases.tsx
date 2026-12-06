@@ -112,11 +112,11 @@ export function describeCalendarDateCases(zone: string, expectNegativeOffset: bo
       expect(screen.getByText('Mar 10, 2026')).toBeInTheDocument();
     });
 
-    // The prop comes from getLastMeasurementDate(), which is new Date('YYYY-MM-DD') (UTC midnight).
+    // The prop comes from getLastMeasurementDate(), which returns the 'YYYY-MM-DD' day.
     it('AthleteHomeHero counts days from the stored day', () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(2026, 2, 11, 12, 0)); // noon local, the day after
-      render(<AthleteHomeHero athlete={{ firstName: 'Lucy' } as any} measurementCount={1} lastMeasurementDate={new Date(DAY)} />);
+      render(<AthleteHomeHero athlete={{ firstName: 'Lucy' } as any} measurementCount={1} lastMeasurementDate={DAY} />);
       expect(screen.getByTestId('last-activity')).toHaveTextContent('1 day ago');
     });
 
