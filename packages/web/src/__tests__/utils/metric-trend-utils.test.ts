@@ -7,7 +7,6 @@ import {
   calculateMetricTrend,
   getSparklineData,
   getBestValue,
-  type TrendDirection,
 } from '@/utils/metric-trend-utils';
 import { isLowerBetter as isLowerIsBetter } from '@/constants/metrics';
 
@@ -29,110 +28,96 @@ describe('metric-trend-utils', () => {
   });
 
   describe('calculateMetricTrend', () => {
-    describe('Time-based metrics (lower is better)', () => {
-      it('should detect improving trend when times decrease', () => {
+    describe('Time-based metrics (lower is better): latest test day vs previous test day', () => {
+      it('is better when the latest time is faster by more than the noise band', () => {
         const measurements = [
-          { value: 1.40, date: '2024-01-15' }, // Most recent, better
-          { value: 1.42, date: '2024-01-10' },
-          { value: 1.45, date: '2024-01-05' },
-          { value: 1.48, date: '2024-01-01' },
-          { value: 1.50, date: '2023-12-28' },
-          { value: 1.52, date: '2023-12-25' },
-          { value: 1.55, date: '2023-12-20' },
-          { value: 1.58, date: '2023-12-15' }, // Oldest, worse
+          { value: 1.30, date: '2026-11-27' },
+          { value: 1.35, date: '2026-11-20' },
+          { value: 1.20, date: '2026-01-01' }, // older history does not matter
         ];
 
-        const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
+        const trend = calculateMetricTrend(measurements, 'FLY10_TIME', undefined, { units: 's' });
 
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('improving');
-        expect(trend?.percentChange).toBeGreaterThan(5); // Significant improvement
-        expect(trend?.comparisonText).toContain('↑');
-        expect(trend?.comparisonText).toContain('better');
+        expect(trend?.trend).toBe('better');
+        expect(trend?.change).toBeCloseTo(-0.05);
+        expect(trend?.badgeText).toBe('Better than last test');
+        expect(trend?.comparisonText).toBe('0.05 s faster than your last test (Nov 20)');
+        expect(trend?.note).toBeNull();
       });
 
-      it('should detect declining trend when times increase', () => {
+      it('is lower when the latest time is slower by more than the noise band', () => {
         const measurements = [
-          { value: 1.58, date: '2024-01-15' }, // Most recent, worse
-          { value: 1.55, date: '2024-01-10' },
-          { value: 1.52, date: '2024-01-05' },
-          { value: 1.50, date: '2024-01-01' },
-          { value: 1.48, date: '2023-12-28' },
-          { value: 1.45, date: '2023-12-25' },
-          { value: 1.42, date: '2023-12-20' },
-          { value: 1.40, date: '2023-12-15' }, // Oldest, better
+          { value: 1.40, date: '2026-11-27' },
+          { value: 1.35, date: '2026-11-20' },
         ];
 
-        const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
+        const trend = calculateMetricTrend(measurements, 'FLY10_TIME', undefined, { units: 's' });
 
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('declining');
-        expect(trend?.percentChange).toBeGreaterThan(5);
-        expect(trend?.comparisonText).toContain('↓');
-        expect(trend?.comparisonText).toContain('worse');
+        expect(trend?.trend).toBe('lower');
+        expect(trend?.badgeText).toBe('Lower than last test');
+        expect(trend?.comparisonText).toBe('0.05 s slower than your last test (Nov 20)');
+        expect(trend?.note).toBe('One test is one snapshot: tired, sore or a new surface can change it.');
       });
 
-      it('should detect steady trend when change is < 5%', () => {
+      it('is about the same inside the noise band', () => {
         const measurements = [
-          { value: 1.50, date: '2024-01-15' },
-          { value: 1.49, date: '2024-01-10' },
-          { value: 1.51, date: '2024-01-05' },
-          { value: 1.50, date: '2024-01-01' },
-          { value: 1.52, date: '2023-12-28' },
-          { value: 1.51, date: '2023-12-25' },
-          { value: 1.50, date: '2023-12-20' },
+          { value: 1.34, date: '2026-11-27' },
+          { value: 1.35, date: '2026-11-20' },
         ];
 
-        const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
+        const trend = calculateMetricTrend(measurements, 'FLY10_TIME', undefined, { units: 's' });
 
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('steady');
-        expect(trend?.percentChange).toBeLessThan(5);
-        expect(trend?.comparisonText).toContain('Steady');
+        expect(trend?.trend).toBe('same');
+        expect(trend?.badgeText).toBe('About the same');
+        expect(trend?.comparisonText).toBe('About the same as your last test (Nov 20)');
       });
     });
 
     describe('Distance/height metrics (higher is better)', () => {
-      it('should detect improving trend when values increase', () => {
-        const measurements = [
-          { value: 35.0, date: '2024-01-15' }, // Most recent, better
-          { value: 34.5, date: '2024-01-10' },
-          { value: 34.0, date: '2024-01-05' },
-          { value: 33.5, date: '2024-01-01' },
-          { value: 33.0, date: '2023-12-28' },
-          { value: 32.5, date: '2023-12-25' },
-          { value: 32.0, date: '2023-12-20' },
-          { value: 31.5, date: '2023-12-15' }, // Oldest, worse
-        ];
-
-        const trend = calculateMetricTrend(measurements, 'VERTICAL_JUMP');
-
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('improving');
-        expect(trend?.percentChange).toBeGreaterThan(5);
-        expect(trend?.comparisonText).toContain('↑');
-        expect(trend?.comparisonText).toContain('better');
+      it('is better when the jump is higher by more than the band', () => {
+        const trend = calculateMetricTrend(
+          [{ value: 31.5, date: '2026-11-27' }, { value: 30, date: '2026-11-20' }],
+          'VERTICAL_JUMP',
+          undefined,
+          { units: 'in' },
+        );
+        expect(trend?.trend).toBe('better');
+        expect(trend?.comparisonText).toBe('1.5 in higher than your last test (Nov 20)');
       });
 
-      it('should detect declining trend when values decrease', () => {
-        const measurements = [
-          { value: 31.5, date: '2024-01-15' }, // Most recent, worse
-          { value: 32.0, date: '2024-01-10' },
-          { value: 32.5, date: '2024-01-05' },
-          { value: 33.0, date: '2024-01-01' },
-          { value: 33.5, date: '2023-12-28' },
-          { value: 34.0, date: '2023-12-25' },
-          { value: 34.5, date: '2023-12-20' },
-          { value: 35.0, date: '2023-12-15' }, // Oldest, better
-        ];
+      it('is lower when the jump drops by more than the band', () => {
+        const trend = calculateMetricTrend(
+          [{ value: 28, date: '2026-11-27' }, { value: 30, date: '2026-11-20' }],
+          'VERTICAL_JUMP',
+          undefined,
+          { units: 'in' },
+        );
+        expect(trend?.trend).toBe('lower');
+        expect(trend?.comparisonText).toBe('2 in lower than your last test (Nov 20)');
+      });
+    });
 
-        const trend = calculateMetricTrend(measurements, 'VERTICAL_JUMP');
+    describe('Wording', () => {
+      const lower = [{ value: 28, date: '2026-11-27' }, { value: 30, date: '2026-11-20' }];
 
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('declining');
-        expect(trend?.percentChange).toBeGreaterThan(5);
-        expect(trend?.comparisonText).toContain('↓');
-        expect(trend?.comparisonText).toContain('worse');
+      it('adds the growth-spurt sentence only for a youth athlete with a lower result', () => {
+        expect(calculateMetricTrend(lower, 'VERTICAL_JUMP', undefined, { units: 'in', isYouth: true })?.note).toBe(
+          'One test is one snapshot: tired, sore or a new surface can change it. Growth spurts can slow you down for a while. This is normal.',
+        );
+        expect(calculateMetricTrend(lower, 'VERTICAL_JUMP', undefined, { units: 'in', isYouth: false })?.note).not.toMatch(/Growth/);
+        const better = [{ value: 32, date: '2026-11-27' }, { value: 30, date: '2026-11-20' }];
+        expect(calculateMetricTrend(better, 'VERTICAL_JUMP', undefined, { units: 'in', isYouth: true })?.note).toBeNull();
+      });
+
+      it('has no double space when units are omitted', () => {
+        const trend = calculateMetricTrend(lower, 'VERTICAL_JUMP');
+        expect(trend?.comparisonText).not.toMatch(/\s{2}/);
+      });
+
+      it('never says declining or worse', () => {
+        const trend = calculateMetricTrend(lower, 'VERTICAL_JUMP', undefined, { units: 'in' });
+        const text = `${trend?.badgeText} ${trend?.comparisonText} ${trend?.note}`;
+        expect(text).not.toMatch(/declin|worse/i);
       });
     });
 
@@ -148,30 +133,24 @@ describe('metric-trend-utils', () => {
         expect(trend).toBeNull();
       });
 
-      it('should handle exactly 2 measurements', () => {
-        const measurements = [
-          { value: 1.40, date: '2024-01-15' },
-          { value: 1.50, date: '2024-01-10' },
-        ];
-
-        const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
-
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('improving'); // Time decreased
+      it('returns null when every result is from the same day', () => {
+        const trend = calculateMetricTrend(
+          [{ value: 1.4, date: '2024-01-15' }, { value: 1.5, date: '2024-01-15' }],
+          'FLY10_TIME',
+        );
+        expect(trend).toBeNull();
       });
 
-      it('should handle < 10 measurements gracefully', () => {
-        const measurements = [
-          { value: 1.40, date: '2024-01-15' },
-          { value: 1.48, date: '2024-01-10' },
-          { value: 1.60, date: '2024-01-05' },
-          { value: 1.68, date: '2024-01-01' },
-        ];
-
-        const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
-
-        expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('improving'); // Significant improvement
+      it('compares the best result of each day', () => {
+        const trend = calculateMetricTrend(
+          [
+            { value: 1.60, date: '2024-01-15' },
+            { value: 1.40, date: '2024-01-15' },
+            { value: 1.50, date: '2024-01-10' },
+          ],
+          'FLY10_TIME',
+        );
+        expect(trend?.trend).toBe('better');
       });
 
       it('should handle string values', () => {
@@ -183,7 +162,7 @@ describe('metric-trend-utils', () => {
         const trend = calculateMetricTrend(measurements, 'FLY10_TIME');
 
         expect(trend).not.toBeNull();
-        expect(trend?.trend).toBe('improving');
+        expect(trend?.trend).toBe('better');
       });
     });
   });
@@ -294,8 +273,9 @@ describe('metric-trend-utils', () => {
       { value: 425, date: '2024-01-01' },
     ];
 
-    it('calculateMetricTrend treats falling times as improving when the type says lower is better', () => {
-      expect(calculateMetricTrend(runs, 'MILE_RUN', 'lower_is_better')?.trend).toBe('improving');
+    it('calculateMetricTrend treats a faster time as better when the type says lower is better', () => {
+      const lastTwo = [{ value: 360, date: '2024-03-01' }, { value: 420, date: '2024-02-01' }];
+      expect(calculateMetricTrend(lastTwo, 'MILE_RUN', 'lower_is_better')?.trend).toBe('better');
     });
 
     it('getBestValue takes the lowest value when the type says lower is better', () => {

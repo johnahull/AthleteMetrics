@@ -127,9 +127,10 @@ export function decideDuplicate(args: {
   const runOnlyKeys = (metric: string, value: number) => [...earlierByRun.keys()].filter(k =>
     k.startsWith(`${athleteId}|${date}|${metric}|${RUN_SLOT}`) && earlierByRun.get(k)!.drillValues.some(v => sameValue(v, value)));
   // Earlier rows of this run time: its own code, or every yard fly code for a yard fly
-  const runKeys = !drill.runAt ? [] : (YARD_FLY_RUN.has(drill.metric) ? [...YARD_FLY_RUN] : [drill.metric])
-    .map(m => `${athleteId}|${date}|${m}|${drill.runAt}`)
-    .filter(k => earlierByRun.has(k));
+  const candidateMetrics = YARD_FLY_RUN.has(drill.metric) ? [...YARD_FLY_RUN] : [drill.metric];
+  const runKeys = !drill.runAt
+    ? []
+    : candidateMetrics.map(m => `${athleteId}|${date}|${m}|${drill.runAt}`).filter(k => earlierByRun.has(k));
   let matchedKeys: string[];
   const onePerDay = !!drill.derivedFrom || drill.metric === MetricType.RSI;
   if (drill.derivedFrom) {

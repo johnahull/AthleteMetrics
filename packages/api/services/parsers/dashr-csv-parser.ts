@@ -223,6 +223,12 @@ export const FLY10_YD_BY_START: Record<number, string> = {
   30: MetricType.FLY10_TIME_RI30,
 };
 
+// "5, 10, 15, 20 or 30", for the unsupported Start Distance messages; follows FLY10_YD_BY_START
+const SUPPORTED_STARTS_TEXT = (() => {
+  const starts = Object.keys(FLY10_YD_BY_START);
+  return `${starts.slice(0, -1).join(', ')} or ${starts[starts.length - 1]}`;
+})();
+
 /** A Flying row with a 0 or 1 run-in (in the row's units) is effectively a standing start, so it is a dash. */
 function isZeroRunInFly(row: DashrRow): boolean {
   const start = parseFloat_(row['Start Distance']);
@@ -684,7 +690,7 @@ export class DashrCsvParser implements DeviceImportParser {
         // File-level warning already covers a missing Start Distance column
         if (hasStartDistanceColumn) {
           warnings.push(
-            `Flying 10: missing/unsupported Start Distance "${(row['Start Distance'] || '').trim()}" for ${firstName} ${lastName}; expected 5, 10, 15, 20 or 30`,
+            `Flying 10: missing/unsupported Start Distance "${(row['Start Distance'] || '').trim()}" for ${firstName} ${lastName}; expected ${SUPPORTED_STARTS_TEXT}`,
           );
         }
         continue;
