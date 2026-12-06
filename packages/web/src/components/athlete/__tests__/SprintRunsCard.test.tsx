@@ -172,18 +172,13 @@ describe('SprintRunsCard', () => {
     expect(screen.getByRole('columnheader', { name: '10 m' })).toBeInTheDocument();
   });
 
-  it('shows summary cards: best final, best fly 10, biggest gain and runs recorded', () => {
+  it('shows summary cards: best final, biggest gain and runs recorded, and no fly cards by default', () => {
     render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
     const best = screen.getByRole('group', { name: 'Best 40 yd' });
     expect(within(best).getByText('5.49 s')).toBeInTheDocument();
     expect(within(best).getByText('−0.22 s since Aug 29, 2026')).toBeInTheDocument();
-
-    // one card per run-in
-    const fly = screen.getByRole('group', { name: 'Best fly 10 (RI20)' });
-    expect(within(fly).getByText('1.20 s')).toBeInTheDocument();
-    expect(within(fly).getByText('−0.04 s since Aug 29, 2026')).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).getByText('1.30 s')).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI30)' })).getByText('1.14 s')).toBeInTheDocument();
+    // The Flying runs card shows fly bests now
+    expect(screen.queryByRole('group', { name: /^Best fly 10/ })).not.toBeInTheDocument();
 
     const gain = screen.getByRole('group', { name: 'Biggest gain' });
     expect(within(gain).getByText('10–20 yd')).toBeInTheDocument();
@@ -192,6 +187,16 @@ describe('SprintRunsCard', () => {
     const count = screen.getByRole('group', { name: 'Runs recorded' });
     expect(within(count).getByText('2')).toBeInTheDocument();
     expect(within(count).getByText('Aug 29, 2026 – Oct 17, 2026')).toBeInTheDocument();
+  });
+
+  it('shows a best fly 10 card per run-in with showBestFlies', () => {
+    render(<SprintRunsCard measurements={[...OLD, ...NEW]} showBestFlies />);
+    // one card per run-in
+    const fly = screen.getByRole('group', { name: 'Best fly 10 (RI20)' });
+    expect(within(fly).getByText('1.20 s')).toBeInTheDocument();
+    expect(within(fly).getByText('−0.04 s since Aug 29, 2026')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).getByText('1.30 s')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Best fly 10 (RI30)' })).getByText('1.14 s')).toBeInTheDocument();
   });
 
   it('explains the faster marker only when there are two or more runs to compare', () => {

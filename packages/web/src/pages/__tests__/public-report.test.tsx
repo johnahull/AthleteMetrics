@@ -17,7 +17,7 @@ vi.mock('@/components/reports/TrendSection', () => ({ TrendSection: () => null }
 vi.mock('@/components/reports/PercentileRadarSection', () => ({ PercentileRadarSection: (p: unknown) => sectionProps('PercentileRadarSection', p) }));
 vi.mock('@/components/reports/DistributionSection', () => ({ DistributionSection: (p: unknown) => sectionProps('DistributionSection', p) }));
 vi.mock('@/components/reports/FvProfileSection', () => ({ FvProfileSection: () => null }));
-vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: () => null }));
+vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: (p: unknown) => sectionProps('SprintRunsCard', p) }));
 vi.mock('@/components/charts/TierProgressChart', () => ({ TierProgressChart: () => null }));
 vi.mock('@/components/charts/BenchmarkStandingBar', () => ({ BenchmarkStandingBar: () => null }));
 vi.mock('@/components/reports/TeamTrendSection', () => ({ TeamTrendSection: () => null }));
@@ -143,5 +143,22 @@ describe('public report: unranked metrics (issue #805)', () => {
     });
     expect(propsOf('PercentileRadarSection').slice(-1)[0]?.unrankedMetrics).toEqual(['BODY_WEIGHT']);
     expect(propsOf('DistributionSection').slice(-1)[0]?.unrankedMetrics).toEqual(['BODY_WEIGHT']);
+  });
+});
+
+describe('public report: sprint runs', () => {
+  const sprintProps = () =>
+    sectionProps.mock.calls.filter(([n]) => n === 'SprintRunsCard').map(([, p]) => p as Record<string, unknown>);
+  const dash = { metric: 'DASH_20YD', value: '3.30', date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null, calculationMetadata: null };
+  const withSprints = { ...individual, reportConfig: { ...individual.reportConfig, charts: { sprintRuns: true } }, sprintRunMeasurements: [dash] };
+
+  it('keeps the best fly 10 cards for a snapshot without fly drill rows', () => {
+    show(withSprints);
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: true });
+  });
+
+  it('drops them when the snapshot has fly drill rows', () => {
+    show({ ...withSprints, flyRunMeasurements: [{ ...dash, metric: 'FLY10_TIME_RI10', value: '1.30', runId: null, source: 'manual' }] });
+    expect(sprintProps().slice(-1)[0]).toMatchObject({ reportMode: true, showBestFlies: false });
   });
 });

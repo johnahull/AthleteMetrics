@@ -100,6 +100,15 @@ describe('SprintRunsCard reportMode', () => {
     expect(screen.getByRole('table').querySelector('[data-column="top-mph"]')?.textContent).toBe('14.6');
   });
 
+  it('shows the best fly 10 cards only with showBestFlies (snapshots from before fly rows)', () => {
+    const rows = [...run('a', '2026-09-01', 1.9, 3.3)];
+    const { unmount } = render(<SprintRunsCard reportMode measurements={rows} />);
+    expect(screen.queryByRole('group', { name: 'Best fly 10 (RI10)' })).not.toBeInTheDocument();
+    unmount();
+    render(<SprintRunsCard reportMode showBestFlies measurements={rows} />);
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
+  });
+
   it('does not add capture markers on the dashboard', () => {
     const { container } = render(<SprintRunsCard measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
     expect(container.querySelector('[data-report-chart]')).toBeNull();

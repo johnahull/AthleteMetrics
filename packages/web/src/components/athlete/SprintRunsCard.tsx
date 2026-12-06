@@ -28,6 +28,11 @@ interface SprintRunsCardProps {
    * capture takes them as separate images (a block per 12 runs keeps every image shorter than a page).
    */
   reportMode?: boolean;
+  /**
+   * Best fly 10 cards computed from dash splits. Off by default: the Flying runs card shows fly bests. Reports pass it
+   * for payloads from before fly drill rows were included, which have no Flying runs card.
+   */
+  showBestFlies?: boolean;
 }
 
 const UNIT_SUFFIX: Record<SprintUnit, string> = { YD: 'yd', M: 'm' };
@@ -89,9 +94,10 @@ interface SprintUnitBodyProps {
   reportMode?: boolean;
   /** Report mode with both units: name the unit above its summary */
   showUnitName?: boolean;
+  showBestFlies?: boolean;
 }
 
-function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false }: SprintUnitBodyProps) {
+function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false, showBestFlies = false }: SprintUnitBodyProps) {
   const suffix = UNIT_SUFFIX[unit];
   const unitName = UNIT_NAME[unit];
 
@@ -137,7 +143,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
           note={summary.bestFinal.delta !== null ? `${minus(summary.bestFinal.delta)} since ${formatDate(summary.bestFinal.sinceDate)}` : undefined}
         />
       )}
-      {summary.bestFlies.map(fly => (
+      {showBestFlies && summary.bestFlies.map(fly => (
         <SummaryStat
           key={fly.runInYd}
           label={`Best fly 10 (RI${fly.runInYd})`}
@@ -313,7 +319,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   );
 }
 
-export function SprintRunsCard({ measurements, className, reportMode = false }: SprintRunsCardProps) {
+export function SprintRunsCard({ measurements, className, reportMode = false, showBestFlies = false }: SprintRunsCardProps) {
   const runsByUnit = useMemo(
     () => ({ YD: groupSprintRuns(measurements, 'YD'), M: groupSprintRuns(measurements, 'M') }),
     [measurements],
@@ -357,6 +363,7 @@ export function SprintRunsCard({ measurements, className, reportMode = false }: 
               onToggle={toggleRun}
               reportMode
               showUnitName={hasBoth}
+              showBestFlies={showBestFlies}
             />
           ))}
         </CardContent>
@@ -403,7 +410,7 @@ export function SprintRunsCard({ measurements, className, reportMode = false }: 
             <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
           </div>
         ) : (
-          <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} />
+          <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} showBestFlies={showBestFlies} />
         )}
       </CardContent>
     </Card>
