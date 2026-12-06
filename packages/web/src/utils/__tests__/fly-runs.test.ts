@@ -510,9 +510,16 @@ describe('bestTopMph', () => {
     expect(top).toEqual({ mph: expect.closeTo(fly10ToMph(1.1), 10), date: '2026-01-01' });
   });
 
-  it('keeps the older run on a tie (runs are newest first)', () => {
+  it('keeps the older run on a tie, whatever the input order', () => {
     const same = [{ from: 10, to: 20, time: 1.1 }];
     expect(bestTopMph([run('b', '2026-03-01', same), run('a', '2026-01-01', same)])?.date).toBe('2026-01-01');
+    expect(bestTopMph([run('a', '2026-01-01', same), run('b', '2026-03-01', same)])?.date).toBe('2026-01-01');
+  });
+
+  it('is stable on a tie on the same date', () => {
+    const same = [{ from: 10, to: 20, time: 1.1 }];
+    const top = bestTopMph([run('a', '2026-01-01', same), run('b', '2026-01-01', same)]);
+    expect(top).toEqual({ mph: expect.closeTo(fly10ToMph(1.1), 10), date: '2026-01-01' });
   });
 
   it('is null when no run has a 10-wide segment after the start', () => {

@@ -112,12 +112,12 @@ export function dashTopMph(intervals: SprintInterval[], unit: SprintUnit): numbe
   return top;
 }
 
-/** Fastest Top 10 mph over dash runs (newest first), with its date; the older run on a tie; null when none has one */
+/** Fastest Top 10 mph over dash runs, with its date; on a tie the earlier date (first seen on the same date); null when none has one */
 export function bestTopMph(runs: SprintRun[]): { mph: number; date: string } | null {
   let best: { mph: number; date: string } | null = null;
   for (const run of runs) {
     const mph = run.pooled ? null : dashTopMph(run.intervals, run.unit);
-    if (mph !== null && (best === null || mph >= best.mph)) best = { mph, date: run.date };
+    if (mph !== null && (best === null || mph > best.mph || (mph === best.mph && run.date < best.date))) best = { mph, date: run.date };
   }
   return best;
 }

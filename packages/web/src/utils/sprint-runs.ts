@@ -258,7 +258,8 @@ export function summarizeWindowChange(runs: SprintRun[]): WindowChange | null {
   for (const f of finals) bestByDate.set(f.date, Math.min(f.time, bestByDate.get(f.date) ?? Infinity));
   const dates = [...bestByDate.keys()].sort();
   if (dates.length < 2) return null;
-  const recentDates = dates.slice(1).slice(-2);
+  // The last two dates that are not the first
+  const recentDates = dates.slice(Math.max(1, dates.length - 2));
   const firstTime = bestByDate.get(dates[0])!;
   const recentTime = Math.min(...recentDates.map(d => bestByDate.get(d)!));
   // Whole milliseconds, so exactly 2% is not lost to float error

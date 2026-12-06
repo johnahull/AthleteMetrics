@@ -136,6 +136,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   const summaryLevel = reportMode && detail === 'summary';
   const topMph = useMemo(() => (summaryLevel ? bestTopMph(runs) : null), [summaryLevel, runs]);
   // A capped payload starts after the window does, so its first session is not the window's
+  // cappedFrom stands for 'capped': the service sets ...From only when capped (the ...Capped boolean is informational)
   const change = useMemo(() => (summaryLevel && !cappedFrom ? summarizeWindowChange(runs) : null), [summaryLevel, cappedFrom, runs]);
   const indexByKey = useMemo(() => new Map(allRuns.map((r, i) => [r.key, i])), [allRuns]);
 
