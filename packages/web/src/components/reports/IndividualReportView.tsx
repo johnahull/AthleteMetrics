@@ -40,7 +40,7 @@ import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
 import { hasFlyRunInTiles } from "@/utils/fly-runs";
 import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
-import { isGroupComparisonOn, resolveChartSelection } from "@shared/report-charts";
+import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
 import { format } from "date-fns";
@@ -128,6 +128,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
   const { athlete, metricLabels, metricUnits, metricFormats, metricExplanations, trends, distributions } = reportData;
   const measurementCodes = athlete?.measurements ? sortCodesByGroups(Object.keys(athlete.measurements), reportData.metricGroups) : [];
   const sel = resolveChartSelection(reportData.reportConfig);
+  const runDetail = resolveRunDetail(reportData.reportConfig);
   const showComparison = isGroupComparisonOn(reportData.reportConfig);
 
   return (
@@ -432,12 +433,18 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         <FvProfileSection athleteName={athlete.userName} fvProfile={reportData.fvProfile} />
       )}
 
-      {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode showBestFlies={!hasFlyRunInTiles(reportData.flyRunMeasurements)} />
+      {runDetail.sprintRuns !== 'off' && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
+        <SprintRunsCard
+          measurements={reportData.sprintRunMeasurements}
+          reportMode
+          detail={runDetail.sprintRuns}
+          cappedFrom={reportData.sprintRunsFrom}
+          showBestFlies={!hasFlyRunInTiles(reportData.flyRunMeasurements)}
+        />
       )}
 
-      {sel.flyRuns && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
-        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode />
+      {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
+        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode detail={runDetail.flyRuns} cappedFrom={reportData.flyRunsFrom} />
       )}
 
       {metricExplanations && measurementCodes.length > 0 && (

@@ -45,12 +45,16 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
     sprintRunMeasurements: extra.sprintRunMeasurements,
     flyRunMeasurements: extra.flyRunMeasurements,
+    sprintRunsCapped: extra.sprintRunsCapped,
+    sprintRunsFrom: extra.sprintRunsFrom,
+    flyRunsCapped: extra.flyRunsCapped,
+    flyRunsFrom: extra.flyRunsFrom,
     unrankedMetrics: extra.unrankedMetrics,
     distributions: extra.distributions,
     reportType: 'individual',
@@ -238,7 +242,21 @@ describe('IndividualReportView — sprint runs section', () => {
   it('shows the sprint runs card when selected and the payload has rows', () => {
     renderWith({ charts: { sprintRuns: true } }, undefined, { sprintRunMeasurements: rows });
     expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
+    // Saved before levels (no sprintRunsDetail): today's every-run table
     expect(screen.getByRole('rowheader', { name: /Sep 1, 2026/ })).toBeInTheDocument();
+  });
+
+  it('shows the summary without the run table at the Summary level', () => {
+    renderWith({ charts: { sprintRuns: true, sprintRunsDetail: 'summary' } }, undefined, { sprintRunMeasurements: rows });
+    expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Best Top 10 yd mph' })).toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: /Sep 1, 2026/ })).not.toBeInTheDocument();
+  });
+
+  it('shows the run table at the Every run level, with the capped note when the payload was capped', () => {
+    renderWith({ charts: { sprintRuns: true, sprintRunsDetail: 'full' } }, undefined, { sprintRunMeasurements: rows, sprintRunsCapped: true, sprintRunsFrom: '2026-09-01' });
+    expect(screen.getByRole('rowheader', { name: /Sep 1, 2026/ })).toBeInTheDocument();
+    expect(screen.getByText('From Sep 1, 2026: older runs are not included.')).toBeInTheDocument();
   });
 
   it('keeps the best fly 10 cards only when the payload has no fly drill rows', () => {
@@ -298,6 +316,11 @@ describe('IndividualReportView — flying runs section', () => {
     });
     expect(screen.getByRole('group', { name: '20 yd fly' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '30 yd run-in' })).toBeInTheDocument();
+  });
+
+  it('says older runs are not included when the fly payload was capped', () => {
+    renderWith({ charts: { flyRuns: true } }, undefined, { flyRunMeasurements: [fly], flyRunsCapped: true, flyRunsFrom: '2026-09-01' });
+    expect(screen.getByText('From Sep 1, 2026: older runs are not included.')).toBeInTheDocument();
   });
 
   it('hides it when the chart is not selected or the payload has no fly rows', () => {
