@@ -49,4 +49,58 @@ describe('useCollapsedCard', () => {
     act(() => result.current[1](true));
     expect(result.current[0]).toBe(true);
   });
+
+  describe('another tab', () => {
+    // A storage event fires in the other tabs after the value is written, so write first, then dispatch
+    const fromOtherTab = (key: string | null, value: string | null) => {
+      if (key !== null) {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      }
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+      });
+    };
+
+    it('follows a collapse and a reopen made in another tab, without writing storage again', () => {
+      const { result } = renderHook(() => useCollapsedCard(KEY));
+      fromOtherTab(KEY, 'collapsed');
+      expect(result.current[0]).toBe(true);
+
+      window.localStorage.removeItem(KEY);
+      const writes = [vi.spyOn(window.localStorage, 'setItem'), vi.spyOn(window.localStorage, 'removeItem')];
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: null }));
+      });
+      expect(result.current[0]).toBe(false);
+      for (const write of writes) expect(write).not.toHaveBeenCalled();
+    });
+
+    it('treats an unknown value as open', () => {
+      window.localStorage.setItem(KEY, 'collapsed');
+      const { result } = renderHook(() => useCollapsedCard(KEY));
+      fromOtherTab(KEY, 'garbage');
+      expect(result.current[0]).toBe(false);
+    });
+
+    it('ignores other keys and reopens when storage is cleared', () => {
+      window.localStorage.setItem(KEY, 'collapsed');
+      const { result } = renderHook(() => useCollapsedCard(KEY));
+      fromOtherTab(`${KEY}:other`, 'garbage');
+      expect(result.current[0]).toBe(true);
+      window.localStorage.clear();
+      fromOtherTab(null, null);
+      expect(result.current[0]).toBe(false);
+    });
+
+    it('removes its listener on unmount', () => {
+      const add = vi.spyOn(window, 'addEventListener');
+      const remove = vi.spyOn(window, 'removeEventListener');
+      const { unmount } = renderHook(() => useCollapsedCard(KEY));
+      const handler = add.mock.calls.find(([type]) => type === 'storage')?.[1];
+      expect(handler).toBeDefined();
+      unmount();
+      expect(remove).toHaveBeenCalledWith('storage', handler);
+    });
+  });
 });
