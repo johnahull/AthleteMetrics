@@ -287,9 +287,12 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
   };
 }
 
-/** True when the rows give at least one fly result in either unit (unverified, zero or garbage rows do not count) */
-export function hasUsableFlyRows(rows: FlyRunMeasurement[] | undefined): boolean {
-  return !!rows?.length && (summarizeFlyDrills(rows, 'YD') !== null || summarizeFlyDrills(rows, 'M') !== null);
+/**
+ * True when the Flying runs card shows at least one yard run-in tile: only then does it replace the Sprint runs card's
+ * dash-split best fly 10 (RI10/RI20/RI30) cards. A 10 m fly or a Flying 20 drill alone gives no run-in tile.
+ */
+export function hasFlyRunInTiles(rows: FlyRunMeasurement[] | undefined): boolean {
+  return !!rows?.length && !!summarizeFlyDrills(rows, 'YD')?.tiles.some(t => t.kind === 'runIn');
 }
 
 /** Sessions in range, with the Sprint runs card's rule (same day 6 or 12 months back, month-end clamped) */
