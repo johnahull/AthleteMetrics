@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { FlyingRunsCard } from '../FlyingRunsCard';
@@ -59,11 +59,12 @@ const tile = (label: string) => screen.getByRole('group', { name: label });
 const historyRows = () => within(screen.getByRole('table', { name: 'Fly drill history' })).getAllByRole('row').slice(1);
 
 describe('FlyingRunsCard', () => {
-  beforeAll(() => {
+  // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 5, 12, 0, 0));
   });
-  afterAll(() => {
+  afterEach(() => {
     vi.useRealTimers();
   });
   afterEach(() => {
