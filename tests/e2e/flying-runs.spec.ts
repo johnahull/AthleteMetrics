@@ -10,9 +10,9 @@ import { loginAsDefaultUser } from './helpers/auth';
  *  2. An individual report with config.charts.flyRuns = true shows the tiles (no history table); with
  *     flyRuns = false the card is absent.
  *
- * Fly rows entered through the API have no import source: plain ones count as manual entries (left out of reports),
- * ones whose note starts with "OCR Import" as photo flies (kept in reports). Session grouping of device imports is
- * covered by the unit tests.
+ * Fly rows entered through the API have no import source: plain ones count as typed-in (manual) entries, ones whose
+ * note starts with "OCR Import" as photo flies. Both count in reports. Session grouping of device imports is covered
+ * by the unit tests.
  *
  * Screenshots go to screenshots/flying-runs-{desktop,mobile}.png.
  */
@@ -148,14 +148,14 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     await expect(page.getByRole('table', { name: 'Fly drill history' })).toBeVisible();
   });
 
-  test('shows the tiles on a report with flying runs on, without the history or manual flies', async ({ page }) => {
+  test('shows the tiles on a report with flying runs on, typed-in flies included, without the history', async ({ page }) => {
     const reportId = await createReport(page, true);
     await page.goto(`${STAGING_URL}/reports/${reportId}`);
     await expect(page.getByRole('heading', { name: 'Flying runs' })).toBeVisible({ timeout: 30000 });
     await expect(page.locator('[data-report-chart="flyRuns:YD:tiles"]')).toBeVisible();
     await expect(page.getByRole('group', { name: '20 yd run-in' })).toBeVisible();
-    // The 10 yd run-in fly is a manual entry: family-facing reports leave it out
-    await expect(page.getByRole('group', { name: '10 yd run-in' })).toHaveCount(0);
+    // The 10 yd run-in fly is typed in (manual): it counts in reports too
+    await expect(page.getByRole('group', { name: '10 yd run-in' })).toBeVisible();
     await expect(page.getByRole('table', { name: 'Fly drill history' })).toHaveCount(0);
     // Reports never collapse: the title is plain text, not a button
     await expect(page.getByRole('button', { name: 'Flying runs' })).toHaveCount(0);

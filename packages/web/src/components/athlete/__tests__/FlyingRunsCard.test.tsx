@@ -283,7 +283,7 @@ describe('FlyingRunsCard', () => {
       expect(titles).toEqual(['Flying runs — Yards', 'Flying runs — Meters']);
     });
 
-    it('leaves manual flies out; photo flies stay', () => {
+    it('counts typed-in (manual) flies alongside photo flies', () => {
       render(
         <FlyingRunsCard
           reportMode
@@ -293,14 +293,20 @@ describe('FlyingRunsCard', () => {
           ]}
         />,
       );
-      expect(within(tile('20 yd run-in')).getByText('1.02 s')).toBeInTheDocument();
-      expect(screen.queryByText('0.90 s')).not.toBeInTheDocument();
+      // The typed-in 0.90 s is the best
+      expect(within(tile('20 yd run-in')).getByText('0.90 s')).toBeInTheDocument();
+      expect(screen.queryByText('1.02 s')).not.toBeInTheDocument();
     });
 
-    it('renders nothing when only manual flies are left', () => {
-      const { container } = render(
-        <FlyingRunsCard reportMode flyRows={asReport([m({ metric: 'FLY10_TIME', value: 0.9, date: '2026-12-02' })], 'manual')} />,
-      );
+    it('shows tiles for a report whose only fly rows are typed in, still without history', () => {
+      render(<FlyingRunsCard reportMode flyRows={asReport([m({ metric: 'FLY10_TIME', value: 0.9, date: '2026-12-02' })], 'manual')} />);
+      expect(within(tile('20 yd run-in')).getByText('0.90 s')).toBeInTheDocument();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.queryByText('Manual entry')).not.toBeInTheDocument();
+    });
+
+    it('renders nothing without fly rows', () => {
+      const { container } = render(<FlyingRunsCard reportMode flyRows={[]} />);
       expect(container).toBeEmptyDOMElement();
     });
   });

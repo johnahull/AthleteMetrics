@@ -29,7 +29,7 @@ interface FlyingRunsCardProps {
   flyRows?: FlyRunMeasurement[];
   className?: string;
   /**
-   * Report section (family-facing): tiles only, both units one after the other, no history, no manual flies. Each
+   * Report section (family-facing): tiles only, both units one after the other, no history. Typed-in flies count. Each
    * unit's tiles carry data-report-chart so the PDF capture takes them as an image.
    */
   reportMode?: boolean;
@@ -199,11 +199,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
 }
 
 export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false }: FlyingRunsCardProps) {
-  const rows = useMemo(() => {
-    const all = flyRows ?? toFlyRunRows(measurements ?? []);
-    // Family-facing reports: no manual entries (the server already drops them from the payload; kept as a backstop)
-    return reportMode ? all.filter(r => r.source !== 'manual') : all;
-  }, [flyRows, measurements, reportMode]);
+  const rows = useMemo(() => flyRows ?? toFlyRunRows(measurements ?? []), [flyRows, measurements]);
   const summaries = useMemo(() => ({ YD: summarizeFlyDrills(rows, 'YD'), M: summarizeFlyDrills(rows, 'M') }), [rows]);
   const [picked, setPicked] = useState<SprintUnit | null>(null);
   const [range, setRange] = useState<SprintRange>('12m');
