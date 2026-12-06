@@ -103,6 +103,8 @@ export default function PublicReport() {
   const fvProfile = snapshotData.fvProfile as ReportFvProfile | undefined;
   // Snapshots taken before sprint runs existed have no rows, so the section stays hidden
   const sprintRunMeasurements = snapshotData.sprintRunMeasurements as SprintRunMeasurement[] | undefined;
+  // Snapshots without fly drill rows (older ones included) get no Flying runs card, so keep the dash-split fly bests
+  const hasFlyRunRows = Array.isArray(snapshotData.flyRunMeasurements) && snapshotData.flyRunMeasurements.length > 0;
   const sel = resolveChartSelection(snapshotData.reportConfig);
   const showComparison = isGroupComparisonOn(snapshotData.reportConfig as { groupComparison?: boolean } | undefined);
   // Team charts: separate resolver + payload fields (mirrors TeamReportView).
@@ -677,7 +679,7 @@ export default function PublicReport() {
             )}
 
             {sel.sprintRuns && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
-              <SprintRunsCard measurements={sprintRunMeasurements} reportMode />
+              <SprintRunsCard measurements={sprintRunMeasurements} reportMode showBestFlies={!hasFlyRunRows} />
             )}
 
             {/* Glossary of metrics (Individual) */}

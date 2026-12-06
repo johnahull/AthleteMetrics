@@ -431,7 +431,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
       )}
 
       {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode />
+        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode showBestFlies={!reportData.flyRunMeasurements?.length} />
       )}
 
       {metricExplanations && measurementCodes.length > 0 && (

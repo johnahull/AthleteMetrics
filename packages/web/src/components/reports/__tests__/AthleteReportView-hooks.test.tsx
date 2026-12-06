@@ -64,6 +64,8 @@ describe('AthleteReportView hook order', () => {
     };
     render(<AthleteReportView report={report('individual')} />);
     await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    // No fly drill rows in the payload: the card keeps its own best fly 10 cards
+    expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
   it('shows the growth line once when flagged and a note is visible, nothing without the flag', async () => {
