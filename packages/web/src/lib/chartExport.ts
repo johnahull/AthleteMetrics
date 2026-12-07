@@ -185,10 +185,10 @@ export async function exportChartAsPNG(
 }
 
 /**
- * Render a DOM element (e.g. a chart card) to a PNG data URL via html2canvas.
+ * Render a DOM element (e.g. a chart card) to a PNG data URL via html2canvas (JPEG on request, for photos).
  * Returns the data URL string (does not trigger a download).
  */
-export async function getChartPngDataUrl(containerElement: HTMLElement): Promise<string> {
+export async function getChartPngDataUrl(containerElement: HTMLElement, type: 'image/png' | 'image/jpeg' = 'image/png'): Promise<string> {
   // Dynamically import html2canvas
   const html2canvas = (await import('html2canvas-pro')).default;
 
@@ -199,8 +199,12 @@ export async function getChartPngDataUrl(containerElement: HTMLElement): Promise
     useCORS: true,
   });
 
-  return canvas.toDataURL('image/png');
+  return type === 'image/jpeg' ? canvas.toDataURL(type, JPEG_QUALITY) : canvas.toDataURL(type);
 }
+
+/** A kinogram photo as PNG is megabytes; as JPEG a few hundred kB, so 8 of them stay well inside the PDF body limit */
+const JPEG_QUALITY = 0.85;
+const isPhotoBlock = (metricCode: string) => metricCode.startsWith('runMedia:image:');
 
 /**
  * Capture every chart currently in the DOM (both trend charts and report charts).
@@ -253,7 +257,13 @@ export async function captureTrendCharts(): Promise<CapturedChart[]> {
       const section = groupNode?.getAttribute('data-metric-section') || undefined;
       try {
         await imagesLoaded(node);
-        return { metricCode, dataUrl: await getChartPngDataUrl(node), title, group, groupLabel, section } as CapturedChart;
+        // A broken image (404 for this viewer, or still not loaded) would print an empty box: leave the block out
+        if (Array.from(node.querySelectorAll('img')).some((img) => img.naturalWidth === 0)) {
+          devLog.warn(`Skipping ${metricCode}: an image in it did not load`);
+          return null;
+        }
+        const type = isPhotoBlock(metricCode) ? 'image/jpeg' : 'image/png';
+        return { metricCode, dataUrl: await getChartPngDataUrl(node, type), title, group, groupLabel, section } as CapturedChart;
       } catch (error) {
         devLog.error(`Failed to capture trend chart for ${metricCode}:`, error);
         return null;
