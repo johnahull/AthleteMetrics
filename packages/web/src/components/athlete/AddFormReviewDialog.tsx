@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, Controller, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,16 @@ import { apiClient } from "@/lib/api";
 import { localDateString } from "@/utils/sprint-runs";
 import { toCalendarDate } from "@/utils/date-utils";
 import type { ReviewTarget } from "@/utils/run-reviews";
-import { useCreateFormReview, useUpdateFormReview, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
+import {
+  deleteFormReviewImage,
+  formReviewImageUrl,
+  formReviewsKey,
+  uploadFormReviewImage,
+  useCreateFormReview,
+  useDeleteFormReview,
+  useUpdateFormReview,
+  type FormReviewRow,
+} from "@/lib/athlete-form-reviews-api";
 import {
   FORM_REVIEW_CUE_MAX,
   FORM_REVIEW_DRILL_MAX,
@@ -38,6 +47,11 @@ export const PHASE_LABEL: Record<SprintPhase, string> = {
 const NONE = "none";
 export const LINK_ERROR = "Enter a YouTube link (youtube.com or youtu.be).";
 const DUPLICATE_MESSAGE = "This video is already added for this athlete.";
+const MEDIA_REQUIRED = "Add a YouTube link or a kinogram image.";
+// Same limit as the server (MAX_KINOGRAM_FILE_SIZE default); the server still checks
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_TOO_LARGE = "That image is larger than 5 MB. Export a smaller JPEG and try again.";
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
 
 // The organization is chosen outside the form, and the release flag exists only when adding
 const createFields = formReviewCreateSchema.omit({ organizationId: true });
@@ -68,7 +82,10 @@ const emptyValues = (prefill?: ReviewTarget): FormValues => ({
 const blankToNull = (v: string) => (v.trim() === "" ? null : v);
 const normalize = (v: FormValues) => {
   const sessionDate = blankToNull(v.sessionDate);
-  return { ...v, cue: blankToNull(v.cue), drill: blankToNull(v.drill), summary: blankToNull(v.summary), sessionDate, runId: sessionDate ? v.runId : null };
+  return {
+    ...v, videoUrl: blankToNull(v.videoUrl), cue: blankToNull(v.cue), drill: blankToNull(v.drill), summary: blankToNull(v.summary),
+    sessionDate, runId: sessionDate ? v.runId : null,
+  };
 };
 
 interface Props {
@@ -88,8 +105,18 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
   const { toast } = useToast();
   const create = useCreateFormReview();
   const update = useUpdateFormReview(review?.athleteId ?? athlete.id);
+  const removeReview = useDeleteFormReview(athlete.id);
+  const queryClient = useQueryClient();
   const editing = !!review;
   const [chosenOrganizationId, setChosenOrganizationId] = useState("");
+  // AM-FEAT-035 kinogram: a newly chosen file, whether to drop the stored one, and the inline errors
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const resolver: Resolver<FormValues> = (values, context, options) => {
     const { mediaReleaseConfirmed, ...rest } = normalize(values);
@@ -112,7 +139,32 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
         }
       : emptyValues(prefill));
     setChosenOrganizationId(defaultOrganizationId ?? "");
+    setImageFile(null);
+    setRemoveImage(false);
+    setImageError(null);
+    setMediaError(null);
+    if (fileInput.current) fileInput.current.value = "";
   }, [open, review, prefill, defaultOrganizationId, reset]);
+
+  useEffect(() => {
+    if (!imageFile) return setPreviewUrl(null);
+    const url = URL.createObjectURL(imageFile);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [imageFile]);
+
+  const chooseImage = (file: File | undefined) => {
+    setMediaError(null);
+    if (file && file.size > IMAGE_MAX_BYTES) {
+      setImageError(IMAGE_TOO_LARGE);
+      setImageFile(null);
+      if (fileInput.current) fileInput.current.value = "";
+      return;
+    }
+    setImageError(null);
+    setImageFile(file ?? null);
+    if (file) setRemoveImage(false);
+  };
 
   // A review never moves. A new one goes to the chosen organization if offered, else to the only one offered, else none.
   const organizationId = review
@@ -135,23 +187,58 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
   });
 
   const videoId = youtubeVideoId(watch("videoUrl"));
-  const saving = create.isPending || update.isPending;
+  const saving = create.isPending || update.isPending || uploading;
+  // The stored image is shown until the coach removes it or picks a replacement
+  const storedImage = !!review?.hasImage && !removeImage;
   // isSubmitting covers the async validation, before the mutation is pending
   const canSave = !!organizationId && !isSubmitting && !saving;
 
+  const refreshList = () => queryClient.invalidateQueries({ queryKey: formReviewsKey(review?.athleteId ?? athlete.id) });
+
   const onSubmit = handleSubmit(async (values) => {
     if (!organizationId) return;
-    // The resolver already normalized: blank date is null, and a run id never outlives its date
+    // The resolver already normalized: blank text and dates are null, and a run id never outlives its date
+    const videoUrl = values.videoUrl ?? null;
+    // A review keeps a video or an image (the server refuses an empty one too)
+    if (!videoUrl && !imageFile && !storedImage) return setMediaError(MEDIA_REQUIRED);
     const fields = {
       sessionDate: values.sessionDate ?? null, runId: values.runId ?? null, includeOnReports: values.includeOnReports ?? false,
-      videoUrl: values.videoUrl, title: values.title, reviewedOn: values.reviewedOn,
+      title: values.title, reviewedOn: values.reviewedOn,
       sprintPhase: values.sprintPhase ?? null, cue: values.cue ?? null, drill: values.drill ?? null, summary: values.summary ?? null,
       eventId: values.eventId ?? null,
     };
     try {
-      if (review) await update.mutateAsync({ id: review.id, ...fields });
-      else await create.mutateAsync({ athleteId: athlete.id, organizationId, ...fields, mediaReleaseConfirmed: true });
-      toast({ title: "Success", description: review ? "Form review updated" : "Form review added" });
+      if (review) {
+        // Upload first and remove last, so the row always has a video or an image when the server checks
+        if (imageFile) {
+          setUploading(true);
+          await uploadFormReviewImage(review.id, imageFile);
+        }
+        await update.mutateAsync({ id: review.id, ...fields, videoUrl });
+        if (removeImage && review.hasImage && !imageFile) await deleteFormReviewImage(review.id);
+        if (imageFile || removeImage) await refreshList();
+        toast({ title: "Success", description: "Form review updated" });
+        return onOpenChange(false);
+      }
+      const media = videoUrl ? { videoUrl } : { withImage: true };
+      const { review: created } = await create.mutateAsync({ athleteId: athlete.id, organizationId, ...fields, ...media, mediaReleaseConfirmed: true });
+      if (imageFile) {
+        setUploading(true);
+        try {
+          await uploadFormReviewImage(created.id, imageFile);
+          await refreshList();
+        } catch (error: any) {
+          const message = error.message || "The image could not be uploaded";
+          if (!videoUrl) {
+            // An image-only review without its image is empty: take it back and let the coach try again
+            await removeReview.mutateAsync(created.id).catch(() => undefined);
+            return setImageError(message);
+          }
+          toast({ title: "Image not saved", description: `The review was saved, but the image was not: ${message}. Edit the review to try again.`, variant: "destructive" });
+          return onOpenChange(false);
+        }
+      }
+      toast({ title: "Success", description: "Form review added" });
       onOpenChange(false);
     } catch (error: any) {
       toast({
@@ -159,6 +246,8 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
         description: error.status === 409 ? DUPLICATE_MESSAGE : error.message || "Failed to save the form review",
         variant: "destructive",
       });
+    } finally {
+      setUploading(false);
     }
   });
 
@@ -167,7 +256,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" data-testid="form-review-dialog">
         <DialogHeader>
           <DialogTitle>{editing ? "Edit form review" : "Add form review"}</DialogTitle>
-          <DialogDescription>A video review for {athlete.name}. The athlete will see it.</DialogDescription>
+          <DialogDescription>A video or kinogram review for {athlete.name}. The athlete will see it.</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -191,8 +280,8 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
 
           <div className="space-y-1">
             <Label htmlFor="review-url">YouTube link</Label>
-            <Input id="review-url" type="url" inputMode="url" placeholder="https://youtu.be/..." aria-invalid={!!errors.videoUrl} {...register("videoUrl")} />
-            {errors.videoUrl && <p role="alert" className="text-xs text-destructive">{LINK_ERROR}</p>}
+            <Input id="review-url" type="url" inputMode="url" placeholder="https://youtu.be/..." aria-invalid={!!errors.videoUrl} {...register("videoUrl", { onChange: () => setMediaError(null) })} />
+            {errors.videoUrl ? <p role="alert" className="text-xs text-destructive">{LINK_ERROR}</p> : <p className="text-xs text-muted-foreground">Optional when you add a kinogram image.</p>}
             {videoId && (
               <img
                 src={`https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`}
@@ -203,6 +292,40 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
               />
             )}
           </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="review-image">Kinogram image (optional)</Label>
+            {storedImage && !imageFile && review && (
+              <div className="space-y-2">
+                <img
+                  src={formReviewImageUrl(review.id, review.updatedAt)}
+                  alt={`Kinogram: ${review.title}`}
+                  className="max-h-40 rounded-md border object-contain"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}>Replace</Button>
+                  <Button type="button" variant="outline" size="sm" disabled={!videoId} onClick={() => setRemoveImage(true)}>Remove image</Button>
+                </div>
+                {!videoId && <p className="text-xs text-muted-foreground">Add a YouTube link before removing the image, or delete the review.</p>}
+              </div>
+            )}
+            <Input
+              ref={fileInput}
+              id="review-image"
+              type="file"
+              accept={IMAGE_ACCEPT}
+              className={storedImage && !imageFile ? "sr-only" : undefined}
+              aria-invalid={!!imageError}
+              onChange={(e) => chooseImage(e.target.files?.[0])}
+            />
+            {previewUrl && (
+              <img src={previewUrl} alt="Kinogram preview" className="mt-2 max-h-40 rounded-md border object-contain" data-testid="kinogram-preview" />
+            )}
+            {imageError && <p role="alert" className="text-xs text-destructive">{imageError}</p>}
+            <p className="text-xs text-muted-foreground">Crop to this athlete only. Photos are re-saved without location data.</p>
+          </div>
+
+          {mediaError && <p role="alert" className="text-sm text-destructive">{mediaError}</p>}
 
           <div className="space-y-1">
             <Label htmlFor="review-title">Title</Label>
@@ -290,7 +413,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
               />
               <Label htmlFor="review-include" className="leading-snug">Include on individual reports</Label>
             </div>
-            <p className="text-xs text-muted-foreground">Off by default. A report shows the title, focus cue and video link, never the summary.</p>
+            <p className="text-xs text-muted-foreground">Off by default. A report shows the title, focus cue, video link and kinogram, never the summary.</p>
           </div>
 
           <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">
@@ -307,7 +430,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
                     <Checkbox id="review-release" className="mt-0.5" checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} aria-invalid={!!errors.mediaReleaseConfirmed} />
                   )}
                 />
-                <Label htmlFor="review-release" className="leading-snug">I have a parent media release on file for this athlete.</Label>
+                <Label htmlFor="review-release" className="leading-snug">I have a parent media release on file for this athlete for the video or image.</Label>
               </div>
               {errors.mediaReleaseConfirmed && (
                 <p role="alert" className="text-xs text-destructive">Confirm you have a parent media release on file.</p>
