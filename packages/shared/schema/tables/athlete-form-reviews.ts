@@ -2,7 +2,7 @@
  * Sprint Form Reviews (AM-FEAT-028)
  *
  * athleteFormReviews: one row per YouTube video per athlete, posted by a coach. Visible to the athlete and to
- * writers (coach / org_admin / site admin) of the row's organization. The SQL migrations (0189, 0193) must match this exactly.
+ * writers (coach / org_admin / site admin) of the row's organization. The SQL migrations (0189, 0193, 0194) must match this exactly.
  * CASCADE on athlete and organization: deleteAthlete, hardDeleteUser and deleteOrganization hard-delete those rows.
  */
 
@@ -18,9 +18,9 @@ export const athleteFormReviews = pgTable("athlete_form_reviews", {
   organizationId: varchar("organization_id", { length: 36 }).notNull().references(() => organizations.id, { onDelete: "cascade" }),
   authorId: varchar("author_id", { length: 36 }).references(() => users.id, { onDelete: "set null" }),
   eventId: varchar("event_id", { length: 36 }).references(() => events.id, { onDelete: "set null" }),
-  // Derived on the server from the submitted URL; videoUrl is rebuilt from it
-  videoId: text("video_id").notNull(),
-  videoUrl: text("video_url").notNull(),
+  // Derived on the server from the submitted URL; videoUrl is rebuilt from it. Null on an image-only review (0194).
+  videoId: text("video_id"),
+  videoUrl: text("video_url"),
   source: text("source").default("manual").notNull(),
   title: text("title").notNull(),
   sprintPhase: text("sprint_phase", { enum: SPRINT_PHASES }),
@@ -35,6 +35,8 @@ export const athleteFormReviews = pgTable("athlete_form_reviews", {
   sessionDate: date("session_date"),
   runId: text("run_id"),
   includeOnReports: boolean("include_on_reports").default(false).notNull(),
+  // AM-FEAT-035: a kinogram is stored at form-reviews/<organizationId>/<id>.jpg in the private bucket. SQL: migration 0194.
+  hasImage: boolean("has_image").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ({
