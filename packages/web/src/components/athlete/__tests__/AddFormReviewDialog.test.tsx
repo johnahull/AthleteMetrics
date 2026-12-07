@@ -67,7 +67,7 @@ describe("AddFormReviewDialog", () => {
 
   it("shows the consent checkbox, posting guidance and the content rule", () => {
     renderDialog();
-    expect(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete for the video or image." })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete, covering this video or image." })).toBeInTheDocument();
     expect(screen.getByTestId("posting-guidance")).toHaveTextContent(/unlisted/i);
     expect(screen.getByTestId("posting-guidance")).toHaveTextContent(/not made for kids/i);
     expect(screen.getByTestId("posting-guidance")).toHaveTextContent(/comments off/i);
@@ -192,7 +192,7 @@ describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
     expect(screen.getByText(/linked to the run on/i)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /include on individual reports/i })).not.toBeChecked();
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete for the video or image." }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete, covering this video or image." }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(createReview).toHaveBeenCalled());
     expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: "2026-10-30", runId: "run-1", includeOnReports: false });
@@ -204,7 +204,7 @@ describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
     expect(screen.queryByText(/linked to the run on/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /include on individual reports/i }));
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete for the video or image." }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete, covering this video or image." }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(createReview).toHaveBeenCalled());
     expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: "2026-10-30", runId: null, includeOnReports: true });
@@ -214,7 +214,7 @@ describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
     renderDialog();
     expect(screen.getByLabelText("Session date (optional)")).toHaveValue("");
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete for the video or image." }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete, covering this video or image." }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(createReview).toHaveBeenCalled());
     expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: null, runId: null, includeOnReports: false });
@@ -240,7 +240,7 @@ describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
   });
 });
 
-const RELEASE = "I have a parent media release on file for this athlete for the video or image.";
+const RELEASE = "I have a parent media release on file for this athlete, covering this video or image.";
 const jpeg = (size = 1000) => {
   const file = new File(["x"], "kino.jpg", { type: "image/jpeg" });
   Object.defineProperty(file, "size", { value: size });
@@ -282,12 +282,78 @@ describe("AddFormReviewDialog kinogram image (AM-FEAT-035)", () => {
     expect(createReview).not.toHaveBeenCalled();
   });
 
-  it("previews the chosen image and revokes the preview URL on close", () => {
-    const view = renderDialog();
+  it("previews the chosen image; closing the dialog revokes the preview URL and forgets the file", () => {
+    const client = new QueryClient();
+    const ui = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <AddFormReviewDialog open={open} onOpenChange={vi.fn()} athlete={{ id: "a1", name: "Sam Sprinter" }} organizationOptions={[{ id: ORG, name: "Org One" }]} />
+      </QueryClientProvider>
+    );
+    const view = render(ui(true));
     chooseImage(jpeg());
     expect(screen.getByTestId("kinogram-preview")).toHaveAttribute("src", "blob:preview-1");
-    view.unmount();
+    view.rerender(ui(false));
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:preview-1");
+    view.rerender(ui(true));
+    expect(screen.queryByTestId("kinogram-preview")).toBeNull();
+  });
+
+  it("refuses a file that is not JPEG, PNG or WebP, whatever the picker allowed", () => {
+    renderDialog();
+    chooseImage(new File(["<svg/>"], "k.svg", { type: "image/svg+xml" }));
+    expect(screen.getByText("Choose a JPEG, PNG or WebP image.")).toBeInTheDocument();
+    expect(screen.queryByTestId("kinogram-preview")).toBeNull();
+  });
+
+  it("editing: adding an image to a review without one asks for the media release again", async () => {
+    renderDialog({ review: existing });
+    expect(screen.queryByRole("checkbox", { name: RELEASE })).toBeNull();
+    chooseImage(jpeg());
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    expect(await screen.findByText(/confirm you have a parent media release/i)).toBeInTheDocument();
+    expect(uploadImage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: RELEASE }));
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(uploadImage).toHaveBeenCalled());
+    expect(updateReview.mock.calls[0][0]).not.toHaveProperty("mediaReleaseConfirmed");
+  });
+
+  it("editing: replacing an existing image does not ask for the release again", async () => {
+    renderDialog({ review: { ...existing, hasImage: true } });
+    chooseImage(jpeg());
+    expect(screen.queryByRole("checkbox", { name: RELEASE })).toBeNull();
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(uploadImage).toHaveBeenCalled());
+  });
+
+  it("editing: the upload succeeds but saving the fields fails: error toast, the dialog stays open, the list is refreshed", async () => {
+    updateReview.mockRejectedValue(new Error("Server error"));
+    const onOpenChange = vi.fn();
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(
+      <QueryClientProvider client={client}>
+        <AddFormReviewDialog open onOpenChange={onOpenChange} athlete={{ id: "a1", name: "Sam Sprinter" }} review={{ ...existing, hasImage: true }} />
+      </QueryClientProvider>,
+    );
+    chooseImage(jpeg());
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Server error", variant: "destructive" })));
+    expect(uploadImage).toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["/api/athletes", "a1", "form-reviews"] });
+  });
+
+  it("a failed cleanup delete after a failed upload still shows the upload error and stays open", async () => {
+    uploadImage.mockRejectedValue(Object.assign(new Error("That file is not a usable image"), { status: 400 }));
+    deleteReview.mockRejectedValue(new Error("network"));
+    const onOpenChange = vi.fn();
+    renderDialog({ onOpenChange });
+    fillImageOnly();
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    expect(await screen.findByText("That file is not a usable image")).toBeInTheDocument();
+    expect(deleteReview).toHaveBeenCalledWith("new-1");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
   it("refuses a file over 5 MB before upload", async () => {

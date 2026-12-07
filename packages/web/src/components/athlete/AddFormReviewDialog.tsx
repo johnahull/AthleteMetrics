@@ -52,6 +52,7 @@ const MEDIA_REQUIRED = "Add a YouTube link or a kinogram image.";
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_TOO_LARGE = "That image is larger than 5 MB. Export a smaller JPEG and try again.";
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp";
+const IMAGE_TYPE_ERROR = "Choose a JPEG, PNG or WebP image.";
 
 // The organization is chosen outside the form, and the release flag exists only when adding
 const createFields = formReviewCreateSchema.omit({ organizationId: true });
@@ -124,17 +125,21 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
     const input = editing ? rest : { ...rest, mediaReleaseConfirmed };
     return zodResolver(editing ? editFields : createFields)(input as any, context, options as any) as any;
   };
-  const { register, control, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm<FormValues>({
+  const { register, control, handleSubmit, reset, watch, setValue, getValues, setError, formState: { errors, isSubmitting } } = useForm<FormValues>({
     defaultValues: emptyValues(),
     resolver,
   });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      // Closing forgets the chosen file; the preview effect then revokes its object URL
+      setImageFile(null);
+      return;
+    }
     reset(review
       ? {
           videoUrl: review.videoUrl ?? "", title: review.title, reviewedOn: review.reviewedOn, sprintPhase: review.sprintPhase,
-          cue: review.cue ?? "", drill: review.drill ?? "", summary: review.summary ?? "", eventId: review.eventId, mediaReleaseConfirmed: true,
+          cue: review.cue ?? "", drill: review.drill ?? "", summary: review.summary ?? "", eventId: review.eventId, mediaReleaseConfirmed: false,
           sessionDate: review.sessionDate ?? "", runId: review.runId, includeOnReports: review.includeOnReports,
         }
       : emptyValues(prefill));
@@ -155,8 +160,9 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
 
   const chooseImage = (file: File | undefined) => {
     setMediaError(null);
-    if (file && file.size > IMAGE_MAX_BYTES) {
-      setImageError(IMAGE_TOO_LARGE);
+    const problem = !file ? null : !IMAGE_ACCEPT.split(",").includes(file.type) ? IMAGE_TYPE_ERROR : file.size > IMAGE_MAX_BYTES ? IMAGE_TOO_LARGE : null;
+    if (problem) {
+      setImageError(problem);
       setImageFile(null);
       if (fileInput.current) fileInput.current.value = "";
       return;
@@ -190,6 +196,8 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
   const saving = create.isPending || update.isPending || uploading;
   // The stored image is shown until the coach removes it or picks a replacement
   const storedImage = !!review?.hasImage && !removeImage;
+  // The release is per item: a new review, or an image added to a review that had none, needs it confirmed
+  const needsRelease = !editing || (!!imageFile && !review?.hasImage);
   // isSubmitting covers the async validation, before the mutation is pending
   const canSave = !!organizationId && !isSubmitting && !saving;
 
@@ -201,6 +209,8 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
     const videoUrl = values.videoUrl ?? null;
     // A review keeps a video or an image (the server refuses an empty one too)
     if (!videoUrl && !imageFile && !storedImage) return setMediaError(MEDIA_REQUIRED);
+    // The edit schema has no release field, so check the checkbox here (a new review is checked by the schema)
+    if (editing && needsRelease && !getValues("mediaReleaseConfirmed")) return setError("mediaReleaseConfirmed", { type: "required" });
     const fields = {
       sessionDate: values.sessionDate ?? null, runId: values.runId ?? null, includeOnReports: values.includeOnReports ?? false,
       title: values.title, reviewedOn: values.reviewedOn,
@@ -210,13 +220,22 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
     try {
       if (review) {
         // Upload first and remove last, so the row always has a video or an image when the server checks
-        if (imageFile) {
-          setUploading(true);
-          await uploadFormReviewImage(review.id, imageFile);
+        let imageChanged = false;
+        try {
+          if (imageFile) {
+            setUploading(true);
+            await uploadFormReviewImage(review.id, imageFile);
+            imageChanged = true;
+          }
+          await update.mutateAsync({ id: review.id, ...fields, videoUrl });
+          if (removeImage && review.hasImage && !imageFile) {
+            await deleteFormReviewImage(review.id);
+            imageChanged = true;
+          }
+        } finally {
+          // The image may be on file even when saving the fields failed
+          if (imageChanged) await refreshList();
         }
-        await update.mutateAsync({ id: review.id, ...fields, videoUrl });
-        if (removeImage && review.hasImage && !imageFile) await deleteFormReviewImage(review.id);
-        if (imageFile || removeImage) await refreshList();
         toast({ title: "Success", description: "Form review updated" });
         return onOpenChange(false);
       }
@@ -420,7 +439,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
             The athlete will see this review. Describe technique only: no injury, readiness, effort or attitude comments.
           </p>
 
-          {!editing && (
+          {needsRelease && (
             <div className="space-y-2">
               <div className="flex items-start gap-2">
                 <Controller
@@ -430,14 +449,16 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
                     <Checkbox id="review-release" className="mt-0.5" checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} aria-invalid={!!errors.mediaReleaseConfirmed} />
                   )}
                 />
-                <Label htmlFor="review-release" className="leading-snug">I have a parent media release on file for this athlete for the video or image.</Label>
+                <Label htmlFor="review-release" className="leading-snug">I have a parent media release on file for this athlete, covering this video or image.</Label>
               </div>
               {errors.mediaReleaseConfirmed && (
                 <p role="alert" className="text-xs text-destructive">Confirm you have a parent media release on file.</p>
               )}
-              <p className="text-xs text-muted-foreground" data-testid="posting-guidance">
-                Post the video on YouTube as unlisted, not made for kids, with comments off, and keep the athlete's full name out of the YouTube title.
-              </p>
+              {!editing && (
+                <p className="text-xs text-muted-foreground" data-testid="posting-guidance">
+                  Post the video on YouTube as unlisted, not made for kids, with comments off, and keep the athlete's full name out of the YouTube title.
+                </p>
+              )}
             </div>
           )}
 
