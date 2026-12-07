@@ -65,7 +65,7 @@ describe('report run levels', () => {
     const hashed = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
     [{ id: orgId }] = await db.insert(organizations).values({ name: `${PREFIX}-org` } as any).returning({ id: organizations.id });
     const [coach, athlete] = await db.insert(users).values((['coach', 'athlete'] as const).map((who) => ({
-      birthDate: '1990-01-01', // the profile gate requires a birthdate
+      birthDate: '1990-01-01', // the profile-completion gate requires a birth date to log in; not part of the feature under test
       username: `${PREFIX}-${who}`,
       emails: [`${PREFIX}-${who}@test.com`],
       password: hashed,

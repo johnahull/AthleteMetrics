@@ -421,7 +421,8 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
           fvProfile: fvEnabled ? data.charts.fvProfile : false,
           sprintRuns: data.charts.sprintRuns,
           flyRuns: data.charts.flyRuns,
-          // Only a section that is on carries a level; none means the legacy level
+          // Only a section that is on carries a level; none means the legacy level. Intentional: a report or
+          // template saved without a level is sent without one (legacy view kept) until the coach picks a level.
           ...(data.charts.sprintRuns && data.charts.sprintRunsDetail && { sprintRunsDetail: data.charts.sprintRunsDetail }),
           ...(data.charts.flyRuns && data.charts.flyRunsDetail && { flyRunsDetail: data.charts.flyRunsDetail }),
         };
