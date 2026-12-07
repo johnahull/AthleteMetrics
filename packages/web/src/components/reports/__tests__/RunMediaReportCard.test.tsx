@@ -32,8 +32,16 @@ describe('RunMediaReportCard', () => {
     const { container } = render(<RunMediaReportCard items={[item('a')]} />);
     const blocks = container.querySelectorAll('[data-report-chart]');
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toHaveAttribute('data-report-chart', 'runMedia:list');
+    expect(blocks[0]).toHaveAttribute('data-report-chart', 'runMedia:list:0');
     expect(blocks[0]).toHaveAttribute('data-report-chart-title', 'Form reviews');
+  });
+
+  it('splits a long list into several capture blocks so none is taller than a page', () => {
+    const items = Array.from({ length: 13 }, (_, i) => item(`i${i}`));
+    const { container } = render(<RunMediaReportCard items={items} />);
+    const blocks = Array.from(container.querySelectorAll('[data-report-chart]'));
+    expect(blocks.map(b => b.querySelectorAll('li').length)).toEqual([6, 6, 1]);
+    expect(blocks.map(b => b.getAttribute('data-report-chart'))).toEqual(['runMedia:list:0', 'runMedia:list:1', 'runMedia:list:2']);
   });
 
   it('renders nothing for no items', () => {

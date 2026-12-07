@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, lte } from 'drizzle-orm';
 import { db } from '../db';
 import { athleteFormReviews } from '@shared/schema';
+import { getOrgRole, isMeasurementWriterRole } from '../permissions/measurement-helpers';
 import type { ReportRunMedia } from '@shared/report-run-media-types';
 
 /** Most reviews one report carries: the section is read by a family, and the PDF capture takes at most 60 images */
@@ -10,7 +11,16 @@ export const REPORT_RUN_MEDIA_CAP = 12;
  * The athlete's form reviews of one organization that the coach opted into reports (include_on_reports) and whose session
  * date is in the window, newest first. The media release is required to create any review, so it is not re-checked here.
  */
-export async function loadReportRunMedia(athleteId: string, organizationId: string, startDate: string, endDate: string): Promise<ReportRunMedia[]> {
+export async function loadReportRunMedia(
+  viewer: { id: string; isSiteAdmin: boolean },
+  athleteId: string,
+  organizationId: string,
+  startDate: string,
+  endDate: string,
+): Promise<ReportRunMedia[]> {
+  // Same read gate as the reviews (AM-FEAT-028): the athlete themself, or a coach / org admin / site admin of the organization
+  const allowed = viewer.id === athleteId || isMeasurementWriterRole(await getOrgRole({ ...viewer, role: undefined } as any, organizationId));
+  if (!allowed) return [];
   const rows = await db
     .select({
       id: athleteFormReviews.id,

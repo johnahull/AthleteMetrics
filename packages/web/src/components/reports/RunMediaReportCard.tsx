@@ -5,6 +5,9 @@ import { toCalendarDate } from '@/utils/date-utils';
 import { PHASE_LABEL } from '@/components/athlete/AddFormReviewDialog';
 import type { ReportRunMedia } from '@shared/report-run-media-types';
 
+/** Items per PDF capture block: a block taller than a page is cut off, so a long list is several blocks */
+const ITEMS_PER_BLOCK = 6;
+
 const formatDate = (date: string) =>
   toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
@@ -24,9 +27,10 @@ export function RunMediaReportCard({ items, className }: { items: ReportRunMedia
         <h2 id="run-media-heading" className="text-xl font-semibold text-gray-900">Form reviews</h2>
       </CardHeader>
       <CardContent>
-        <div data-report-chart="runMedia:list" data-report-chart-title="Form reviews" className="bg-white">
+        {Array.from({ length: Math.ceil(items.length / ITEMS_PER_BLOCK) }, (_, i) => i * ITEMS_PER_BLOCK).map(start => (
+        <div key={start} data-report-chart={`runMedia:list:${start / ITEMS_PER_BLOCK}`} data-report-chart-title="Form reviews" className="bg-white">
           <ul aria-labelledby="run-media-heading" className="divide-y">
-            {items.map(item => (
+            {items.slice(start, start + ITEMS_PER_BLOCK).map(item => (
               <li key={item.id} className="flex flex-col gap-1 py-3">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-gray-700">
                   <span className="font-medium tabular-nums">{formatDate(item.sessionDate)}</span>
@@ -48,6 +52,7 @@ export function RunMediaReportCard({ items, className }: { items: ReportRunMedia
             ))}
           </ul>
         </div>
+        ))}
       </CardContent>
     </Card>
   );

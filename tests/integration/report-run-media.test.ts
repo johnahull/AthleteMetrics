@@ -147,6 +147,40 @@ describe('POST /api/reports/:id/generate: runMedia', () => {
   });
 });
 
+describe('who gets runMedia (same read gate as the reviews)', () => {
+  async function loginAs(user: any, password: string) {
+    const r = await request(app).post('/api/auth/login').send({ username: user.username, password });
+    return r.headers['set-cookie'][0] as string;
+  }
+  const generateAs = (cookie: string, reportId: string, athleteId: string) =>
+    request(app).post(`/api/reports/${reportId}/generate`).set('Cookie', cookie).send({ athleteId });
+
+  it('a teammate athlete asking for another athlete gets none', async () => {
+    await review();
+    const report = await createReport();
+    const stamp = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const [mate] = await db.insert(users).values({
+      username: `rmmate_${stamp}`, emails: [`rmmate_${stamp}@test.com`], password: await bcrypt.hash('MatePass123!', BCRYPT_SALT_ROUNDS),
+      firstName: 'RM', lastName: 'Mate', fullName: 'RM Mate',
+    }).returning();
+    await db.insert(userOrganizations).values({ userId: mate.id, organizationId: testOrg.id, role: 'athlete' });
+    try {
+      const asMate = await generateAs(await loginAs(mate, 'MatePass123!'), report.id, testAthlete.id);
+      expect(JSON.stringify(asMate.body)).not.toContain('youtube.com');
+      expect(asMate.body.runMedia).toBeUndefined();
+    } finally {
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, mate.id));
+      await db.delete(users).where(eq(users.id, mate.id));
+    }
+  });
+
+  it('includes a review dated on the end of the window', async () => {
+    await review({ sessionDate: '2026-10-31' });
+    const response = await generate((await createReport()).id);
+    expect(response.body.runMedia).toHaveLength(1);
+  });
+});
+
 describe('public snapshots never carry run media (Decision 12)', () => {
   it('is not frozen into the snapshot and not served by the public endpoint', async () => {
     const r = await review();

@@ -884,7 +884,8 @@ export class ReportService extends BaseService {
     // Form reviews the coach opted into the report (AM-FEAT-035): shown under the runs sections, so only when one is selected
     let runMedia: ReportRunMedia[] | undefined;
     if (chartSelection.sprintRuns || chartSelection.flyRuns) {
-      const media = await loadReportRunMedia(athleteId, report.organizationId, startDate, endDate);
+      const [viewer] = await db.select({ id: users.id, isSiteAdmin: users.isSiteAdmin }).from(users).where(eq(users.id, userId)).limit(1);
+      const media = viewer ? await loadReportRunMedia(viewer, athleteId, report.organizationId, startDate, endDate) : [];
       if (media.length > 0) runMedia = media;
     }
 
