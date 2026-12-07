@@ -58,13 +58,25 @@ A review may carry a kinogram (a sequence photo of one sprint) instead of, or as
 
 `FormReviewsCard` (`mode="coach"` on the athlete profile, `mode="athlete"` first on `/my-dashboard`) and `AddFormReviewDialog`. The athlete card shows a "New" dot on rows created after the last visit (kept in `localStorage` key `form-reviews-seen:<athleteId>`, optional: the card works if storage throws) and hides itself on error.
 
+### Kinograms in the web app (AM-FEAT-035)
+
+- **Add / edit dialog:** one form for a video and/or an image. The YouTube link is optional when an image is chosen; with neither, the dialog shows "Add a YouTube link or a kinogram image." and sends nothing. The file input takes JPEG, PNG or WebP, refuses a file over 5 MB before upload, and previews the choice (object URL, revoked on close). The media release checkbox covers "the video or image".
+- **Save order:** create the review (an image-only review is posted with `withImage: true` and no `videoUrl`), then upload. If the upload fails (413 / 400 / 503, the server message is shown) and the review has no link, the dialog deletes the review it just created and stays open; with a link the review is kept and a toast says to retry through edit. On edit: upload a replacement first, then save the fields, then remove the image, so the row always has a video or an image when the server checks.
+- **Edit:** shows the stored image with Replace and Remove image. Remove image is disabled (with a hint) while there is no video link; clearing the link is allowed only while an image remains.
+- **Viewing:** `FormReviewsCard` rows show the kinogram as a thumbnail button; run rows (`RunReviewActions` in Sprint / Flying runs) get an image icon (`Kinogram: <title>`). Both open `KinogramButton`'s dialog: full-size, `max-h-[80vh]`, Escape closes, focus returns to the button.
+- **Individual report:** `RunMediaReportCard` shows the newest 8 kinograms of the opted-in items (the server sends at most 12 items), each its own PDF capture block `runMedia:image:<id>` after the list blocks; older ones keep a "Kinogram on file" line. The PDF capture (`captureTrendCharts`) waits up to 10 s for images inside a capture block to load. An image the viewer may not read (404) drops its block.
+
+**Limitation:** the image route lets only the athlete themself and writers of the review's organization read a kinogram. A parent, or any other viewer of a shared in-app report, does not see kinogram images (the block is dropped); the coach's downloaded PDF carries them. Public links never carry run media at all.
+
 ## Testing
 
 ```bash
 npx vitest run packages/web/src/components/athlete/__tests__/FormReviewsCard.test.tsx \
   packages/web/src/components/athlete/__tests__/AddFormReviewDialog.test.tsx \
+  packages/web/src/components/athlete/__tests__/KinogramButton.test.tsx \
+  packages/web/src/components/reports/__tests__/RunMediaReportCard.test.tsx \
   packages/web/src/lib/__tests__/athlete-form-reviews-api.test.tsx
 npx vitest run packages/api/services/__tests__/media-storage.test.ts
-npx vitest run --config vitest.integration.config.ts tests/integration/athlete-form-reviews.test.ts tests/integration/form-review-images.test.ts   # needs a Postgres
+npx vitest run --config vitest.integration.config.ts tests/integration/athlete-form-reviews.test.ts tests/integration/form-review-images.test.ts tests/integration/report-run-media.test.ts   # needs a Postgres
 npx playwright test tests/e2e/form-reviews-crud.spec.ts          # local until #490
 ```
