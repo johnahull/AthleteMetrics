@@ -7,6 +7,9 @@ export interface PlaceableReview {
   sessionDate: string | null;
   runId: string | null;
   organizationId?: string | null;
+  /** AM-FEAT-035: a kinogram is on file; updatedAt changes the image URL after a replace */
+  hasImage?: boolean;
+  updatedAt?: string;
 }
 
 /** What the coach's "Add review" action on a run row pre-fills */

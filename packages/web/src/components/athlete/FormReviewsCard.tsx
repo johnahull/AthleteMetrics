@@ -9,8 +9,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { getOrgRole } from "@/lib/org-roles";
 import { toCalendarDate } from "@/utils/date-utils";
-import { useDeleteFormReview, useFormReviews, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
+import { formReviewImageUrl, useDeleteFormReview, useFormReviews, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
 import { AddFormReviewDialog, PHASE_LABEL } from "./AddFormReviewDialog";
+import { KinogramButton } from "./KinogramButton";
 
 interface Props {
   athleteId: string;
@@ -85,6 +86,16 @@ function ReviewRow({
   return (
     <li className="flex flex-col gap-3 py-4 sm:flex-row" data-testid="form-review">
       {review.videoId && <Thumbnail review={review} />}
+      {review.hasImage && (
+        <KinogramButton
+          id={review.id}
+          title={review.title}
+          updatedAt={review.updatedAt}
+          className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-44"
+        >
+          <img src={formReviewImageUrl(review.id, review.updatedAt)} alt="" loading="lazy" className="h-full w-full object-contain" />
+        </KinogramButton>
+      )}
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           {isNew && (
@@ -104,7 +115,7 @@ function ReviewRow({
               {canDelete && (
                 <ConfirmationDialog
                   title="Delete this form review?"
-                  description="This removes the review for the athlete. The video stays on YouTube."
+                  description="This removes the review and its kinogram for the athlete. A video stays on YouTube."
                   confirmText="Delete"
                   onConfirm={() => onDelete(review.id)}
                 >
