@@ -22,6 +22,8 @@ import {
   type FlyTile,
 } from '@/utils/fly-runs';
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
+import { placeReviews, type PlaceableReview, type RunReviews } from '@/utils/run-reviews';
+import { RunReviewActions } from './RunReviewActions';
 
 interface FlyingRunsCardProps {
   /** Live pages: the athlete's raw measurement rows; fly drills are picked out, unverified and derived ones dropped */
@@ -36,6 +38,8 @@ interface FlyingRunsCardProps {
   reportMode?: boolean;
   /** Report mode only: the payload hit its row cap, so runs before this date are missing */
   cappedFrom?: string;
+  /** Form review video links on the rep rows and, for a coach (onAdd), the add button. Ignored in report mode. */
+  runReviews?: RunReviews;
 }
 
 const UNIT_NAME: Record<SprintUnit, string> = { YD: 'Yards', M: 'Meters' };
@@ -99,7 +103,9 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
   );
 }
 
-function RepRow({ session, rep, grouped, unit }: { session: FlySession; rep: FlyRep; grouped: boolean; unit: SprintUnit }) {
+function RepRow({ session, rep, grouped, unit, reviews, onAdd }: {
+  session: FlySession; rep: FlyRep; grouped: boolean; unit: SprintUnit; reviews: PlaceableReview[]; onAdd?: RunReviews['onAdd'];
+}) {
   const source = SOURCE_LABEL[session.source];
   const segment = (leg: FlyLeg | undefined) => (leg ? leg.time.toFixed(2) : '–');
   const lead = (
@@ -108,7 +114,14 @@ function RepRow({ session, rep, grouped, unit }: { session: FlySession; rep: Fly
         {grouped ? <span className="sr-only">{formatDate(session.date)}</span> : formatDate(session.date)}
       </TableHead>
       <TableCell className={cn('whitespace-nowrap', grouped && 'pl-6')}>
-        <div>{flyLabel(rep)}</div>
+        <div>
+          {flyLabel(rep)}
+          <RunReviewActions
+            reviews={reviews}
+            date={session.date}
+            onAdd={onAdd && (() => onAdd(rep.runId ? { sessionDate: session.date, runId: rep.runId } : { sessionDate: session.date }))}
+          />
+        </div>
         {source && <div className="text-xs text-gray-600">{source}</div>}
       </TableCell>
     </>
@@ -147,8 +160,16 @@ function RepRow({ session, rep, grouped, unit }: { session: FlySession; rep: Fly
   );
 }
 
-function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUnit }) {
+function FlyHistory({ sessions, unit, runReviews }: { sessions: FlySession[]; unit: SprintUnit; runReviews?: RunReviews }) {
   const yards = unit === 'YD';
+  // A rep is a row: one list of every shown rep, newest session first, so a session-only review lands on its first rep
+  const placed = useMemo(
+    () => (runReviews ? placeReviews(sessions.flatMap(s => s.reps.map(r => ({ key: `${s.key}/${r.key}`, date: s.date, runId: r.runId }))), runReviews.reviews) : null),
+    [sessions, runReviews],
+  );
+  const repRow = (s: FlySession, r: FlyRep, grouped: boolean) => (
+    <RepRow key={r.key} session={s} rep={r} grouped={grouped} unit={unit} reviews={placed?.get(`${s.key}/${r.key}`) ?? []} onAdd={runReviews?.onAdd} />
+  );
   return (
     <>
       {/* Fixed widths and a minimum width, so the table scrolls sideways inside its box on a phone */}
@@ -173,7 +194,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
         <TableBody>
           {sessions.map(s =>
             s.single ? (
-              <RepRow key={s.key} session={s} rep={s.reps[0]} grouped={false} unit={unit} />
+              repRow(s, s.reps[0], false)
             ) : (
               <Fragment key={s.key}>
                 <TableRow className="bg-gray-100 hover:bg-gray-100">
@@ -186,9 +207,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
                   <TableCell className="text-right tabular-nums font-bold">{formatMph(s.bestTopMph)}</TableCell>
                   {yards && <TableCell />}
                 </TableRow>
-                {s.reps.map(r => (
-                  <RepRow key={r.key} session={s} rep={r} grouped unit={unit} />
-                ))}
+                {s.reps.map(r => repRow(s, r, true))}
               </Fragment>
             ),
           )}
@@ -214,7 +233,7 @@ function FlyHistory({ sessions, unit }: { sessions: FlySession[]; unit: SprintUn
   );
 }
 
-export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false, cappedFrom }: FlyingRunsCardProps) {
+export function FlyingRunsCard({ measurements, flyRows, className, reportMode = false, cappedFrom, runReviews }: FlyingRunsCardProps) {
   const rows = useMemo(() => flyRows ?? toFlyRunRows(measurements ?? []), [flyRows, measurements]);
   const summaries = useMemo(() => ({ YD: summarizeFlyDrills(rows, 'YD'), M: summarizeFlyDrills(rows, 'M') }), [rows]);
   const [picked, setPicked] = useState<SprintUnit | null>(null);
@@ -339,7 +358,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
                 <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
               </div>
             ) : (
-              <FlyHistory sessions={sessions} unit={unit} />
+              <FlyHistory sessions={sessions} unit={unit} runReviews={runReviews} />
             )}
           </CardContent>
         </CollapsibleContent>

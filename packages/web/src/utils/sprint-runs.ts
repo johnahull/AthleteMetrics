@@ -30,6 +30,8 @@ export interface SprintRun {
   intervals: SprintInterval[];
   /** Rows with no run or batch id (manual entry): fastest gate per distance, no intervals */
   pooled: boolean;
+  /** The device run id (calculationMetadata.runId); absent for batch and pooled runs. What a form review links to. */
+  runId?: string;
 }
 
 const DASH_METRIC = /^DASH_(\d+)(YD|M)$/;
@@ -48,6 +50,7 @@ interface RunDraft {
   drillTime?: number;
   /** Drill rows seen: more than one means several attempts share the key, so the run is not one real run */
   drillCount: number;
+  runId?: string;
 }
 
 function keepFastest(map: Map<number, number>, distance: number, time: number) {
@@ -92,7 +95,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
 
     let draft = drafts.get(key);
     if (!draft) {
-      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0 };
+      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0, ...(meta?.runId ? { runId: meta.runId } : {}) };
       drafts.set(key, draft);
     }
 
@@ -139,6 +142,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
       gates,
       intervals,
       pooled: draft.pooled,
+      ...(draft.runId ? { runId: draft.runId } : {}),
     });
   }
 

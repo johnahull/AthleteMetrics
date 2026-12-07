@@ -43,6 +43,8 @@ export interface FlyRep {
   columns: Partial<Record<Exclude<FlyColumn, 'other'>, FlyLeg>>;
   /** Legs under "Other run-in", in run-in order */
   other: FlyLeg[];
+  /** The device run id; absent for a manual or photo fly and a device row without one. What a form review links to. */
+  runId?: string;
 }
 
 export interface FlySession {
@@ -162,6 +164,7 @@ interface RepDraft {
   legs: FlyLeg[];
   drills: FlyDrill[];
   split: boolean;
+  runId?: string;
 }
 
 function toRep(key: string, draft: RepDraft): FlyRep {
@@ -185,6 +188,7 @@ function toRep(key: string, draft: RepDraft): FlyRep {
     topMph: legs.length ? Math.max(...legs.map(l => l.mph)) : null,
     columns,
     other: legs.filter(l => l.column === 'other'),
+    ...(draft.runId ? { runId: draft.runId } : {}),
   };
 }
 
@@ -209,7 +213,7 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
     }
     let rep = session.reps.get(repKey);
     if (!rep) {
-      rep = { legs: [], drills: [], split: false };
+      rep = { legs: [], drills: [], split: false, ...(device && row.runId ? { runId: row.runId } : {}) };
       session.reps.set(repKey, rep);
     }
     if (leg) rep.legs.push(leg);

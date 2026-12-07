@@ -9,6 +9,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
+import { placeReviews, type RunReviews } from '@/utils/run-reviews';
+import { RunReviewActions } from './RunReviewActions';
 import { bestTopMph, dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
   describeInterval,
@@ -42,6 +44,8 @@ interface SprintRunsCardProps {
   detail?: RunDetail;
   /** Report mode only: the payload hit its row cap, so runs before this date are missing */
   cappedFrom?: string;
+  /** Form review video links on the run rows and, for a coach (onAdd), the add button. Ignored in report mode. */
+  runReviews?: RunReviews;
 }
 
 const UNIT_SUFFIX: Record<SprintUnit, string> = { YD: 'yd', M: 'm' };
@@ -106,9 +110,10 @@ interface SprintUnitBodyProps {
   showBestFlies?: boolean;
   detail?: RunDetail;
   cappedFrom?: string;
+  runReviews?: RunReviews;
 }
 
-function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false, showBestFlies = false, detail = 'full', cappedFrom }: SprintUnitBodyProps) {
+function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = false, showUnitName = false, showBestFlies = false, detail = 'full', cappedFrom, runReviews }: SprintUnitBodyProps) {
   const suffix = UNIT_SUFFIX[unit];
   const unitName = UNIT_NAME[unit];
 
@@ -133,6 +138,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   // cappedFrom stands for 'capped': the service sets ...From only when capped (the ...Capped boolean is informational)
   const change = useMemo(() => (summaryLevel && !cappedFrom ? summarizeWindowChange(runs) : null), [summaryLevel, cappedFrom, runs]);
   const indexByKey = useMemo(() => new Map(allRuns.map((r, i) => [r.key, i])), [allRuns]);
+  const placedReviews = useMemo(() => (runReviews && !reportMode ? placeReviews(runs, runReviews.reviews) : null), [runs, runReviews, reportMode]);
 
   // Seconds faster than the same interval in the next-older run (an earlier date) that has it, as displayed (2 dp)
   const fasterBy = (run: SprintRun, from: number, to: number): number | null => {
@@ -249,6 +255,13 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                 </button>
               )}
               {prKeys.has(run.key) && <Badge className="ml-2 bg-green-700 text-white">PR</Badge>}
+              {placedReviews && (
+                <RunReviewActions
+                  reviews={placedReviews.get(run.key) ?? []}
+                  date={run.date}
+                  onAdd={runReviews?.onAdd && (() => runReviews.onAdd!(run.runId ? { sessionDate: run.date, runId: run.runId } : { sessionDate: run.date }))}
+                />
+              )}
               {run.pooled && <div className="text-xs text-gray-600">mixed attempts</div>}
             </TableHead>
             {distances.map(d => {
@@ -370,7 +383,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   );
 }
 
-export function SprintRunsCard({ measurements, className, reportMode = false, showBestFlies = false, detail = 'full', cappedFrom }: SprintRunsCardProps) {
+export function SprintRunsCard({ measurements, className, reportMode = false, showBestFlies = false, detail = 'full', cappedFrom, runReviews }: SprintRunsCardProps) {
   const runsByUnit = useMemo(
     () => ({ YD: groupSprintRuns(measurements, 'YD'), M: groupSprintRuns(measurements, 'M') }),
     [measurements],
@@ -488,7 +501,7 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
                 <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
               </div>
             ) : (
-              <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} showBestFlies={showBestFlies} />
+              <SprintUnitBody unit={unit} allRuns={allRuns} runs={runs} expanded={expanded} onToggle={toggleRun} showBestFlies={showBestFlies} runReviews={runReviews} />
             )}
           </CardContent>
         </CollapsibleContent>

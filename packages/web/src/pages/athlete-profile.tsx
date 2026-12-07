@@ -29,8 +29,7 @@ import { AthleteHomeHero } from "@/components/athlete/AthleteHomeHero";
 import { RecentActivityTimeline } from "@/components/athlete/RecentActivityTimeline";
 import { WellnessStatusCard } from "@/components/athlete/WellnessStatusCard";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
-import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
-import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { CoachingNotesCard } from "@/components/athlete/CoachingNotesCard";
 import { FormReviewsCard } from "@/components/athlete/FormReviewsCard";
 import {
@@ -444,8 +443,7 @@ export default function AthleteProfile() {
         </div>
       )}
 
-      <SprintRunsCard measurements={measurements} className="mb-8" />
-      <FlyingRunsCard measurements={measurements} className="mb-8" />
+      <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} measurements={measurements} canAdd />
 
       {athleteId && <FormReviewsCard key={`reviews-${athleteId}`} athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} mode="coach" />}
 

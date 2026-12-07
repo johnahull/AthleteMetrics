@@ -26,6 +26,10 @@ export interface FormReviewRow {
   mediaReleaseConfirmed: boolean;
   /** Calendar date, YYYY-MM-DD */
   reviewedOn: string;
+  /** AM-FEAT-035: the training day the clip shows (YYYY-MM-DD), the device run on that day, and the report opt-in */
+  sessionDate: string | null;
+  runId: string | null;
+  includeOnReports: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -44,6 +48,9 @@ export interface FormReviewFields {
   drill?: string | null;
   summary?: string | null;
   eventId?: string | null;
+  sessionDate?: string | null;
+  runId?: string | null;
+  includeOnReports?: boolean;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {

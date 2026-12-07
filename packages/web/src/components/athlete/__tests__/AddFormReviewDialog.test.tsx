@@ -28,7 +28,7 @@ const existing: FormReviewRow = {
   id: "r1", athleteId: "a1", organizationId: ORG, organizationName: "Org One", authorId: "me", authorName: "Me",
   eventId: null, eventName: null, videoId: "dQw4w9WgXcQ", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
   source: "youtube", title: "Rep 3", sprintPhase: "start", cue: "Low", drill: null, summary: null,
-  mediaReleaseConfirmed: true, reviewedOn: "2026-03-05", createdAt: "", updatedAt: "",
+  mediaReleaseConfirmed: true, reviewedOn: "2026-03-05", sessionDate: null, runId: null, includeOnReports: false, createdAt: "", updatedAt: "",
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof AddFormReviewDialog>> = {}) =>
@@ -71,7 +71,7 @@ describe("AddFormReviewDialog", () => {
     renderDialog();
     fireEvent.change(screen.getByLabelText("YouTube link"), { target: { value: "https://vimeo.com/123" } });
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Rep" } });
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /parent media release/i }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     expect(await screen.findByText("Enter a YouTube link (youtube.com or youtu.be).")).toBeInTheDocument();
     expect(createReview).not.toHaveBeenCalled();
@@ -87,7 +87,7 @@ describe("AddFormReviewDialog", () => {
   it("a double click on Add sends exactly one request", async () => {
     renderDialog();
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /parent media release/i }));
     const save = screen.getByTestId("save-form-review");
     fireEvent.click(save);
     fireEvent.click(save);
@@ -109,7 +109,7 @@ describe("AddFormReviewDialog", () => {
     renderDialog({ onOpenChange });
     expect(screen.queryByTestId("form-review-org-select")).toBeNull();
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /parent media release/i }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(createReview).toHaveBeenCalledTimes(1));
     expect(createReview).toHaveBeenCalledWith(
@@ -148,7 +148,7 @@ describe("AddFormReviewDialog", () => {
     const onOpenChange = vi.fn();
     renderDialog({ onOpenChange });
     fillValid();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /parent media release/i }));
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "This video is already added for this athlete.", variant: "destructive" })));
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
@@ -159,7 +159,7 @@ describe("AddFormReviewDialog", () => {
     expect(screen.getByLabelText("YouTube link")).toHaveValue(existing.videoUrl);
     expect(screen.getByLabelText("Title")).toHaveValue("Rep 3");
     expect(screen.getByLabelText("Review date")).toHaveValue("2026-03-05");
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /parent media release/i })).toBeNull();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Rep 4" } });
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(updateReview).toHaveBeenCalledTimes(1));
@@ -168,5 +168,57 @@ describe("AddFormReviewDialog", () => {
     expect(arg).not.toHaveProperty("organizationId");
     expect(arg).not.toHaveProperty("mediaReleaseConfirmed");
     expect(createReview).not.toHaveBeenCalled();
+  });
+});
+
+describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createReview.mockResolvedValue({});
+    updateReview.mockResolvedValue({});
+  });
+
+  it("a prefill from a run row sends the session date and run id, and includeOnReports defaults to false", async () => {
+    renderDialog({ prefill: { sessionDate: "2026-10-30", runId: "run-1" } });
+    expect(screen.getByLabelText("Session date (optional)")).toHaveValue("2026-10-30");
+    expect(screen.getByText(/linked to the run on/i)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /include on individual reports/i })).not.toBeChecked();
+    fillValid();
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete." }));
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(createReview).toHaveBeenCalled());
+    expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: "2026-10-30", runId: "run-1", includeOnReports: false });
+  });
+
+  it("the coach can remove the run link, keeping the session date, and opt in to reports", async () => {
+    renderDialog({ prefill: { sessionDate: "2026-10-30", runId: "run-1" } });
+    fireEvent.click(screen.getByRole("button", { name: /remove run link/i }));
+    expect(screen.queryByText(/linked to the run on/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /include on individual reports/i }));
+    fillValid();
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete." }));
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(createReview).toHaveBeenCalled());
+    expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: "2026-10-30", runId: null, includeOnReports: true });
+  });
+
+  it("without a prefill the session date is blank and sent as null", async () => {
+    renderDialog();
+    expect(screen.getByLabelText("Session date (optional)")).toHaveValue("");
+    fillValid();
+    fireEvent.click(screen.getByRole("checkbox", { name: "I have a parent media release on file for this athlete." }));
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(createReview).toHaveBeenCalled());
+    expect(createReview.mock.calls[0][0]).toMatchObject({ sessionDate: null, runId: null, includeOnReports: false });
+  });
+
+  it("editing loads the stored link and sends changes", async () => {
+    renderDialog({ review: { ...existing, sessionDate: "2026-03-04", runId: "r-9", includeOnReports: true } });
+    expect(screen.getByLabelText("Session date (optional)")).toHaveValue("2026-03-04");
+    expect(screen.getByRole("checkbox", { name: /include on individual reports/i })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: /include on individual reports/i }));
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(updateReview).toHaveBeenCalled());
+    expect(updateReview.mock.calls[0][0]).toMatchObject({ id: "r1", sessionDate: "2026-03-04", runId: "r-9", includeOnReports: false });
   });
 });
