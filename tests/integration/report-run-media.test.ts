@@ -202,4 +202,22 @@ describe('public snapshots never carry run media (Decision 12)', () => {
     expect(text).not.toContain(r.videoId);
     expect(text).not.toContain(r.title);
   });
+
+  it('a kinogram review leaves no image URL or review id in the snapshot or the public response (AM-FEAT-035)', async () => {
+    const r = await review({ videoId: null, videoUrl: null, hasImage: true });
+    const report = await createReport();
+    expect((await generate(report.id)).body.runMedia).toEqual([expect.objectContaining({ id: r.id, hasImage: true })]);
+
+    expect((await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({})).status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    const frozen = JSON.stringify(snapshot.snapshotData);
+    expect(frozen).not.toContain(r.id);
+    expect(frozen).not.toContain('/image');
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    const text = JSON.stringify(served.body);
+    expect(text).not.toContain(r.id);
+    expect(text).not.toContain('/image');
+    expect(text).not.toContain(r.title);
+  });
 });
