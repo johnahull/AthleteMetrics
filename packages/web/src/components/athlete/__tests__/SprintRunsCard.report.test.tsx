@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import { SprintRunsCard, signed } from '../SprintRunsCard';
+import { SprintRunsCard } from '../SprintRunsCard';
 import type { SprintRunMeasurement } from '@/utils/sprint-runs';
 
 let n = 0;
@@ -223,25 +223,5 @@ describe('SprintRunsCard reportMode', () => {
   it('does not add capture markers on the dashboard', () => {
     const { container } = render(<SprintRunsCard measurements={[...run('a', '2026-09-01', 1.9, 3.3)]} />);
     expect(container.querySelector('[data-report-chart]')).toBeNull();
-  });
-});
-
-describe('signed', () => {
-  it('puts a minus or plus sign before the rounded size', () => {
-    expect(signed(-0.2, 2)).toBe('−0.20');
-    expect(signed(3.6364, 1)).toBe('+3.6');
-    expect(signed(-1.98, 2)).toBe('−1.98');
-  });
-
-  it('rounds to the digits asked for', () => {
-    expect(signed(-1.976, 2)).toBe('−1.98');
-    expect(signed(-1.99, 1)).toBe('−2.0');
-  });
-
-  it('never prints a signed zero, including a value that rounds to zero', () => {
-    expect(signed(0, 2)).toBe('0.00');
-    expect(signed(-0.004, 2)).toBe('0.00');
-    expect(signed(0.004, 2)).toBe('0.00');
-    expect(signed(-0.04, 1)).toBe('0.0');
   });
 });

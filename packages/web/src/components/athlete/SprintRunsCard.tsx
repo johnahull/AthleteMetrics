@@ -15,6 +15,7 @@ import {
   filterRunsByRange,
   groupSprintRuns,
   localDateString,
+  signed,
   summarizeSprintRuns,
   summarizeWindowChange,
   type SprintRange,
@@ -60,12 +61,6 @@ const formatDate = (date: string) =>
 const intervalKey = (from: number, to: number) => `${from}-${to}`;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
-
-/** A change with its sign, rounded to `digits`; a value that rounds to zero has no sign (never "−0.00") */
-export function signed(n: number, digits: number): string {
-  const text = Math.abs(n).toFixed(digits);
-  return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
-}
 
 const minus = (seconds: number) => `−${Math.abs(seconds).toFixed(2)} s`;
 
@@ -317,9 +312,9 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
     );
   }
 
-  const cappedNote = cappedFrom && (
+  const cappedNote = cappedFrom ? (
     <p className="text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>
-  );
+  ) : null;
 
   if (summaryLevel) {
     const recentSessions = change && change.recent.fromDate !== change.recent.toDate;

@@ -275,6 +275,12 @@ export function summarizeWindowChange(runs: SprintRun[]): WindowChange | null {
   };
 }
 
+/** A change with its sign, rounded to `digits`; a value that rounds to zero has no sign (never "−0.00") */
+export function signed(n: number, digits: number): string {
+  const text = Math.abs(n).toFixed(digits);
+  return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
+}
+
 export type SprintRange = 'all' | '6m' | '12m';
 
 /** Today's date in the local calendar as YYYY-MM-DD (toISOString would give the UTC day) */
