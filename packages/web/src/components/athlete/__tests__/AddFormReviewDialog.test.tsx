@@ -28,7 +28,7 @@ const existing: FormReviewRow = {
   id: "r1", athleteId: "a1", organizationId: ORG, organizationName: "Org One", authorId: "me", authorName: "Me",
   eventId: null, eventName: null, videoId: "dQw4w9WgXcQ", videoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
   source: "youtube", title: "Rep 3", sprintPhase: "start", cue: "Low", drill: null, summary: null,
-  mediaReleaseConfirmed: true, reviewedOn: "2026-03-05", sessionDate: null, runId: null, includeOnReports: false, createdAt: "", updatedAt: "",
+  mediaReleaseConfirmed: true, reviewedOn: "2026-03-05", sessionDate: null, runId: null, includeOnReports: false, hasImage: false, createdAt: "", updatedAt: "",
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof AddFormReviewDialog>> = {}) =>

@@ -106,7 +106,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
     if (!open) return;
     reset(review
       ? {
-          videoUrl: review.videoUrl, title: review.title, reviewedOn: review.reviewedOn, sprintPhase: review.sprintPhase,
+          videoUrl: review.videoUrl ?? "", title: review.title, reviewedOn: review.reviewedOn, sprintPhase: review.sprintPhase,
           cue: review.cue ?? "", drill: review.drill ?? "", summary: review.summary ?? "", eventId: review.eventId, mediaReleaseConfirmed: true,
           sessionDate: review.sessionDate ?? "", runId: review.runId, includeOnReports: review.includeOnReports,
         }

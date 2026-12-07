@@ -461,7 +461,7 @@ describe('IndividualReportView — result note editing', () => {
 });
 
 describe('IndividualReportView — form reviews section (AM-FEAT-035)', () => {
-  const media = [{ id: 'm1', sessionDate: '2026-09-01', runLinked: true, title: 'Drive phase', cue: 'Push the floor', sprintPhase: 'acceleration', videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk' }];
+  const media = [{ id: 'm1', sessionDate: '2026-09-01', runLinked: true, title: 'Drive phase', cue: 'Push the floor', sprintPhase: 'acceleration', videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', hasImage: false }];
 
   it('shows the form reviews when sprint runs is selected and the payload has runMedia', () => {
     renderWith({ charts: { sprintRuns: true } }, undefined, { runMedia: media });
