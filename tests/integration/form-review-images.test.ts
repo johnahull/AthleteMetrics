@@ -33,6 +33,8 @@ import { CoppaExportService } from '../../packages/api/services/coppa-export-ser
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { loadReportRunMedia } from '../../packages/api/services/report-run-media';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { emailService } from '../../packages/api/services/email-service';
+import { resetFormReviewNotificationThrottle } from '../../packages/api/services/athlete-form-review-service';
 import { fakeBucket } from '../helpers/fake-media-storage';
 
 vi.mock('../../packages/api/services/media-storage', async () => (await import('../helpers/fake-media-storage')).fakeMediaStorageModule());
@@ -177,6 +179,54 @@ describe('creating and editing image reviews', () => {
     const res = await request(app).get(`/api/athletes/${u.athlete.id}/form-reviews`).set('Cookie', await as(u.coach));
     expect(res.status).toBe(200);
     expect(res.body.reviews.find((r: any) => r.id === imageOnly.id)).toMatchObject({ hasImage: true, videoId: null, videoUrl: null });
+  });
+});
+
+describe('notifying the athlete about an image-only review (sent once the image is on file)', () => {
+  const sent = () => vi.mocked(emailService.sendFormReviewNotification).mock.calls.length;
+  const createImageOnly = async (athleteId: string) =>
+    (await request(app).post(`/api/athletes/${athleteId}/form-reviews`).set('Cookie', await as(u.coach))
+      .send({ organizationId: orgB, title: `${PREFIX}n`, reviewedOn: '2026-11-01', mediaReleaseConfirmed: true, withImage: true })).body.review;
+  const freshAthlete = async () => {
+    const a = await mkUser('notify');
+    await join(a.id, orgB, 'athlete');
+    return a;
+  };
+  beforeEach(() => {
+    resetFormReviewNotificationThrottle();
+    vi.mocked(emailService.sendFormReviewNotification).mockClear();
+  });
+
+  it('creating does not notify; the first successful upload does, once; a replacement does not', async () => {
+    const athlete = await freshAthlete();
+    const review = await createImageOnly(athlete.id);
+    expect(sent()).toBe(0);
+    expect((await upload(u.coach, review.id, exifJpeg)).status).toBe(200);
+    expect(sent()).toBe(1);
+    resetFormReviewNotificationThrottle();
+    expect((await upload(u.coach, review.id, exifJpeg)).status).toBe(200);
+    expect(sent()).toBe(1);
+  });
+
+  it('a failed upload followed by the rollback delete never notifies; a successful retry notifies once', async () => {
+    const athlete = await freshAthlete();
+    const review = await createImageOnly(athlete.id);
+    expect((await upload(u.coach, review.id, Buffer.from('not an image'))).status).toBe(400);
+    expect(sent()).toBe(0);
+    expect((await request(app).delete(`/api/athlete-form-reviews/${review.id}`).set('Cookie', await as(u.coach))).status).toBe(204);
+    expect(sent()).toBe(0);
+
+    const retry = await createImageOnly(athlete.id);
+    expect((await upload(u.coach, retry.id, Buffer.from('still not'))).status).toBe(400);
+    expect((await upload(u.coach, retry.id, exifJpeg)).status).toBe(200);
+    expect(sent()).toBe(1);
+  });
+
+  it('adding an image to a review that has a video does not notify again', async () => {
+    const athlete = await freshAthlete();
+    const r = await mkReview(orgB, athlete.id);
+    expect((await upload(u.coach, r.id, exifJpeg)).status).toBe(200);
+    expect(sent()).toBe(0);
   });
 });
 

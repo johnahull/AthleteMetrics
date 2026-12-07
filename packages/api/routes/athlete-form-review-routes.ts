@@ -22,7 +22,7 @@ import { athleteFormReviews, events, organizations, users } from "@shared/schema
 import { formReviewUpdateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
-import { createFormReview, eventInOrganization, runInSession } from "../services/athlete-form-review-service";
+import { createFormReview, eventInOrganization, notifyAthlete, runInSession } from "../services/athlete-form-review-service";
 import {
   deleteObjects, formReviewImageColumns, formReviewImageKey, formReviewImageKeys, getObjectStream, isMediaStorageConfigured, putObject,
 } from "../services/media-storage";
@@ -261,9 +261,9 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
       // (same lock) cannot leave the row claiming an image whose object was just deleted.
       const key = formReviewImageKey(review.organizationId, review.id);
       const marked = await db.transaction(async (tx) => {
-        const [locked] = await tx.select({ id: athleteFormReviews.id, hasImage: athleteFormReviews.hasImage })
+        const [locked] = await tx.select({ id: athleteFormReviews.id, hasImage: athleteFormReviews.hasImage, videoId: athleteFormReviews.videoId })
           .from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
-        if (!locked) return false; // deleted by someone else meanwhile
+        if (!locked) return null; // deleted by someone else meanwhile
         await putObject(key, jpeg, "image/jpeg");
         try {
           await tx.update(athleteFormReviews).set({ hasImage: true, updatedAt: new Date() }).where(eq(athleteFormReviews.id, review.id));
@@ -271,12 +271,14 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
           if (!locked.hasImage) await deleteObjects([key]);
           throw error;
         }
-        return true;
+        // The first image of an image-only review is when that review is complete: announce it now (create did not)
+        return { firstOfImageOnly: !locked.hasImage && locked.videoId === null };
       });
       if (!marked) {
         await deleteObjects([key]);
         return res.status(404).json(NOT_FOUND);
       }
+      if (marked.firstOfImageOnly) await notifyAthlete(review.athleteId, review.organizationId, req.session.user!.id);
       res.json({ hasImage: true });
     } catch (error) {
       sendError(res, error, "uploading the image");

@@ -31,7 +31,7 @@ Roles are resolved with `getOrgRole(user, review.organizationId)`, never `sessio
 
 The client sends a YouTube URL; the server derives the video id and stores a canonical `https://www.youtube.com/watch?v=<id>` link (`youtubeVideoId` in `packages/shared/athlete-form-reviews.ts`).
 
-Notifications: adding a review notifies the athlete (push and email, quiet hours respected). Toggles `pushFormReviews` / `emailFormReviews` live in the notification preferences card.
+Notifications: adding a review notifies the athlete (push and email, quiet hours respected). An image-only review notifies when its first image upload succeeds, not at create, so a failed upload (and the dialog's rollback delete) sends nothing; replacing an image does not notify again. Toggles `pushFormReviews` / `emailFormReviews` live in the notification preferences card.
 
 ## Kinogram storage (AM-FEAT-035)
 
