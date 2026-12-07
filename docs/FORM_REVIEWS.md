@@ -38,7 +38,7 @@ Notifications: adding a review notifies the athlete (push and email, quiet hours
 A review may carry a kinogram (a sequence photo of one sprint) instead of, or as well as, a video. A review must keep at least one of the two: removing the video of a review with no image, or the image of a review with no video, is refused (400). To create an image-only review the client posts the review with `withImage: true` (no `videoUrl`), then uploads the image.
 
 - `POST /api/athlete-form-reviews/:id/image` (multipart, field `file`, JPEG / PNG / WebP, at most `MAX_KINOGRAM_FILE_SIZE`, default 5 MB; upload rate limit; CSRF token header like every signed-in mutation). Any writer of the review's organization; everyone else 404. 413 for a file too large, 400 for a file that is not a usable image, 503 when storage is not configured. A re-upload replaces the image.
-- `GET /api/athlete-form-reviews/:id/image` - same read gate as the list (the athlete, or a writer of the review's organization). `Content-Type: image/jpeg`, `Cache-Control: private, max-age=300`, `X-Content-Type-Options: nosniff`.
+- `GET /api/athlete-form-reviews/:id/image` - same read gate as the list (the athlete, or a writer of the review's organization). `Content-Type: image/jpeg`, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`.
 - `DELETE /api/athlete-form-reviews/:id/image` - any writer; refused when the review has no video ("Delete the review instead").
 
 **Env:** `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` (all four, or storage is not configured and only upload is affected), `BUCKET_REGION` (default `auto`), `MAX_KINOGRAM_FILE_SIZE`. Code: `packages/api/services/media-storage.ts` (path-style S3 client).

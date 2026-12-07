@@ -13,7 +13,7 @@
 import type { Express, RequestHandler, Response } from "express";
 import multer from "multer";
 import sharp from "sharp";
-import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -31,6 +31,7 @@ const NOT_FOUND = { message: "Form review not found" };
 const DUPLICATE = { message: "This video is already recorded for this athlete" };
 const NOT_AN_IMAGE = { message: "That file is not a usable image" };
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const REAL_FORMATS = new Set(["jpeg", "png", "webp"]);
 const KINOGRAM_MAX_SIDE = 2400;
 const passThrough: RequestHandler = (_req, _res, next) => next();
 
@@ -248,23 +249,31 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
 
       let jpeg: Buffer;
       try {
+        // The decoder decides by the bytes, so check the real format too (an SVG or GIF can claim image/png)
+        const format = (await sharp(req.file.buffer, { limitInputPixels: 40_000_000 }).metadata()).format;
+        if (!format || !REAL_FORMATS.has(format)) return res.status(400).json(NOT_AN_IMAGE);
         jpeg = await reencodeKinogram(req.file.buffer);
       } catch {
         return res.status(400).json(NOT_AN_IMAGE);
       }
 
-      // Replace = overwrite the same key. If the row cannot be marked, a NEW object is removed again (best effort).
+      // Replace = overwrite the same key. The put and the mark run under the row lock, so a concurrent image removal
+      // (same lock) cannot leave the row claiming an image whose object was just deleted.
       const key = formReviewImageKey(review.organizationId, review.id);
-      await putObject(key, jpeg, "image/jpeg");
-      let marked: unknown[];
-      try {
-        marked = await db.update(athleteFormReviews).set({ hasImage: true, updatedAt: new Date() })
-          .where(eq(athleteFormReviews.id, review.id)).returning({ id: athleteFormReviews.id });
-      } catch (error) {
-        if (!review.hasImage) await deleteObjects([key]);
-        throw error;
-      }
-      if (marked.length === 0) { // deleted by someone else meanwhile
+      const marked = await db.transaction(async (tx) => {
+        const [locked] = await tx.select({ id: athleteFormReviews.id, hasImage: athleteFormReviews.hasImage })
+          .from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
+        if (!locked) return false; // deleted by someone else meanwhile
+        await putObject(key, jpeg, "image/jpeg");
+        try {
+          await tx.update(athleteFormReviews).set({ hasImage: true, updatedAt: new Date() }).where(eq(athleteFormReviews.id, review.id));
+        } catch (error) {
+          if (!locked.hasImage) await deleteObjects([key]);
+          throw error;
+        }
+        return true;
+      });
+      if (!marked) {
         await deleteObjects([key]);
         return res.status(404).json(NOT_FOUND);
       }
@@ -278,13 +287,17 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
     try {
       const review = await writableReview(req.session.user, req.params.id);
       if (!review) return res.status(404).json(NOT_FOUND);
-      if (!review.hasImage) return res.status(204).end();
-      // Only while a video stays, checked in the UPDATE itself so a concurrent video removal cannot empty the row
-      const updated = await db.update(athleteFormReviews).set({ hasImage: false, updatedAt: new Date() })
-        .where(and(eq(athleteFormReviews.id, review.id), isNotNull(athleteFormReviews.videoId)))
-        .returning({ id: athleteFormReviews.id });
-      if (updated.length === 0) return res.status(400).json({ message: "Delete the review instead" });
-      await deleteObjects([formReviewImageKey(review.organizationId, review.id)]);
+      const outcome = await db.transaction(async (tx) => {
+        const [locked] = await tx.select({ hasImage: athleteFormReviews.hasImage, videoId: athleteFormReviews.videoId })
+          .from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
+        if (!locked || !locked.hasImage) return "nothing" as const;
+        // Only while a video stays, so the row is never left empty
+        if (locked.videoId === null) return "empty" as const;
+        await tx.update(athleteFormReviews).set({ hasImage: false, updatedAt: new Date() }).where(eq(athleteFormReviews.id, review.id));
+        await deleteObjects([formReviewImageKey(review.organizationId, review.id)]);
+        return "removed" as const;
+      });
+      if (outcome === "empty") return res.status(400).json({ message: "Delete the review instead" });
       res.status(204).end();
     } catch (error) {
       sendError(res, error, "removing the image");
@@ -304,7 +317,7 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
       if (!body) return res.status(404).json(NOT_FOUND);
       res.set({
         "Content-Type": "image/jpeg",
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": "inline",
       });

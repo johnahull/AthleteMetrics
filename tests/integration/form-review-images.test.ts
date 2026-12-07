@@ -219,6 +219,17 @@ describe('POST /api/athlete-form-reviews/:id/image', () => {
     expect((await stored(r.id)).hasImage).toBe(false);
   });
 
+  it('checks the real format, not the claimed type: SVG and GIF sent as image/png are rejected', async () => {
+    const r = await mkReview(orgB, u.athlete.id);
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>');
+    const gif = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).gif().toBuffer();
+    for (const body of [svg, gif]) {
+      const res = await upload(u.coach, r.id, body, { filename: 'k.png', contentType: 'image/png' });
+      expect(res.status).toBe(400);
+    }
+    expect(fakeBucket.objects.size).toBe(0);
+  });
+
   it('413 for an oversize file, 400 for a wrong field or no file, both as JSON', async () => {
     const r = await mkReview(orgB, u.athlete.id);
     const big = await upload(u.coach, r.id, Buffer.alloc(3 * 1024 * 1024, 1));
@@ -278,7 +289,7 @@ describe('GET /api/athlete-form-reviews/:id/image', () => {
       const res = await getImage(who, r.id);
       expect(res.status, who.username).toBe(200);
       expect(res.headers['content-type']).toBe('image/jpeg');
-      expect(res.headers['cache-control']).toBe('private, max-age=300');
+      expect(res.headers['cache-control']).toBe('private, no-store');
       expect(res.headers['x-content-type-options']).toBe('nosniff');
       expect(res.headers['content-disposition']).toBe('inline');
       expect(Buffer.compare(res.body, fakeBucket.objects.get(keyOf(r))!.body)).toBe(0);
