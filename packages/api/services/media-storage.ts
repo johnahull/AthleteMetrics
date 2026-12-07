@@ -41,6 +41,12 @@ export const formReviewImageColumns = {
 export const formReviewImageKeys = (rows: { id: string; organizationId: string; hasImage: boolean }[]) =>
   rows.filter((r) => r.hasImage).map((r) => formReviewImageKey(r.organizationId, r.id));
 
+/** Listed bucket keys that no review with an image owns (the orphan sweep deletes these). rows: reviews with has_image. */
+export function orphanFormReviewImageKeys(keys: string[], rows: { id: string; organizationId: string }[]): string[] {
+  const owned = new Set(rows.map((r) => formReviewImageKey(r.organizationId, r.id)));
+  return keys.filter((k) => !owned.has(k));
+}
+
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
   await s3().send(new PutObjectCommand({ Bucket: bucket(), Key: key, Body: body, ContentType: contentType }));
 }
