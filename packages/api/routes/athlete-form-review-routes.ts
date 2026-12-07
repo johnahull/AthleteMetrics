@@ -15,10 +15,10 @@ import { db } from "../db";
 import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { athleteFormReviews, events, organizations, users } from "@shared/schema";
-import { formReviewUpdateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { formReviewUpdateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
-import { createFormReview, eventInOrganization } from "../services/athlete-form-review-service";
+import { createFormReview, eventInOrganization, runInSession } from "../services/athlete-form-review-service";
 
 const NOT_FOUND = { message: "Form review not found" };
 const DUPLICATE = { message: "This video is already recorded for this athlete" };
@@ -71,6 +71,9 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         summary: athleteFormReviews.summary,
         mediaReleaseConfirmed: athleteFormReviews.mediaReleaseConfirmed,
         reviewedOn: athleteFormReviews.reviewedOn,
+        sessionDate: athleteFormReviews.sessionDate,
+        runId: athleteFormReviews.runId,
+        includeOnReports: athleteFormReviews.includeOnReports,
         createdAt: athleteFormReviews.createdAt,
         updatedAt: athleteFormReviews.updatedAt,
       })
@@ -107,6 +110,7 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         case "rejected":
           if (result.reason === "invalid") return res.status(400).json({ message: "Invalid form review", errors: result.errors });
           if (result.reason === "invalid_event") return res.status(400).json({ message: "Event does not belong to this organization" });
+          if (result.reason === "invalid_run") return res.status(400).json({ message: "That run does not belong to this athlete on the session date" });
           return res.status(404).json(NOT_FOUND);
       }
     } catch (error) {
@@ -128,6 +132,17 @@ export function registerAthleteFormReviewRoutes(app: Express) {
       const { videoUrl, ...rest } = formReviewUpdateSchema.parse(req.body);
       if (rest.eventId && !(await eventInOrganization(rest.eventId, review.organizationId))) {
         return res.status(400).json({ message: "Event does not belong to this organization" });
+      }
+      // The link is validated as the row would be after the update: a run needs a date, and the run must be on that day
+      const link = {
+        sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : review.sessionDate,
+        runId: rest.runId !== undefined ? rest.runId : review.runId,
+      };
+      const linkIssue = runLinkIssue(link);
+      if (linkIssue) return res.status(400).json({ message: linkIssue });
+      if (link.runId && (rest.sessionDate !== undefined || rest.runId !== undefined)
+        && !(await runInSession(review.athleteId, review.organizationId, link.sessionDate!, link.runId))) {
+        return res.status(400).json({ message: "That run does not belong to this athlete on the session date" });
       }
       const video = videoUrl === undefined ? {} : (() => {
         const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   youtubeVideoId, youtubeCanonicalUrl, formReviewCreateSchema, formReviewUpdateSchema, SPRINT_PHASES,
-  FORM_REVIEW_CUE_MAX, FORM_REVIEW_TITLE_MAX,
+  FORM_REVIEW_CUE_MAX, FORM_REVIEW_TITLE_MAX, FORM_REVIEW_RUN_ID_MAX, runLinkIssue,
 } from '../athlete-form-reviews';
 
 const ID = 'dQw4w9WgXcQ';
@@ -100,5 +100,47 @@ describe('formReviewUpdateSchema', () => {
     expect(formReviewUpdateSchema.safeParse({ organizationId: '11111111-1111-4111-8111-111111111111' }).success).toBe(false);
     expect(formReviewUpdateSchema.safeParse({ mediaReleaseConfirmed: false }).success).toBe(false);
     expect(formReviewUpdateSchema.safeParse({ videoUrl: 'https://vimeo.com/1' }).success).toBe(false);
+  });
+});
+
+describe('run media link fields (AM-FEAT-035)', () => {
+  const org = '11111111-1111-4111-8111-111111111111';
+  const valid = {
+    organizationId: org, videoUrl: `https://youtu.be/${ID}`, title: 'Start drive', reviewedOn: '2026-11-01', mediaReleaseConfirmed: true,
+  };
+
+  it('create accepts sessionDate, runId and includeOnReports, and they are all optional', () => {
+    expect(formReviewCreateSchema.parse(valid)).not.toHaveProperty('includeOnReports');
+    const r = formReviewCreateSchema.parse({ ...valid, sessionDate: '2026-10-30', runId: 'run-abc_123', includeOnReports: true });
+    expect(r).toMatchObject({ sessionDate: '2026-10-30', runId: 'run-abc_123', includeOnReports: true });
+    expect(formReviewCreateSchema.parse({ ...valid, sessionDate: null, runId: null }).sessionDate).toBeNull();
+  });
+
+  it('rejects an unreal sessionDate, a non-boolean flag and a bad runId', () => {
+    expect(formReviewCreateSchema.safeParse({ ...valid, sessionDate: '2026-02-30' }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...valid, sessionDate: '30/10/2026' }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...valid, includeOnReports: 'yes' }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...valid, runId: '' }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...valid, runId: 'x'.repeat(FORM_REVIEW_RUN_ID_MAX + 1) }).success).toBe(false);
+  });
+
+  it('rejects the client-built run keys (pool|, batch|, row|, index keys): only the bare runId is stored', () => {
+    for (const k of ['run|abc', 'pool|org|2026-10-30', 'batch|1|2026-10-30|DASH_40YD', 'row|3', 'a b', 'a\nb']) {
+      expect(formReviewCreateSchema.safeParse({ ...valid, sessionDate: '2026-10-30', runId: k }).success, k).toBe(false);
+    }
+  });
+
+  it('update accepts the three fields; the release flag still cannot change', () => {
+    expect(formReviewUpdateSchema.safeParse({ includeOnReports: false }).success).toBe(true);
+    expect(formReviewUpdateSchema.safeParse({ sessionDate: '2026-10-30', runId: 'r1' }).success).toBe(true);
+    expect(formReviewUpdateSchema.safeParse({ sessionDate: null, runId: null }).success).toBe(true);
+  });
+
+  it('runLinkIssue: a run needs a session date', () => {
+    expect(runLinkIssue({ sessionDate: null, runId: 'r1' })).toMatch(/session date/i);
+    expect(runLinkIssue({ sessionDate: undefined, runId: 'r1' })).toMatch(/session date/i);
+    expect(runLinkIssue({ sessionDate: '2026-10-30', runId: 'r1' })).toBeNull();
+    expect(runLinkIssue({ sessionDate: null, runId: null })).toBeNull();
+    expect(runLinkIssue({ sessionDate: '2026-10-30' })).toBeNull();
   });
 });

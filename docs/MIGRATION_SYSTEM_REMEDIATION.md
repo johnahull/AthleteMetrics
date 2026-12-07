@@ -61,6 +61,8 @@
 
 > 0191 (`FLY20_TIME` site metric, 20 yd timed after a 20 yd run-in, plus an `organization_metrics` row for every organization that enables `FLY10_TIME`; `_down` removes them and refuses while any measurement, goal, report benchmark or event metric references the code) is provisional: renumber at merge if another branch lands 0191 first (file, `_down`, test `tests/migrations/0191-fly20-time`, tracking row, this line).
 
+> 0193 (`session_date`, `run_id` and `include_on_reports` on `athlete_form_reviews`, AM-FEAT-035 run media: the training day a form review shows, the device run on that day (`calculationMetadata.runId`, checked by the service, no FK), and the coach's opt-in to the individual report; CHECK `athlete_form_reviews_run_needs_session` and an index on (athlete, organization, session date); `_down` drops them) is provisional: renumber at merge if another branch lands 0193 first (file, `_down`, test `migration-0193-form-review-run-link`, tracking row, this line). Needs 0189.
+
 ## Current State (2025-10-30)
 
 ### Overview

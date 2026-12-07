@@ -17,14 +17,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../../migrations', f), 'utf-8');
 const UP = read('0189_add_athlete_form_reviews.sql');
 const DOWN = read('0189_add_athlete_form_reviews_down.sql');
+const UP_0193 = read('0193_add_form_review_run_link.sql');
 
+// Added after 0189 by migration 0193
+const ADDED_BY_0193 = ['include_on_reports', 'run_id', 'session_date'];
 const drizzleColumns = (table: any) => Object.values(getTableColumns(table)).map((c: any) => c.name as string).sort();
 
 describe('migration 0189 SQL text agrees with the Drizzle definitions', () => {
   it('CREATE TABLE lists exactly the Drizzle columns', () => {
     const body = UP.match(/CREATE TABLE IF NOT EXISTS athlete_form_reviews \(([\s\S]*?)\n\);/)![1];
     const cols = body.split('\n').map((l) => l.trim().match(/^([a-z_]+)\s+(VARCHAR|TEXT|BOOLEAN|DATE|TIMESTAMP)/)?.[1]).filter(Boolean) as string[];
-    expect(cols.sort()).toEqual(drizzleColumns(athleteFormReviews));
+    expect(cols.sort()).toEqual(drizzleColumns(athleteFormReviews).filter((c) => !ADDED_BY_0193.includes(c)));
     expect(getTableName(athleteFormReviews)).toBe('athlete_form_reviews');
   });
 
@@ -57,6 +60,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0189 against a disposable DB (ro
         expect(await cols(tx, 'athlete_form_reviews')).toEqual([]);
         await tx.unsafe(UP);
         await tx.unsafe(UP);
+        await tx.unsafe(UP_0193); // the Drizzle table also has the 0193 columns
         expect((await cols(tx, 'athlete_form_reviews')).map((c) => c.column_name)).toEqual(drizzleColumns(athleteFormReviews));
         const prefs = (await cols(tx, 'notification_preferences')).filter((c) => /form_reviews$/.test(c.column_name));
         expect(prefs.map((c) => `${c.column_name}:${c.is_nullable}`)).toEqual(['email_form_reviews:NO', 'push_form_reviews:NO']);
