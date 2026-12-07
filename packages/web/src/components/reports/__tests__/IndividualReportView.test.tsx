@@ -45,7 +45,7 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; runMedia?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
@@ -55,6 +55,7 @@ function renderWith(
     sprintRunsFrom: extra.sprintRunsFrom,
     flyRunsCapped: extra.flyRunsCapped,
     flyRunsFrom: extra.flyRunsFrom,
+    runMedia: extra.runMedia,
     unrankedMetrics: extra.unrankedMetrics,
     distributions: extra.distributions,
     reportType: 'individual',
@@ -456,5 +457,28 @@ describe('IndividualReportView — result note editing', () => {
     });
     expect(screen.getByTestId('result-chip')).toBeInTheDocument();
     expect(screen.queryByText('Edit note')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — form reviews section (AM-FEAT-035)', () => {
+  const media = [{ id: 'm1', sessionDate: '2026-09-01', runLinked: true, title: 'Drive phase', cue: 'Push the floor', sprintPhase: 'acceleration', videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk' }];
+
+  it('shows the form reviews when sprint runs is selected and the payload has runMedia', () => {
+    renderWith({ charts: { sprintRuns: true } }, undefined, { runMedia: media });
+    expect(screen.getByRole('heading', { name: 'Form reviews' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Drive phase/ })).toBeInTheDocument();
+  });
+
+  it('shows it when only flying runs is selected', () => {
+    renderWith({ charts: { flyRuns: true } }, undefined, { runMedia: media });
+    expect(screen.getByRole('heading', { name: 'Form reviews' })).toBeInTheDocument();
+  });
+
+  it('hides it when neither runs section is selected, or the payload has none', () => {
+    const { unmount } = renderWith({ charts: {} }, undefined, { runMedia: media });
+    expect(screen.queryByRole('heading', { name: 'Form reviews' })).not.toBeInTheDocument();
+    unmount();
+    renderWith({ charts: { sprintRuns: true } });
+    expect(screen.queryByRole('heading', { name: 'Form reviews' })).not.toBeInTheDocument();
   });
 });
