@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { RunMediaReportCard } from '../RunMediaReportCard';
 import type { ReportRunMedia } from '@shared/report-run-media-types';
@@ -49,10 +49,38 @@ describe('RunMediaReportCard', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('an image-only item has its title and cue but no link, and says a kinogram is on file', () => {
+  it('an image-only item has its title but no link, and its kinogram is shown instead of a text line', () => {
     render(<RunMediaReportCard items={[item('k', { videoUrl: null, hasImage: true })]} />);
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getByText('Title k')).toBeInTheDocument();
-    expect(screen.getByText('Kinogram on file')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).getByText('Title k')).toBeInTheDocument();
+    expect(screen.queryByText('Kinogram on file')).toBeNull();
+    expect(screen.getByAltText('Kinogram: Title k')).toHaveAttribute('src', '/api/athlete-form-reviews/k/image');
+  });
+
+  it('each kinogram is its own capture block with a caption and an eagerly loaded same-origin image', () => {
+    const { container } = render(<RunMediaReportCard items={[item('a'), item('k', { hasImage: true, sessionDate: '2026-10-05' })]} />);
+    const block = container.querySelector('[data-report-chart="runMedia:image:k"]')!;
+    expect(block).toHaveAttribute('data-report-chart-title', 'Kinogram: Title k');
+    expect(within(block as HTMLElement).getByText('Oct 5, 2026')).toBeInTheDocument();
+    const img = within(block as HTMLElement).getByAltText('Kinogram: Title k');
+    expect(img).toHaveAttribute('loading', 'eager');
+    expect(img).not.toHaveAttribute('crossorigin');
+    expect(img).toHaveClass('max-w-full');
+    // The list blocks hold no image, so the list and the kinograms are captured separately
+    expect(container.querySelector('[data-report-chart="runMedia:list:0"] img')).toBeNull();
+  });
+
+  it('shows the images of the newest 8 items with a kinogram only; older ones keep the text line', () => {
+    const items = Array.from({ length: 10 }, (_, i) => item(`k${i}`, { hasImage: true }));
+    const { container } = render(<RunMediaReportCard items={items} />);
+    const blocks = Array.from(container.querySelectorAll('[data-report-chart^="runMedia:image:"]'));
+    expect(blocks.map(b => b.getAttribute('data-report-chart'))).toEqual(items.slice(0, 8).map(i => `runMedia:image:${i.id}`));
+    expect(screen.getAllByText('Kinogram on file')).toHaveLength(2);
+  });
+
+  it('drops a kinogram block whose image cannot be loaded (a viewer without access), so the PDF skips it', () => {
+    const { container } = render(<RunMediaReportCard items={[item('k', { hasImage: true })]} />);
+    fireEvent.error(screen.getByAltText('Kinogram: Title k'));
+    expect(container.querySelector('[data-report-chart="runMedia:image:k"]')).toBeNull();
   });
 });

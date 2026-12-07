@@ -26,4 +26,18 @@ describe('captureTrendCharts metric group', () => {
     expect(chart.groupLabel).toBeUndefined();
     expect(chart.section).toBeUndefined();
   });
+
+  it('waits for images inside a capture block to load before capturing it', async () => {
+    const html2canvas = (await import('html2canvas-pro')).default as unknown as ReturnType<typeof vi.fn>;
+    html2canvas.mockClear();
+    document.body.innerHTML = '<div data-report-chart="runMedia:image:k"><img src="/api/x"></div>';
+    const img = document.querySelector('img')!;
+    Object.defineProperty(img, 'complete', { configurable: true, value: false });
+    const done = captureTrendCharts();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(html2canvas).not.toHaveBeenCalled();
+    img.dispatchEvent(new Event('load'));
+    await done;
+    expect(html2canvas).toHaveBeenCalledTimes(1);
+  });
 });

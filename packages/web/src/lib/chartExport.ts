@@ -218,6 +218,16 @@ export interface CapturedChart {
   section?: string;
 }
 
+/** Images in a capture block (e.g. a report kinogram) must be loaded, or html2canvas draws an empty box. A failed or slow image does not block the export. */
+const IMAGE_WAIT_MS = 10_000;
+function imagesLoaded(node: HTMLElement): Promise<unknown> {
+  return Promise.all(Array.from(node.querySelectorAll('img')).filter((img) => !img.complete).map((img) => new Promise((resolve) => {
+    img.addEventListener('load', resolve, { once: true });
+    img.addEventListener('error', resolve, { once: true });
+    setTimeout(resolve, IMAGE_WAIT_MS);
+  })));
+}
+
 export async function captureTrendCharts(): Promise<CapturedChart[]> {
   const all = Array.from(document.querySelectorAll<HTMLElement>('[data-chart-metric], [data-report-chart]'));
 
@@ -242,6 +252,7 @@ export async function captureTrendCharts(): Promise<CapturedChart[]> {
       const groupLabel = groupNode?.getAttribute('data-metric-group-label') || undefined;
       const section = groupNode?.getAttribute('data-metric-section') || undefined;
       try {
+        await imagesLoaded(node);
         return { metricCode, dataUrl: await getChartPngDataUrl(node), title, group, groupLabel, section } as CapturedChart;
       } catch (error) {
         devLog.error(`Failed to capture trend chart for ${metricCode}:`, error);
