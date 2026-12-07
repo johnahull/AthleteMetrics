@@ -17,7 +17,7 @@ const run = (runId: string, date: string, total: number) => [
 const measurements = [...run('a', '2026-10-17', 5.6), ...run('b', '2026-10-17', 5.5), ...run('old', '2026-08-29', 5.9)];
 
 const review = (id: string, sessionDate: string | null, runId: string | null = null): PlaceableReview =>
-  ({ id, title: `Title ${id}`, videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, sessionDate, runId });
+  ({ id, title: `Title ${id}`, videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, sessionDate, runId, organizationId: 'org-1' });
 
 const rowFor = (dateText: string, index = 0) =>
   screen.getAllByRole('row').slice(1).filter(r => within(r).queryByText(dateText))[index];
@@ -56,11 +56,16 @@ describe('SprintRunsCard run reviews', () => {
     const buttons = screen.getAllByRole('button', { name: /add form review for the run on/i });
     expect(buttons).toHaveLength(3);
     await userEvent.click(within(rowFor('Aug 29, 2026')).getByRole('button', { name: /add form review/i }));
-    expect(onAdd).toHaveBeenCalledWith({ sessionDate: '2026-08-29', runId: 'old' });
+    expect(onAdd).toHaveBeenCalledWith({ sessionDate: '2026-08-29', runId: 'old', organizationId: 'org-1' });
   });
 
   it('the add button never shows in report mode', () => {
     render(<SprintRunsCard measurements={measurements} reportMode runReviews={{ reviews: [], onAdd: vi.fn() }} />);
     expect(screen.queryByRole('button', { name: /add form review/i })).not.toBeInTheDocument();
+  });
+
+  it('a review of a run that exists but is not shown here (known elsewhere) gets no link on another run', () => {
+    render(<SprintRunsCard measurements={measurements} runReviews={{ reviews: [review('r3', '2026-10-17', 'elsewhere')], knownRunIds: new Set(['elsewhere', 'a', 'b', 'old']) }} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 });

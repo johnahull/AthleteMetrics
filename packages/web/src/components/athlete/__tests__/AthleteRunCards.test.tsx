@@ -19,7 +19,7 @@ const row = (metric: string, value: number, split?: boolean) => ({
   calculationMetadata: { formula: split ? 'direct_import_split' : 'direct_import', runId: 'run-1', ...(split ? { parentMetric: 'DASH_40YD' } : {}) },
 }) as unknown as SprintRunMeasurement & FlyRunSourceRow;
 const measurements = [row('DASH_40YD', 5.5), row('DASH_10YD', 1.9, true)];
-const review = { id: 'r1', title: 'Start drive', videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', sessionDate: '2026-10-17', runId: 'run-1' };
+const review = { id: 'r1', title: 'Start drive', videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', sessionDate: '2026-10-17', runId: 'run-1', organizationId: 'org-1' };
 
 describe('AthleteRunCards', () => {
   beforeEach(() => { reviewsData = { reviews: [review], writableOrganizations: [{ id: 'org-1', name: 'Org' }] }; });

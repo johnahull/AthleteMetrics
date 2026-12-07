@@ -221,4 +221,13 @@ describe("AddFormReviewDialog session and run link (AM-FEAT-035)", () => {
     await waitFor(() => expect(updateReview).toHaveBeenCalled());
     expect(updateReview.mock.calls[0][0]).toMatchObject({ id: "r1", sessionDate: "2026-03-04", runId: "r-9", includeOnReports: false });
   });
+
+  it("editing: moving the session date drops the run link instead of failing on the server", async () => {
+    renderDialog({ review: { ...existing, sessionDate: "2026-03-04", runId: "r-9", includeOnReports: false } });
+    fireEvent.change(screen.getByLabelText("Session date (optional)"), { target: { value: "2026-03-06" } });
+    expect(screen.queryByText(/linked to the run on/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("save-form-review"));
+    await waitFor(() => expect(updateReview).toHaveBeenCalled());
+    expect(updateReview.mock.calls[0][0]).toMatchObject({ sessionDate: "2026-03-06", runId: null });
+  });
 });

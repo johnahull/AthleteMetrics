@@ -10,7 +10,7 @@ const fly = (runId: string | null, date: string, source: FlyRunMeasurement['sour
   importBatchId: source === 'device' ? 'b' : null, runId, isSplit: false, source,
 });
 const review = (id: string, sessionDate: string | null, runId: string | null = null): PlaceableReview =>
-  ({ id, title: `Title ${id}`, videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, sessionDate, runId });
+  ({ id, title: `Title ${id}`, videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, sessionDate, runId, organizationId: 'org-1' });
 
 // Fake only Date: the 12-month range filter is relative to today
 const rows = [fly('a', '2026-12-02'), fly('b', '2026-12-02'), fly('c', '2026-11-18')];
@@ -42,6 +42,6 @@ describe('FlyingRunsCard run reviews', () => {
     expect(buttons).toHaveLength(4);
     const nov = screen.getAllByRole('row').find(r => within(r).queryByText('Nov 18, 2026') && within(r).queryByRole('button', { name: /add form review/i }));
     await userEvent.click(within(nov!).getAllByRole('button', { name: /add form review/i })[0]);
-    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ sessionDate: '2026-11-18' }));
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ sessionDate: '2026-11-18', organizationId: 'org-1' }));
   });
 });

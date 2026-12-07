@@ -22,7 +22,7 @@ import {
   type FlyTile,
 } from '@/utils/fly-runs';
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
-import { placeReviews, type PlaceableReview, type RunReviews } from '@/utils/run-reviews';
+import { placeReviews, reviewTarget, type PlaceableReview, type RunReviews } from '@/utils/run-reviews';
 import { RunReviewActions } from './RunReviewActions';
 
 interface FlyingRunsCardProps {
@@ -119,7 +119,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd }: {
           <RunReviewActions
             reviews={reviews}
             date={session.date}
-            onAdd={onAdd && (() => onAdd(rep.runId ? { sessionDate: session.date, runId: rep.runId } : { sessionDate: session.date }))}
+            onAdd={onAdd && (() => onAdd(reviewTarget(session.date, rep.runId, session.organizationId)))}
           />
         </div>
         {source && <div className="text-xs text-gray-600">{source}</div>}
@@ -164,7 +164,7 @@ function FlyHistory({ sessions, unit, runReviews }: { sessions: FlySession[]; un
   const yards = unit === 'YD';
   // A rep is a row: one list of every shown rep, newest session first, so a session-only review lands on its first rep
   const placed = useMemo(
-    () => (runReviews ? placeReviews(sessions.flatMap(s => s.reps.map(r => ({ key: `${s.key}/${r.key}`, date: s.date, runId: r.runId }))), runReviews.reviews) : null),
+    () => (runReviews ? placeReviews(sessions.flatMap(s => s.reps.map(r => ({ key: `${s.key}/${r.key}`, date: s.date, runId: r.runId, organizationId: s.organizationId }))), runReviews.reviews, runReviews.knownRunIds) : null),
     [sessions, runReviews],
   );
   const repRow = (s: FlySession, r: FlyRep, grouped: boolean) => (

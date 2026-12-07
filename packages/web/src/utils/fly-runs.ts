@@ -55,6 +55,7 @@ export interface FlySession {
   key: string;
   date: string;
   source: FlyRunMeasurement['source'];
+  organizationId: string | null;
   /**
    * Input order, which within a date is server order (run id, then row id), NOT run order: the payload has no
    * time of day. That holds for reps without a run id too. Callers must not number reps by position.
@@ -199,7 +200,7 @@ function toRep(key: string, draft: RepDraft): FlyRep {
  * manual or photo fly is always its own one-rep session.
  */
 export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): FlySession[] {
-  const sessions = new Map<string, { date: string; source: FlySession['source']; reps: Map<string, RepDraft> }>();
+  const sessions = new Map<string, { date: string; source: FlySession['source']; organizationId: string | null; reps: Map<string, RepDraft> }>();
   let i = 0;
   for (const { row, leg, drill } of parseRows(rows, unit)) {
     i += 1;
@@ -208,7 +209,7 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
     const repKey = device && row.runId ? `run|${row.runId}` : `row|${i}`;
     let session = sessions.get(sessionKey);
     if (!session) {
-      session = { date: row.date, source: row.source, reps: new Map() };
+      session = { date: row.date, source: row.source, organizationId: row.organizationId, reps: new Map() };
       sessions.set(sessionKey, session);
     }
     let rep = session.reps.get(repKey);
@@ -231,6 +232,7 @@ export function groupFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit): Fly
       key,
       date: s.date,
       source: s.source,
+      organizationId: s.organizationId,
       reps,
       repCount: reps.length,
       bestTopMph: best,

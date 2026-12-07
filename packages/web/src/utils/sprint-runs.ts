@@ -32,6 +32,8 @@ export interface SprintRun {
   pooled: boolean;
   /** The device run id (calculationMetadata.runId); absent for batch and pooled runs. What a form review links to. */
   runId?: string;
+  /** The organization of the rows (null for personal rows) */
+  organizationId?: string | null;
 }
 
 const DASH_METRIC = /^DASH_(\d+)(YD|M)$/;
@@ -51,6 +53,7 @@ interface RunDraft {
   /** Drill rows seen: more than one means several attempts share the key, so the run is not one real run */
   drillCount: number;
   runId?: string;
+  organizationId?: string | null;
 }
 
 function keepFastest(map: Map<number, number>, distance: number, time: number) {
@@ -95,7 +98,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
 
     let draft = drafts.get(key);
     if (!draft) {
-      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0, ...(meta?.runId ? { runId: meta.runId } : {}) };
+      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0, organizationId: row.organizationId, ...(meta?.runId ? { runId: meta.runId } : {}) };
       drafts.set(key, draft);
     }
 
@@ -143,6 +146,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
       intervals,
       pooled: draft.pooled,
       ...(draft.runId ? { runId: draft.runId } : {}),
+      organizationId: draft.organizationId,
     });
   }
 

@@ -25,7 +25,7 @@ export function useRunReviews(athleteId: string | undefined, athleteName: string
         onOpenChange={(open) => { if (!open) setTarget(null); }}
         athlete={{ id: athleteId, name: athleteName }}
         organizationOptions={writable}
-        defaultOrganizationId={organizationContext}
+        defaultOrganizationId={target?.organizationId ?? organizationContext}
         prefill={target ?? undefined}
       />
     ) : null,

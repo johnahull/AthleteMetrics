@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
-import { placeReviews, type RunReviews } from '@/utils/run-reviews';
+import { placeReviews, reviewTarget, type RunReviews } from '@/utils/run-reviews';
 import { RunReviewActions } from './RunReviewActions';
 import { bestTopMph, dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
@@ -138,7 +138,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   // cappedFrom stands for 'capped': the service sets ...From only when capped (the ...Capped boolean is informational)
   const change = useMemo(() => (summaryLevel && !cappedFrom ? summarizeWindowChange(runs) : null), [summaryLevel, cappedFrom, runs]);
   const indexByKey = useMemo(() => new Map(allRuns.map((r, i) => [r.key, i])), [allRuns]);
-  const placedReviews = useMemo(() => (runReviews && !reportMode ? placeReviews(runs, runReviews.reviews) : null), [runs, runReviews, reportMode]);
+  const placedReviews = useMemo(() => (runReviews && !reportMode ? placeReviews(runs, runReviews.reviews, runReviews.knownRunIds) : null), [runs, runReviews, reportMode]);
 
   // Seconds faster than the same interval in the next-older run (an earlier date) that has it, as displayed (2 dp)
   const fasterBy = (run: SprintRun, from: number, to: number): number | null => {
@@ -259,7 +259,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                 <RunReviewActions
                   reviews={placedReviews.get(run.key) ?? []}
                   date={run.date}
-                  onAdd={runReviews?.onAdd && (() => runReviews.onAdd!(run.runId ? { sessionDate: run.date, runId: run.runId } : { sessionDate: run.date }))}
+                  onAdd={runReviews?.onAdd && (() => runReviews.onAdd!(reviewTarget(run.date, run.runId, run.organizationId)))}
                 />
               )}
               {run.pooled && <div className="text-xs text-gray-600">mixed attempts</div>}

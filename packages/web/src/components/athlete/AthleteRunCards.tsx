@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { FlyingRunsCard } from './FlyingRunsCard';
 import { SprintRunsCard } from './SprintRunsCard';
 import { useRunReviews } from './useRunReviews';
@@ -14,7 +15,13 @@ export function AthleteRunCards({ athleteId, athleteName, measurements, canAdd }
   measurements: Array<SprintRunMeasurement & FlyRunSourceRow>;
   canAdd: boolean;
 }) {
-  const { runReviews, dialog } = useRunReviews(athleteId, athleteName, canAdd);
+  const reviews = useRunReviews(athleteId, athleteName, canAdd);
+  const knownRunIds = useMemo(
+    () => new Set(measurements.flatMap(m => (m.calculationMetadata?.runId ? [m.calculationMetadata.runId] : []))),
+    [measurements],
+  );
+  const runReviews = useMemo(() => reviews.runReviews && { ...reviews.runReviews, knownRunIds }, [reviews.runReviews, knownRunIds]);
+  const { dialog } = reviews;
   return (
     <>
       <SprintRunsCard measurements={measurements} className="mb-8" runReviews={runReviews} />
