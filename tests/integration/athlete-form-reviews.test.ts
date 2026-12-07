@@ -772,4 +772,30 @@ describe('session and run link (AM-FEAT-035)', () => {
   it('the database refuses a run id without a session date', async () => {
     await expect(mkReview(orgB, u.athlete.id, u.coach.id, { runId: crypto.randomUUID(), sessionDate: null })).rejects.toThrow();
   });
+
+  it('PATCH: an unchanged link is not re-checked (a form posts every field), a changed one is', async () => {
+    const runId = await mkRun();
+    const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION, runId });
+    await db.update(measurements).set({ isVerified: false } as any).where(eq(measurements.userId, u.athlete.id));
+    expect((await patch(u.coach, r.id, { title: 'renamed', sessionDate: SESSION, runId })).status).toBe(200);
+    expect((await patch(u.coach, r.id, { sessionDate: '2026-10-29' })).status).toBe(400);
+  });
+
+  it('PATCH: a run id alone is checked against the stored date (another organization is refused)', async () => {
+    const foreign = await mkRun({ organizationId: orgA });
+    const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION });
+    expect((await patch(u.coach, r.id, { runId: foreign })).status).toBe(400);
+    expect((await stored(r.id)).runId).toBeNull();
+  });
+
+  it('PATCH: two concurrent edits cannot save a run on a date it was never checked against', async () => {
+    const runId = await mkRun();
+    for (let i = 0; i < 5; i++) {
+      const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION });
+      const [a, b] = await Promise.all([patch(u.coach, r.id, { runId }), patch(u.coach, r.id, { sessionDate: '2026-10-29' })]);
+      expect([a.status, b.status].sort()).toEqual([200, 400]);
+      const final = await stored(r.id);
+      expect(final.runId === null || final.sessionDate === SESSION).toBe(true);
+    }
+  });
 });

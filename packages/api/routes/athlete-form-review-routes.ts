@@ -133,28 +133,35 @@ export function registerAthleteFormReviewRoutes(app: Express) {
       if (rest.eventId && !(await eventInOrganization(rest.eventId, review.organizationId))) {
         return res.status(400).json({ message: "Event does not belong to this organization" });
       }
-      // The link is validated as the row would be after the update: a run needs a date, and the run must be on that day
-      const link = {
-        sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : review.sessionDate,
-        runId: rest.runId !== undefined ? rest.runId : review.runId,
-      };
-      const linkIssue = runLinkIssue(link);
-      if (linkIssue) return res.status(400).json({ message: linkIssue });
-      if (link.runId && (rest.sessionDate !== undefined || rest.runId !== undefined)
-        && !(await runInSession(review.athleteId, review.organizationId, link.sessionDate!, link.runId))) {
-        return res.status(400).json({ message: "That run does not belong to this athlete on the session date" });
-      }
       const video = videoUrl === undefined ? {} : (() => {
         const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
         return { videoId, videoUrl: youtubeCanonicalUrl(videoId) };
       })();
 
       try {
-        const [updated] = await db.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
-          .where(eq(athleteFormReviews.id, review.id)).returning();
-        // Deleted by someone else between the read above and this update
-        if (!updated) return res.status(404).json(NOT_FOUND);
-        res.json({ review: updated });
+        // The row is locked while the link is checked, so two edits of one row cannot each pass against the other's old state.
+        // The link is validated as the row would be after the update; only a CHANGED link is looked up again, so a form that
+        // posts every field does not fail because an old run was later unverified.
+        const outcome = await db.transaction(async (tx) => {
+          const [locked] = await tx.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
+          if (!locked) return { status: 404 as const }; // deleted by someone else since the read above
+          const link = {
+            sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : locked.sessionDate,
+            runId: rest.runId !== undefined ? rest.runId : locked.runId,
+          };
+          const linkIssue = runLinkIssue(link);
+          if (linkIssue) return { status: 400 as const, message: linkIssue };
+          const changed = link.sessionDate !== locked.sessionDate || link.runId !== locked.runId;
+          if (link.runId && changed && !(await runInSession(locked.athleteId, locked.organizationId, link.sessionDate!, link.runId))) {
+            return { status: 400 as const, message: "That run does not belong to this athlete on the session date" };
+          }
+          const [updated] = await tx.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
+            .where(eq(athleteFormReviews.id, locked.id)).returning();
+          return { status: 200 as const, review: updated };
+        });
+        if (outcome.status === 404) return res.status(404).json(NOT_FOUND);
+        if (outcome.status === 400) return res.status(400).json({ message: outcome.message });
+        res.json({ review: outcome.review });
       } catch (error) {
         if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) return res.status(409).json(DUPLICATE);
         throw error;
