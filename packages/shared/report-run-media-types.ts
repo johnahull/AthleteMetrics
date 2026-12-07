@@ -13,5 +13,8 @@ export interface ReportRunMedia {
   title: string;
   cue: string | null;
   sprintPhase: SprintPhase | null;
-  videoUrl: string;
+  /** The YouTube link; null on an image-only review */
+  videoUrl: string | null;
+  /** A kinogram is on file (served by GET /api/athlete-form-reviews/:id/image). Every item has a video, an image or both. */
+  hasImage: boolean;
 }

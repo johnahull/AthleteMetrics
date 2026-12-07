@@ -6,10 +6,14 @@
  *   org_admin / site admin) of a row's organization read and write it. Everyone else, parents and teammates included, gets 404.
  *   Roles are always the caller's role in the ROW's organization (getOrgRole), never session.user.role.
  * - Edit: the author only. Delete: the author, an org admin of the row's organization, or a site admin.
+ * - Kinogram image (AM-FEAT-035): any writer of the row's organization uploads, replaces or removes it; it is read with the
+ *   same gate as the row. The object lives in the private bucket and is deleted with the row on every delete path.
  */
 
-import type { Express, Response } from "express";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import type { Express, RequestHandler, Response } from "express";
+import multer from "multer";
+import sharp from "sharp";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -19,9 +23,32 @@ import { formReviewUpdateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideo
 import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { createFormReview, eventInOrganization, runInSession } from "../services/athlete-form-review-service";
+import {
+  deleteObjects, formReviewImageColumns, formReviewImageKey, formReviewImageKeys, getObjectStream, isMediaStorageConfigured, putObject,
+} from "../services/media-storage";
 
 const NOT_FOUND = { message: "Form review not found" };
 const DUPLICATE = { message: "This video is already recorded for this athlete" };
+const NOT_AN_IMAGE = { message: "That file is not a usable image" };
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const KINOGRAM_MAX_SIDE = 2400;
+const passThrough: RequestHandler = (_req, _res, next) => next();
+
+/** multer for one kinogram, in memory; the size limit is read per request (MAX_KINOGRAM_FILE_SIZE, default 5 MB) */
+const kinogramUpload = (): RequestHandler => multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: parseInt(process.env.MAX_KINOGRAM_FILE_SIZE || "5242880"), files: 1 },
+}).single("file");
+
+/**
+ * Decode and re-encode as JPEG. rotate() applies the EXIF orientation; the output carries no metadata, so EXIF (GPS,
+ * camera, time) is stripped. Throws when the bytes are not a decodable image.
+ */
+const reencodeKinogram = (input: Buffer) => sharp(input, { limitInputPixels: 40_000_000, failOn: "error" })
+  .rotate()
+  .resize({ width: KINOGRAM_MAX_SIDE, height: KINOGRAM_MAX_SIDE, fit: "inside", withoutEnlargement: true })
+  .jpeg({ quality: 85 })
+  .toBuffer();
 
 type Membership = { organizationId: string };
 const uuid = z.string().uuid();
@@ -34,7 +61,7 @@ function sendError(res: Response, error: unknown, what: string) {
   return res.status(500).json({ message: `An error occurred while ${what}` });
 }
 
-export function registerAthleteFormReviewRoutes(app: Express) {
+export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = passThrough }: { uploadLimiter?: RequestHandler } = {}) {
   app.get("/api/athletes/:athleteId/form-reviews", requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.session.user!;
@@ -74,6 +101,7 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         sessionDate: athleteFormReviews.sessionDate,
         runId: athleteFormReviews.runId,
         includeOnReports: athleteFormReviews.includeOnReports,
+        hasImage: athleteFormReviews.hasImage,
         createdAt: athleteFormReviews.createdAt,
         updatedAt: athleteFormReviews.updatedAt,
       })
@@ -133,7 +161,7 @@ export function registerAthleteFormReviewRoutes(app: Express) {
       if (rest.eventId && !(await eventInOrganization(rest.eventId, review.organizationId))) {
         return res.status(400).json({ message: "Event does not belong to this organization" });
       }
-      const video = videoUrl === undefined ? {} : (() => {
+      const video = videoUrl === undefined ? {} : videoUrl === null ? { videoId: null, videoUrl: null } : (() => {
         const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
         return { videoId, videoUrl: youtubeCanonicalUrl(videoId) };
       })();
@@ -145,6 +173,7 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         const outcome = await db.transaction(async (tx) => {
           const [locked] = await tx.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
           if (!locked) return { status: 404 as const }; // deleted by someone else since the read above
+          if (videoUrl === null && !locked.hasImage) return { status: 400 as const, message: "A review needs a video or an image" };
           const link = {
             sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : locked.sessionDate,
             runId: rest.runId !== undefined ? rest.runId : locked.runId,
@@ -183,10 +212,109 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         return res.status(403).json({ message: "Only the author, an organization admin or a site admin can delete a form review" });
       }
 
-      await db.delete(athleteFormReviews).where(eq(athleteFormReviews.id, review.id));
+      const deleted = await db.delete(athleteFormReviews).where(eq(athleteFormReviews.id, review.id))
+        .returning(formReviewImageColumns);
+      await deleteObjects(formReviewImageKeys(deleted));
       res.status(204).end();
     } catch (error) {
       sendError(res, error, "deleting the form review");
+    }
+  });
+
+  /** The review if the caller is a writer (coach / org admin / site admin) of ITS organization, else undefined */
+  const writableReview = async (user: AuthenticatedRequest["session"]["user"], rawId: string) => {
+    const id = uuid.safeParse(rawId);
+    if (!id.success) return undefined;
+    const [review] = await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, id.data));
+    return review && isMeasurementWriterRole(await getOrgRole(user!, review.organizationId)) ? review : undefined;
+  };
+
+  app.post("/api/athlete-form-reviews/:id/image", requireAuth, uploadLimiter, async (req: AuthenticatedRequest, res) => {
+    try {
+      // Gate before the body is read, so nobody else can make the server buffer a file
+      const review = await writableReview(req.session.user, req.params.id);
+      if (!review) return res.status(404).json(NOT_FOUND);
+      if (!isMediaStorageConfigured()) return res.status(503).json({ message: "Image storage is not configured" });
+
+      const uploadError = await new Promise<unknown>((resolve) => kinogramUpload()(req, res, resolve));
+      if (uploadError instanceof multer.MulterError) {
+        return uploadError.code === "LIMIT_FILE_SIZE"
+          ? res.status(413).json({ message: "Image is too large" })
+          : res.status(400).json({ message: "Send one image in the field \"file\"" });
+      }
+      if (uploadError) throw uploadError;
+      if (!req.file) return res.status(400).json({ message: "Send one image in the field \"file\"" });
+      if (!IMAGE_TYPES.has(req.file.mimetype)) return res.status(400).json(NOT_AN_IMAGE);
+
+      let jpeg: Buffer;
+      try {
+        jpeg = await reencodeKinogram(req.file.buffer);
+      } catch {
+        return res.status(400).json(NOT_AN_IMAGE);
+      }
+
+      // Replace = overwrite the same key. If the row cannot be marked, a NEW object is removed again (best effort).
+      const key = formReviewImageKey(review.organizationId, review.id);
+      await putObject(key, jpeg, "image/jpeg");
+      let marked: unknown[];
+      try {
+        marked = await db.update(athleteFormReviews).set({ hasImage: true, updatedAt: new Date() })
+          .where(eq(athleteFormReviews.id, review.id)).returning({ id: athleteFormReviews.id });
+      } catch (error) {
+        if (!review.hasImage) await deleteObjects([key]);
+        throw error;
+      }
+      if (marked.length === 0) { // deleted by someone else meanwhile
+        await deleteObjects([key]);
+        return res.status(404).json(NOT_FOUND);
+      }
+      res.json({ hasImage: true });
+    } catch (error) {
+      sendError(res, error, "uploading the image");
+    }
+  });
+
+  app.delete("/api/athlete-form-reviews/:id/image", requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const review = await writableReview(req.session.user, req.params.id);
+      if (!review) return res.status(404).json(NOT_FOUND);
+      if (!review.hasImage) return res.status(204).end();
+      // Only while a video stays, checked in the UPDATE itself so a concurrent video removal cannot empty the row
+      const updated = await db.update(athleteFormReviews).set({ hasImage: false, updatedAt: new Date() })
+        .where(and(eq(athleteFormReviews.id, review.id), isNotNull(athleteFormReviews.videoId)))
+        .returning({ id: athleteFormReviews.id });
+      if (updated.length === 0) return res.status(400).json({ message: "Delete the review instead" });
+      await deleteObjects([formReviewImageKey(review.organizationId, review.id)]);
+      res.status(204).end();
+    } catch (error) {
+      sendError(res, error, "removing the image");
+    }
+  });
+
+  // Read gate as for the list: the athlete themself, or a writer of the review's organization; everyone else 404
+  app.get("/api/athlete-form-reviews/:id/image", requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const user = req.session.user!;
+      const id = uuid.safeParse(req.params.id);
+      if (!id.success) return res.status(404).json(NOT_FOUND);
+      const [review] = await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, id.data));
+      const allowed = review && (review.athleteId === user.id || isMeasurementWriterRole(await getOrgRole(user, review.organizationId)));
+      if (!allowed || !review.hasImage) return res.status(404).json(NOT_FOUND);
+      const body = await getObjectStream(formReviewImageKey(review.organizationId, review.id));
+      if (!body) return res.status(404).json(NOT_FOUND);
+      res.set({
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+      });
+      body.on("error", (error) => {
+        console.error("streaming a form review image error:", error);
+        res.destroy(error);
+      });
+      body.pipe(res);
+    } catch (error) {
+      sendError(res, error, "fetching the image");
     }
   });
 }

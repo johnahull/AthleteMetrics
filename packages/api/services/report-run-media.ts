@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, lte, or } from 'drizzle-orm';
 import { db } from '../db';
 import { athleteFormReviews } from '@shared/schema';
 import { getOrgRole, isMeasurementWriterRole } from '../permissions/measurement-helpers';
@@ -30,6 +30,7 @@ export async function loadReportRunMedia(
       cue: athleteFormReviews.cue,
       sprintPhase: athleteFormReviews.sprintPhase,
       videoUrl: athleteFormReviews.videoUrl,
+      hasImage: athleteFormReviews.hasImage,
     })
     .from(athleteFormReviews)
     .where(and(
@@ -38,6 +39,7 @@ export async function loadReportRunMedia(
       eq(athleteFormReviews.includeOnReports, true),
       gte(athleteFormReviews.sessionDate, startDate),
       lte(athleteFormReviews.sessionDate, endDate),
+      or(isNotNull(athleteFormReviews.videoUrl), eq(athleteFormReviews.hasImage, true)), // skip a row whose image never arrived
     ))
     .orderBy(desc(athleteFormReviews.sessionDate), desc(athleteFormReviews.createdAt))
     .limit(REPORT_RUN_MEDIA_CAP);
@@ -49,5 +51,6 @@ export async function loadReportRunMedia(
     cue: r.cue,
     sprintPhase: r.sprintPhase,
     videoUrl: r.videoUrl,
+    hasImage: r.hasImage,
   }));
 }

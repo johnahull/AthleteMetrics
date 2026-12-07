@@ -61,6 +61,7 @@ import {
 } from '@shared/coppa-utils';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
+import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 
 // ============================================================================
 // Types
@@ -245,6 +246,7 @@ export class CoppaDeletionService extends BaseService {
     try {
       // Run the entire cascade in a single transaction so partial deletes
       // are impossible. If any step fails, the whole thing rolls back.
+      let imageKeys: string[] = [];
       await db.transaction(async (tx) => {
         // STEP 0: Mark as 'processing' BEFORE cascade deletes anything.
         // Use WHERE status='pending' as an optimistic lock — if two concurrent
@@ -445,10 +447,11 @@ export class CoppaDeletionService extends BaseService {
         }
 
         // STEP 6e: Delete sprint form reviews of the athlete, in every organization (AM-FEAT-028). The YouTube video
-        // itself is not removed and an exported URL still works.
+        // itself is not removed and an exported URL still works. Kinogram objects are deleted after the commit (STEP 11b).
         const deletedFormReviews = await tx.delete(athleteFormReviews)
           .where(eq(athleteFormReviews.athleteId, athleteUserId))
-          .returning({ id: athleteFormReviews.id });
+          .returning(formReviewImageColumns);
+        imageKeys = formReviewImageKeys(deletedFormReviews);
         if (deletedFormReviews.length > 0) {
           deletedCategories.push(`athlete_form_reviews (${deletedFormReviews.length})`);
         }
@@ -531,6 +534,10 @@ export class CoppaDeletionService extends BaseService {
           })
           .where(eq(dataDeletionRequests.id, requestId));
       });
+
+      // STEP 11b: Delete the kinogram images of the deleted form reviews from the bucket (never fails the deletion;
+      // a failure is logged and the orphan sweep removes the object later)
+      await deleteObjects(imageKeys);
 
       // STEP 12: Send completion notification email (outside transaction —
       // email failures should not roll back the deletion or report failure)

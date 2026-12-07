@@ -117,8 +117,8 @@ describe('POST /api/reports/:id/generate: runMedia', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.runMedia).toEqual([
-      { id: b.id, sessionDate: '2026-10-25', runLinked: true, title: b.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: b.videoUrl },
-      { id: a.id, sessionDate: '2026-10-05', runLinked: false, title: a.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: a.videoUrl },
+      { id: b.id, sessionDate: '2026-10-25', runLinked: true, title: b.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: b.videoUrl, hasImage: false },
+      { id: a.id, sessionDate: '2026-10-05', runLinked: false, title: a.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: a.videoUrl, hasImage: false },
     ]);
     const text = JSON.stringify(response.body.runMedia);
     for (const leaked of [SECRET_SUMMARY, 'Wall drill', testCoach.id, testOrg.id, runId]) expect(text).not.toContain(leaked);

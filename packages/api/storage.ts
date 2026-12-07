@@ -34,6 +34,7 @@ import {
 } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
+import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -961,6 +962,7 @@ export class DatabaseStorage implements IStorage {
    * but removes the ability to identify the user in those measurements.
    */
   async hardDeleteUser(id: string): Promise<void> {
+    let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     await db.transaction(async (tx: any) => {
       // Set SERIALIZABLE isolation level to prevent race conditions
       await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
@@ -978,7 +980,7 @@ export class DatabaseStorage implements IStorage {
 
       // Delete coaching notes about this athlete (the FK also cascades; explicit so a reader sees it)
       await tx.delete(athleteNotes).where(eq(athleteNotes.athleteId, id));
-      await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.athleteId, id));
+      imageKeys = formReviewImageKeys(await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.athleteId, id)).returning(formReviewImageColumns));
 
       // Delete user-team relationships
       await tx.delete(userTeams).where(eq(userTeams.userId, id));
@@ -1000,6 +1002,7 @@ export class DatabaseStorage implements IStorage {
       // HARD DELETE: Permanently remove user record
       await tx.delete(users).where(eq(users.id, id));
     });
+    await deleteObjects(imageKeys);
   }
 
   // Users in no organization (parents included, flagged), for site admins to assign
@@ -1219,6 +1222,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteOrganization(id: string): Promise<void> {
+    let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use transaction with row-level locking to prevent race conditions
     await db.transaction(async (tx: any) => {
       // 1. Lock the organization row to prevent concurrent modifications
@@ -1258,9 +1262,10 @@ export class DatabaseStorage implements IStorage {
 
       // 3. Delete organization atomically (coaching notes cascade; explicit so a reader sees it)
       await tx.delete(athleteNotes).where(eq(athleteNotes.organizationId, id));
-      await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.organizationId, id));
+      imageKeys = formReviewImageKeys(await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.organizationId, id)).returning(formReviewImageColumns));
       await tx.delete(organizations).where(eq(organizations.id, id));
     });
+    await deleteObjects(imageKeys);
   }
 
   async deactivateOrganization(id: string): Promise<void> {
@@ -3684,6 +3689,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteAthlete(id: string): Promise<void> {
+    let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
       // Revoke all active sessions for security (explicit revocation)
@@ -3699,7 +3705,7 @@ export class DatabaseStorage implements IStorage {
 
       // Delete coaching notes about this athlete (the FK also cascades; explicit so a reader sees it)
       await tx.delete(athleteNotes).where(eq(athleteNotes.athleteId, id));
-      await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.athleteId, id));
+      imageKeys = formReviewImageKeys(await tx.delete(athleteFormReviews).where(eq(athleteFormReviews.athleteId, id)).returning(formReviewImageColumns));
 
       // Delete all user-team relationships
       await tx.delete(userTeams).where(eq(userTeams.userId, id));
@@ -3746,6 +3752,7 @@ export class DatabaseStorage implements IStorage {
       // Finally, delete the user record
       await tx.delete(users).where(eq(users.id, id));
     });
+    await deleteObjects(imageKeys);
   }
 
   async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {
