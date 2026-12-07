@@ -48,7 +48,7 @@
     "vars:testing": "railway variables --environment testing"
   },
   "devDependencies": {
-    "@playwright/test": "^1.59.1",
+    "@playwright/test": "^1.65.2",
     "@replit/vite-plugin-cartographer": "^0.6.1",
     "@replit/vite-plugin-runtime-error-modal": "^0.0.6",
     "@tailwindcss/node": "^4.3.3",
