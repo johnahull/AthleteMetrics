@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useFormReviews, useCreateFormReview, useUpdateFormReview, useDeleteFormReview, formReviewsKey } from "../athlete-form-reviews-api";
+import { useFormReviews, useCreateFormReview, useUpdateFormReview, useDeleteFormReview, formReviewsKey, formReviewImageUrl, uploadFormReviewImage, deleteFormReviewImage } from "../athlete-form-reviews-api";
 
 const fetchMock = vi.fn();
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -54,5 +54,41 @@ describe("athlete-form-reviews-api", () => {
     const del = renderHook(() => useDeleteFormReview("a1"), { wrapper });
     await act(() => del.result.current.mutateAsync("r1"));
     expect(fetchMock.mock.calls[1][1].method).toBe("DELETE");
+  });
+});
+
+describe("kinogram image client (AM-FEAT-035)", () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  it("formReviewImageUrl points at the auth-checked route", () => {
+    expect(formReviewImageUrl("r1")).toBe("/api/athlete-form-reviews/r1/image");
+    expect(formReviewImageUrl("r1", "2026-01-01T00:00:00Z")).toBe("/api/athlete-form-reviews/r1/image?v=2026-01-01T00%3A00%3A00Z");
+  });
+
+  it("upload posts multipart field 'file' without a JSON content type (the browser sets the boundary)", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { review: { id: "r1", hasImage: true } }));
+    const file = new File(["x"], "k.jpg", { type: "image/jpeg" });
+    await uploadFormReviewImage("r1", file);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/athlete-form-reviews/r1/image");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get("file")).toBe(file);
+    expect(init.headers).toBeUndefined();
+  });
+
+  it("upload surfaces the server message and status (413 / 400 / 503)", async () => {
+    fetchMock.mockResolvedValueOnce(json(413, { message: "That image is too large (max 5 MB)" }));
+    await expect(uploadFormReviewImage("r1", new File(["x"], "k.jpg"))).rejects.toMatchObject({ status: 413, message: "That image is too large (max 5 MB)" });
+  });
+
+  it("deleteFormReviewImage sends DELETE to the image route", async () => {
+    fetchMock.mockResolvedValueOnce(json(204));
+    await deleteFormReviewImage("r1");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/athlete-form-reviews/r1/image");
+    expect(fetchMock.mock.calls[0][1].method).toBe("DELETE");
   });
 });
