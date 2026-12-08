@@ -37,7 +37,7 @@ import { hasFlyRunInTiles } from "@/utils/fly-runs";
 import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
 import type { FlyRunMeasurement, SprintRunMeasurement } from "@shared/report-sprint-runs-types";
 import type { ReportFvProfile } from "@shared/report-fv-types";
-import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
+import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail, resolveTeamChartSelection } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
 import { TeamTrendSection } from "@/components/reports/TeamTrendSection";
@@ -109,6 +109,10 @@ export default function PublicReport() {
   const flyRunMeasurements = snapshotData.flyRunMeasurements as FlyRunMeasurement[] | undefined;
   const hasFlyRunRows = hasFlyRunInTiles(flyRunMeasurements);
   const sel = resolveChartSelection(snapshotData.reportConfig);
+  const runDetail = resolveRunDetail(snapshotData.reportConfig);
+  // Oldest date kept when the run rows hit their cap; older snapshots have no such field
+  const sprintRunsFrom = snapshotData.sprintRunsFrom as string | undefined;
+  const flyRunsFrom = snapshotData.flyRunsFrom as string | undefined;
   const showComparison = isGroupComparisonOn(snapshotData.reportConfig as { groupComparison?: boolean } | undefined);
   // Team charts: separate resolver + payload fields (mirrors TeamReportView).
   // Does NOT touch the individual `sel` computation above.
@@ -681,11 +685,19 @@ export default function PublicReport() {
               />
             )}
 
-            {sel.sprintRuns && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
-              <SprintRunsCard measurements={sprintRunMeasurements} reportMode showBestFlies={!hasFlyRunRows} />
+            {runDetail.sprintRuns !== 'off' && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
+              <SprintRunsCard
+                measurements={sprintRunMeasurements}
+                reportMode
+                detail={runDetail.sprintRuns}
+                cappedFrom={sprintRunsFrom}
+                showBestFlies={!hasFlyRunRows}
+              />
             )}
 
-            {sel.flyRuns && (flyRunMeasurements?.length ?? 0) > 0 && <FlyingRunsCard flyRows={flyRunMeasurements} reportMode />}
+            {runDetail.flyRuns !== 'off' && (flyRunMeasurements?.length ?? 0) > 0 && (
+              <FlyingRunsCard flyRows={flyRunMeasurements} reportMode cappedFrom={flyRunsFrom} />
+            )}
 
             {/* Glossary of metrics (Individual) */}
             {Object.keys(metricExplanations).length > 0 && (

@@ -372,6 +372,15 @@ describe('FlyingRunsCard', () => {
       expect(screen.queryByText('Manual entry')).not.toBeInTheDocument();
     });
 
+    it('says older runs are left out when the payload was capped, inside each captured block', () => {
+      const { container, unmount } = render(<FlyingRunsCard reportMode cappedFrom="2026-03-05" flyRows={asReport([...ALL, ...METERS])} />);
+      const blocks = [...container.querySelectorAll<HTMLElement>('[data-report-chart]')];
+      for (const b of blocks) expect(within(b).getByText('From Mar 5, 2026: older runs are not included (that day may be incomplete).')).toBeInTheDocument();
+      unmount();
+      render(<FlyingRunsCard reportMode flyRows={asReport([...ALL])} />);
+      expect(screen.queryByText(/older runs are not included/)).not.toBeInTheDocument();
+    });
+
     it('renders nothing without fly rows', () => {
       const { container } = render(<FlyingRunsCard reportMode flyRows={[]} />);
       expect(container).toBeEmptyDOMElement();

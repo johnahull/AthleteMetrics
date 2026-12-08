@@ -68,6 +68,22 @@ describe('AthleteReportView hook order', () => {
     expect(screen.getByRole('group', { name: 'Best fly 10 (RI10)' })).toBeInTheDocument();
   });
 
+  it('shows the sprint runs summary without the run table at the Summary level', async () => {
+    const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
+      metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,
+      calculationMetadata: { formula: 'direct_import', runId: 'r1', ...extra },
+    });
+    payload = {
+      ...individualData,
+      reportConfig: { metrics: ['FLY10_TIME'], charts: { sprintRuns: true, sprintRunsDetail: 'summary' } },
+      sprintRunMeasurements: [row('DASH_20YD', '3.30'), row('DASH_10YD', '1.90', { formula: 'direct_import_split', parentMetric: 'DASH_20YD' })],
+    };
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByRole('heading', { name: /sprint runs/i })).toBeInTheDocument());
+    expect(screen.getByRole('group', { name: 'Best Top 10 yd mph' })).toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: /Sep 1, 2026/ })).not.toBeInTheDocument();
+  });
+
   it('shows the growth line once when flagged and a note is visible, nothing without the flag', async () => {
     const withNotes = { ...individualData, athlete: { ...(individualData as any).athlete, resultNotes: { FLY10_TIME: { band: 'behind', note: 'Building.' } } } };
     payload = { ...withNotes, athlete: { ...withNotes.athlete, resultNotesGrowthLine: true } };

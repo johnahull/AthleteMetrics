@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestTopMph,
   dashTopMph,
   filterSessionsByRange,
   formatMph,
@@ -10,6 +11,7 @@ import {
   type FlyRunMeasurement,
 } from '../fly-runs';
 import { fly10ToMph } from '../fly10-conversion';
+import type { SprintRun } from '../sprint-runs';
 
 function f(o: {
   metric: string;
@@ -492,5 +494,40 @@ describe('filterSessionsByRange', () => {
       'YD',
     );
     expect(filterSessionsByRange(s, '6m', '2026-08-31').map(x => x.date)).toEqual(['2026-02-28']);
+  });
+});
+
+describe('bestTopMph', () => {
+  const run = (key: string, date: string, intervals: { from: number; to: number; time: number }[], over: Partial<SprintRun> = {}): SprintRun => ({
+    key, date, unit: 'YD', finalDistance: 40, hasFinal: true, gates: [], intervals, pooled: false, ...over,
+  });
+
+  it('is the fastest Top 10 mph of the runs, with its date', () => {
+    const top = bestTopMph([
+      run('b', '2026-03-01', [{ from: 10, to: 20, time: 1.2 }]),
+      run('a', '2026-01-01', [{ from: 0, to: 10, time: 0.9 }, { from: 20, to: 30, time: 1.1 }]),
+    ]);
+    expect(top).toEqual({ mph: expect.closeTo(fly10ToMph(1.1), 10), date: '2026-01-01' });
+  });
+
+  it('keeps the older run on a tie, whatever the input order', () => {
+    const same = [{ from: 10, to: 20, time: 1.1 }];
+    expect(bestTopMph([run('b', '2026-03-01', same), run('a', '2026-01-01', same)])?.date).toBe('2026-01-01');
+    expect(bestTopMph([run('a', '2026-01-01', same), run('b', '2026-03-01', same)])?.date).toBe('2026-01-01');
+  });
+
+  it('is stable on a tie on the same date', () => {
+    const same = [{ from: 10, to: 20, time: 1.1 }];
+    const top = bestTopMph([run('a', '2026-01-01', same), run('b', '2026-01-01', same)]);
+    expect(top).toEqual({ mph: expect.closeTo(fly10ToMph(1.1), 10), date: '2026-01-01' });
+  });
+
+  it('is null when no run has a 10-wide segment after the start', () => {
+    expect(bestTopMph([run('a', '2026-01-01', [{ from: 0, to: 10, time: 1.8 }])])).toBeNull();
+    expect(bestTopMph([])).toBeNull();
+  });
+
+  it('uses meters for meters runs', () => {
+    expect(bestTopMph([run('a', '2026-01-01', [{ from: 10, to: 20, time: 1 }], { unit: 'M' })])?.mph).toBeCloseTo(22.3694, 4);
   });
 });

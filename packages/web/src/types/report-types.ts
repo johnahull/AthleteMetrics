@@ -180,6 +180,14 @@ export interface IndividualReportData {
   sprintRunMeasurements?: SprintRunMeasurement[];
   /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
   flyRunMeasurements?: FlyRunMeasurement[];
+  /** Set with sprintRunMeasurements: true when the row cap dropped older rows; absent in older snapshots */
+  sprintRunsCapped?: boolean;
+  /** Oldest date kept, only when sprintRunsCapped. The views read this one; the ...Capped booleans are informational */
+  sprintRunsFrom?: string;
+  /** Set with flyRunMeasurements: true when the row cap dropped older rows; absent in older snapshots */
+  flyRunsCapped?: boolean;
+  /** Oldest date kept, only when flyRunsCapped. The views read this one; the ...Capped booleans are informational */
+  flyRunsFrom?: string;
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
   /** Metric groups in display order; absent on data from before grouping existed */
   metricGroups?: MetricGroup[];
