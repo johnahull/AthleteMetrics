@@ -57,6 +57,11 @@ describe('RunMediaReportCard', () => {
     expect(screen.getByAltText('Kinogram: Title k')).toHaveAttribute('src', '/api/athlete-form-reviews/k/image');
   });
 
+  it('puts the review version in the image address so a replaced kinogram is fetched again', () => {
+    render(<RunMediaReportCard items={[item('k', { videoUrl: null, hasImage: true, updatedAt: '2026-10-25T10:00:00.000Z' })]} />);
+    expect(screen.getByAltText('Kinogram: Title k')).toHaveAttribute('src', '/api/athlete-form-reviews/k/image?v=2026-10-25T10%3A00%3A00.000Z');
+  });
+
   it('each kinogram is its own capture block with a caption and an eagerly loaded same-origin image', () => {
     const { container } = render(<RunMediaReportCard items={[item('a'), item('k', { hasImage: true, sessionDate: '2026-10-05' })]} />);
     const block = container.querySelector('[data-report-chart="runMedia:image:k"]')!;

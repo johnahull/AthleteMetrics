@@ -9,7 +9,7 @@ import type { ReportRunMedia } from '@shared/report-run-media-types';
 
 /** Items per PDF capture block: a block taller than a page is cut off, so a long list is several blocks */
 const ITEMS_PER_BLOCK = 6;
-/** Kinograms shown as images, newest first: each is one PDF capture and the export takes at most 60 */
+/** Kinograms shown as images, newest first: each is its own PDF capture block (the export keeps at most 60 images in all) */
 const IMAGE_CAP = 8;
 
 const formatDate = (date: string) =>
@@ -30,7 +30,7 @@ function KinogramBlock({ item }: { item: ReportRunMedia }) {
         <span className="font-medium text-gray-900">{item.title}</span>
       </div>
       {/* Same origin, so the capture is not tainted; eager so it is loaded when the PDF is made */}
-      <img src={formReviewImageUrl(item.id)} alt={label} loading="eager" className="h-auto max-h-[720px] max-w-full object-contain" onError={() => setFailed(true)} />
+      <img src={formReviewImageUrl(item.id, item.updatedAt)} alt={label} loading="eager" className="h-auto max-h-[720px] max-w-full object-contain" onError={() => setFailed(true)} />
     </div>
   );
 }

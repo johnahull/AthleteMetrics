@@ -31,6 +31,7 @@ export async function loadReportRunMedia(
       sprintPhase: athleteFormReviews.sprintPhase,
       videoUrl: athleteFormReviews.videoUrl,
       hasImage: athleteFormReviews.hasImage,
+      updatedAt: athleteFormReviews.updatedAt,
     })
     .from(athleteFormReviews)
     .where(and(
@@ -52,5 +53,6 @@ export async function loadReportRunMedia(
     sprintPhase: r.sprintPhase,
     videoUrl: r.videoUrl,
     hasImage: r.hasImage,
+    updatedAt: r.updatedAt.toISOString(),
   }));
 }
