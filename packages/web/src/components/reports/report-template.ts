@@ -1,4 +1,4 @@
-import { DEFAULT_CHART_SELECTION, type ChartSelection } from "@shared/report-charts";
+import { DEFAULT_CHART_SELECTION, type ChartRunDetail, type ChartSelection } from "@shared/report-charts";
 import type { ReportTemplateCharts } from "@shared/report-template-schemas";
 
 /** The template fields the wizard reads (a ReportTemplate row as JSON). */
@@ -14,7 +14,8 @@ export interface ReportTemplateData {
 }
 
 type ReportType = "team" | "individual";
-type Charts = Required<ChartSelection>;
+// Level keys stay optional: a template saved without one keeps the legacy level
+type Charts = Required<ChartSelection> & ChartRunDetail;
 
 export interface TemplateAvailability {
   enabledMetricCodes: Set<string>;
@@ -23,7 +24,13 @@ export interface TemplateAvailability {
 }
 
 const TEAM_CHART_KEYS = ["benchmarkStanding", "trends", "boxSwarm", "leaderboard", "tierDistribution"] as const;
-const INDIVIDUAL_CHART_KEYS = ["radar", "benchmarkStanding", "trends", "distribution", "fvProfile", "sprintRuns", "flyRuns"] as const;
+const INDIVIDUAL_CHART_KEYS = [
+  "radar", "benchmarkStanding", "trends", "distribution", "fvProfile", "sprintRuns", "flyRuns", "sprintRunsDetail", "flyRunsDetail",
+] as const;
+
+/** The report type's chart keys from `charts`; an absent level key stays absent. */
+const pickCharts = (charts: Charts, keys: readonly (keyof Charts)[]) =>
+  Object.fromEntries(keys.filter((k) => charts[k] !== undefined).map((k) => [k, charts[k]]));
 
 /** Defaults with the template's saved choices for one report type on top. */
 export function templateCharts(template: { charts: ReportTemplateCharts }, reportType: ReportType): Charts {
@@ -62,8 +69,6 @@ export function formToTemplate(
   reportType: ReportType,
   loaded: { charts: ReportTemplateCharts } | undefined,
 ) {
-  const pick = (keys: readonly string[]) =>
-    Object.fromEntries(keys.map((k) => [k, form.charts[k as keyof Charts]]));
   return {
     metrics: form.metrics,
     benchmarkSetIds: form.benchmarkSetIds,
@@ -72,8 +77,8 @@ export function formToTemplate(
     charts: {
       ...loaded?.charts,
       ...(reportType === "team"
-        ? { team: pick(TEAM_CHART_KEYS) }
-        : { individual: pick(INDIVIDUAL_CHART_KEYS) }),
+        ? { team: pickCharts(form.charts, TEAM_CHART_KEYS) }
+        : { individual: pickCharts(form.charts, INDIVIDUAL_CHART_KEYS) }),
     } as ReportTemplateCharts,
   };
 }
@@ -81,5 +86,5 @@ export function formToTemplate(
 /** Charts with one report type's choices replaced; the other type's stored entry is left untouched. */
 export function setTemplateCharts(charts: ReportTemplateCharts, reportType: ReportType, value: Charts): ReportTemplateCharts {
   const keys = reportType === "team" ? TEAM_CHART_KEYS : INDIVIDUAL_CHART_KEYS;
-  return { ...charts, [reportType]: Object.fromEntries(keys.map((k) => [k, value[k]])) } as ReportTemplateCharts;
+  return { ...charts, [reportType]: pickCharts(value, keys) } as ReportTemplateCharts;
 }

@@ -37,6 +37,7 @@ import { useBenchmarkSetDetails } from "@/components/reports/template-fields/use
 import { saveErrorMessage } from "@/components/reports/SaveReportTemplateDialog";
 import { setTemplateCharts, templateCharts } from "@/components/reports/report-template";
 import type { ReportTemplateCharts } from "@shared/report-template-schemas";
+import { withRunLevel } from "@shared/report-charts";
 
 const LIST_PATH = "/reports/templates";
 
@@ -110,7 +111,8 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
   const [setIds, setSetIds] = useState<string[]>(template?.benchmarkSetIds ?? []);
   const [siteIds, setSiteIds] = useState<string[]>(template?.siteBenchmarkIds ?? []);
   const [customIds, setCustomIds] = useState<string[]>(template?.customBenchmarkIds ?? []);
-  const [charts, setCharts] = useState<ReportTemplateCharts>(template?.charts ?? {});
+  // A new template starts Sprint runs at Summary, like a new report; a stored one keeps what it has
+  const [charts, setCharts] = useState<ReportTemplateCharts>(template?.charts ?? { individual: { sprintRuns: true, sprintRunsDetail: "summary" } });
   const [error, setError] = useState<string | null>(null);
 
   const metricsQuery = useOrganizationMetrics(organizationId, true);
@@ -159,6 +161,9 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
         idPrefix={type}
         onChange={(key, checked) =>
           setCharts((cur) => setTemplateCharts(cur, type, { ...templateCharts({ charts: cur }, type), [key]: checked }))
+        }
+        onLevelChange={(key, level) =>
+          setCharts((cur) => setTemplateCharts(cur, type, withRunLevel(templateCharts({ charts: cur }, type), key, level)))
         }
       />
     </div>
@@ -225,7 +230,7 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
         </div>
 
         {unavailableCount > 0 && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" data-testid="availability-notice" className="text-sm text-muted-foreground">
             {unavailableCount} {unavailableCount === 1 ? "item is" : "items are"} no longer available. {unavailableCount === 1 ? "It stays" : "They stay"} in the template until you remove {unavailableCount === 1 ? "it" : "them"}.
           </p>
         )}

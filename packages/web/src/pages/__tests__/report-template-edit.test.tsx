@@ -88,6 +88,12 @@ beforeEach(() => {
 });
 
 const save = () => screen.getByRole("button", { name: "Save template" });
+// A stored template without a run level also shows the public-link warning, a second role=status
+const availabilityNotice = () => {
+  const notice = screen.getByTestId("availability-notice");
+  expect(notice).toHaveAttribute("role", "status");
+  return notice;
+};
 
 describe("new template", () => {
   it("creates with the typed fields and goes back to the list", async () => {
@@ -100,7 +106,8 @@ describe("new template", () => {
     await userEvent.click(save());
     expect(mockCreate).toHaveBeenCalledWith({
       name: "Combine", description: undefined, metrics: ["DASH_40YD"], benchmarkSetIds: ["set-new"],
-      siteBenchmarkIds: ["site-new"], customBenchmarkIds: [], charts: {},
+      // A new template starts Sprint runs at Summary, like a new report
+      siteBenchmarkIds: ["site-new"], customBenchmarkIds: [], charts: { individual: { sprintRuns: true, sprintRunsDetail: "summary" } },
     });
     expect(navigate).toHaveBeenCalledWith("/reports/templates");
   });
@@ -132,7 +139,7 @@ describe("edit template", () => {
     expect(screen.getByLabelText(/Template name/)).toHaveValue("Speed block");
     expect(screen.getByText("Unavailable: OLD_METRIC")).toBeInTheDocument();
     expect(screen.getByText(/Unavailable benchmark/)).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("2 items are no longer available");
+    expect(availabilityNotice()).toHaveTextContent("2 items are no longer available");
     await userEvent.click(screen.getByRole("checkbox", { name: /40-yard dash/ }));
     await userEvent.click(save());
     expect(mockUpdate).toHaveBeenCalledWith({
@@ -162,7 +169,7 @@ describe("edit template", () => {
   it("counts a deleted (404) benchmark set as unavailable and still allows saving", async () => {
     setDetails.mockReturnValue({ queries: [{ isSuccess: false, isError: true }], ready: false, failed: false, goneIds: ["set-a"] });
     render(<ReportTemplateEdit />);
-    expect(screen.getByRole("status")).toHaveTextContent("3 items are no longer available");
+    expect(availabilityNotice()).toHaveTextContent("3 items are no longer available");
     expect(save()).toBeEnabled();
   });
 
@@ -198,6 +205,39 @@ describe("edit template", () => {
     expect(individual.getByRole("checkbox", { name: /radar/ })).not.toBeChecked();
     expect(individual.getByRole("checkbox", { name: /distribution/ })).toBeEnabled();
     expect(individual.queryByRole("checkbox", { name: /Force-Velocity/ })).toBeNull();
+  });
+
+  it("shows the run levels (flying: Off / Summary only); a stored template without a level shows the legacy one", () => {
+    render(<ReportTemplateEdit />);
+    const individual = within(screen.getByText("Individual reports").parentElement!);
+    expect(individual.queryByRole("checkbox", { name: /Sprint runs/ })).toBeNull();
+    expect(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Every run" }))
+      .toHaveAttribute("aria-checked", "true");
+    expect(within(individual.getByRole("radiogroup", { name: /Flying runs/ })).getByRole("radio", { name: "Off" }))
+      .toHaveAttribute("aria-checked", "true");
+    expect(within(individual.getByRole("radiogroup", { name: /Flying runs/ })).queryByRole("radio", { name: "Every run" })).toBeNull();
+    const team = within(screen.getByText("Team reports").parentElement!);
+    expect(team.queryByRole("radiogroup")).toBeNull();
+  });
+
+  it("saves a picked level, and Off drops it", async () => {
+    render(<ReportTemplateEdit />);
+    const individual = within(screen.getByText("Individual reports").parentElement!);
+    // The stored template has no level, so sprint shows the legacy Every run: go through Summary to store it explicitly
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Summary" }));
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Every run" }));
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Flying runs/ })).getByRole("radio", { name: "Summary" }));
+    expect(screen.getByText(/Public links.*every run/i)).toBeInTheDocument();
+    await userEvent.click(save());
+    expect(mockUpdate.mock.calls[0][0].data.charts.individual).toMatchObject({
+      radar: false, sprintRuns: true, sprintRunsDetail: "full", flyRuns: true, flyRunsDetail: "summary",
+    });
+
+    await userEvent.click(within(individual.getByRole("radiogroup", { name: /Sprint runs/ })).getByRole("radio", { name: "Off" }));
+    await userEvent.click(save());
+    const charts = mockUpdate.mock.calls[1][0].data.charts.individual;
+    expect(charts.sprintRuns).toBe(false);
+    expect(charts).not.toHaveProperty("sprintRunsDetail");
   });
 
   it("shows a not-found card for an id that is not in the list", () => {

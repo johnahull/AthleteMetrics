@@ -994,28 +994,66 @@ describe('ReportWizard Component', () => {
       expect(payload.config.audience).toBe('coach');
     });
 
-    it('individual report sends charts.sprintRuns true by default, and false once its checkbox is cleared', async () => {
+    const runLevelRadio = async (section: RegExp, level: string) =>
+      within(await screen.findByRole('radiogroup', { name: section })).getByRole('radio', { name: level });
+    const createWithCharts = async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create Report/i }));
+      await waitFor(() => expect(mockCreateReportMutate).toHaveBeenCalled());
+      return mockCreateReportMutate.mock.calls[0][0].config.charts;
+    };
+
+    it('new individual report defaults Sprint runs to Summary and Flying runs to Off', async () => {
       renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
       await goToFilters('individual');
       next();
-      const checkbox = await screen.findByRole('checkbox', { name: /Sprint runs/i });
-      expect(checkbox).toBeChecked();
-      fireEvent.click(checkbox);
-      fireEvent.click(screen.getByRole('button', { name: /Create Report/i }));
-      await waitFor(() => expect(mockCreateReportMutate).toHaveBeenCalled());
-      expect(mockCreateReportMutate.mock.calls[0][0].config.charts.sprintRuns).toBe(false);
+      expect(await runLevelRadio(/Sprint runs/i, 'Summary')).toHaveAttribute('aria-checked', 'true');
+      expect(await runLevelRadio(/Flying runs/i, 'Off')).toHaveAttribute('aria-checked', 'true');
+      const charts = await createWithCharts();
+      expect(charts).toMatchObject({ sprintRuns: true, sprintRunsDetail: 'summary', flyRuns: false });
+      expect(charts).not.toHaveProperty('flyRunsDetail');
     });
 
-    it('individual report sends charts.flyRuns false by default, and true once its checkbox is ticked', async () => {
+    it('Off sends sprintRuns false and no level key', async () => {
       renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
       await goToFilters('individual');
       next();
-      const checkbox = await screen.findByRole('checkbox', { name: /Flying runs/i });
-      expect(checkbox).not.toBeChecked();
-      fireEvent.click(checkbox);
-      fireEvent.click(screen.getByRole('button', { name: /Create Report/i }));
-      await waitFor(() => expect(mockCreateReportMutate).toHaveBeenCalled());
-      expect(mockCreateReportMutate.mock.calls[0][0].config.charts.flyRuns).toBe(true);
+      fireEvent.click(await runLevelRadio(/Sprint runs/i, 'Off'));
+      const charts = await createWithCharts();
+      expect(charts.sprintRuns).toBe(false);
+      expect(charts).not.toHaveProperty('sprintRunsDetail');
+    });
+
+    it('Every run sends the full level and warns about public links', async () => {
+      renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      await goToFilters('individual');
+      next();
+      expect(screen.queryByText(/Public links.*every run/i)).not.toBeInTheDocument();
+      fireEvent.click(await runLevelRadio(/Sprint runs/i, 'Every run'));
+      expect(screen.getByText(/Public links.*every run/i)).toBeInTheDocument();
+      const charts = await createWithCharts();
+      expect(charts).toMatchObject({ sprintRuns: true, sprintRunsDetail: 'full' });
+    });
+
+    it('Flying runs offers no Every run, and turning it on gives Summary', async () => {
+      renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      await goToFilters('individual');
+      next();
+      const flying = await screen.findByRole('radiogroup', { name: /Flying runs/i });
+      expect(within(flying).queryByRole('radio', { name: 'Every run' })).not.toBeInTheDocument();
+      fireEvent.click(await runLevelRadio(/Flying runs/i, 'Summary'));
+      const charts = await createWithCharts();
+      expect(charts).toMatchObject({ flyRuns: true, flyRunsDetail: 'summary' });
+    });
+
+    it('team report sends no run keys', async () => {
+      renderWithQueryClient(<ReportWizard open={true} onClose={mockOnClose} onSuccess={mockOnSuccess} />);
+      await goToFilters('team');
+      await waitFor(() => expect(screen.getByLabelText('Team A')).toBeInTheDocument());
+      fireEvent.click(screen.getByLabelText('Team A'));
+      const payload = await submit();
+      for (const k of ['sprintRuns', 'flyRuns', 'sprintRunsDetail', 'flyRunsDetail']) {
+        expect(payload.config.charts).not.toHaveProperty(k);
+      }
     });
 
     it('team report does not offer the sprint runs chart', async () => {
@@ -1025,7 +1063,7 @@ describe('ReportWizard Component', () => {
       fireEvent.click(screen.getByLabelText('Team A'));
       next();
       await screen.findByRole('checkbox', { name: /Leaderboard/i });
-      expect(screen.queryByRole('checkbox', { name: /Sprint runs/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radiogroup', { name: /Sprint runs/i })).not.toBeInTheDocument();
     });
 
     it('individual report with the switch on sends groupComparison: true and shows filters', async () => {

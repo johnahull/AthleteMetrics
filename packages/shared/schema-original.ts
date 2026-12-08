@@ -11,6 +11,7 @@ import { displayFormatEnum } from "./schema/enums";
 import { DEFAULT_AI_MODEL_KEY, SELECTABLE_AI_MODEL_KEYS } from "./ai-models";
 import { aiPromptOverridesSchema } from "./ai-prompt-overrides";
 import { metricMeaningSchema } from "./metric-meaning";
+import { RUN_DETAILS } from "./report-charts";
 
 // AI Coaching Insights constants
 export const MAX_INSIGHTS_LENGTH = 10000;
@@ -2337,6 +2338,8 @@ export const insertReportSchema = createInsertSchema(reports).omit({
       fvProfile: z.boolean().optional(),
       sprintRuns: z.boolean().optional(),
       flyRuns: z.boolean().optional(),
+      sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+      flyRunsDetail: z.enum(RUN_DETAILS).optional(),
       leaderboard: z.boolean().optional(),
       tierDistribution: z.boolean().optional(),
       boxSwarm: z.boolean().optional(),
@@ -2393,6 +2396,8 @@ export const updateReportSchema = z.object({
       fvProfile: z.boolean().optional(),
       sprintRuns: z.boolean().optional(),
       flyRuns: z.boolean().optional(),
+      sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+      flyRunsDetail: z.enum(RUN_DETAILS).optional(),
       leaderboard: z.boolean().optional(),
       tierDistribution: z.boolean().optional(),
       boxSwarm: z.boolean().optional(),

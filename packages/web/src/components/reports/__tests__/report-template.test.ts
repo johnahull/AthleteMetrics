@@ -124,3 +124,33 @@ describe("setTemplateCharts", () => {
     expect(next.team).toBeUndefined();
   });
 });
+
+describe("run levels in templates", () => {
+  const form = (charts: object) => ({
+    metrics: ["FLY10_TIME"], benchmarkSetIds: [], siteBenchmarks: [], customBenchmarks: [],
+    charts: { ...DEFAULT_CHART_SELECTION, ...charts },
+  });
+
+  it("an old template with sprint runs on and no level stays without a level (legacy every run, never summary)", () => {
+    const old = { ...template, charts: { individual: { sprintRuns: true, flyRuns: true } } };
+    const { values } = templateToFormValues(old, "individual", available);
+    expect(values.charts).not.toHaveProperty("sprintRunsDetail");
+    expect(values.charts).not.toHaveProperty("flyRunsDetail");
+    const out = formToTemplate(values as Parameters<typeof formToTemplate>[0], "individual", old);
+    expect(Object.keys(out.charts.individual!)).not.toContain("sprintRunsDetail");
+    expect(Object.keys(out.charts.individual!)).not.toContain("flyRunsDetail");
+  });
+
+  it("round-trips saved levels", () => {
+    const out = formToTemplate(form({ sprintRunsDetail: "summary", flyRuns: true, flyRunsDetail: "full" }), "individual", undefined);
+    expect(out.charts.individual).toMatchObject({ sprintRuns: true, sprintRunsDetail: "summary", flyRuns: true, flyRunsDetail: "full" });
+    expect(templateToFormValues({ ...template, charts: out.charts }, "individual", available).values.charts)
+      .toMatchObject({ sprintRunsDetail: "summary", flyRunsDetail: "full" });
+  });
+
+  it("setTemplateCharts carries levels for individual and never writes them for team", () => {
+    const value = { ...DEFAULT_CHART_SELECTION, sprintRunsDetail: "full" as const };
+    expect(setTemplateCharts({}, "individual", value).individual).toMatchObject({ sprintRunsDetail: "full" });
+    expect(setTemplateCharts({}, "team", value).team).not.toHaveProperty("sprintRunsDetail");
+  });
+});
