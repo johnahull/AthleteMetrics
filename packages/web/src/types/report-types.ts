@@ -2,6 +2,7 @@ import type { MetricExplanation } from '@shared/metric-explanations';
 import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDistributions } from '@shared/report-trends-types';
 import type { ReportFvProfile } from '@shared/report-fv-types';
 import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { ReportRunMedia } from '@shared/report-run-media-types';
 import type { MetricGroup } from '@shared/metric-order';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import type { ChartSelection, TeamChartSelection } from '@shared/report-charts';
@@ -188,6 +189,8 @@ export interface IndividualReportData {
   flyRunsCapped?: boolean;
   /** Oldest date kept, only when flyRunsCapped. The views read this one; the ...Capped booleans are informational */
   flyRunsFrom?: string;
+  /** Form reviews the coach opted into the report (AM-FEAT-035); never present on public links */
+  runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
   /** Metric groups in display order; absent on data from before grouping existed */
   metricGroups?: MetricGroup[];

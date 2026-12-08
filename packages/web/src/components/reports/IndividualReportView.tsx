@@ -40,6 +40,7 @@ import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
 import { hasFlyRunInTiles } from "@/utils/fly-runs";
 import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import { RunMediaReportCard } from '@/components/reports/RunMediaReportCard';
 import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
@@ -445,6 +446,10 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
 
       {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
         <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
+      )}
+
+      {(sel.sprintRuns || sel.flyRuns) && reportData.runMedia && reportData.runMedia.length > 0 && (
+        <RunMediaReportCard items={reportData.runMedia} />
       )}
 
       {metricExplanations && measurementCodes.length > 0 && (

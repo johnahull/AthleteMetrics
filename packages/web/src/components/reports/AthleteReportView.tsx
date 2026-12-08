@@ -68,6 +68,7 @@ import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@s
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
 import { hasFlyRunInTiles } from "@/utils/fly-runs";
 import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import { RunMediaReportCard } from '@/components/reports/RunMediaReportCard';
 import { ReadOnlyCoachingInsights } from "./ReadOnlyCoachingInsights";
 
 interface AthleteReportViewProps {
@@ -322,6 +323,10 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
 
       {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
         <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
+      )}
+
+      {(sel.sprintRuns || sel.flyRuns) && reportData.runMedia && reportData.runMedia.length > 0 && (
+        <RunMediaReportCard items={reportData.runMedia} />
       )}
     </div>
   );

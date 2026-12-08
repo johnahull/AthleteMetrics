@@ -42,6 +42,8 @@ import { assembleTeamTrends, computeTeamDistribution } from './report-team-chart
 import { buildCohortLabel } from './cohort-label';
 import { pickLatestInWindow, toReportFvProfile } from './report-fv';
 import { toReportSprintRunRow, REPORT_SPRINT_RUN_ROW_CAP, toReportFlyRunRow, REPORT_FLY_RUN_ROW_CAP } from './report-sprint-runs';
+import { loadReportRunMedia } from './report-run-media';
+import type { ReportRunMedia } from '@shared/report-run-media-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
 import { MetricType as MetricCodes } from '@shared/schema/constants';
 import { SprintFvService } from './sprint-fv-service';
@@ -193,6 +195,8 @@ interface IndividualReportData {
   flyRunsCapped?: boolean;
   /** Oldest date kept, only when flyRunsCapped */
   flyRunsFrom?: string;
+  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Stripped from public snapshots. */
+  runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
 
@@ -877,6 +881,14 @@ export class ReportService extends BaseService {
       }
     }
 
+    // Form reviews the coach opted into the report (AM-FEAT-035): shown under the runs sections, so only when one is selected
+    let runMedia: ReportRunMedia[] | undefined;
+    if (chartSelection.sprintRuns || chartSelection.flyRuns) {
+      const [viewer] = await db.select({ id: users.id, isSiteAdmin: users.isSiteAdmin }).from(users).where(eq(users.id, userId)).limit(1);
+      const media = viewer ? await loadReportRunMedia(viewer, athleteId, report.organizationId, startDate, endDate) : [];
+      if (media.length > 0) runMedia = media;
+    }
+
     // Human label for the peer cohort (names the group in the "Where You Stand"
     // caption). Undefined when no filter narrows the cohort → frontend says "your group".
     const comparisonLabel = groupComparison
@@ -957,6 +969,7 @@ export class ReportService extends BaseService {
       sprintRunsFrom,
       flyRunsCapped,
       flyRunsFrom,
+      runMedia,
       comparisonLabel,
     };
   }
@@ -1408,7 +1421,10 @@ export class ReportService extends BaseService {
       },
     };
 
-    // Decision 12: defense in depth - media links never appear in a public snapshot
+    // Decision 12: media links never appear in a public snapshot. runMedia carries video links under a name the deep
+    // strip below does not know, so it is dropped here (AM-FEAT-035).
+    delete (snapshotData as { runMedia?: unknown }).runMedia;
+    // defense in depth for the measurement mediaUrl keys
     snapshotData = stripMediaUrlDeep(snapshotData);
 
     // shareBlockedUnder13 is a coach-UI flag derived from the date of birth; never freeze it into a public snapshot
