@@ -4,7 +4,6 @@ import {
   filterRunsByRange,
   groupSprintRuns,
   localDateString,
-  signed,
   summarizeSprintRuns,
   summarizeWindowChange,
   type SprintRunMeasurement,
@@ -490,25 +489,5 @@ describe('summarizeWindowChange', () => {
     ];
     const c = change([...m30('a', '2026-01-10', 4.4), ...m30('b', '2026-02-10', 4.2)], 'M');
     expect(c).toMatchObject({ distance: 30, first: { time: 4.4 }, recent: { time: 4.2 }, withinNoise: false });
-  });
-});
-
-describe('signed', () => {
-  it('puts a minus or plus sign before the rounded size', () => {
-    expect(signed(-0.2, 2)).toBe('−0.20');
-    expect(signed(3.6364, 1)).toBe('+3.6');
-    expect(signed(-1.98, 2)).toBe('−1.98');
-  });
-
-  it('rounds to the digits asked for', () => {
-    expect(signed(-1.976, 2)).toBe('−1.98');
-    expect(signed(-1.99, 1)).toBe('−2.0');
-  });
-
-  it('never prints a signed zero, including a value that rounds to zero', () => {
-    expect(signed(0, 2)).toBe('0.00');
-    expect(signed(-0.004, 2)).toBe('0.00');
-    expect(signed(0.004, 2)).toBe('0.00');
-    expect(signed(-0.04, 1)).toBe('0.0');
   });
 });

@@ -185,7 +185,7 @@ export function summarizeSprintRuns(runs: SprintRun[]): SprintSummary {
   const measured = runs.filter(r => !r.pooled);
 
   let bestFinal: SprintSummary['bestFinal'] = null;
-  const distance = finalsAtMainDistance(measured);
+  const distance = finalsAtMainDistance(runs);
   if (distance) {
     const { best, first, delta } = bestOf(distance[1]);
     bestFinal = { distance: distance[0], time: best.time, delta, sinceDate: first.date };
@@ -273,12 +273,6 @@ export function summarizeWindowChange(runs: SprintRun[]): WindowChange | null {
     pct: (changeMs / firstMs) * 100,
     withinNoise: Math.abs(changeMs) * 100 < 2 * firstMs,
   };
-}
-
-/** A change with its sign, rounded to `digits`; a value that rounds to zero has no sign (never "−0.00") */
-export function signed(n: number, digits: number): string {
-  const text = Math.abs(n).toFixed(digits);
-  return Number(text) === 0 ? text : `${n < 0 ? '−' : '+'}${text}`;
 }
 
 export type SprintRange = 'all' | '6m' | '12m';

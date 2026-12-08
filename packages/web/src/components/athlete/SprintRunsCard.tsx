@@ -15,7 +15,6 @@ import {
   filterRunsByRange,
   groupSprintRuns,
   localDateString,
-  signed,
   summarizeSprintRuns,
   summarizeWindowChange,
   type SprintRange,
@@ -328,8 +327,8 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
               {`Change at ${change.distance} ${suffix}: `}
               {change.withinNoise
                 // Two decimals: the 2% rule uses the unrounded value, so 1.98% must not print as 2.0%
-                ? `within normal variation (${signed(change.pct, 2)}%). `
-                : `${signed(change.change, 2)} s (${signed(change.pct, 1)}%), ${change.change < 0 ? 'faster' : 'slower'}. `}
+                ? `within normal variation (${Math.abs(change.pct).toFixed(2)}%). `
+                : `${Math.abs(change.change).toFixed(2)} s ${change.change < 0 ? 'faster' : 'slower'} (${Math.abs(change.pct).toFixed(1)}%). `}
               {`Best of the first session ${change.first.time.toFixed(2)} s (${formatDate(change.first.date)}); `}
               {recentSessions
                 ? `best of the last 2 sessions ${change.recent.time.toFixed(2)} s (${formatDate(change.recent.fromDate)} – ${formatDate(change.recent.toDate)}).`

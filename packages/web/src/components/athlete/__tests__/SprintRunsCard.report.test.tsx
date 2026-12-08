@@ -140,7 +140,7 @@ describe('SprintRunsCard reportMode', () => {
       expect(top).toHaveTextContent('15.7 mph');
       expect(top).toHaveTextContent('May 1, 2026');
       expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent(
-        'Change at 20 yd: −0.20 s (−6.1%), faster. Best of the first session 3.30 s (Jan 5, 2026); best of the last 2 sessions 3.10 s (May 1, 2026 – Jun 1, 2026).',
+        'Change at 20 yd: 0.20 s faster (6.1%). Best of the first session 3.30 s (Jan 5, 2026); best of the last 2 sessions 3.10 s (May 1, 2026 – Jun 1, 2026).',
       );
       expect(screen.queryByRole('table')).not.toBeInTheDocument();
       expect(screen.queryByText(/Cumulative gate times/)).not.toBeInTheDocument();
@@ -150,13 +150,23 @@ describe('SprintRunsCard reportMode', () => {
     it('calls a change under 2% within normal variation', () => {
       render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.9, 3.28)]} />);
       expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent(
-        'Change at 20 yd: within normal variation (−0.61%). Best of the first session 3.30 s (Jan 5, 2026); best of the last session 3.28 s (Feb 5, 2026).',
+        'Change at 20 yd: within normal variation (0.61%). Best of the first session 3.30 s (Jan 5, 2026); best of the last session 3.28 s (Feb 5, 2026).',
       );
     });
 
     it('shows two decimals under the 2% rule, so just under 2% does not read as 2.0%', () => {
       render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 5.0), ...run('b', '2026-02-05', 1.9, 4.901)]} />);
-      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: within normal variation (−1.98%).');
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: within normal variation (1.98%).');
+    });
+
+    it('says slower with the size and no sign', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 3.3), ...run('b', '2026-02-05', 1.9, 3.5)]} />);
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: 0.20 s slower (6.1%). Best of the first session 3.30 s');
+    });
+
+    it('calls exactly 2% a real change', () => {
+      render(<SprintRunsCard reportMode detail="summary" measurements={[...run('a', '2026-01-05', 1.9, 5.0), ...run('b', '2026-02-05', 1.9, 4.9)]} />);
+      expect(screen.getByText(/^Change at 20 yd:/)).toHaveTextContent('Change at 20 yd: 0.10 s faster (2.0%).');
     });
 
     it('never prints a signed zero for no change', () => {
