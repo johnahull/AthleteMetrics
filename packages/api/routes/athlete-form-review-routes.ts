@@ -38,7 +38,7 @@ const passThrough: RequestHandler = (_req, _res, next) => next();
 /** multer for one kinogram, in memory; the size limit is read per request (MAX_KINOGRAM_FILE_SIZE, default 5 MB) */
 const kinogramUpload = (): RequestHandler => multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: parseInt(process.env.MAX_KINOGRAM_FILE_SIZE || "5242880"), files: 1 },
+  limits: { fileSize: (parseInt(process.env.MAX_KINOGRAM_FILE_SIZE || "", 10) || 5242880), files: 1 },
 }).single("file");
 
 /**

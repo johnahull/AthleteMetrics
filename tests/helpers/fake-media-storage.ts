@@ -34,7 +34,6 @@ export async function fakeMediaStorageModule() {
       const o = fakeBucket.configured ? fakeBucket.objects.get(key) : undefined;
       return o ? Readable.from([o.body]) : null;
     },
-    deleteObject: async (key: string) => { fakeBucket.objects.delete(key); },
     deleteObjects: async (keys: string[]) => {
       for (const k of keys) fakeBucket.objects.delete(k);
       return 0;

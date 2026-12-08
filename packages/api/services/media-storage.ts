@@ -4,7 +4,7 @@
  * refused (503) and reads find nothing; everything else works.
  */
 
-import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { Readable } from "stream";
 import { athleteFormReviews } from "@shared/schema";
 
@@ -22,6 +22,8 @@ function s3(): S3Client {
     endpoint: process.env.BUCKET_ENDPOINT,
     region: process.env.BUCKET_REGION || "auto",
     forcePathStyle: true,
+    // Bounded: an upload holds a row lock and a pooled DB connection while it talks to the bucket
+    requestHandler: { connectionTimeout: 5_000, requestTimeout: 15_000 },
     credentials: { accessKeyId: process.env.BUCKET_ACCESS_KEY_ID!, secretAccessKey: process.env.BUCKET_SECRET_ACCESS_KEY! },
   });
   return client;
@@ -61,10 +63,6 @@ export async function getObjectStream(key: string): Promise<Readable | null> {
     if (error?.name === "NoSuchKey" || error?.$metadata?.httpStatusCode === 404) return null;
     throw error;
   }
-}
-
-export async function deleteObject(key: string): Promise<void> {
-  await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
 }
 
 /** Best effort, never throws: called after a row delete has committed. Returns how many keys failed (logged). */
