@@ -146,3 +146,25 @@ describe('normalizeChartImages image cap', () => {
     expect(normalizeChartImages(sixtyFirst).map((o) => o.metricCode)).not.toContain('flyRuns:YD:tiles');
   });
 });
+
+describe('JPEG captures (AM-FEAT-035 kinograms)', () => {
+  it('normalizeChartImages keeps a JPEG data URL and still drops other types', () => {
+    const kept = normalizeChartImages([
+      { metricCode: 'runMedia:image:r1', dataUrl: 'data:image/jpeg;base64,AAAA' },
+      { metricCode: 'X', dataUrl: 'data:image/webp;base64,AAAA' },
+    ]);
+    expect(kept.map((k) => k.metricCode)).toEqual(['runMedia:image:r1']);
+  });
+
+  it('addTrendChartsToPdf draws a JPEG capture as JPEG', async () => {
+    const sharp = (await import('sharp')).default;
+    const jpeg = await sharp({ create: { width: 400, height: 100, channels: 3, background: '#888' } }).jpeg().toBuffer();
+    const doc = new jsPDF();
+    const spy = vi.spyOn(doc, 'addImage');
+    addTrendChartsToPdf(doc, [
+      { metricCode: 'runMedia:image:r1', dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}` },
+      { metricCode: 'M', dataUrl: pngDataUrl(182, 20) },
+    ]);
+    expect(spy.mock.calls.map((c) => c[1])).toEqual(['JPEG', 'PNG']);
+  });
+});

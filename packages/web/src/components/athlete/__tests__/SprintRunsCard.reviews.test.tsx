@@ -68,4 +68,12 @@ describe('SprintRunsCard run reviews', () => {
     render(<SprintRunsCard measurements={measurements} runReviews={{ reviews: [review('r3', '2026-10-17', 'elsewhere')], knownRunIds: new Set(['elsewhere', 'a', 'b', 'old']) }} />);
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
+
+  it('a review with a kinogram gets an image button that opens the image; an image-only review gets no video link', async () => {
+    const imageOnly = { ...review('r4', '2026-10-17', 'a'), videoUrl: null, hasImage: true };
+    render(<SprintRunsCard measurements={measurements} runReviews={{ reviews: [imageOnly] }} />);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    await userEvent.click(within(rowFor('Oct 17, 2026', 0)).getByRole('button', { name: 'Kinogram: Title r4' }));
+    expect(await screen.findByAltText('Kinogram: Title r4')).toHaveAttribute('src', '/api/athlete-form-reviews/r4/image');
+  });
 });

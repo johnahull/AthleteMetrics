@@ -117,8 +117,8 @@ describe('POST /api/reports/:id/generate: runMedia', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.runMedia).toEqual([
-      { id: b.id, sessionDate: '2026-10-25', runLinked: true, title: b.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: b.videoUrl, hasImage: false },
-      { id: a.id, sessionDate: '2026-10-05', runLinked: false, title: a.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: a.videoUrl, hasImage: false },
+      { id: b.id, sessionDate: '2026-10-25', runLinked: true, title: b.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: b.videoUrl, hasImage: false, updatedAt: b.updatedAt.toISOString() },
+      { id: a.id, sessionDate: '2026-10-05', runLinked: false, title: a.title, cue: 'Tall hips', sprintPhase: 'acceleration', videoUrl: a.videoUrl, hasImage: false, updatedAt: a.updatedAt.toISOString() },
     ]);
     const text = JSON.stringify(response.body.runMedia);
     for (const leaked of [SECRET_SUMMARY, 'Wall drill', testCoach.id, testOrg.id, runId]) expect(text).not.toContain(leaked);
@@ -200,6 +200,24 @@ describe('public snapshots never carry run media (Decision 12)', () => {
     expect(served.status).toBe(200);
     const text = JSON.stringify(served.body);
     expect(text).not.toContain(r.videoId);
+    expect(text).not.toContain(r.title);
+  });
+
+  it('a kinogram review leaves no image URL or review id in the snapshot or the public response (AM-FEAT-035)', async () => {
+    const r = await review({ videoId: null, videoUrl: null, hasImage: true });
+    const report = await createReport();
+    expect((await generate(report.id)).body.runMedia).toEqual([expect.objectContaining({ id: r.id, hasImage: true })]);
+
+    expect((await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({})).status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    const frozen = JSON.stringify(snapshot.snapshotData);
+    expect(frozen).not.toContain(r.id);
+    expect(frozen).not.toContain('/image');
+    const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
+    expect(served.status).toBe(200);
+    const text = JSON.stringify(served.body);
+    expect(text).not.toContain(r.id);
+    expect(text).not.toContain('/image');
     expect(text).not.toContain(r.title);
   });
 });

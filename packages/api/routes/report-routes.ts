@@ -4197,9 +4197,9 @@ export function normalizeChartImages(raw: unknown): ChartImage[] {
         !!img &&
         typeof img.metricCode === 'string' &&
         typeof img.dataUrl === 'string' &&
-        // addTrendChartsToPdf calls doc.addImage(dataUrl, 'PNG', …); require a PNG
-        // data URL so a JPEG/WebP can't be silently mis-decoded as PNG.
-        img.dataUrl.startsWith('data:image/png;base64,') &&
+        // addTrendChartsToPdf draws PNG, or JPEG (kinogram photos, AM-FEAT-035, far smaller than PNG) by the
+        // data URL prefix; anything else (WebP, …) is dropped so it can't be mis-decoded.
+        (img.dataUrl.startsWith('data:image/png;base64,') || img.dataUrl.startsWith('data:image/jpeg;base64,')) &&
         // Validate title is a string if present
         (img.title === undefined || typeof img.title === 'string'),
     )
@@ -4277,7 +4277,7 @@ export function addTrendChartsToPdf(
       yPos += 6;
     }
     prevTitle = title;
-    doc.addImage(img.dataUrl, 'PNG', margin, yPos, imgWidth, imgHeight, undefined, 'FAST');
+    doc.addImage(img.dataUrl, img.dataUrl.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG', margin, yPos, imgWidth, imgHeight, undefined, 'FAST');
     yPos += imgHeight + 10;
   });
 }

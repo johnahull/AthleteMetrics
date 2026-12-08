@@ -107,8 +107,9 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       results.push({ status: "duplicate" });
       continue;
     }
-    // One nudge per athlete per call: the first created row's organization (its push settings) applies.
-    if (!createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
+    // One nudge per athlete per call: the first created row's organization (its push settings) applies. An image-only
+    // review is announced by the image route once its image is on file, so a failed upload (rolled back) never notifies.
+    if (videoId && !createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
     results.push({ status: "created", review });
   }
 
@@ -123,7 +124,7 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
  * Same rule as report sharing for children: an under-13 athlete (or one with no date of birth) is not messaged at their
  * account; the review is still saved and shown in the app.
  */
-async function notifyAthlete(athleteId: string, organizationId: string, actorId: string): Promise<void> {
+export async function notifyAthlete(athleteId: string, organizationId: string, actorId: string): Promise<void> {
   const now = Date.now();
   const last = lastNotifiedAt.get(athleteId);
   if (last !== undefined && now - last < NOTIFY_WINDOW_MS) return; // spam guard: the review is saved, the nudge is not repeated

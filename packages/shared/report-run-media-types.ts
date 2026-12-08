@@ -17,4 +17,6 @@ export interface ReportRunMedia {
   videoUrl: string | null;
   /** A kinogram is on file (served by GET /api/athlete-form-reviews/:id/image). Every item has a video, an image or both. */
   hasImage: boolean;
+  /** ISO time of the last edit; only changes the image address so a replaced kinogram is fetched again */
+  updatedAt?: string;
 }

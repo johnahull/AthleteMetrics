@@ -1,13 +1,14 @@
 import { Plus, Video } from 'lucide-react';
 import { toCalendarDate } from '@/utils/date-utils';
 import type { PlaceableReview } from '@/utils/run-reviews';
+import { KinogramButton } from './KinogramButton';
 
 const formatDate = (date: string) =>
   toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
 /**
- * Form review video links of one run row (AM-FEAT-035), and for a coach the button that adds a review for that run.
- * Links open the unlisted YouTube video in a new tab (no embedded player).
+ * Form review video links and kinogram buttons of one run row (AM-FEAT-035), and for a coach the button that adds a review
+ * for that run. Links open the unlisted YouTube video in a new tab (no embedded player); a kinogram opens in a dialog.
  */
 export function RunReviewActions({ reviews, date, onAdd }: { reviews: PlaceableReview[]; date: string; onAdd?: () => void }) {
   if (reviews.length === 0 && !onAdd) return null;
@@ -25,6 +26,9 @@ export function RunReviewActions({ reviews, date, onAdd }: { reviews: PlaceableR
         >
           <Video className="h-4 w-4" aria-hidden />
         </a>
+      ))}
+      {reviews.filter(r => r.hasImage).map(r => (
+        <KinogramButton key={`image-${r.id}`} id={r.id} title={r.title} updatedAt={r.updatedAt} />
       ))}
       {onAdd && (
         <button

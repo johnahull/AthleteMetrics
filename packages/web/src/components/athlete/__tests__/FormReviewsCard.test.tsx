@@ -26,6 +26,7 @@ vi.mock("@/lib/athlete-form-reviews-api", () => ({
     data: query.isSuccess || query.refetchFailed ? { reviews: query.data ?? [], writableOrganizations: writable } : undefined,
   }),
   useDeleteFormReview: () => ({ mutateAsync: removeReview, isPending: false }),
+  formReviewImageUrl: (id: string) => `/api/athlete-form-reviews/${id}/image`,
 }));
 
 vi.mock("../AddFormReviewDialog", () => ({
@@ -109,6 +110,15 @@ describe("FormReviewsCard", () => {
     expect(screen.getByTestId("form-review")).toHaveTextContent("30m acceleration, rep 3");
     expect(screen.queryByText(/Watch on YouTube/)).toBeNull();
     expect(document.querySelector('img[src*="ytimg"]')).toBeNull();
+  });
+
+  it("a review with a kinogram shows its thumbnail, which opens the image; the video link stays", () => {
+    query = { isSuccess: true, data: [review({ hasImage: true })] };
+    renderCard();
+    const row = screen.getByTestId("form-review");
+    const open = within(row).getByRole("button", { name: "Kinogram: 30m acceleration, rep 3" });
+    expect(open.querySelector("img")).toHaveAttribute("src", expect.stringContaining("/api/athlete-form-reviews/"));
+    expect(within(row).getByText(/Watch on YouTube/)).toBeInTheDocument();
   });
 
   it("athlete empty state, no add button", () => {
