@@ -294,10 +294,11 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
         // Only while a video stays, so the row is never left empty
         if (locked.videoId === null) return "empty" as const;
         await tx.update(athleteFormReviews).set({ hasImage: false, updatedAt: new Date() }).where(eq(athleteFormReviews.id, review.id));
-        await deleteObjects([formReviewImageKey(review.organizationId, review.id)]);
         return "removed" as const;
       });
       if (outcome === "empty") return res.status(400).json({ message: "Delete the review instead" });
+      // After the commit, like every other delete path: a rollback can never leave a row claiming an image that is gone
+      if (outcome === "removed") await deleteObjects([formReviewImageKey(review.organizationId, review.id)]);
       res.status(204).end();
     } catch (error) {
       sendError(res, error, "removing the image");
