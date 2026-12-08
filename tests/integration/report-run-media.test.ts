@@ -27,7 +27,7 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
 import { registerRoutes } from '../../packages/api/routes';
-import { REPORT_RUN_MEDIA_CAP } from '../../packages/api/services/report-run-media';
+import { REPORT_RUN_MEDIA_CAP, loadReportRunMedia } from '../../packages/api/services/report-run-media';
 
 let app: Express;
 let testOrg: any;
@@ -148,29 +148,34 @@ describe('POST /api/reports/:id/generate: runMedia', () => {
 });
 
 describe('who gets runMedia (same read gate as the reviews)', () => {
-  async function loginAs(user: any, password: string) {
-    const r = await request(app).post('/api/auth/login').send({ username: user.username, password });
-    return r.headers['set-cookie'][0] as string;
-  }
-  const generateAs = (cookie: string, reportId: string, athleteId: string) =>
-    request(app).post(`/api/reports/${reportId}/generate`).set('Cookie', cookie).send({ athleteId });
+  const load = (viewer: { id: string; isSiteAdmin: boolean }) =>
+    loadReportRunMedia(viewer, testAthlete.id, testOrg.id, '2026-10-01', '2026-10-31');
 
-  it('a teammate athlete asking for another athlete gets none', async () => {
+  it('the athlete themself, a coach of the organization and a site admin get the items; a teammate, a coach of another organization and a non-member get none', async () => {
     await review();
-    const report = await createReport();
     const stamp = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const [mate] = await db.insert(users).values({
-      username: `rmmate_${stamp}`, emails: [`rmmate_${stamp}@test.com`], password: await bcrypt.hash('MatePass123!', BCRYPT_SALT_ROUNDS),
-      firstName: 'RM', lastName: 'Mate', fullName: 'RM Mate',
-    }).returning();
-    await db.insert(userOrganizations).values({ userId: mate.id, organizationId: testOrg.id, role: 'athlete' });
+    const mk = async (tag: string) => (await db.insert(users).values({
+      username: `rm${tag}_${stamp}`, emails: [`rm${tag}_${stamp}@test.com`], password: 'x',
+      firstName: 'RM', lastName: tag, fullName: `RM ${tag}`,
+    }).returning())[0];
+    const mate = await mk('mate');
+    const otherCoach = await mk('other');
+    const outsider = await mk('out');
+    await db.insert(userOrganizations).values([
+      { userId: mate.id, organizationId: testOrg.id, role: 'athlete' },
+      { userId: otherCoach.id, organizationId: otherOrg.id, role: 'coach' },
+    ]);
     try {
-      const asMate = await generateAs(await loginAs(mate, 'MatePass123!'), report.id, testAthlete.id);
-      expect(JSON.stringify(asMate.body)).not.toContain('youtube.com');
-      expect(asMate.body.runMedia).toBeUndefined();
+      expect(await load({ id: testAthlete.id, isSiteAdmin: false })).toHaveLength(1);
+      expect(await load({ id: testCoach.id, isSiteAdmin: false })).toHaveLength(1);
+      expect(await load({ id: outsider.id, isSiteAdmin: true })).toHaveLength(1);
+      expect(await load({ id: mate.id, isSiteAdmin: false })).toEqual([]);
+      expect(await load({ id: otherCoach.id, isSiteAdmin: false })).toEqual([]);
+      expect(await load({ id: outsider.id, isSiteAdmin: false })).toEqual([]);
     } finally {
       await db.delete(userOrganizations).where(eq(userOrganizations.userId, mate.id));
-      await db.delete(users).where(eq(users.id, mate.id));
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, otherCoach.id));
+      for (const u of [mate, otherCoach, outsider]) await db.delete(users).where(eq(users.id, u.id));
     }
   });
 

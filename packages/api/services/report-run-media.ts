@@ -19,7 +19,7 @@ export async function loadReportRunMedia(
   endDate: string,
 ): Promise<ReportRunMedia[]> {
   // Same read gate as the reviews (AM-FEAT-028): the athlete themself, or a coach / org admin / site admin of the organization
-  const allowed = viewer.id === athleteId || isMeasurementWriterRole(await getOrgRole({ ...viewer, role: undefined } as any, organizationId));
+  const allowed = viewer.id === athleteId || isMeasurementWriterRole(await getOrgRole(viewer, organizationId));
   if (!allowed) return [];
   const rows = await db
     .select({
