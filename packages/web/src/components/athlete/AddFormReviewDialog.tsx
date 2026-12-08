@@ -13,6 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { apiClient } from "@/lib/api";
 import { localDateString } from "@/utils/sprint-runs";
+import { toCalendarDate } from "@/utils/date-utils";
+import type { ReviewTarget } from "@/utils/run-reviews";
 import { useCreateFormReview, useUpdateFormReview, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
 import {
   FORM_REVIEW_CUE_MAX,
@@ -51,15 +53,23 @@ interface FormValues {
   summary: string;
   eventId: string | null;
   mediaReleaseConfirmed: boolean;
+  /** AM-FEAT-035: blank = no session. A run id only exists with a session date. */
+  sessionDate: string;
+  runId: string | null;
+  includeOnReports: boolean;
 }
 
-const emptyValues = (): FormValues => ({
+const emptyValues = (prefill?: ReviewTarget): FormValues => ({
   videoUrl: "", title: "", reviewedOn: localDateString(), sprintPhase: null, cue: "", drill: "", summary: "", eventId: null, mediaReleaseConfirmed: false,
+  sessionDate: prefill?.sessionDate ?? "", runId: prefill?.runId ?? null, includeOnReports: false,
 });
 
 /** Blank optional text is "not set" (null), which is what the server expects */
 const blankToNull = (v: string) => (v.trim() === "" ? null : v);
-const normalize = (v: FormValues) => ({ ...v, cue: blankToNull(v.cue), drill: blankToNull(v.drill), summary: blankToNull(v.summary) });
+const normalize = (v: FormValues) => {
+  const sessionDate = blankToNull(v.sessionDate);
+  return { ...v, cue: blankToNull(v.cue), drill: blankToNull(v.drill), summary: blankToNull(v.summary), sessionDate, runId: sessionDate ? v.runId : null };
+};
 
 interface Props {
   open: boolean;
@@ -70,9 +80,11 @@ interface Props {
   defaultOrganizationId?: string | null;
   /** Where this athlete can get a review (from the server) */
   organizationOptions?: Array<{ id: string; name: string }>;
+  /** Adding from a run row: the session date and device run to link */
+  prefill?: ReviewTarget;
 }
 
-export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defaultOrganizationId, organizationOptions = [] }: Props) {
+export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defaultOrganizationId, organizationOptions = [], prefill }: Props) {
   const { toast } = useToast();
   const create = useCreateFormReview();
   const update = useUpdateFormReview(review?.athleteId ?? athlete.id);
@@ -96,10 +108,11 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
       ? {
           videoUrl: review.videoUrl, title: review.title, reviewedOn: review.reviewedOn, sprintPhase: review.sprintPhase,
           cue: review.cue ?? "", drill: review.drill ?? "", summary: review.summary ?? "", eventId: review.eventId, mediaReleaseConfirmed: true,
+          sessionDate: review.sessionDate ?? "", runId: review.runId, includeOnReports: review.includeOnReports,
         }
-      : emptyValues());
+      : emptyValues(prefill));
     setChosenOrganizationId(defaultOrganizationId ?? "");
-  }, [open, review, defaultOrganizationId, reset]);
+  }, [open, review, prefill, defaultOrganizationId, reset]);
 
   // A review never moves. A new one goes to the chosen organization if offered, else to the only one offered, else none.
   const organizationId = review
@@ -128,7 +141,9 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
 
   const onSubmit = handleSubmit(async (values) => {
     if (!organizationId) return;
+    // The resolver already normalized: blank date is null, and a run id never outlives its date
     const fields = {
+      sessionDate: values.sessionDate ?? null, runId: values.runId ?? null, includeOnReports: values.includeOnReports ?? false,
       videoUrl: values.videoUrl, title: values.title, reviewedOn: values.reviewedOn,
       sprintPhase: values.sprintPhase ?? null, cue: values.cue ?? null, drill: values.drill ?? null, summary: values.summary ?? null,
       eventId: values.eventId ?? null,
@@ -219,6 +234,19 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
             </div>
           </div>
 
+          <div className="space-y-1">
+            <Label htmlFor="review-session">Session date (optional)</Label>
+            <Input id="review-session" type="date" {...register("sessionDate", { onChange: () => setValue("runId", null) })} />
+            {watch("runId") && watch("sessionDate") ? (
+              <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                <span>{`Linked to the run on ${toCalendarDate(watch("sessionDate"))?.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) ?? watch("sessionDate")}.`}</span>
+                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setValue("runId", null)}>Remove run link</Button>
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">The training day the clip shows. It appears next to that day's runs.</p>
+            )}
+          </div>
+
           {!!organizationId && (
             <div className="space-y-1">
               <Label htmlFor="review-event">Event (optional)</Label>
@@ -249,6 +277,20 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
           <div className="space-y-1">
             <Label htmlFor="review-summary">Summary</Label>
             <Textarea id="review-summary" rows={4} maxLength={FORM_REVIEW_SUMMARY_MAX} placeholder="What to look for in the video" {...register("summary")} />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-start gap-2">
+              <Controller
+                control={control}
+                name="includeOnReports"
+                render={({ field }) => (
+                  <Checkbox id="review-include" className="mt-0.5" checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} />
+                )}
+              />
+              <Label htmlFor="review-include" className="leading-snug">Include on individual reports</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">Off by default. A report shows the title, focus cue and video link, never the summary.</p>
           </div>
 
           <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">
