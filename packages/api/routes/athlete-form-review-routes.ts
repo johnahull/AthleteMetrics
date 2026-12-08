@@ -278,7 +278,8 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
         await deleteObjects([key]);
         return res.status(404).json(NOT_FOUND);
       }
-      if (marked.firstOfImageOnly) await notifyAthlete(review.athleteId, review.organizationId, req.session.user!.id);
+      // Best effort: the image is stored, so a notification failure must not turn the upload into an error
+      if (marked.firstOfImageOnly) await notifyAthlete(review.athleteId, review.organizationId, req.session.user!.id).catch((error) => console.error("notify after kinogram upload failed:", error));
       res.json({ hasImage: true });
     } catch (error) {
       sendError(res, error, "uploading the image");

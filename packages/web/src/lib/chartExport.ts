@@ -226,9 +226,10 @@ export interface CapturedChart {
 const IMAGE_WAIT_MS = 10_000;
 function imagesLoaded(node: HTMLElement): Promise<unknown> {
   return Promise.all(Array.from(node.querySelectorAll('img')).filter((img) => !img.complete).map((img) => new Promise((resolve) => {
-    img.addEventListener('load', resolve, { once: true });
-    img.addEventListener('error', resolve, { once: true });
-    setTimeout(resolve, IMAGE_WAIT_MS);
+    const done = () => { clearTimeout(timer); resolve(undefined); };
+    const timer = setTimeout(done, IMAGE_WAIT_MS);
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
   })));
 }
 
