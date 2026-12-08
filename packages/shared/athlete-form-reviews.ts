@@ -12,6 +12,7 @@ export const FORM_REVIEW_CUE_MAX = 200;
 export const FORM_REVIEW_DRILL_MAX = 200;
 export const FORM_REVIEW_SUMMARY_MAX = 2000;
 export const FORM_REVIEW_URL_MAX = 300;
+export const FORM_REVIEW_RUN_ID_MAX = 64;
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const WATCH_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
@@ -49,7 +50,17 @@ const fields = {
   drill: text(FORM_REVIEW_DRILL_MAX).nullable().optional(),
   summary: text(FORM_REVIEW_SUMMARY_MAX).nullable().optional(),
   eventId: z.string().uuid().nullable().optional(),
+  // AM-FEAT-035: the training day the clip shows, and optionally the device run (calculationMetadata.runId, a UUID).
+  // Only the bare runId is accepted: client-built run keys (pool|, batch|, row|) change when rows are added.
+  sessionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Invalid date").nullable().optional(),
+  runId: z.string().regex(/^[A-Za-z0-9_-]+$/).max(FORM_REVIEW_RUN_ID_MAX).nullable().optional(),
+  includeOnReports: z.boolean().optional(),
 };
+
+/** A run link only makes sense inside a session; null when the pair is fine. Used by the service, the route and (as a CHECK) the database. */
+export function runLinkIssue(v: { sessionDate?: string | null; runId?: string | null }): string | null {
+  return v.runId && !v.sessionDate ? "A run link needs a session date" : null;
+}
 
 /** Create: organizationId is separate (a review never moves); the release checkbox must be literally true. */
 export const formReviewCreateSchema = z.object({

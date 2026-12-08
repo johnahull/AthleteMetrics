@@ -6,12 +6,12 @@
  * After the loop the athlete gets ONE push and ONE email per call, at most one per 10 minutes (best effort: a failure is logged, never fails the save).
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
-import { athleteFormReviews, events, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
-import { formReviewCreateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { athleteFormReviews, events, measurements, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
+import { formReviewCreateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
@@ -25,7 +25,7 @@ export type FormReviewResult =
   | { status: "created"; review: AthleteFormReview }
   | { status: "duplicate" }
   | { status: "rejected"; reason: "invalid"; errors: z.ZodIssue[] }
-  | { status: "rejected"; reason: "not_found" | "invalid_event" };
+  | { status: "rejected"; reason: "not_found" | "invalid_event" | "invalid_run" };
 
 const NOTIFY_WINDOW_MS = 10 * 60_000;
 // shortcut: in-memory, resets on restart and is per-process; move to the database if the server is ever clustered
@@ -38,6 +38,18 @@ export function resetFormReviewNotificationThrottle(): void {
 export async function eventInOrganization(eventId: string, organizationId: string): Promise<boolean> {
   const [event] = await db.select({ organizationId: events.organizationId }).from(events).where(eq(events.id, eventId));
   return event?.organizationId === organizationId;
+}
+
+/** A verified measurement of this athlete in this organization on that day carries the device run id (the link is checked, never trusted). */
+export async function runInSession(athleteId: string, organizationId: string, sessionDate: string, runId: string): Promise<boolean> {
+  const [row] = await db.select({ id: measurements.id }).from(measurements).where(and(
+    eq(measurements.userId, athleteId),
+    eq(measurements.organizationId, organizationId),
+    eq(measurements.date, sessionDate),
+    eq(measurements.isVerified, true),
+    sql`${measurements.calculationMetadata}->>'runId' = ${runId}`,
+  )).limit(1);
+  return row !== undefined;
 }
 
 export async function createFormReview(items: unknown[], actor: Actor): Promise<{ results: FormReviewResult[] }> {
@@ -67,6 +79,16 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
     }
     if (input.eventId && !(await eventInOrganization(input.eventId, input.organizationId))) {
       results.push({ status: "rejected", reason: "invalid_event" });
+      continue;
+    }
+
+    const linkIssue = runLinkIssue(input);
+    if (linkIssue) {
+      results.push({ status: "rejected", reason: "invalid", errors: [{ code: "custom", path: ["runId"], message: linkIssue }] });
+      continue;
+    }
+    if (input.runId && !(await runInSession(athleteId, input.organizationId, input.sessionDate!, input.runId))) {
+      results.push({ status: "rejected", reason: "invalid_run" });
       continue;
     }
 

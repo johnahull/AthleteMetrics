@@ -15,10 +15,10 @@ import { db } from "../db";
 import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { athleteFormReviews, events, organizations, users } from "@shared/schema";
-import { formReviewUpdateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { formReviewUpdateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
-import { createFormReview, eventInOrganization } from "../services/athlete-form-review-service";
+import { createFormReview, eventInOrganization, runInSession } from "../services/athlete-form-review-service";
 
 const NOT_FOUND = { message: "Form review not found" };
 const DUPLICATE = { message: "This video is already recorded for this athlete" };
@@ -71,6 +71,9 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         summary: athleteFormReviews.summary,
         mediaReleaseConfirmed: athleteFormReviews.mediaReleaseConfirmed,
         reviewedOn: athleteFormReviews.reviewedOn,
+        sessionDate: athleteFormReviews.sessionDate,
+        runId: athleteFormReviews.runId,
+        includeOnReports: athleteFormReviews.includeOnReports,
         createdAt: athleteFormReviews.createdAt,
         updatedAt: athleteFormReviews.updatedAt,
       })
@@ -107,6 +110,7 @@ export function registerAthleteFormReviewRoutes(app: Express) {
         case "rejected":
           if (result.reason === "invalid") return res.status(400).json({ message: "Invalid form review", errors: result.errors });
           if (result.reason === "invalid_event") return res.status(400).json({ message: "Event does not belong to this organization" });
+          if (result.reason === "invalid_run") return res.status(400).json({ message: "That run does not belong to this athlete on the session date" });
           return res.status(404).json(NOT_FOUND);
       }
     } catch (error) {
@@ -135,11 +139,29 @@ export function registerAthleteFormReviewRoutes(app: Express) {
       })();
 
       try {
-        const [updated] = await db.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
-          .where(eq(athleteFormReviews.id, review.id)).returning();
-        // Deleted by someone else between the read above and this update
-        if (!updated) return res.status(404).json(NOT_FOUND);
-        res.json({ review: updated });
+        // The row is locked while the link is checked, so two edits of one row cannot each pass against the other's old state.
+        // The link is validated as the row would be after the update; only a CHANGED link is looked up again, so a form that
+        // posts every field does not fail because an old run was later unverified.
+        const outcome = await db.transaction(async (tx) => {
+          const [locked] = await tx.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
+          if (!locked) return { status: 404 as const }; // deleted by someone else since the read above
+          const link = {
+            sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : locked.sessionDate,
+            runId: rest.runId !== undefined ? rest.runId : locked.runId,
+          };
+          const linkIssue = runLinkIssue(link);
+          if (linkIssue) return { status: 400 as const, message: linkIssue };
+          const changed = link.sessionDate !== locked.sessionDate || link.runId !== locked.runId;
+          if (link.runId && changed && !(await runInSession(locked.athleteId, locked.organizationId, link.sessionDate!, link.runId))) {
+            return { status: 400 as const, message: "That run does not belong to this athlete on the session date" };
+          }
+          const [updated] = await tx.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
+            .where(eq(athleteFormReviews.id, locked.id)).returning();
+          return { status: 200 as const, review: updated };
+        });
+        if (outcome.status === 404) return res.status(404).json(NOT_FOUND);
+        if (outcome.status === 400) return res.status(400).json({ message: outcome.message });
+        res.json({ review: outcome.review });
       } catch (error) {
         if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) return res.status(409).json(DUPLICATE);
         throw error;
