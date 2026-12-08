@@ -762,6 +762,12 @@ The application runs as a **single-process Node.js server** without clustering:
 
 **Security Note**: File upload endpoints validate both MIME types and file extensions to prevent malicious file uploads. Row limits prevent memory exhaustion from large CSV files. For production deployments, consider integrating virus scanning middleware (e.g., ClamAV).
 
+#### Kinogram storage
+- `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` - Private S3-compatible bucket (Railway bucket) for form-review kinogram images. Unless all four are set, image upload answers 503 and everything else works. The bucket must stay private: images are served only through `GET /api/athlete-form-reviews/:id/image`.
+- `BUCKET_REGION` - Region for the S3 client (default: `auto`)
+- `MAX_KINOGRAM_FILE_SIZE` - Maximum kinogram upload in bytes (default: 5242880 / 5MB)
+- See `docs/FORM_REVIEWS.md` (key layout, privacy rules, orphan sweep `npm run media:sweep-orphans`).
+
 #### General API Rate Limit
 - `API_RATE_LIMIT` - Per-user (anonymous: per-IP) requests per 15 minutes across all `/api` routes (default: 600). Must be a positive integer, otherwise the default applies. Route-specific limiters are separate.
 

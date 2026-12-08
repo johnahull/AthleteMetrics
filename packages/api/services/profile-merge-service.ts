@@ -47,6 +47,7 @@ import {
 import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
+import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
 
 /**
  * Result of a merge preview operation
@@ -296,6 +297,7 @@ export class ProfileMergeService extends BaseService {
       };
     }
 
+    let formReviewImageKeysToDelete: string[] = []; // kinograms of dropped (clashing) form reviews, deleted after the commit
     // Execute merge in a serializable transaction
     const result = await db.transaction(async (tx) => {
       // Race condition check: Verify source user hasn't been deleted by another concurrent merge
@@ -553,11 +555,13 @@ export class ProfileMergeService extends BaseService {
       // 8d2. Re-point the source athlete's sprint form reviews in EVERY organization (AM-FEAT-028), like step 8d. A
       // review of a video the target already has in the same organization would break the unique
       // (organization_id, athlete_id, video_id) index: the target's row stays and the source's duplicate is dropped.
-      await tx.delete(athleteFormReviews).where(and(
+      // An image-only review (video_id null) never clashes. A dropped row's kinogram is deleted after the commit; a moved
+      // row keeps its object (the key is organization + review id, neither changes).
+      formReviewImageKeysToDelete = formReviewImageKeys(await tx.delete(athleteFormReviews).where(and(
         eq(athleteFormReviews.athleteId, sourceUserId),
         sql`EXISTS (SELECT 1 FROM ${athleteFormReviews} t WHERE t.athlete_id = ${targetUserId}
           AND t.organization_id = ${athleteFormReviews.organizationId} AND t.video_id = ${athleteFormReviews.videoId})`,
-      ));
+      )).returning(formReviewImageColumns));
       const formReviewsResult = await tx.update(athleteFormReviews)
         .set({ athleteId: targetUserId })
         .where(eq(athleteFormReviews.athleteId, sourceUserId))
@@ -761,6 +765,7 @@ export class ProfileMergeService extends BaseService {
     }, {
       isolationLevel: "serializable",
     });
+    await deleteObjects(formReviewImageKeysToDelete);
 
     return {
       success: true,

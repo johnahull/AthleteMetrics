@@ -15,8 +15,9 @@ export interface FormReviewRow {
   authorName: string | null;
   eventId: string | null;
   eventName: string | null;
-  videoId: string;
-  videoUrl: string;
+  /** null on an image-only review (AM-FEAT-035) */
+  videoId: string | null;
+  videoUrl: string | null;
   source: string;
   title: string;
   sprintPhase: SprintPhase | null;
@@ -30,6 +31,8 @@ export interface FormReviewRow {
   sessionDate: string | null;
   runId: string | null;
   includeOnReports: boolean;
+  /** AM-FEAT-035: a kinogram is on file (GET /api/athlete-form-reviews/:id/image) */
+  hasImage: boolean;
   createdAt: string;
   updatedAt: string;
 }

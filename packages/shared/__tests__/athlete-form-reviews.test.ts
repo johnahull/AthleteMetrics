@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   youtubeVideoId, youtubeCanonicalUrl, formReviewCreateSchema, formReviewUpdateSchema, SPRINT_PHASES,
-  FORM_REVIEW_CUE_MAX, FORM_REVIEW_TITLE_MAX, FORM_REVIEW_RUN_ID_MAX, runLinkIssue,
+  FORM_REVIEW_CUE_MAX, FORM_REVIEW_TITLE_MAX, FORM_REVIEW_RUN_ID_MAX, runLinkIssue, videoOrImageIssue,
 } from '../athlete-form-reviews';
 
 const ID = 'dQw4w9WgXcQ';
@@ -142,5 +142,31 @@ describe('run media link fields (AM-FEAT-035)', () => {
     expect(runLinkIssue({ sessionDate: '2026-10-30', runId: 'r1' })).toBeNull();
     expect(runLinkIssue({ sessionDate: null, runId: null })).toBeNull();
     expect(runLinkIssue({ sessionDate: '2026-10-30' })).toBeNull();
+  });
+});
+
+describe('kinograms (AM-FEAT-035): a review is video-only, image-only or both', () => {
+  const org = '11111111-1111-4111-8111-111111111111';
+  const base = { organizationId: org, title: 'Start drive', reviewedOn: '2026-11-01', mediaReleaseConfirmed: true };
+
+  it('create: videoUrl is optional and nullable but still a YouTube link when present; withImage is a boolean', () => {
+    expect(formReviewCreateSchema.safeParse({ ...base, withImage: true }).success).toBe(true);
+    expect(formReviewCreateSchema.safeParse({ ...base, videoUrl: null, withImage: true }).success).toBe(true);
+    expect(formReviewCreateSchema.safeParse({ ...base, videoUrl: `https://youtu.be/${ID}`, withImage: true }).success).toBe(true);
+    expect(formReviewCreateSchema.safeParse({ ...base, videoUrl: 'https://vimeo.com/1', withImage: true }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...base, withImage: 'yes' }).success).toBe(false);
+    expect(formReviewCreateSchema.safeParse({ ...base, withImage: true, mediaReleaseConfirmed: undefined }).success).toBe(false);
+  });
+
+  it('videoOrImageIssue: needs a link, or the intent to upload an image', () => {
+    expect(videoOrImageIssue({})).toBe('Add a YouTube link or an image');
+    expect(videoOrImageIssue({ videoUrl: null, withImage: false })).toBe('Add a YouTube link or an image');
+    expect(videoOrImageIssue({ videoUrl: null, withImage: true })).toBeNull();
+    expect(videoOrImageIssue({ videoUrl: `https://youtu.be/${ID}` })).toBeNull();
+  });
+
+  it('update: videoUrl null removes the video; withImage is not an update field', () => {
+    expect(formReviewUpdateSchema.safeParse({ videoUrl: null }).success).toBe(true);
+    expect(formReviewUpdateSchema.safeParse({ withImage: true }).success).toBe(false);
   });
 });

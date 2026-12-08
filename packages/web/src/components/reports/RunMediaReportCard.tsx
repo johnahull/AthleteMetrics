@@ -37,17 +37,22 @@ export function RunMediaReportCard({ items, className }: { items: ReportRunMedia
                   <span>{item.runLinked ? 'Run' : 'Session'}</span>
                   {item.sprintPhase && <span>{PHASE_LABEL[item.sprintPhase]}</span>}
                 </div>
-                <a
-                  href={item.videoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 font-medium text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Video className="h-4 w-4 shrink-0" aria-hidden />
-                  {item.title}
-                </a>
+                {item.videoUrl ? (
+                  <a
+                    href={item.videoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 font-medium text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Video className="h-4 w-4 shrink-0" aria-hidden />
+                    {item.title}
+                  </a>
+                ) : (
+                  <span className="font-medium text-gray-900">{item.title}</span>
+                )}
                 {item.cue && <div className="text-sm text-gray-800">{`Focus: ${item.cue}`}</div>}
-                <div className="break-all text-xs text-gray-600">{shown(item.videoUrl)}</div>
+                {item.videoUrl && <div className="break-all text-xs text-gray-600">{shown(item.videoUrl)}</div>}
+                {item.hasImage && <div className="text-xs text-gray-600">Kinogram on file</div>}
               </li>
             ))}
           </ul>

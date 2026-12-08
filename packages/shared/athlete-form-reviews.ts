@@ -3,7 +3,8 @@ import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 
 /**
- * Sprint form reviews (AM-FEAT-028): one row per YouTube video per athlete, posted by a coach.
+ * Sprint form reviews (AM-FEAT-028): one row per YouTube video per athlete, posted by a coach. Since AM-FEAT-035 a review
+ * may instead (or also) carry a kinogram image, uploaded separately after the row is created.
  * The client sends a URL; the server derives videoId and rebuilds the stored URL from it (the client never supplies either).
  */
 export const SPRINT_PHASES = ["start", "acceleration", "transition", "max_velocity", "other"] as const;
@@ -42,7 +43,8 @@ export const youtubeCanonicalUrl = (videoId: string) => `https://www.youtube.com
 const text = (max: number) => z.string().transform(stripControlChars).pipe(z.string().min(1).max(max));
 
 const fields = {
-  videoUrl: z.string().max(FORM_REVIEW_URL_MAX).refine((v) => youtubeVideoId(v) !== null, "Enter a YouTube link (youtube.com or youtu.be)"),
+  // AM-FEAT-035: optional, a review may be image-only (a kinogram); null on update removes the video
+  videoUrl: z.string().max(FORM_REVIEW_URL_MAX).refine((v) => youtubeVideoId(v) !== null, "Enter a YouTube link (youtube.com or youtu.be)").nullable().optional(),
   title: text(FORM_REVIEW_TITLE_MAX),
   reviewedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Invalid date"),
   sprintPhase: z.enum(SPRINT_PHASES).nullable().optional(),
@@ -62,11 +64,17 @@ export function runLinkIssue(v: { sessionDate?: string | null; runId?: string | 
   return v.runId && !v.sessionDate ? "A run link needs a session date" : null;
 }
 
-/** Create: organizationId is separate (a review never moves); the release checkbox must be literally true. */
+/** A new review needs a video, or withImage: the client creates the row and then uploads the kinogram. null when fine. */
+export function videoOrImageIssue(v: { videoUrl?: string | null; withImage?: boolean }): string | null {
+  return v.videoUrl || v.withImage === true ? null : "Add a YouTube link or an image";
+}
+
+/** Create: organizationId is separate (a review never moves); the release checkbox (it covers kinograms too) must be literally true. */
 export const formReviewCreateSchema = z.object({
   ...fields,
   organizationId: z.string().uuid(),
   mediaReleaseConfirmed: z.literal(true),
+  withImage: z.boolean().optional(),
 }).strict();
 
 /** Update: any editable field; neither the organization nor the release flag can change. */

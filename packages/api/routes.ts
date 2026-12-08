@@ -958,7 +958,7 @@ export async function registerRoutes(app: Express) {
   // Register OAuth routes - BEFORE other routes
   registerOAuthRoutes(app);
   // Register new refactored routes - AFTER session middleware
-  registerAllRoutes(app);
+  registerAllRoutes(app, { uploadLimiter });
 
   // Email validation function
   const isValidEmail = (value: string): boolean => {

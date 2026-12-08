@@ -60,6 +60,7 @@ const review = (over: Partial<FormReviewRow>): FormReviewRow => ({
   sessionDate: null,
   runId: null,
   includeOnReports: false,
+  hasImage: false,
   createdAt: "2026-03-05T12:00:00.000Z",
   updatedAt: "2026-03-05T12:00:00.000Z",
   ...over,
@@ -100,6 +101,14 @@ describe("FormReviewsCard", () => {
     renderCard();
     expect(screen.getByTestId("no-form-reviews")).toBeInTheDocument();
     expect(screen.getByTestId("add-form-review-button")).toBeInTheDocument();
+  });
+
+  it("an image-only review shows no YouTube thumbnail or link", () => {
+    query = { isSuccess: true, data: [review({ videoId: null, videoUrl: null, hasImage: true })] };
+    renderCard();
+    expect(screen.getByTestId("form-review")).toHaveTextContent("30m acceleration, rep 3");
+    expect(screen.queryByText(/Watch on YouTube/)).toBeNull();
+    expect(document.querySelector('img[src*="ytimg"]')).toBeNull();
   });
 
   it("athlete empty state, no add button", () => {

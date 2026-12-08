@@ -42,6 +42,7 @@
     "test:testing": "playwright test --config=playwright.testing.config.ts",
     "test:testing:validate": "playwright test tests/e2e/validate-staging.spec.ts --config=playwright.testing.config.ts",
     "test:sendgrid": "tsx scripts/test-sendgrid.ts",
+    "media:sweep-orphans": "tsx scripts/sweep-orphan-form-review-images.ts",
     "deploy:testing": "node scripts/validate-testing-env.js && railway up --environment testing --service athletemetrics-testing",
     "logs:testing": "railway logs --environment testing",
     "shell:testing": "railway run --environment testing bash",
@@ -107,6 +108,7 @@
   "dependencies": {
     "@anthropic-ai/claude-code": "^2.1.92",
     "@anthropic-ai/sdk": "^1.11.0",
+    "@aws-sdk/client-s3": "^3.1186.0",
     "@google/generative-ai": "^0.24.1",
     "@react-pdf/renderer": "^4.3.1",
     "@types/canvas-confetti": "^1.9.0",

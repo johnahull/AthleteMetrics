@@ -2,7 +2,8 @@
 export interface PlaceableReview {
   id: string;
   title: string;
-  videoUrl: string;
+  /** null on an image-only review */
+  videoUrl: string | null;
   sessionDate: string | null;
   runId: string | null;
   organizationId?: string | null;

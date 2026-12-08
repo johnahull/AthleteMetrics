@@ -63,6 +63,8 @@
 
 > 0193 (`session_date`, `run_id` and `include_on_reports` on `athlete_form_reviews`, AM-FEAT-035 run media: the training day a form review shows, the device run on that day (`calculationMetadata.runId`, checked by the service, no FK), and the coach's opt-in to the individual report; CHECK `athlete_form_reviews_run_needs_session` and an index on (athlete, organization, session date); `_down` drops them) is provisional: renumber at merge if another branch lands 0193 first (file, `_down`, test `migration-0193-form-review-run-link`, tracking row, this line). Needs 0189.
 
+> 0194 (`has_image` on `athlete_form_reviews`, NOT NULL DEFAULT false, and `video_id` / `video_url` made nullable, AM-FEAT-035 run media: a review is video-only, image-only or both; the kinogram itself lives in the private bucket at `form-reviews/<organization_id>/<id>.jpg`; `_down` restores NOT NULL and drops `has_image`, and refuses while an image-only review exists) is provisional: renumber at merge if another branch lands 0194 first (file, `_down`, test `migration-0194-form-review-image`, tracking row, this line). Needs 0189.
+
 ## Current State (2025-10-30)
 
 ### Overview

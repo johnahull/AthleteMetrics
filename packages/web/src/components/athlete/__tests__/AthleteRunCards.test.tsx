@@ -30,6 +30,12 @@ describe('AthleteRunCards', () => {
     expect(screen.queryByRole('button', { name: /add form review/i })).not.toBeInTheDocument();
   });
 
+  it('an image-only review on the run has no video link (the image is shown by a later change)', () => {
+    reviewsData = { reviews: [{ ...review, videoUrl: null }], writableOrganizations: [] };
+    render(<AthleteRunCards athleteId="a1" athleteName="Sam" measurements={measurements} canAdd={false} />);
+    expect(screen.queryByLabelText(/form review video/i)).not.toBeInTheDocument();
+  });
+
   it('coach: the add button opens the dialog prefilled with the run', async () => {
     render(<AthleteRunCards athleteId="a1" athleteName="Sam" measurements={measurements} canAdd />);
     await userEvent.click(screen.getByRole('button', { name: /add form review for the run on/i }));

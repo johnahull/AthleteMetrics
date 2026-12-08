@@ -11,7 +11,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
 import { athleteFormReviews, events, measurements, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
-import { formReviewCreateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { formReviewCreateSchema, runLinkIssue, videoOrImageIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
@@ -63,7 +63,12 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       results.push({ status: "rejected", reason: "invalid", errors: parsed.error.issues });
       continue;
     }
-    const { athleteId, videoUrl, ...input } = parsed.data;
+    const { athleteId, videoUrl, withImage, ...input } = parsed.data;
+    const mediaIssue = videoOrImageIssue({ videoUrl, withImage });
+    if (mediaIssue) {
+      results.push({ status: "rejected", reason: "invalid", errors: [{ code: "custom", path: ["videoUrl"], message: mediaIssue }] });
+      continue;
+    }
 
     if (!isMeasurementWriterRole(await getOrgRole(actor, input.organizationId))) {
       results.push({ status: "rejected", reason: "not_found" });
@@ -92,9 +97,10 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       continue;
     }
 
-    const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
+    // the schema already proved a present link parses; an image-only review (withImage) has no video until the coach adds one
+    const videoId = videoUrl ? youtubeVideoId(videoUrl)! : null;
     const [review] = await db.insert(athleteFormReviews)
-      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: youtubeCanonicalUrl(videoId) })
+      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: videoId && youtubeCanonicalUrl(videoId) })
       .onConflictDoNothing({ target: [athleteFormReviews.organizationId, athleteFormReviews.athleteId, athleteFormReviews.videoId] })
       .returning();
     if (!review) {

@@ -13,10 +13,10 @@ export function RunReviewActions({ reviews, date, onAdd }: { reviews: PlaceableR
   if (reviews.length === 0 && !onAdd) return null;
   return (
     <span className="ml-2 inline-flex items-center gap-1 align-middle">
-      {reviews.map(r => (
+      {reviews.filter(r => r.videoUrl).map(r => (
         <a
           key={r.id}
-          href={r.videoUrl}
+          href={r.videoUrl!}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={`Form review video: ${r.title}`}

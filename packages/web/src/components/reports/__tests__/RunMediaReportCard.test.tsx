@@ -6,7 +6,7 @@ import type { ReportRunMedia } from '@shared/report-run-media-types';
 
 const item = (id: string, over: Partial<ReportRunMedia> = {}): ReportRunMedia => ({
   id, sessionDate: '2026-10-25', runLinked: true, title: `Title ${id}`, cue: 'Tall hips', sprintPhase: 'acceleration',
-  videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, ...over,
+  videoUrl: `https://www.youtube.com/watch?v=${id.padEnd(11, 'x')}`, hasImage: false, ...over,
 });
 
 describe('RunMediaReportCard', () => {
@@ -47,5 +47,12 @@ describe('RunMediaReportCard', () => {
   it('renders nothing for no items', () => {
     const { container } = render(<RunMediaReportCard items={[]} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('an image-only item has its title and cue but no link, and says a kinogram is on file', () => {
+    render(<RunMediaReportCard items={[item('k', { videoUrl: null, hasImage: true })]} />);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('Title k')).toBeInTheDocument();
+    expect(screen.getByText('Kinogram on file')).toBeInTheDocument();
   });
 });
