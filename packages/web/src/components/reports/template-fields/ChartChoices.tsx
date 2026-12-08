@@ -36,6 +36,7 @@ export function ChartChoices({ items, value, onChange, onLevelChange, isDisabled
         if (isRunSection(key)) {
           // Callers pass a fully resolved charts object. An absent key means ON (mirroring the checkbox default
           // below) and then resolves to the LEGACY level (sprint Every run, flying Summary), never Off.
+          // So an old template with sprint runs on and no level shows Every run, and the public-link warning, on load: the intended legacy nudge.
           const effectiveOn = value?.[key] ?? true;
           const level = runLevel({ ...value, [key]: effectiveOn }, key);
           // A stored flying 'full' (API or old template) shows as Summary, which is what it renders

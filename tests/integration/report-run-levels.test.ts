@@ -96,8 +96,7 @@ describe('report run levels', () => {
     expect(created.status).toBe(201);
     expect((await getReport(created.id!)).body.config.charts).toEqual(charts);
 
-    const updatedCharts = { ...charts, sprintRunsDetail: 'full', flyRuns: false };
-    delete (updatedCharts as Record<string, unknown>).flyRunsDetail;
+    const { flyRunsDetail: _removed, ...updatedCharts } = { ...charts, sprintRunsDetail: 'full', flyRuns: false };
     const put = await request(app).put(`/api/reports/${created.id!}`).set('Cookie', cookie)
       .send({ config: { ...config(updatedCharts), athleteIds: undefined, athleteId } });
     expect(put.status).toBe(200);

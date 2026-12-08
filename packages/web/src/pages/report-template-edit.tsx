@@ -230,7 +230,7 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
         </div>
 
         {unavailableCount > 0 && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" data-testid="availability-notice" className="text-sm text-muted-foreground">
             {unavailableCount} {unavailableCount === 1 ? "item is" : "items are"} no longer available. {unavailableCount === 1 ? "It stays" : "They stay"} in the template until you remove {unavailableCount === 1 ? "it" : "them"}.
           </p>
         )}

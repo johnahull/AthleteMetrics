@@ -88,6 +88,12 @@ beforeEach(() => {
 });
 
 const save = () => screen.getByRole("button", { name: "Save template" });
+// A stored template without a run level also shows the public-link warning, a second role=status
+const availabilityNotice = () => {
+  const notice = screen.getByTestId("availability-notice");
+  expect(notice).toHaveAttribute("role", "status");
+  return notice;
+};
 
 describe("new template", () => {
   it("creates with the typed fields and goes back to the list", async () => {
@@ -133,7 +139,7 @@ describe("edit template", () => {
     expect(screen.getByLabelText(/Template name/)).toHaveValue("Speed block");
     expect(screen.getByText("Unavailable: OLD_METRIC")).toBeInTheDocument();
     expect(screen.getByText(/Unavailable benchmark/)).toBeInTheDocument();
-    expect(screen.getAllByRole("status").find((s) => /no longer available/.test(s.textContent ?? ""))).toHaveTextContent("2 items are no longer available");
+    expect(availabilityNotice()).toHaveTextContent("2 items are no longer available");
     await userEvent.click(screen.getByRole("checkbox", { name: /40-yard dash/ }));
     await userEvent.click(save());
     expect(mockUpdate).toHaveBeenCalledWith({
@@ -163,7 +169,7 @@ describe("edit template", () => {
   it("counts a deleted (404) benchmark set as unavailable and still allows saving", async () => {
     setDetails.mockReturnValue({ queries: [{ isSuccess: false, isError: true }], ready: false, failed: false, goneIds: ["set-a"] });
     render(<ReportTemplateEdit />);
-    expect(screen.getAllByRole("status").find((s) => /no longer available/.test(s.textContent ?? ""))).toHaveTextContent("3 items are no longer available");
+    expect(availabilityNotice()).toHaveTextContent("3 items are no longer available");
     expect(save()).toBeEnabled();
   });
 
