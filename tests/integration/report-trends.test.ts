@@ -483,12 +483,14 @@ describe("tracking metrics have no better direction (#805)", () => {
       },
       teamTrends: {
         [SITE_TRACK]: { teamSeries: [], athleteSeries: [], direction: 'higher', delta: { from: 1, to: 2, pct: 100 }, benchmark: { kind: 'none' } },
+        VERTICAL_JUMP: { teamSeries: [], athleteSeries: [], direction: 'higher', delta: { from: 1, to: 2, pct: 100 }, benchmark: { kind: 'none' } },
       },
     };
     const served: any = await new ReportService().orderForResponse(stored, testOrg.id);
 
     expect(served.trends[SITE_TRACK].direction).toBe('none');
     expect(served.teamTrends[SITE_TRACK].direction).toBe('none');
+    expect(served.teamTrends.VERTICAL_JUMP.direction).toBe('higher');
     expect(served.trends.VERTICAL_JUMP.direction).toBe('higher');
   });
 });

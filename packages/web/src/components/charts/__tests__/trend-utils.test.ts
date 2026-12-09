@@ -192,5 +192,6 @@ describe("tracking metrics (direction 'none')", () => {
     expect(formatChange({ from: 10, to: 12.25 })).toBe('+2.25');
     // a duration-format tracking metric shows the change as mm:ss too, not raw seconds
     expect(formatChange({ from: 60, to: 72 }, 's', { unit: 's', displayFormat: 'duration', decimalPrecision: 0 })).toBe('+0:12');
+    expect(formatChange({ from: 72, to: 60 }, 's', { unit: 's', displayFormat: 'duration', decimalPrecision: 0 })).toBe('-0:12');
   });
 });

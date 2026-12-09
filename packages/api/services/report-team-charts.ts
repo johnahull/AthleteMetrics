@@ -50,8 +50,9 @@ export function assembleTeamTrends(
 
   for (const metric of metrics) {
     const direction = directions[metric] ?? 'higher';
+    // 'none' (tracking metric) has no better side: never used to pick a best (same-day rows are averaged below)
     const isBetter = (candidate: number, current: number) =>
-      direction === 'lower' ? candidate < current : candidate > current;
+      direction === 'none' ? false : direction === 'lower' ? candidate < current : candidate > current;
 
     const parsedRows = rowsByAthlete
       .filter(r => r.metric === metric)
