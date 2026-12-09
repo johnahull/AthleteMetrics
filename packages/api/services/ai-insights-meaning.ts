@@ -53,7 +53,7 @@ export function hasFamilyTestFlag(reportData: ReportData): boolean {
 
 // Result codes a sprint goal is built from: start (first 10-20 yards) and top speed (fly times, top speed)
 const START_CODES = ['DASH_10YD', 'DASH_10M', 'DASH_20YD', 'DASH_20M'];
-const TOP_SPEED_CODES = ['FLY10_TIME', 'FLY10M_TIME', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30', 'TOP_SPEED', 'TOP_SPEED_MPH'];
+const TOP_SPEED_CODES = ['FLY10_TIME', 'FLY10M_TIME', 'FLY10_TIME_RI15', 'FLY10_TIME_RI30', 'FLY20_TIME', 'TOP_SPEED', 'TOP_SPEED_MPH'];
 
 const GOAL_UNIT = '(?:yd|yds|yard|yards|y|m|meter|meters|metre|metres|dash|sprint)';
 // "60 yd", "40-yard dash", "100m"; or a time before the distance: "7.0 60", "7.0-7.1 s 60", "a 4.6 40"

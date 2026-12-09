@@ -89,6 +89,25 @@ describe('insertReportSchema / updateReportSchema — config.charts', () => {
   });
 });
 
+describe('insertReportSchema / updateReportSchema — config.charts.flyRuns', () => {
+  it('insert and update schemas retain charts.flyRuns (no silent stripping)', () => {
+    const inserted = insertReportSchema.parse({
+      organizationId: 'org-1',
+      name: 'Individual Report',
+      reportType: 'individual',
+      config: {
+        timeframe: { type: 'preset', preset: 'season' },
+        metrics: ['FLY10_TIME'],
+        charts: { flyRuns: true },
+      },
+    });
+    expect(inserted.config.charts).toEqual({ flyRuns: true });
+
+    const updated = updateReportSchema.parse({ config: { charts: { flyRuns: false } } });
+    expect(updated.config?.charts).toEqual({ flyRuns: false });
+  });
+});
+
 describe('insertReportSchema / updateReportSchema — config.groupComparison', () => {
   const base = { organizationId: 'org-1', name: 'R', reportType: 'individual' as const };
   const timeframe = { type: 'preset' as const, preset: 'season' as const };
@@ -110,5 +129,26 @@ describe('insertReportSchema / updateReportSchema — config.groupComparison', (
       ...base,
       config: { timeframe, metrics: ['VERTICAL_JUMP'], groupComparison: 'no' },
     })).toThrow();
+  });
+});
+
+describe('insertReportSchema / updateReportSchema — run level keys', () => {
+  const insert = (charts: object) => insertReportSchema.safeParse({
+    organizationId: 'org-1',
+    name: 'Individual Report',
+    reportType: 'individual',
+    config: { timeframe: { type: 'preset', preset: 'year' }, metrics: ['DASH_40YD'], charts },
+  });
+
+  it('retains sprintRunsDetail and flyRunsDetail (no silent stripping)', () => {
+    const charts = { sprintRuns: true, sprintRunsDetail: 'summary', flyRuns: true, flyRunsDetail: 'full' };
+    const inserted = insert(charts);
+    expect(inserted.success && inserted.data.config.charts).toEqual(charts);
+    expect(updateReportSchema.parse({ config: { charts } }).config?.charts).toEqual(charts);
+  });
+
+  it('rejects a level that is not summary or full', () => {
+    expect(insert({ sprintRuns: true, sprintRunsDetail: 'off' }).success).toBe(false);
+    expect(updateReportSchema.safeParse({ config: { charts: { flyRunsDetail: 'every' } } }).success).toBe(false);
   });
 });

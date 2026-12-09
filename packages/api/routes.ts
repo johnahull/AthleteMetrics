@@ -93,7 +93,7 @@ const handleError = (error: unknown, res: Response, operation: string, statusCod
   if (error instanceof z.ZodError) {
     return res.status(400).json({ 
       message: "Validation error", 
-      errors: error.errors 
+      errors: error.issues 
     });
   }
   
@@ -958,7 +958,7 @@ export async function registerRoutes(app: Express) {
   // Register OAuth routes - BEFORE other routes
   registerOAuthRoutes(app);
   // Register new refactored routes - AFTER session middleware
-  registerAllRoutes(app);
+  registerAllRoutes(app, { uploadLimiter });
 
   // Email validation function
   const isValidEmail = (value: string): boolean => {

@@ -11,7 +11,7 @@ vi.mock('../../db', () => {
 });
 vi.mock('../../utils/metric-type', () => ({
   getMetricTypes: async (codes: string[]) =>
-    Object.fromEntries(codes.map(c => [c, ['FLY10_TIME', 'MILE_TIME'].includes(c) ? 'lower_is_better' : 'higher_is_better'])),
+    Object.fromEntries(codes.map(c => [c, ['FLY10_TIME', 'MILE_TIME'].includes(c) ? 'lower_is_better' : c === 'WEIGHT_LBS' ? 'tracking' : 'higher_is_better'])),
 }));
 
 import { buildReportDataForAI } from '../report-routes';
@@ -456,6 +456,21 @@ describe('buildReportDataForAI — trends', () => {
     expect(data.improvements).toEqual([{ metric: '10-Yard Fly', improvement: 'improved 5.0% (from 1.60 s to 1.52 s)' }]);
     expect(data.concerns).toContainEqual({ metric: 'Vertical Jump', concern: 'declined 1.8% (from 28.00 in to 27.50 in)' });
     expect(data.keyFacts).toContain('Biggest change: 10-Yard Fly, improved 5.0% (from 1.60 s to 1.52 s)');
+  });
+
+  it('individual: a tracking metric (weight) is never an improvement, concern or biggest change', async () => {
+    const withWeight = individualData({
+      trends: {
+        ...trends,
+        WEIGHT_LBS: { series: [{ date: '2024-01-15', value: 96 }, { date: '2024-03-15', value: 110 }], direction: 'none', delta: { from: 96, to: 110, pct: 14.6 } },
+      },
+    });
+    withWeight.athlete.measurements = { ...withWeight.athlete.measurements, WEIGHT_LBS: 110 } as any;
+    const data = await buildReportDataForAI(trendsOn(individualReport), 'u1', service(withWeight));
+    expect(JSON.stringify(data.improvements)).not.toContain('WEIGHT');
+    expect(data.improvements).toEqual([{ metric: '10-Yard Fly', improvement: 'improved 5.0% (from 1.60 s to 1.52 s)' }]);
+    expect(data.keyFacts).toContain('Biggest change: 10-Yard Fly, improved 5.0% (from 1.60 s to 1.52 s)');
+    expect(JSON.stringify(data.concerns)).not.toContain('110');
   });
 
   it('individual: trends present but the trends chart is off, so the prompt shows no change and no history', async () => {

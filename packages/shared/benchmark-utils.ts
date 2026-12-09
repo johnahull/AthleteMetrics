@@ -116,6 +116,23 @@ export function cutoffTiersToBands<T extends TierBounds>(tiers: T[]): T[] {
 }
 
 /**
+ * The value that reaches the next better tier (the largest tierOrder below `tierOrder`): its max when lower is
+ * better (the value must come down to it), its min when higher is better, each falling back to the other bound.
+ * Null at the best tier, for an unknown tier, or when the next tier has no bound. One rule for the server's
+ * dashboard standing and the web's evaluateTierStanding.
+ */
+export function nextTierBoundary(
+  tiers: Pick<TierBounds, 'tierOrder' | 'minValue' | 'maxValue'>[],
+  tierOrder: number | null | undefined,
+  lowerIsBetter: boolean,
+): number | null {
+  if (tierOrder == null) return null;
+  const next = tiers.filter((t) => t.tierOrder < tierOrder).sort((a, b) => b.tierOrder - a.tierOrder)[0];
+  if (!next) return null;
+  return (lowerIsBetter ? (next.maxValue ?? next.minValue) : (next.minValue ?? next.maxValue)) ?? null;
+}
+
+/**
  * Boundary text for each tier, from its min/max only (same order as `tiers`): "4.6–4.8 s", or for an
  * open band "> 5.2 s" / "< 25 in" when a better tier owns that boundary (a shared boundary belongs to
  * the better tier), otherwise the inclusive "≤ 4.6 s" / "≥ 30 in". A tier with no bounds gets "". Duration metrics print

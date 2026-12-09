@@ -9,8 +9,9 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { getOrgRole } from "@/lib/org-roles";
 import { toCalendarDate } from "@/utils/date-utils";
-import { useDeleteFormReview, useFormReviews, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
+import { formReviewImageUrl, useDeleteFormReview, useFormReviews, type FormReviewRow } from "@/lib/athlete-form-reviews-api";
 import { AddFormReviewDialog, PHASE_LABEL } from "./AddFormReviewDialog";
+import { KinogramButton } from "./KinogramButton";
 
 interface Props {
   athleteId: string;
@@ -42,7 +43,7 @@ function Thumbnail({ review }: { review: FormReviewRow }) {
   const [failed, setFailed] = useState(false);
   return (
     <a
-      href={review.videoUrl}
+      href={review.videoUrl ?? undefined}
       target="_blank"
       rel="noopener noreferrer"
       tabIndex={-1}
@@ -84,7 +85,17 @@ function ReviewRow({
   const date = toCalendarDate(review.reviewedOn);
   return (
     <li className="flex flex-col gap-3 py-4 sm:flex-row" data-testid="form-review">
-      <Thumbnail review={review} />
+      {review.videoId && <Thumbnail review={review} />}
+      {review.hasImage && (
+        <KinogramButton
+          id={review.id}
+          title={review.title}
+          updatedAt={review.updatedAt}
+          className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-44"
+        >
+          <img src={formReviewImageUrl(review.id, review.updatedAt)} alt="" loading="lazy" className="h-full w-full object-contain" />
+        </KinogramButton>
+      )}
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           {isNew && (
@@ -104,7 +115,7 @@ function ReviewRow({
               {canDelete && (
                 <ConfirmationDialog
                   title="Delete this form review?"
-                  description="This removes the review for the athlete. The video stays on YouTube."
+                  description="This removes the review and its kinogram for the athlete. A video stays on YouTube."
                   confirmText="Delete"
                   onConfirm={() => onDelete(review.id)}
                 >
@@ -125,14 +136,16 @@ function ReviewRow({
         {review.cue && <p className="text-sm"><span className="font-medium">Focus: </span>{review.cue}</p>}
         {review.drill && <p className="text-sm"><span className="font-medium">Drill: </span>{review.drill}</p>}
         {review.summary && <p className="whitespace-pre-wrap text-sm text-foreground">{review.summary}</p>}
-        <a
-          href={review.videoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline"
-        >
-          Watch on YouTube <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-        </a>
+        {review.videoUrl && (
+          <a
+            href={review.videoUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline"
+          >
+            Watch on YouTube <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+          </a>
+        )}
       </div>
     </li>
   );

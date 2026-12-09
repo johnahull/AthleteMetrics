@@ -4,6 +4,7 @@ import type { BalanceLine } from "./balance";
 import type { EvalMetricKey } from "./metric-key-map";
 import type { RetestTrend } from "./retest";
 import type { AgeGroupMatch, AverageComparison } from "./tier-match";
+import type { Band, TrendBand } from "../result-note";
 
 /**
  * The pure eval report model (AM-FEAT-019). A renderer draws it; nothing here reads the database.
@@ -47,6 +48,12 @@ export interface EvalMetricResult {
   /** Per-metric college gauge switch; the report-wide switch is selection.collegeGauge */
   collegeGauge: boolean;
   trend: RetestTrend | null;
+  /** AM-FEAT-033 status chip band; null/absent = no chip (no comparison, no typical error, or an excluded metric) */
+  band?: Band | null;
+  /** Trend chip, shown only when the change beats the typical error and the tests are 28+ days apart */
+  trendBand?: TrendBand | null;
+  /** One status sentence under the metric; null/absent = none */
+  note?: string | null;
 }
 
 export interface EvalReportModel {

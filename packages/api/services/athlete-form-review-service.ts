@@ -6,12 +6,12 @@
  * After the loop the athlete gets ONE push and ONE email per call, at most one per 10 minutes (best effort: a failure is logged, never fails the save).
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
-import { athleteFormReviews, events, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
-import { formReviewCreateSchema, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { athleteFormReviews, events, measurements, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
+import { formReviewCreateSchema, runLinkIssue, videoOrImageIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
@@ -25,7 +25,7 @@ export type FormReviewResult =
   | { status: "created"; review: AthleteFormReview }
   | { status: "duplicate" }
   | { status: "rejected"; reason: "invalid"; errors: z.ZodIssue[] }
-  | { status: "rejected"; reason: "not_found" | "invalid_event" };
+  | { status: "rejected"; reason: "not_found" | "invalid_event" | "invalid_run" };
 
 const NOTIFY_WINDOW_MS = 10 * 60_000;
 // shortcut: in-memory, resets on restart and is per-process; move to the database if the server is ever clustered
@@ -40,6 +40,18 @@ export async function eventInOrganization(eventId: string, organizationId: strin
   return event?.organizationId === organizationId;
 }
 
+/** A verified measurement of this athlete in this organization on that day carries the device run id (the link is checked, never trusted). */
+export async function runInSession(athleteId: string, organizationId: string, sessionDate: string, runId: string): Promise<boolean> {
+  const [row] = await db.select({ id: measurements.id }).from(measurements).where(and(
+    eq(measurements.userId, athleteId),
+    eq(measurements.organizationId, organizationId),
+    eq(measurements.date, sessionDate),
+    eq(measurements.isVerified, true),
+    sql`${measurements.calculationMetadata}->>'runId' = ${runId}`,
+  )).limit(1);
+  return row !== undefined;
+}
+
 export async function createFormReview(items: unknown[], actor: Actor): Promise<{ results: FormReviewResult[] }> {
   const memberOrgs = new Map<string, Set<string>>(); // athleteId -> organization ids where they are an athlete
   const createdByAthlete = new Map<string, string>(); // athleteId -> organizationId of a created row
@@ -51,7 +63,12 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       results.push({ status: "rejected", reason: "invalid", errors: parsed.error.issues });
       continue;
     }
-    const { athleteId, videoUrl, ...input } = parsed.data;
+    const { athleteId, videoUrl, withImage, ...input } = parsed.data;
+    const mediaIssue = videoOrImageIssue({ videoUrl, withImage });
+    if (mediaIssue) {
+      results.push({ status: "rejected", reason: "invalid", errors: [{ code: "custom", path: ["videoUrl"], message: mediaIssue }] });
+      continue;
+    }
 
     if (!isMeasurementWriterRole(await getOrgRole(actor, input.organizationId))) {
       results.push({ status: "rejected", reason: "not_found" });
@@ -70,17 +87,29 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
       continue;
     }
 
-    const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
+    const linkIssue = runLinkIssue(input);
+    if (linkIssue) {
+      results.push({ status: "rejected", reason: "invalid", errors: [{ code: "custom", path: ["runId"], message: linkIssue }] });
+      continue;
+    }
+    if (input.runId && !(await runInSession(athleteId, input.organizationId, input.sessionDate!, input.runId))) {
+      results.push({ status: "rejected", reason: "invalid_run" });
+      continue;
+    }
+
+    // the schema already proved a present link parses; an image-only review (withImage) has no video until the coach adds one
+    const videoId = videoUrl ? youtubeVideoId(videoUrl)! : null;
     const [review] = await db.insert(athleteFormReviews)
-      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: youtubeCanonicalUrl(videoId) })
+      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: videoId && youtubeCanonicalUrl(videoId) })
       .onConflictDoNothing({ target: [athleteFormReviews.organizationId, athleteFormReviews.athleteId, athleteFormReviews.videoId] })
       .returning();
     if (!review) {
       results.push({ status: "duplicate" });
       continue;
     }
-    // One nudge per athlete per call: the first created row's organization (its push settings) applies.
-    if (!createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
+    // One nudge per athlete per call: the first created row's organization (its push settings) applies. An image-only
+    // review is announced by the image route once its image is on file, so a failed upload (rolled back) never notifies.
+    if (videoId && !createdByAthlete.has(athleteId)) createdByAthlete.set(athleteId, review.organizationId);
     results.push({ status: "created", review });
   }
 
@@ -95,7 +124,7 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
  * Same rule as report sharing for children: an under-13 athlete (or one with no date of birth) is not messaged at their
  * account; the review is still saved and shown in the app.
  */
-async function notifyAthlete(athleteId: string, organizationId: string, actorId: string): Promise<void> {
+export async function notifyAthlete(athleteId: string, organizationId: string, actorId: string): Promise<void> {
   const now = Date.now();
   const last = lastNotifiedAt.get(athleteId);
   if (last !== undefined && now - last < NOTIFY_WINDOW_MS) return; // spam guard: the review is saved, the nudge is not repeated

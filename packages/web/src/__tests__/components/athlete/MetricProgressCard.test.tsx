@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
@@ -93,173 +93,144 @@ describe('MetricProgressCard', () => {
     });
   });
 
-  describe('Trend Indicators - Time Metrics (lower is better)', () => {
-    it('should show improving trend with green color when times decrease', () => {
-      const improvingMeasurements = [
-        { value: 1.60, date: '2023-12-15' },
-        { value: 1.55, date: '2023-12-20' },
-        { value: 1.52, date: '2023-12-25' },
-        { value: 1.50, date: '2023-12-28' },
-        { value: 1.48, date: '2024-01-01' },
-        { value: 1.45, date: '2024-01-05' },
-        { value: 1.42, date: '2024-01-10' },
+  describe('Trend Indicators - Time Metrics (lower is better): latest vs previous test day', () => {
+    it('shows "Better than last test" when the latest time is faster beyond the noise band', () => {
+      const measurements = [
+        { value: 1.20, date: '2023-12-15' },
+        { value: 1.45, date: '2024-01-10' },
         { value: 1.40, date: '2024-01-15' },
       ];
 
-      render(
-        <MetricProgressCard
-          metric="FLY10_TIME"
-          displayName="10-Yard Fly Time"
-          measurements={improvingMeasurements}
-          units="s"
-        />
-      );
+      render(<MetricProgressCard metric="FLY10_TIME" displayName="10-Yard Fly Time" measurements={measurements} units="s" />);
 
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/improving/i);
-      expect(trendBadge).toHaveClass('bg-green-500');
-
-      // Should show up arrow
-      expect(screen.getByTestId('trend-icon-improving')).toBeInTheDocument();
+      expect(trendBadge).toHaveTextContent('Better than last test');
+      expect(trendBadge).toHaveAttribute('aria-label', 'Performance trend: Better than last test');
+      expect(trendBadge).toHaveClass('bg-green-700'); // white text >= 4.5:1
+      expect(screen.getByTestId('trend-icon-better')).toBeInTheDocument();
+      expect(screen.getByTestId('comparison-text')).toHaveClass('text-green-700');
+      expect(screen.getByTestId('comparison-text')).toHaveTextContent('0.05 s faster than your last test (Jan 10)');
+      expect(screen.queryByTestId('trend-note')).not.toBeInTheDocument();
     });
 
-    it('should show declining trend with red color when times increase', () => {
-      const decliningMeasurements = [
-        { value: 1.40, date: '2023-12-15' },
-        { value: 1.42, date: '2023-12-20' },
-        { value: 1.45, date: '2023-12-25' },
-        { value: 1.48, date: '2023-12-28' },
-        { value: 1.50, date: '2024-01-01' },
-        { value: 1.52, date: '2024-01-05' },
-        { value: 1.55, date: '2024-01-10' },
-        { value: 1.60, date: '2024-01-15' },
+    it('shows "Lower than last test" and the snapshot sentence when the time is slower', () => {
+      const measurements = [
+        { value: 1.40, date: '2024-01-10' },
+        { value: 1.50, date: '2024-01-15' },
       ];
 
-      render(
-        <MetricProgressCard
-          metric="FLY10_TIME"
-          displayName="10-Yard Fly Time"
-          measurements={decliningMeasurements}
-          units="s"
-        />
-      );
+      render(<MetricProgressCard metric="FLY10_TIME" displayName="10-Yard Fly Time" measurements={measurements} units="s" />);
 
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/declining/i);
-      expect(trendBadge).toHaveClass('bg-red-500');
-
-      // Should show down arrow
-      expect(screen.getByTestId('trend-icon-declining')).toBeInTheDocument();
+      expect(trendBadge).toHaveTextContent('Lower than last test');
+      expect(trendBadge).not.toHaveTextContent(/declin|worse/i);
+      expect(screen.getByTestId('trend-icon-lower')).toBeInTheDocument();
+      expect(trendBadge).toHaveClass('bg-slate-600');
+      expect(screen.getByTestId('comparison-text')).toHaveClass('text-slate-700');
+      expect(screen.getByTestId('comparison-text')).toHaveTextContent('0.1 s slower than your last test (Jan 10)');
+      expect(screen.getByTestId('trend-note')).toHaveTextContent('One test is one snapshot');
+      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(/Growth spurts/);
     });
 
-    it('should show steady trend with yellow color when change < 5%', () => {
-      const steadyMeasurements = [
-        { value: 1.50, date: '2023-12-15' },
-        { value: 1.49, date: '2023-12-20' },
-        { value: 1.51, date: '2023-12-25' },
-        { value: 1.50, date: '2023-12-28' },
-        { value: 1.52, date: '2024-01-01' },
-        { value: 1.51, date: '2024-01-05' },
+    it('shows "About the same" inside the noise band', () => {
+      const measurements = [
+        { value: 1.50, date: '2024-01-10' },
+        { value: 1.48, date: '2024-01-15' },
       ];
 
-      render(
-        <MetricProgressCard
-          metric="FLY10_TIME"
-          displayName="10-Yard Fly Time"
-          measurements={steadyMeasurements}
-          units="s"
-        />
-      );
+      render(<MetricProgressCard metric="FLY10_TIME" displayName="10-Yard Fly Time" measurements={measurements} units="s" />);
 
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/steady/i);
-      // Using bg-yellow-600 for WCAG AA contrast compliance
-      expect(trendBadge).toHaveClass('bg-yellow-600');
-
-      // Should show minus icon
-      expect(screen.getByTestId('trend-icon-steady')).toBeInTheDocument();
+      expect(trendBadge).toHaveTextContent('About the same');
+      expect(trendBadge).toHaveClass('bg-amber-700'); // white text >= 4.5:1
+      expect(screen.getByTestId('trend-icon-same')).toBeInTheDocument();
+      expect(screen.getByTestId('comparison-text')).toHaveClass('text-amber-700');
     });
   });
 
   describe('Trend Indicators - Distance Metrics (higher is better)', () => {
-    it('should show improving trend when values increase', () => {
-      const improvingMeasurements = [
-        { value: 30.0, date: '2023-12-15' },
-        { value: 31.0, date: '2023-12-20' },
-        { value: 32.0, date: '2023-12-25' },
-        { value: 33.0, date: '2023-12-28' },
-        { value: 34.0, date: '2024-01-01' },
-        { value: 35.0, date: '2024-01-05' },
-      ];
-
+    it('shows better when the jump is higher', () => {
       render(
         <MetricProgressCard
           metric="VERTICAL_JUMP"
           displayName="Vertical Jump"
-          measurements={improvingMeasurements}
+          measurements={[{ value: 30.0, date: '2024-01-01' }, { value: 31.5, date: '2024-01-05' }]}
           units="in"
         />
       );
-
-      const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/improving/i);
-      expect(trendBadge).toHaveClass('bg-green-500');
+      expect(screen.getByTestId('trend-badge')).toHaveTextContent('Better than last test');
+      expect(screen.getByTestId('comparison-text')).toHaveTextContent('1.5 in higher than your last test (Jan 1)');
     });
 
-    it('should show declining trend when values decrease', () => {
-      const decliningMeasurements = [
-        { value: 35.0, date: '2023-12-15' },
-        { value: 34.0, date: '2023-12-20' },
-        { value: 33.0, date: '2023-12-25' },
-        { value: 32.0, date: '2023-12-28' },
-        { value: 31.0, date: '2024-01-01' },
-        { value: 30.0, date: '2024-01-05' },
-      ];
-
+    it('shows lower when the jump drops', () => {
       render(
         <MetricProgressCard
           metric="VERTICAL_JUMP"
           displayName="Vertical Jump"
-          measurements={decliningMeasurements}
+          measurements={[{ value: 32.0, date: '2024-01-01' }, { value: 30.0, date: '2024-01-05' }]}
           units="in"
         />
       );
-
-      const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/declining/i);
-      expect(trendBadge).toHaveClass('bg-red-500');
+      expect(screen.getByTestId('trend-badge')).toHaveTextContent('Lower than last test');
     });
   });
 
-  describe('Comparison Text', () => {
-    it('should display comparison text for improving trend', () => {
-      render(
-        <MetricProgressCard
-          metric="FLY10_TIME"
-          displayName="10-Yard Fly Time"
-          measurements={mockMeasurements}
-          units="s"
-        />
-      );
+  describe('Youth wording', () => {
+    const lower = [{ value: 32.0, date: '2024-01-01' }, { value: 30.0, date: '2024-01-05' }];
 
-      const comparisonText = screen.getByTestId('comparison-text');
-      expect(comparisonText).toBeInTheDocument();
-      expect(comparisonText).toHaveTextContent(/↑/); // Up arrow
-      expect(comparisonText).toHaveTextContent(/better/i);
+    const growth = /Growth spurts/;
+    const card = (props: object, ms = lower) =>
+      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={ms} units="in" {...props} />);
+
+    it('hides the growth-spurt sentence while the age is unconfirmed', () => {
+      card({ isYouth: true });
+      expect(screen.getByTestId('trend-note')).toHaveTextContent('One test is one snapshot');
+      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(growth);
     });
 
-    it('should display percentage in comparison text', () => {
+    it('shows the growth-spurt sentence once age is confirmed under 14 or unknown', () => {
+      card({ isYouth: true, ageConfirmed: true });
+      expect(screen.getByTestId('trend-note')).toHaveTextContent('Growth spurts can slow you down for a while. This is normal.');
+    });
+
+    it('never shows the growth-spurt sentence for an athlete 14 or older', () => {
+      card({ isYouth: false, ageConfirmed: true });
+      expect(screen.getByTestId('trend-note')).not.toHaveTextContent(growth);
+    });
+  });
+
+  describe('data-last-test-date', () => {
+    it('ignores dates after today', () => {
+      render(
+        <MetricProgressCard
+          metric="VERTICAL_JUMP"
+          displayName="Vertical Jump"
+          measurements={[{ value: 30, date: '2024-01-05' }, { value: 31, date: '2999-01-01' }]}
+          units="in"
+        />,
+      );
+      expect(screen.getByTestId('metric-progress-card')).toHaveAttribute('data-last-test-date', '2024-01-05');
+    });
+  });
+
+  describe('Explanation line', () => {
+    it('shows the short description under the title', () => {
       render(
         <MetricProgressCard
           metric="FLY10_TIME"
           displayName="10-Yard Fly Time"
           measurements={mockMeasurements}
           units="s"
+          explanation={{
+            code: 'FLY10_TIME',
+            title: '10-Yard Fly',
+            shortDescription: 'How fast you cover 10 yards at full speed.',
+            whatItMeasures: 'x',
+            whyItMatters: 'y',
+          } as any}
         />
       );
-
-      const comparisonText = screen.getByTestId('comparison-text');
-      expect(comparisonText).toHaveTextContent(/%/); // Should include percentage
+      expect(screen.getByTestId('athlete-metric-short-description')).toHaveTextContent('How fast you cover 10 yards at full speed.');
     });
   });
 
@@ -332,13 +303,14 @@ describe('MetricProgressCard', () => {
         />
       );
 
+      // Each step (0.02 s) is inside the 0.03 s noise band for a 10-yd fly
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/improving/i);
+      expect(trendBadge).toHaveTextContent('About the same');
     });
 
     it('should handle all declining measurements', () => {
       const allDeclining = Array.from({ length: 10 }, (_, i) => ({
-        value: 1.40 + i * 0.02, // Consistently declining
+        value: 1.40 + i * 0.05, // Consistently slower
         date: `2024-01-${String(i + 1).padStart(2, '0')}`,
       }));
 
@@ -352,7 +324,7 @@ describe('MetricProgressCard', () => {
       );
 
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/declining/i);
+      expect(trendBadge).toHaveTextContent('Lower than last test');
     });
   });
 
@@ -423,6 +395,8 @@ describe('MetricProgressCard', () => {
       );
 
       expect(screen.getByTestId('metric-progress-card')).toBeInTheDocument();
+      // The E2E recency-order check reads the latest test day from here
+      expect(screen.getByTestId('metric-progress-card')).toHaveAttribute('data-last-test-date', '2024-01-15');
       expect(screen.getByTestId('current-value')).toBeInTheDocument();
       expect(screen.getByTestId('pr-value')).toBeInTheDocument();
       expect(screen.getByTestId('trend-badge')).toBeInTheDocument();
@@ -531,10 +505,9 @@ describe('MetricProgressCard', () => {
         />
       );
 
-      // Trend should be "improving" because best values go 1.80 -> 1.60 -> 1.45
-      // This is a ~15% improvement from average of first two (1.70) to 1.45
+      // Best per day goes 1.80 -> 1.60 -> 1.45, so the latest day is better than the previous day
       const trendBadge = screen.getByTestId('trend-badge');
-      expect(trendBadge).toHaveTextContent(/improving/i);
+      expect(trendBadge).toHaveTextContent('Better than last test');
     });
   });
   describe('Tracking metrics (no better/worse direction)', () => {
@@ -547,7 +520,7 @@ describe('MetricProgressCard', () => {
       { value: 520, date: '2024-01-05' },
     ];
 
-    it('shows no improving/declining trend badge or comparison text', () => {
+    it('shows no trend badge or comparison text', () => {
       render(
         <MetricProgressCard metric="MOMENTUM" displayName="Momentum" measurements={momentum} units="kg*m/s" metricType="tracking" />
       );
@@ -629,6 +602,74 @@ describe('MetricProgressCard', () => {
       );
       expect(screen.getByTestId('current-value')).toHaveTextContent(/^6:42\.5$/);
       expect(screen.getByTestId('pr-value')).toHaveTextContent(/^6:42\.5$/);
+    });
+  });
+
+  describe('Standing line and Set as goal', () => {
+    const vj = [{ value: 27.5, date: '2026-10-02' }];
+    const recent = '2026-10-02';
+    const tier = (overrides: Record<string, unknown> = {}) => ({
+      kind: 'tier' as const,
+      bestValue: 27.5,
+      bestDate: recent,
+      nextTierBoundary: 30,
+      comparison: {
+        benchmarkName: 'VJ', benchmarkValue: 27.5, athleteValue: 27.5, meetsOrExceeds: true, percentageDiff: 0,
+        comparisonOperator: 'range', tierName: 'Good', nextTierName: 'Elite', distanceToNextTier: 2.5, isBestTier: false,
+      },
+      ...overrides,
+    });
+    const renderCard = (props: Record<string, unknown>) =>
+      render(<MetricProgressCard metric="VERTICAL_JUMP" displayName="Vertical Jump" measurements={vj} units="in" {...props} />);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-03T12:00:00'));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('14+: tier name and distance to the next tier, from the best result, and a Set as goal link', () => {
+      renderCard({ standing: tier() });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): Good, 2.5 in to Elite');
+      expect(screen.getByTestId('standing-line')).not.toHaveTextContent('over 6 months old');
+      expect(screen.getByRole('link', { name: /set as goal/i })).toHaveAttribute('href', '/my-goals?metric=VERTICAL_JUMP&target=30');
+    });
+
+    it('notes a best result older than 6 months', () => {
+      renderCard({ standing: tier({ bestDate: '2026-05-01' }) });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('(May 1, over 6 months old)');
+    });
+
+    it('14+ without a tier: peer percentile text', () => {
+      renderCard({ standing: { kind: 'peer', percentile: 80, bestDate: recent } });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): TOP 25%: Better than 3 out of 4 peers');
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('under 14: above / below average for your age only, no tier names or goal link', () => {
+      renderCard({ isYouth: true, standing: { kind: 'average', status: 'below', bestDate: recent } });
+      expect(screen.getByTestId('standing-line')).toHaveTextContent('Based on your best result (Oct 2): Below average for your age');
+
+      renderCard({ isYouth: true, standing: tier() });
+      expect(screen.getAllByTestId('standing-line')).toHaveLength(1); // a tier standing is never shown under 14
+      expect(screen.queryByText(/Elite|Good/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('no standing: no line, no goal link', () => {
+      renderCard({});
+      expect(screen.queryByTestId('standing-line')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+    });
+
+    it('hides Set as goal when the next tier is within the noise band, or at the top tier', () => {
+      // vertical jump noise band is 1.0 in: 27.5 -> 28.3 is noise
+      renderCard({ standing: tier({ nextTierBoundary: 28.3 }) });
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+
+      renderCard({ standing: tier({ nextTierBoundary: null, comparison: { ...tier().comparison, isBestTier: true, nextTierName: null } }) });
+      expect(screen.queryByRole('link', { name: /set as goal/i })).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('standing-line')[1]).toHaveTextContent('Good, Top tier ✓');
     });
   });
 });

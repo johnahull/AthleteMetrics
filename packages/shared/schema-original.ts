@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, uuid, integer, decimal, timestamp, date, boolean, unique, index, jsonb, time } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
+import "./zod-config";
 import { z } from "zod";
 import { PASSWORD_REQUIREMENTS, PASSWORD_REGEX } from "./password-requirements";
 import { validateUsername } from "./username-validation";
@@ -11,6 +12,7 @@ import { displayFormatEnum } from "./schema/enums";
 import { DEFAULT_AI_MODEL_KEY, SELECTABLE_AI_MODEL_KEYS } from "./ai-models";
 import { aiPromptOverridesSchema } from "./ai-prompt-overrides";
 import { metricMeaningSchema } from "./metric-meaning";
+import { RUN_DETAILS } from "./report-charts";
 
 // AI Coaching Insights constants
 export const MAX_INSIGHTS_LENGTH = 10000;
@@ -1480,9 +1482,8 @@ export const insertUserSchema = createInsertSchema(users).omit({
   username: z.string().refine((username) => {
     const result = validateUsername(username);
     return result.valid;
-  }, (username) => {
-    const result = validateUsername(username);
-    return { message: result.errors[0] || "Invalid username" };
+  }, {
+    error: (iss) => validateUsername(String(iss.input)).errors[0] || "Invalid username",
   }),
   emails: z.array(z.string().email("Invalid email format")).min(1, "At least one email is required"),
   password: z.string()
@@ -2336,6 +2337,9 @@ export const insertReportSchema = createInsertSchema(reports).omit({
       distribution: z.boolean().optional(),
       fvProfile: z.boolean().optional(),
       sprintRuns: z.boolean().optional(),
+      flyRuns: z.boolean().optional(),
+      sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+      flyRunsDetail: z.enum(RUN_DETAILS).optional(),
       leaderboard: z.boolean().optional(),
       tierDistribution: z.boolean().optional(),
       boxSwarm: z.boolean().optional(),
@@ -2391,6 +2395,9 @@ export const updateReportSchema = z.object({
       distribution: z.boolean().optional(),
       fvProfile: z.boolean().optional(),
       sprintRuns: z.boolean().optional(),
+      flyRuns: z.boolean().optional(),
+      sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+      flyRunsDetail: z.enum(RUN_DETAILS).optional(),
       leaderboard: z.boolean().optional(),
       tierDistribution: z.boolean().optional(),
       boxSwarm: z.boolean().optional(),
@@ -2488,9 +2495,8 @@ export const createSiteAdminSchema = z.object({
   username: z.string().refine((username) => {
     const result = validateUsername(username);
     return result.valid;
-  }, (username) => {
-    const result = validateUsername(username);
-    return { message: result.errors[0] || "Invalid username" };
+  }, {
+    error: (iss) => validateUsername(String(iss.input)).errors[0] || "Invalid username",
   }),
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
@@ -3470,10 +3476,7 @@ const baseEventSchema = createInsertSchema(events).omit({
   description: z.string().optional(),
   location: z.string().optional(),
   eventType: z.string().optional(),
-  startDate: z.coerce.date({
-    required_error: "Start date is required",
-    invalid_type_error: "Start date must be a valid date",
-  }),
+  startDate: z.coerce.date({ error: (iss) => iss.input === undefined ? "Start date is required" : "Start date must be a valid date" }),
   endDate: z.coerce.date().optional().nullable(),
   timezone: z.string().default("America/New_York"),
   organizationId: z.string().optional(),
@@ -3510,6 +3513,12 @@ export const insertEventSchema = baseEventSchema.refine((data) => {
 });
 
 export const updateEventSchema = baseEventSchema.partial().extend({
+  // zod 4 applies a default inside partial(); an update must not reset these when the field is absent
+  timezone: z.string().optional(),
+  visibility: z.enum(eventVisibilityEnum).optional(),
+  registrationMode: z.enum(registrationModeEnum).optional(),
+  status: z.enum(eventStatusEnum).optional(),
+  resultsVisibility: z.enum(resultsVisibilityEnum).optional(),
   description: z.string().nullable().optional(),
   location: z.string().nullable().optional(),
   endDate: z.coerce.date().nullable().optional(),
@@ -3531,15 +3540,9 @@ export const insertEventRegistrationSchema = createInsertSchema(eventRegistratio
   updatedAt: true,
   requestedAt: true,
 }).extend({
-  eventId: z.string({
-    required_error: "Event ID is required",
-  }),
-  userId: z.string({
-    required_error: "User ID is required",
-  }),
-  userFullNameSnapshot: z.string({
-    required_error: "User full name is required",
-  }),
+  eventId: z.string({ error: (iss) => iss.input === undefined ? "Event ID is required" : undefined }),
+  userId: z.string({ error: (iss) => iss.input === undefined ? "User ID is required" : undefined }),
+  userFullNameSnapshot: z.string({ error: (iss) => iss.input === undefined ? "User full name is required" : undefined }),
   organizationIdSnapshot: z.string().optional().nullable(),
   organizationNameSnapshot: z.string().optional().nullable(),
   status: z.enum(registrationStatusEnum).default("pending"),
@@ -3575,19 +3578,13 @@ export const insertEventInvitationSchema = createInsertSchema(eventInvitations).
   id: true,
   createdAt: true,
 }).extend({
-  eventId: z.string({
-    required_error: "Event ID is required",
-  }),
+  eventId: z.string({ error: (iss) => iss.input === undefined ? "Event ID is required" : undefined }),
   userId: z.string().optional().nullable(),
   email: z.string().email().optional().nullable(),
-  token: z.string({
-    required_error: "Invitation token is required",
-  }),
+  token: z.string({ error: (iss) => iss.input === undefined ? "Invitation token is required" : undefined }),
   status: z.enum(eventInvitationStatusEnum).optional(),
   invitedBy: z.string().optional().nullable(),
-  expiresAt: z.coerce.date({
-    required_error: "Expiration date is required",
-  }),
+  expiresAt: z.coerce.date({ error: (iss) => iss.input === undefined ? "Expiration date is required" : undefined }),
   // Workflow fields - can be set during creation
   emailSent: z.boolean().optional(),
   emailSentAt: z.coerce.date().nullable().optional(),
@@ -3612,12 +3609,8 @@ export const insertEventMetricSchema = createInsertSchema(eventMetrics).omit({
   id: true,
   createdAt: true,
 }).extend({
-  eventId: z.string({
-    required_error: "Event ID is required",
-  }),
-  metricCode: z.string({
-    required_error: "Metric code is required",
-  }),
+  eventId: z.string({ error: (iss) => iss.input === undefined ? "Event ID is required" : undefined }),
+  metricCode: z.string({ error: (iss) => iss.input === undefined ? "Metric code is required" : undefined }),
   displayOrder: z.number().int().optional(),
   isRequired: z.boolean().optional(),
   customLabel: z.string().optional().nullable(),

@@ -52,7 +52,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
 
   const firstMetricCode = "FLY10_TIME";
 
-  const form = useForm<DynamicInsertMeasurement>({
+  const form = useForm<z.input<typeof dynamicMeasurementSchema>, unknown, DynamicInsertMeasurement>({
     resolver: zodResolver(dynamicMeasurementSchema),
     defaultValues: {
       userId: athleteId,

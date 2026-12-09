@@ -30,9 +30,9 @@ export interface MetricGroup {
 // ('speed' / 'Speed' / 'Acceleration' / 'Movement Quality'), so they are mapped here.
 const BUILT_IN_CODES: Partial<Record<MetricGroupId, readonly string[]>> = {
   speed: [
-    "DASH_5YD", "DASH_10YD", "DASH_20YD", "DASH_30YD", "DASH_40YD",
+    "DASH_5YD", "DASH_10YD", "DASH_20YD", "DASH_30YD", "DASH_40YD", "DASH_50YD", "DASH_60YD",
     "DASH_10M", "DASH_20M", "DASH_30M", "DASH_40M",
-    "FLY10_TIME_RI5", "FLY10_TIME_RI10", "FLY10_TIME_RI15", "FLY10_TIME", "FLY10_TIME_RI30", "FLY10M_TIME",
+    "FLY10_TIME_RI5", "FLY10_TIME_RI10", "FLY10_TIME_RI15", "FLY10_TIME", "FLY10_TIME_RI30", "FLY10M_TIME", "FLY20_TIME",
     "TOP_SPEED", "TOP_SPEED_MPH",
   ],
   agility: [

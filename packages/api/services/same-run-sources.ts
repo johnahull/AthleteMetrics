@@ -1,3 +1,5 @@
+import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
+
 /** The fields of a measurement row the selection reads; a Measurement and the eval report's rows both fit. */
 export interface SameRunRow {
   metric: string;
@@ -23,7 +25,7 @@ export function sameRunKey(m: Pick<SameRunRow, 'calculationMetadata'>): string {
 }
 
 const isGateSplit = (m: Pick<SameRunRow, 'calculationMetadata'>) =>
-  (m.calculationMetadata as { formula?: unknown } | null)?.formula === 'direct_import_split';
+  (m.calculationMetadata as { formula?: unknown } | null)?.formula === DIRECT_IMPORT_SPLIT_FORMULA;
 
 /**
  * Picks one run that has a row for every code and returns each code's row from it, or null when no run is complete.

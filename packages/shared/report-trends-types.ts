@@ -30,8 +30,9 @@ export type BenchmarkOverlay =
 /** Trend data for one metric over the report window. */
 export interface MetricTrend {
   series: TrendPoint[];                  // ascending by date, >= 2 points
-  direction: 'higher' | 'lower';         // higher-is-better vs lower-is-better
-  delta: { from: number; to: number; pct: number }; // pct > 0 = improvement
+  /** 'none' = a tracking metric (height, weight): no better direction, so `delta.pct` is the plain signed change (#805) */
+  direction: 'higher' | 'lower' | 'none';
+  delta: { from: number; to: number; pct: number }; // pct > 0 = improvement (plain increase when direction is 'none')
   benchmark: BenchmarkOverlay;
 }
 
@@ -60,8 +61,8 @@ export interface AthleteTrendSeries {
 export interface TeamMetricTrend {
   teamSeries: TrendPoint[];             // team-average per date, ascending, >= 2 points required
   athleteSeries: AthleteTrendSeries[];  // per-athlete series (Stage 2 caps this to ~8 client-side)
-  direction: 'higher' | 'lower';         // higher-is-better vs lower-is-better
-  delta: { from: number; to: number; pct: number }; // computed on teamSeries; pct > 0 = improvement
+  direction: 'higher' | 'lower' | 'none'; // higher/lower-is-better; 'none' = tracking metric (#805)
+  delta: { from: number; to: number; pct: number }; // computed on teamSeries; pct > 0 = improvement (plain increase when 'none')
   benchmark: BenchmarkOverlay;
 }
 

@@ -141,6 +141,20 @@ describe('relationship 4: the turns cost time', () => {
   });
 });
 
+describe('top-speed-is-a-fly: a top speed derived from dash gates and a fly time of the same 10 yards', () => {
+  const good = { TOP_SPEED_MPH: 'good', FLY10_TIME_RI30: 'good' } as const;
+  it('fires when the top speed is 36000/1760 over a fly time (one session, one 10 yards), so they are not two strengths', () => {
+    // 1.1 s over 10 yd is 18.595 mph, stored as 18.6
+    expect(ids({ values: { TOP_SPEED_MPH: 18.6, FLY10_TIME_RI30: 1.1, FLY10_TIME: 1.2 }, standing: good })).toContain('top-speed-is-a-fly');
+    expect(ids({ values: { TOP_SPEED_MPH: 17.05, FLY10_TIME: 1.2 }, standing: {} })).toContain('top-speed-is-a-fly');
+  });
+  it('is silent for a top speed from another source (radar, GPS) or without a fly time', () => {
+    expect(ids({ values: { TOP_SPEED_MPH: 19.4, FLY10_TIME_RI30: 1.1 }, standing: good })).not.toContain('top-speed-is-a-fly');
+    expect(ids({ values: { TOP_SPEED_MPH: 18.6 }, standing: good })).not.toContain('top-speed-is-a-fly');
+    expect(ids({ values: { FLY10_TIME_RI30: 1.1 }, standing: good })).not.toContain('top-speed-is-a-fly');
+  });
+});
+
 describe('the relationship set', () => {
   it('texts carry no numbers and never use the words the family rules forbid', () => {
     for (const r of RELATIONSHIPS) {
@@ -149,7 +163,7 @@ describe('the relationship set', () => {
     }
   });
   it('has the four Appendix B relationships (relationship 2 has two outcomes)', () => {
-    expect(RELATIONSHIPS.map((r) => r.id).sort()).toEqual(['no-gain-from-dip', 'speed-levels-off', 'speed-still-gaining', 'start-costs-time', 'turns-cost-time']);
+    expect(RELATIONSHIPS.map((r) => r.id).sort()).toEqual(['no-gain-from-dip', 'speed-levels-off', 'speed-still-gaining', 'start-costs-time', 'top-speed-is-a-fly', 'turns-cost-time']);
   });
   it('the Chris-like data fires relationship 2 and 3 only', () => {
     const chris: RelationshipInput = {

@@ -53,6 +53,16 @@ The template select is disabled until the metric, benchmark and set lists have l
 
 Overlapping sets can bring more than one tier group for a single metric. The tier-distribution chart handles that, but the team table badge and the PDF label use only the first tier group. Step 6 shows a warning when the chosen benchmarks span more than one tier group for any metric.
 
+## Run section levels (Sprint runs, Flying runs)
+
+Individual reports and templates pick a level for the two run sections: Off / Summary / Every run (Flying runs: Off / Summary until its run list ships in a later PR).
+
+- Config: the booleans `charts.sprintRuns` / `charts.flyRuns` stay the on/off switch. The optional keys `charts.sprintRunsDetail` / `charts.flyRunsDetail` (`'summary' | 'full'`) say how much a section that is on shows. Off writes `false` and drops the level key. Team reports never carry these keys.
+- Resolution (`resolveRunDetail` / `runLevel` in `packages/shared/report-charts.ts`): boolean off = off (a stale level is ignored); on with a level = that level; on without a level = the legacy view, sprint `full` (today's run table) and fly `summary` (today's tiles). Reports with no `charts` object keep both off. A stored flying `full` is accepted and shows as Summary in the builder.
+- Old reports, public-link snapshots and templates saved without a level keep today's view. New reports and new templates start Sprint runs at Summary; Flying runs stays off and turns on at Summary.
+- Every run warns in the builder that public links to the report show every run.
+- Rollback: a server without these keys rejects them in templates with 400 (the template chart schema is strict) and strips them on report create / update, so a report saved there silently returns to the legacy level.
+
 ## Limits
 
 Name 1 to 200 characters and unique per organization; description up to 2000; at most 200 ids per list.

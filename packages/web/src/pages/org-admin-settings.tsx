@@ -435,7 +435,7 @@ export default function OrgAdminSettings() {
 
   // Form setup with React Hook Form + Zod validation
   // If site admin has disabled features, force the values to false
-  const form = useForm<OrgAdminSettings>({
+  const form = useForm<z.input<typeof orgAdminSettingsSchema>, unknown, OrgAdminSettings>({
     resolver: zodResolver(orgAdminSettingsSchema),
     values: organization ? {
       aiEnabled: organization.aiEnabledBySiteAdmin ? (organization.aiEnabled || false) : false,

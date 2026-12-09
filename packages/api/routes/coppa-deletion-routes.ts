@@ -93,7 +93,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
         if (!bodyResult.success) {
           return res.status(400).json({
             message: "Invalid request body",
-            errors: bodyResult.error.errors,
+            errors: bodyResult.error.issues,
           });
         }
 
@@ -247,7 +247,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
         if (!bodyResult.success) {
           return res.status(400).json({
             message: "Invalid request body",
-            errors: bodyResult.error.errors,
+            errors: bodyResult.error.issues,
           });
         }
 

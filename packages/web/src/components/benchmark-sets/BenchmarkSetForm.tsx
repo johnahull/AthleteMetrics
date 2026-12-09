@@ -1,3 +1,4 @@
+import type { z } from "zod";
 /**
  * BenchmarkSetForm - Create/Edit dialog for benchmark sets
  */
@@ -66,7 +67,7 @@ export function BenchmarkSetForm({
   const createMutation = useCreateBenchmarkSet(organizationId);
   const updateMutation = useUpdateBenchmarkSet(organizationId, benchmarkSet?.id ?? '');
 
-  const form = useForm<InsertBenchmarkSet>({
+  const form = useForm<z.input<typeof insertBenchmarkSetSchema>, unknown, InsertBenchmarkSet>({
     resolver: zodResolver(insertBenchmarkSetSchema),
     defaultValues: {
       name: benchmarkSet?.name ?? "",

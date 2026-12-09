@@ -124,3 +124,47 @@ describe('addTrendChartsToPdf repeated titles', () => {
     expect(titlesDrawn([run, run, run]).filter((t) => t === 'Sprint runs — Yards')).toHaveLength(2);
   });
 });
+
+describe('normalizeChartImages image cap', () => {
+  const dataUrl = 'data:image/png;base64,AAAA';
+  // What the report page really sends for the Flying runs section (FlyingRunsCard report mode)
+  const flyTiles = { metricCode: 'flyRuns:YD:tiles', dataUrl, title: 'Flying runs \u2014 Yards' };
+  const chart = (i: number) => ({ metricCode: `M${i}`, dataUrl, title: `Chart ${i}` });
+
+  it('keeps the first 60 entries in page order, so the last sections (Flying runs) are cut first', () => {
+    const images = [...Array.from({ length: 68 }, (_, i) => chart(i)), flyTiles, { ...flyTiles, metricCode: 'flyRuns:M:tiles' }];
+    const out = normalizeChartImages(images);
+    expect(out).toHaveLength(60);
+    expect(out.map((o) => o.metricCode)).toEqual(images.slice(0, 60).map((o) => o.metricCode));
+    expect(out.some((o) => o.metricCode.startsWith('flyRuns'))).toBe(false);
+  });
+
+  it('keeps a Flying runs image that is the 60th entry, and cuts it as the 61st', () => {
+    const sixtieth = [...Array.from({ length: 59 }, (_, i) => chart(i)), flyTiles];
+    expect(normalizeChartImages(sixtieth).map((o) => o.metricCode)).toContain('flyRuns:YD:tiles');
+    const sixtyFirst = [...Array.from({ length: 60 }, (_, i) => chart(i)), flyTiles];
+    expect(normalizeChartImages(sixtyFirst).map((o) => o.metricCode)).not.toContain('flyRuns:YD:tiles');
+  });
+});
+
+describe('JPEG captures (AM-FEAT-035 kinograms)', () => {
+  it('normalizeChartImages keeps a JPEG data URL and still drops other types', () => {
+    const kept = normalizeChartImages([
+      { metricCode: 'runMedia:image:r1', dataUrl: 'data:image/jpeg;base64,AAAA' },
+      { metricCode: 'X', dataUrl: 'data:image/webp;base64,AAAA' },
+    ]);
+    expect(kept.map((k) => k.metricCode)).toEqual(['runMedia:image:r1']);
+  });
+
+  it('addTrendChartsToPdf draws a JPEG capture as JPEG', async () => {
+    const sharp = (await import('sharp')).default;
+    const jpeg = await sharp({ create: { width: 400, height: 100, channels: 3, background: '#888' } }).jpeg().toBuffer();
+    const doc = new jsPDF();
+    const spy = vi.spyOn(doc, 'addImage');
+    addTrendChartsToPdf(doc, [
+      { metricCode: 'runMedia:image:r1', dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}` },
+      { metricCode: 'M', dataUrl: pngDataUrl(182, 20) },
+    ]);
+    expect(spy.mock.calls.map((c) => c[1])).toEqual(['JPEG', 'PNG']);
+  });
+});

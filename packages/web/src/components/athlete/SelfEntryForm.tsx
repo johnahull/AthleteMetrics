@@ -38,21 +38,14 @@ import { isMovementQualityMetric } from "@shared/peer-comparison-exclusions";
 // Accept any valid metric code - actual validation happens against org-enabled metrics at API level
 const selfEntrySchema = z.object({
   metric: z
-    .string({
-      required_error: "Metric is required",
-    })
+    .string({ error: (iss) => iss.input === undefined ? "Metric is required" : undefined })
     .min(1, "Metric is required")
     .regex(/^[A-Z0-9_]+$/, "Invalid metric code format"),
   value: z
-    .number({
-      required_error: "Value is required",
-      invalid_type_error: "Value must be a number",
-    })
+    .number({ error: (iss) => iss.input === undefined ? "Value is required" : "Value must be a number" })
     .positive("Value must be positive"),
   date: z
-    .string({
-      required_error: "Date is required",
-    })
+    .string({ error: (iss) => iss.input === undefined ? "Date is required" : undefined })
     .min(1, "Date is required")
     .refine((dateStr) => {
       if (!dateStr) return true; // Let min() handle empty string

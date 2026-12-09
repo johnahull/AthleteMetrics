@@ -1,3 +1,4 @@
+import type { z } from "zod";
 /**
  * SiteBenchmarkSetForm - Create/Edit dialog for site-level benchmark sets
  * Site-level sets (organizationId = NULL) are managed by site admins only.
@@ -66,7 +67,7 @@ export function SiteBenchmarkSetForm({
   const createMutation = useCreateSiteBenchmarkSet();
   const updateMutation = useUpdateSiteBenchmarkSet(benchmarkSet?.id ?? '');
 
-  const form = useForm<InsertBenchmarkSet>({
+  const form = useForm<z.input<typeof insertBenchmarkSetSchema>, unknown, InsertBenchmarkSet>({
     resolver: zodResolver(insertBenchmarkSetSchema),
     defaultValues: {
       name: "",

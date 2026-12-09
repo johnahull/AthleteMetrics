@@ -83,7 +83,7 @@ export function registerCoppaExportRoutes(app: Express) {
         if (!bodyResult.success) {
           return res.status(400).json({
             message: 'Invalid request body',
-            errors: bodyResult.error.errors,
+            errors: bodyResult.error.issues,
           });
         }
 
@@ -152,7 +152,7 @@ export function registerCoppaExportRoutes(app: Express) {
       if (!bodyResult.success) {
         return res.status(400).json({
           message: 'Invalid request body. Provide either (consentId + parentEmail) or authenticate as an admin.',
-          errors: bodyResult.error.errors,
+          errors: bodyResult.error.issues,
         });
       }
 

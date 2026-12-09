@@ -1,4 +1,5 @@
 import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
 
 export type { SprintRunMeasurement };
 
@@ -29,6 +30,10 @@ export interface SprintRun {
   intervals: SprintInterval[];
   /** Rows with no run or batch id (manual entry): fastest gate per distance, no intervals */
   pooled: boolean;
+  /** The device run id (calculationMetadata.runId); absent for batch and pooled runs. What a form review links to. */
+  runId?: string;
+  /** The organization of the rows (null for personal rows) */
+  organizationId?: string | null;
 }
 
 const DASH_METRIC = /^DASH_(\d+)(YD|M)$/;
@@ -47,6 +52,8 @@ interface RunDraft {
   drillTime?: number;
   /** Drill rows seen: more than one means several attempts share the key, so the run is not one real run */
   drillCount: number;
+  runId?: string;
+  organizationId?: string | null;
 }
 
 function keepFastest(map: Map<number, number>, distance: number, time: number) {
@@ -76,7 +83,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
     const distance = Number(match[1]);
     const meta = row.calculationMetadata;
     const noteParent = row.notes ? SPLIT_NOTE.exec(row.notes)?.[1] : undefined;
-    const isSplit = meta?.formula === 'direct_import_split' || (!meta?.formula && noteParent !== undefined);
+    const isSplit = meta?.formula === DIRECT_IMPORT_SPLIT_FORMULA || (!meta?.formula && noteParent !== undefined);
 
     let key: string;
     let pooled = false;
@@ -91,7 +98,7 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
 
     let draft = drafts.get(key);
     if (!draft) {
-      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0 };
+      draft = { key, date: row.date, pooled, gates: new Map(), drillCount: 0, organizationId: row.organizationId, ...(meta?.runId ? { runId: meta.runId } : {}) };
       drafts.set(key, draft);
     }
 
@@ -138,6 +145,8 @@ export function groupSprintRuns(measurements: SprintRunMeasurement[], unit: Spri
       gates,
       intervals,
       pooled: draft.pooled,
+      ...(draft.runId ? { runId: draft.runId } : {}),
+      organizationId: draft.organizationId,
     });
   }
 
@@ -165,6 +174,17 @@ function bestOf<T extends { time: number; date: string }>(group: T[]) {
   return { best, first, delta: best === first ? null : round2(best.time - first.time) };
 }
 
+/** Final Times (newest first) at the distance with most runs, the longer distance on a tie; pooled and partial runs left out */
+function finalsAtMainDistance(runs: SprintRun[]): [number, { time: number; date: string }[]] | undefined {
+  const byDistance = new Map<number, { time: number; date: string }[]>();
+  for (const run of runs) {
+    const time = run.gates.find(g => g.distance === run.finalDistance)?.time;
+    if (run.pooled || !run.hasFinal || time === undefined) continue;
+    byDistance.set(run.finalDistance, [...(byDistance.get(run.finalDistance) ?? []), { time, date: run.date }]);
+  }
+  return [...byDistance].sort((a, b) => b[1].length - a[1].length || b[0] - a[0])[0];
+}
+
 /**
  * Headline numbers for a list of runs from groupSprintRuns (newest first, one unit). Pooled rows count as
  * runs but are left out of the bests: they may mix attempts and have no Final Time or intervals.
@@ -173,13 +193,7 @@ export function summarizeSprintRuns(runs: SprintRun[]): SprintSummary {
   const measured = runs.filter(r => !r.pooled);
 
   let bestFinal: SprintSummary['bestFinal'] = null;
-  const byDistance = new Map<number, { time: number; date: string }[]>();
-  for (const run of measured) {
-    const time = run.gates.find(g => g.distance === run.finalDistance)?.time;
-    if (!run.hasFinal || time === undefined) continue;
-    byDistance.set(run.finalDistance, [...(byDistance.get(run.finalDistance) ?? []), { time, date: run.date }]);
-  }
-  const distance = [...byDistance].sort((a, b) => b[1].length - a[1].length || b[0] - a[0])[0];
+  const distance = finalsAtMainDistance(runs);
   if (distance) {
     const { best, first, delta } = bestOf(distance[1]);
     bestFinal = { distance: distance[0], time: best.time, delta, sinceDate: first.date };
@@ -225,6 +239,50 @@ export function summarizeSprintRuns(runs: SprintRun[]): SprintSummary {
   };
 }
 
+export interface WindowChange {
+  distance: number;
+  /** Best Final Time of the first session (calendar date) */
+  first: { date: string; time: number };
+  /** Best Final Time of the last two sessions after the first (one session when there are only two) */
+  recent: { fromDate: string; toDate: string; time: number };
+  /** Seconds, recent minus first: negative is faster */
+  change: number;
+  /** change as a % of the first session's best */
+  pct: number;
+  /** Under 2%: gates vary about 0.02-0.05 s, so this is not a real change */
+  withinNoise: boolean;
+}
+
+/**
+ * Change over a report window at the distance with most runs (runs newest first, one unit): the best of the first
+ * session against the best of the last two sessions, not first run against latest (a first rep is often a cold one).
+ * Null with fewer than two sessions.
+ */
+export function summarizeWindowChange(runs: SprintRun[]): WindowChange | null {
+  const main = finalsAtMainDistance(runs);
+  if (!main) return null;
+  const [distance, finals] = main;
+  const bestByDate = new Map<string, number>();
+  for (const f of finals) bestByDate.set(f.date, Math.min(f.time, bestByDate.get(f.date) ?? Infinity));
+  const dates = [...bestByDate.keys()].sort();
+  if (dates.length < 2) return null;
+  // The last two dates that are not the first
+  const recentDates = dates.slice(Math.max(1, dates.length - 2));
+  const firstTime = bestByDate.get(dates[0])!;
+  const recentTime = Math.min(...recentDates.map(d => bestByDate.get(d)!));
+  // Whole milliseconds, so exactly 2% is not lost to float error
+  const firstMs = Math.round(firstTime * 1000);
+  const changeMs = Math.round(recentTime * 1000) - firstMs;
+  return {
+    distance,
+    first: { date: dates[0], time: firstTime },
+    recent: { fromDate: recentDates[0], toDate: recentDates[recentDates.length - 1], time: recentTime },
+    change: changeMs / 1000,
+    pct: (changeMs / firstMs) * 100,
+    withinNoise: Math.abs(changeMs) * 100 < 2 * firstMs,
+  };
+}
+
 export type SprintRange = 'all' | '6m' | '12m';
 
 /** Today's date in the local calendar as YYYY-MM-DD (toISOString would give the UTC day) */
@@ -244,7 +302,7 @@ function monthsBefore(today: string, months: number): string {
 }
 
 /** Runs on or after the same day `range` ago; calendar-date string compare, no timezone math */
-export function filterRunsByRange(runs: SprintRun[], range: SprintRange, today: string): SprintRun[] {
+export function filterRunsByRange<T extends { date: string }>(runs: T[], range: SprintRange, today: string): T[] {
   if (range === 'all') return runs;
   const cutoff = monthsBefore(today, range === '6m' ? 6 : 12);
   return runs.filter(r => r.date >= cutoff);

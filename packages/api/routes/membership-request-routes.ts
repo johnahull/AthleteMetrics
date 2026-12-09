@@ -82,7 +82,7 @@ export function registerMembershipRequestRoutes(app: Express) {
       if (!parseResult.success) {
         return res.status(400).json({
           message: "Invalid request data",
-          errors: parseResult.error.errors
+          errors: parseResult.error.issues
         });
       }
 

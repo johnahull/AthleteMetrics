@@ -43,7 +43,7 @@ import { ChevronLeft, ChevronRight, Trash2, Users } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { TeamAthleteSelector } from "@/components/ui/team-athlete-selector";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
-import { DEFAULT_CHART_SELECTION } from "@shared/report-charts";
+import { DEFAULT_CHART_SELECTION, RUN_DETAILS, withRunLevel } from "@shared/report-charts";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
 import { MetricPicker } from "./template-fields/MetricPicker";
 import { BenchmarkFields } from "./template-fields/BenchmarkFields";
@@ -77,10 +77,14 @@ const reportConfigSchema = z.object({
     distribution: z.boolean().default(true),
     fvProfile: z.boolean().default(true),
     sprintRuns: z.boolean().default(true),
+    flyRuns: z.boolean().default(false),
+    // Absent = the legacy level (a template saved before levels); new reports start at Summary
+    sprintRunsDetail: z.enum(RUN_DETAILS).optional(),
+    flyRunsDetail: z.enum(RUN_DETAILS).optional(),
     leaderboard: z.boolean().default(true),
     tierDistribution: z.boolean().default(true),
     boxSwarm: z.boolean().default(true),
-  }).default(DEFAULT_CHART_SELECTION),
+  }).prefault(DEFAULT_CHART_SELECTION),
   compositeWeights: z.record(z.string(), z.number()).optional(),
 }).superRefine((data, ctx) => {
   if (data.reportType === "individual" && (!data.athleteIds || data.athleteIds.length === 0)) {
@@ -120,7 +124,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
     setValue,
     handleSubmit,
     formState: { errors },
-  } = useForm<ReportFormData>({
+  } = useForm<z.input<typeof reportConfigSchema>, unknown, ReportFormData>({
     resolver: zodResolver(reportConfigSchema),
     defaultValues: {
       reportType: "team",
@@ -135,7 +139,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
       positions: [],
       enableCompositeIndex: false,
       groupComparison: false,
-      charts: DEFAULT_CHART_SELECTION,
+      charts: { ...DEFAULT_CHART_SELECTION, sprintRunsDetail: "summary" },
     },
   });
 
@@ -315,6 +319,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
       value={charts}
       isDisabled={comparisonChartOff}
       onChange={(key, checked) => setValue(`charts.${key}` as const, checked)}
+      onLevelChange={(key, level) => setValue("charts", withRunLevel(getValues("charts") ?? DEFAULT_CHART_SELECTION, key, level))}
     />
   );
 
@@ -415,6 +420,11 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
           // Never persist true while the sprint-FV feature is off for this org.
           fvProfile: fvEnabled ? data.charts.fvProfile : false,
           sprintRuns: data.charts.sprintRuns,
+          flyRuns: data.charts.flyRuns,
+          // Only a section that is on carries a level; none means the legacy level. Intentional: a report or
+          // template saved without a level is sent without one (legacy view kept) until the coach picks a level.
+          ...(data.charts.sprintRuns && data.charts.sprintRunsDetail && { sprintRunsDetail: data.charts.sprintRunsDetail }),
+          ...(data.charts.flyRuns && data.charts.flyRunsDetail && { flyRunsDetail: data.charts.flyRunsDetail }),
         };
 
     // An individual report without group comparison has no cohort to filter
@@ -992,7 +1002,8 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
         onClose={() => setSaveTemplateOpen(false)}
         organizationId={organizationContext || ""}
         payload={formToTemplate(
-          { ...getValues(), benchmarkSetIds: selectedBenchmarkSetIds },
+          // getValues() is the form input type; defaultValues fill every field the output type requires
+          { ...(getValues() as ReportFormData), benchmarkSetIds: selectedBenchmarkSetIds },
           reportType,
           loadedTemplate ?? undefined,
         )}

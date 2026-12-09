@@ -272,7 +272,7 @@ export function registerGoalRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Invalid input data",
-          errors: error.errors
+          errors: error.issues
         });
       }
       res.status(400).json({ message: "An error occurred while creating the goal" });
@@ -336,7 +336,7 @@ export function registerGoalRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Invalid input data",
-          errors: error.errors
+          errors: error.issues
         });
       }
       res.status(400).json({ message: "An error occurred while updating the goal" });

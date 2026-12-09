@@ -26,6 +26,9 @@ import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
+import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
+import { DraftResultNotesButton } from "@/components/reports/ResultNoteDraftButton";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups } from "@shared/metric-order";
@@ -35,7 +38,10 @@ import { PercentileRadarSection } from "@/components/reports/PercentileRadarSect
 import { DistributionSection } from "@/components/reports/DistributionSection";
 import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
-import { isGroupComparisonOn, resolveChartSelection } from "@shared/report-charts";
+import { hasFlyRunInTiles } from "@/utils/fly-runs";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import { RunMediaReportCard } from '@/components/reports/RunMediaReportCard';
+import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
 import { format } from "date-fns";
@@ -123,6 +129,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
   const { athlete, metricLabels, metricUnits, metricFormats, metricExplanations, trends, distributions } = reportData;
   const measurementCodes = athlete?.measurements ? sortCodesByGroups(Object.keys(athlete.measurements), reportData.metricGroups) : [];
   const sel = resolveChartSelection(reportData.reportConfig);
+  const runDetail = resolveRunDetail(reportData.reportConfig);
   const showComparison = isGroupComparisonOn(reportData.reportConfig);
 
   return (
@@ -218,6 +225,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         <Card>
           <CardHeader>
             <CardTitle>Performance Summary</CardTitle>
+            {canExportForLlm && <DraftResultNotesButton reportId={report.id} aiEnabled={aiEnabled || false} />}
           </CardHeader>
           <CardContent>
             <Table>
@@ -238,6 +246,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                   const percentile = athlete.percentiles[metricCode];
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
+                  const resultNote = athlete.resultNotes?.[metricCode];
                   const metricLabel = metricLabels?.[metricCode] || metricCode;
                   const unit = metricUnits?.[metricCode] || '';
                   const durationFormat = metricFormats?.[metricCode];
@@ -282,6 +291,15 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                       <TableCell>
                         {benchmarks.length > 0 ? (
                           <div className="space-y-2">
+                            <ResultNote result={resultNote} />
+                            {canExportForLlm && resultNote && (
+                              <ResultNoteEditor
+                                reportId={report.id}
+                                metricCode={metricCode}
+                                result={resultNote}
+                                onUpdated={(resultNotes) => setReportData((d: any) => ({ ...d, athlete: { ...d.athlete, resultNotes } }))}
+                              />
+                            )}
                             {benchmarks.map((b: any, idx: number) => (
                               <div key={idx}>
                                 {b.tierName ? (
@@ -313,12 +331,14 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                                       : isFly10Metric(metricCode)
                                       ? formatFly10Dual(b.benchmarkValue)
                                       : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
-                                    <Badge
-                                      variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                      className="ml-2"
-                                    >
-                                      {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                    </Badge>
+                                    {!resultNote && (
+                                      <Badge
+                                        variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                        className="ml-2"
+                                      >
+                                        {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                      </Badge>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -334,6 +354,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                 </TableBody>
               ))}
             </Table>
+            <ResultGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}
@@ -413,8 +434,22 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         <FvProfileSection athleteName={athlete.userName} fvProfile={reportData.fvProfile} />
       )}
 
-      {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode />
+      {runDetail.sprintRuns !== 'off' && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
+        <SprintRunsCard
+          measurements={reportData.sprintRunMeasurements}
+          reportMode
+          detail={runDetail.sprintRuns}
+          cappedFrom={reportData.sprintRunsFrom}
+          showBestFlies={!hasFlyRunInTiles(reportData.flyRunMeasurements)}
+        />
+      )}
+
+      {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
+        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
+      )}
+
+      {(sel.sprintRuns || sel.flyRuns) && reportData.runMedia && reportData.runMedia.length > 0 && (
+        <RunMediaReportCard items={reportData.runMedia} />
       )}
 
       {metricExplanations && measurementCodes.length > 0 && (

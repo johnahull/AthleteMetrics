@@ -191,7 +191,7 @@ describe("Membership Request Routes", () => {
 
         expect(parseResult.success).toBe(false);
         if (!parseResult.success) {
-          expect(parseResult.error.errors.some(e => e.path.includes("organizationId"))).toBe(true);
+          expect(parseResult.error.issues.some(e => e.path.includes("organizationId"))).toBe(true);
         }
       });
 

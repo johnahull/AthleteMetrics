@@ -23,7 +23,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { athleteFormReviews, events, coppaAuditLog, dataDeletionRequests, notificationPreferences, parentAthleteLinks } from '@shared/schema';
+import { athleteFormReviews, measurements, events, coppaAuditLog, dataDeletionRequests, notificationPreferences, parentAthleteLinks } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
@@ -695,6 +695,107 @@ describe('child privacy: COPPA deletion, export, merge, LLM export', () => {
       const out = await buildAthleteLlmExport(athlete.id, format, { organizationId: orgB });
       expect(out.content).not.toContain('LLM-LEAK-CHECK');
       expect(out.content).not.toContain(SECRET);
+    }
+  });
+});
+
+describe('session and run link (AM-FEAT-035)', () => {
+  const SESSION = '2026-10-30';
+  const mkRun = async (opts: { athleteId?: string; organizationId?: string; date?: string; isVerified?: boolean; runId?: string } = {}) => {
+    const runId = opts.runId ?? crypto.randomUUID();
+    await db.insert(measurements).values({
+      userId: opts.athleteId ?? u.athlete.id, submittedBy: u.coach.id, isVerified: opts.isVerified ?? true, date: opts.date ?? SESSION, age: 17,
+      metric: 'DASH_40YD', value: '5.100', units: 's', organizationId: opts.organizationId ?? orgB, calculationMetadata: { runId },
+    } as any);
+    return runId;
+  };
+  afterEach(async () => {
+    await db.delete(measurements).where(inArray(measurements.userId, [u.athlete.id, u.athlete2.id]));
+  });
+
+  it('creates with a session date and a device run of this athlete; includeOnReports defaults to false', async () => {
+    const runId = await mkRun();
+    const res = await post(u.coach, u.athlete.id, valid({ sessionDate: SESSION, runId }));
+    expect(res.status).toBe(201);
+    expect(res.body.review).toMatchObject({ sessionDate: SESSION, runId, includeOnReports: false });
+    const list = await get(u.coach, u.athlete.id);
+    expect(list.body.reviews.find((r: any) => r.id === res.body.review.id)).toMatchObject({ sessionDate: SESSION, runId, includeOnReports: false });
+  });
+
+  it('a session-only link (manual rows) needs no measurement; includeOnReports can be set on create', async () => {
+    const res = await post(u.coach, u.athlete.id, valid({ sessionDate: SESSION, includeOnReports: true }));
+    expect(res.status).toBe(201);
+    expect(res.body.review).toMatchObject({ sessionDate: SESSION, runId: null, includeOnReports: true });
+  });
+
+  it('rejects a run without a session date (400)', async () => {
+    const runId = await mkRun();
+    expect((await post(u.coach, u.athlete.id, valid({ runId }))).status).toBe(400);
+  });
+
+  it.each([
+    ['another athlete', () => mkRun({ athleteId: u.athlete2.id })],
+    ['another organization', () => mkRun({ organizationId: orgA })],
+    ['another date', () => mkRun({ date: '2026-10-29' })],
+    ['an unverified row', () => mkRun({ isVerified: false })],
+    ['no row at all', async () => crypto.randomUUID()],
+  ])('rejects a run id that belongs to %s (400, nothing stored)', async (_label, make) => {
+    const runId = await make();
+    const before = await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.athleteId, u.athlete.id));
+    const res = await post(u.coach, u.athlete.id, valid({ sessionDate: SESSION, runId }));
+    expect(res.status).toBe(400);
+    expect(await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.athleteId, u.athlete.id))).toHaveLength(before.length);
+  });
+
+  it('PATCH: links a run, toggles includeOnReports, and clears the link', async () => {
+    const runId = await mkRun();
+    const r = await mkReview(orgB, u.athlete.id, u.coach.id);
+    expect((await patch(u.coach, r.id, { sessionDate: SESSION, runId, includeOnReports: true })).status).toBe(200);
+    expect(await stored(r.id)).toMatchObject({ sessionDate: SESSION, runId, includeOnReports: true });
+    expect((await patch(u.coach, r.id, { includeOnReports: false })).status).toBe(200);
+    expect((await stored(r.id)).includeOnReports).toBe(false);
+    expect((await patch(u.coach, r.id, { sessionDate: null, runId: null })).status).toBe(200);
+    expect(await stored(r.id)).toMatchObject({ sessionDate: null, runId: null });
+  });
+
+  it('PATCH: the merged row is validated (run without a date, date moved off the run, clearing the date under a run)', async () => {
+    const runId = await mkRun();
+    const noDate = await mkReview(orgB, u.athlete.id, u.coach.id);
+    expect((await patch(u.coach, noDate.id, { runId })).status).toBe(400);
+
+    const linked = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION, runId });
+    expect((await patch(u.coach, linked.id, { sessionDate: '2026-10-29' })).status).toBe(400);
+    expect((await patch(u.coach, linked.id, { sessionDate: null })).status).toBe(400);
+    expect(await stored(linked.id)).toMatchObject({ sessionDate: SESSION, runId });
+  });
+
+  it('the database refuses a run id without a session date', async () => {
+    await expect(mkReview(orgB, u.athlete.id, u.coach.id, { runId: crypto.randomUUID(), sessionDate: null })).rejects.toThrow();
+  });
+
+  it('PATCH: an unchanged link is not re-checked (a form posts every field), a changed one is', async () => {
+    const runId = await mkRun();
+    const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION, runId });
+    await db.update(measurements).set({ isVerified: false } as any).where(eq(measurements.userId, u.athlete.id));
+    expect((await patch(u.coach, r.id, { title: 'renamed', sessionDate: SESSION, runId })).status).toBe(200);
+    expect((await patch(u.coach, r.id, { sessionDate: '2026-10-29' })).status).toBe(400);
+  });
+
+  it('PATCH: a run id alone is checked against the stored date (another organization is refused)', async () => {
+    const foreign = await mkRun({ organizationId: orgA });
+    const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION });
+    expect((await patch(u.coach, r.id, { runId: foreign })).status).toBe(400);
+    expect((await stored(r.id)).runId).toBeNull();
+  });
+
+  it('PATCH: two concurrent edits cannot save a run on a date it was never checked against', async () => {
+    const runId = await mkRun();
+    for (let i = 0; i < 5; i++) {
+      const r = await mkReview(orgB, u.athlete.id, u.coach.id, { sessionDate: SESSION });
+      const [a, b] = await Promise.all([patch(u.coach, r.id, { runId }), patch(u.coach, r.id, { sessionDate: '2026-10-29' })]);
+      expect([a.status, b.status].sort()).toEqual([200, 400]);
+      const final = await stored(r.id);
+      expect(final.runId === null || final.sessionDate === SESSION).toBe(true);
     }
   });
 });

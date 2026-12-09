@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RUN_DETAILS } from "./report-charts";
 
 /**
  * Validation for report templates: the metrics, benchmark sets / picks and chart choices a coach
@@ -19,8 +20,12 @@ const teamCharts = z
   .object({ benchmarkStanding: bool, trends: bool, boxSwarm: bool, leaderboard: bool, tierDistribution: bool })
   .partial()
   .strict();
+const runDetail = z.enum(RUN_DETAILS);
 const individualCharts = z
-  .object({ radar: bool, benchmarkStanding: bool, trends: bool, distribution: bool, fvProfile: bool, sprintRuns: bool })
+  .object({
+    radar: bool, benchmarkStanding: bool, trends: bool, distribution: bool, fvProfile: bool, sprintRuns: bool, flyRuns: bool,
+    sprintRunsDetail: runDetail, flyRunsDetail: runDetail,
+  })
   .partial()
   .strict();
 

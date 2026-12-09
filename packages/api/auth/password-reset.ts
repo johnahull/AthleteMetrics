@@ -150,7 +150,7 @@ export class PasswordResetService {
       // Validate new password
       const passwordValidation = passwordSchema.safeParse(newPassword);
       if (!passwordValidation.success) {
-        const errors = passwordValidation.error.errors.map(e => e.message).join(', ');
+        const errors = passwordValidation.error.issues.map(e => e.message).join(', ');
         return { success: false, message: `Password validation failed: ${errors}` };
       }
 
@@ -350,7 +350,7 @@ export class PasswordResetService {
       // Validate new password
       const passwordValidation = passwordSchema.safeParse(newPassword);
       if (!passwordValidation.success) {
-        const errors = passwordValidation.error.errors.map(e => e.message).join(', ');
+        const errors = passwordValidation.error.issues.map(e => e.message).join(', ');
         return { success: false, message: `Password validation failed: ${errors}` };
       }
 

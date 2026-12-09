@@ -666,7 +666,18 @@ A coach posts a YouTube video review for one athlete (`athlete_form_reviews`): t
 - Web: `components/athlete/FormReviewsCard.tsx` (`mode="coach"` on the athlete profile, `mode="athlete"` read-only first on `/my-dashboard`, "New" dot via localStorage), `AddFormReviewDialog.tsx`, `lib/athlete-form-reviews-api.ts`, toggles in `components/notifications/notification-preferences-card.tsx`
 - Tests: `tests/integration/athlete-form-reviews.test.ts`, `components/athlete/__tests__/FormReviewsCard.test.tsx`, `components/athlete/__tests__/AddFormReviewDialog.test.tsx`, `lib/__tests__/athlete-form-reviews-api.test.tsx`, `tests/e2e/form-reviews-crud.spec.ts` (run locally until the E2E suite is green, #490)
 
+**Run media (AM-FEAT-035):** a review may link a **session** (`session_date`) plus an optional **device run** (`run_id` = `calculationMetadata.runId`, checked against a verified measurement of that athlete, organization and date; browser-built run keys are never stored), and may carry a **kinogram** image instead of or as well as the video (a review keeps at least one). `include_on_reports` (default false, per item) opts it into the individual report; `report-run-media.ts` reads only opted-in items (newest 12; summary and drill never sent) with the same read gate. **Public report links never carry media**: `runMedia` is removed before a snapshot is frozen. Kinograms live in a **private bucket** (`form-reviews/<orgId>/<reviewId>.jpg`), re-encoded without metadata, served only by `GET /api/athlete-form-reviews/:id/image` (the athlete, or a writer of the row's organization; parents do not see them in the in-app report yet). **Rule: every delete path deletes the object too** (route, athlete, user, organization, COPPA deletion, profile merge clash; `npm run media:sweep-orphans` for leftovers). Key files: `services/media-storage.ts`, `services/report-run-media.ts`, `migrations/0194_add_form_review_image.sql` (provisional), web `utils/run-reviews.ts` (`placeReviews`), `components/athlete/{RunReviewActions,KinogramButton,useRunReviews}.tsx`, `components/reports/RunMediaReportCard.tsx`; tests `tests/integration/form-review-images.test.ts`, `report-run-media.test.ts`. Spec: `bta-business/specs/AM-FEAT-035_run-media.md`.
+
 **Docs:** `docs/FORM_REVIEWS.md`.
+
+### Result Notes (AM-FEAT-033)
+A status chip (Ahead / Near average / Behind) and one status sentence on each result row of eval reports and individual reports. Spec: `bta-business/specs/AM-FEAT-033_result-notes.md`.
+
+**Rules:** bands come only from `packages/api/services/result-note.ts` (pure; template notes, no AI, no numbers). "Near" is within one typical error (`TYPICAL_ERROR`, provisional, only a few metric codes have one; others get no chip). Behind is neutral grey, never red. Wording follows the comparison: "age-group average" only for eval age-group matches, "benchmark" on individual reports (they include D1 sets and coach targets). Body measures, balance/asymmetry, MQI and codes without a vetted meaning never get a chip or note (`NO_NOTE_CODES`). The under-16 growth line is shown once per report by each renderer, never inside a note. Trends are shown only when the change beats the typical error and the tests are 28+ days apart.
+
+**Storage and access:** eval notes are edited in the eval dialog and frozen into the saved model (`resultNotesOverride`, eval `config` stays immutable; eval reports have no AI, ADR-002). Individual notes are overrides in `reports.result_notes` (`{text, status, hidden?, editedBy, editedAt}`); an override whose stored `status` no longer matches the current band falls back to the automatic note and is flagged `stale`. `PATCH /api/reports/:id/result-notes` and `POST /api/reports/:id/result-notes/generate` (AI drafts, never saved by themselves): writer of the report row's own organization via `getOrgRole`, never `session.user.role`; everyone else 404; eval rows 400 after `canAccessEvalRow`. Public links merge saved notes live like insights. AI drafts need AI enabled and, for under-13 or unknown-DOB athletes, parental consent (fail closed); every drafted line passes `result-note-ai.ts` validation or the automatic note stays. COPPA: `result_notes` is in the data export and cleared on deletion.
+
+**Key files:** `packages/api/services/result-note.ts`, `result-note-ai.ts`, `packages/shared/result-note-copy.ts`, `result-notes.ts`, `eval-report-config.ts` (`resultNotesOverride`), `migrations/0190_add_report_result_notes.sql` (number provisional), web `components/reports/ResultNote.tsx`, `ResultNoteEditor.tsx`, `ResultNoteDraftButton.tsx`, `components/events/EvalReportDialog.tsx`. Tests: `tests/integration/result-notes.test.ts`, `result-notes-generate.test.ts`, `eval-report-routes.test.ts`.
 
 ### Data Import/Export
 - CSV import with comprehensive validation and preview
@@ -752,6 +763,12 @@ The application runs as a **single-process Node.js server** without clustering:
 - `MAX_CSV_ROWS` - Maximum number of rows in CSV import (default: 10000)
 
 **Security Note**: File upload endpoints validate both MIME types and file extensions to prevent malicious file uploads. Row limits prevent memory exhaustion from large CSV files. For production deployments, consider integrating virus scanning middleware (e.g., ClamAV).
+
+#### Kinogram storage
+- `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` - Private S3-compatible bucket (Railway bucket) for form-review kinogram images. Unless all four are set, image upload answers 503 and everything else works. The bucket must stay private: images are served only through `GET /api/athlete-form-reviews/:id/image`.
+- `BUCKET_REGION` - Region for the S3 client (default: `auto`)
+- `MAX_KINOGRAM_FILE_SIZE` - Maximum kinogram upload in bytes (default: 5242880 / 5MB)
+- See `docs/FORM_REVIEWS.md` (key layout, privacy rules, orphan sweep `npm run media:sweep-orphans`).
 
 #### General API Rate Limit
 - `API_RATE_LIMIT` - Per-user (anonymous: per-IP) requests per 15 minutes across all `/api` routes (default: 600). Must be a positive integer, otherwise the default applies. Route-specific limiters are separate.

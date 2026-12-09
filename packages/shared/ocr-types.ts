@@ -100,9 +100,9 @@ export const ocrConfigSchema = z.object({
     normalize: z.boolean().default(true),
     sharpen: z.boolean().default(true),
     convertToPng: z.boolean().default(true),
-  }).default({}),
+  }).prefault({}),
   validation: z.object({
-    measurementRanges: z.record(z.object({
+    measurementRanges: z.record(z.string(), z.object({
       min: z.number(),
       max: z.number(),
     })).default({
@@ -120,8 +120,8 @@ export const ocrConfigSchema = z.object({
     dateFormats: z.array(z.string()).default([
       'MM/DD/YYYY', 'MM-DD-YYYY', 'YYYY-MM-DD', 'DD/MM/YYYY'
     ]),
-  }).default({}),
-}).default({});
+  }).prefault({}),
+}).prefault({});
 
 export type OCRConfigInferred = z.infer<typeof ocrConfigSchema>;
 export type ExtractedMeasurementDataInferred = z.infer<typeof extractedMeasurementSchema>;

@@ -24,6 +24,7 @@ import {
   type ReportBenchmark,
   type MetricType,
 } from '@shared/schema';
+import { buildIndividualResultNotes, applyResultNoteOverrides, isUnder16, type MetricResultNote } from './result-note';
 import { isUnder13OrUnknownDob } from '@shared/coppa-utils';
 import { eq, and, or, isNull, gte, lte, inArray, desc, sql, like } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -40,14 +41,18 @@ import { computeDistribution } from './report-distributions';
 import { assembleTeamTrends, computeTeamDistribution } from './report-team-charts';
 import { buildCohortLabel } from './cohort-label';
 import { pickLatestInWindow, toReportFvProfile } from './report-fv';
-import { toReportSprintRunRow, REPORT_SPRINT_RUN_ROW_CAP } from './report-sprint-runs';
+import { toReportSprintRunRow, REPORT_SPRINT_RUN_ROW_CAP, toReportFlyRunRow, REPORT_FLY_RUN_ROW_CAP } from './report-sprint-runs';
+import { loadReportRunMedia } from './report-run-media';
+import type { ReportRunMedia } from '@shared/report-run-media-types';
+import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
+import { MetricType as MetricCodes } from '@shared/schema/constants';
 import { SprintFvService } from './sprint-fv-service';
 import { checkSprintFvEnabled } from '../middleware/require-sprint-fv-enabled';
 import { stripMediaUrlDeep } from '../utils/measurement-redaction';
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection, type ChartSelection } from '@shared/report-charts';
 import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDistributions } from '@shared/report-trends-types';
 import type { ReportFvProfile } from '@shared/report-fv-types';
-import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import { wasUnder13At } from '@shared/coppa-utils';
 import type { MeasurementFormat } from '@shared/duration-format';
@@ -106,6 +111,10 @@ interface AthletePerformance {
   teamAverages: Record<string, number>;
   compositeIndex?: number;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Individual reports only: status chip band and note per metric (AM-FEAT-033); absent on older reports and snapshots */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True when the growth-timing line is shown once under the results (athlete under 16 on the report date) */
+  resultNotesGrowthLine?: boolean;
 }
 
 interface TeamStatistics {
@@ -176,6 +185,18 @@ interface IndividualReportData {
   fvProfile?: ReportFvProfile; // present only when charts.fvProfile is selected and the sprint-FV flag is on
   /** Verified dash rows in the report window; present only when charts.sprintRuns is selected and the athlete has some */
   sprintRunMeasurements?: SprintRunMeasurement[];
+  /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
+  flyRunMeasurements?: FlyRunMeasurement[];
+  /** Set with sprintRunMeasurements: true when the row cap dropped older rows */
+  sprintRunsCapped?: boolean;
+  /** Oldest date kept, only when sprintRunsCapped */
+  sprintRunsFrom?: string;
+  /** Set with flyRunMeasurements: true when the row cap dropped older rows */
+  flyRunsCapped?: boolean;
+  /** Oldest date kept, only when flyRunsCapped */
+  flyRunsFrom?: string;
+  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Stripped from public snapshots. */
+  runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
 
@@ -183,6 +204,12 @@ interface IndividualReportData {
 function reportMetricCodes(data: Record<string, any>): string[] {
   const configured = Array.isArray(data?.reportConfig?.metrics) ? data.reportConfig.metrics : [];
   return [...new Set([...collectMetricCodes(data), ...configured.filter((c: unknown): c is string => typeof c === 'string')])];
+}
+
+/** Trend direction of a metric: 'none' for a tracking metric, which has no better side (#805). */
+function trendDirection(info: { lowerIsBetter: boolean; metricType: MetricType }): 'higher' | 'lower' | 'none' {
+  if (info.metricType === 'tracking') return 'none'; // not isRankableMetric: that also excludes MQ/MQI, which keep a direction
+  return info.lowerIsBetter ? 'lower' : 'higher';
 }
 
 /** Copy of a report with `unrankedMetrics` set and no percentile, top performer or distribution for those codes. */
@@ -212,6 +239,13 @@ function withoutRanking<T extends Record<string, any>>(data: T, unranked: string
   }
   if ('distributions' in data) out.distributions = omit(data.distributions);
   if ('teamDistributions' in data) out.teamDistributions = omit(data.teamDistributions);
+  // Snapshots stored before the fix carry direction 'higher' for a tracking metric: serve it as 'none' (#805)
+  const noDirection = (map: unknown) =>
+    map && typeof map === 'object' && !Array.isArray(map)
+      ? Object.fromEntries(Object.entries(map).map(([code, t]) => [code, skip.has(code) && t && typeof t === 'object' ? { ...t, direction: 'none' } : t]))
+      : map;
+  if ('trends' in data) out.trends = noDirection(data.trends);
+  if ('teamTrends' in data) out.teamTrends = noDirection(data.teamTrends);
   return out as T & { unrankedMetrics: string[] };
 }
 
@@ -446,8 +480,11 @@ export class ReportService extends BaseService {
     // itself — can evaluate tier standing correctly without a client hook.
     const directionInfos = await Promise.all(config.metrics.map(m => this.getMetricInfo(m, report.organizationId)));
     const metricDirections: Record<string, 'higher' | 'lower'> = {};
+    // Trends only: unlike metricDirections (sent to the client for tier standing) this may be 'none' (#805)
+    const trendDirections: Record<string, 'higher' | 'lower' | 'none'> = {};
     config.metrics.forEach((metric, i) => {
       metricDirections[metric] = directionInfos[i].lowerIsBetter ? 'lower' : 'higher';
+      trendDirections[metric] = trendDirection(directionInfos[i]);
     });
 
     // Build team-average time-series trends when the report opts in (additive; off by default)
@@ -475,7 +512,7 @@ export class ReportService extends BaseService {
           value: m.measurement.value,
         })),
         config.metrics,
-        metricDirections,
+        trendDirections,
         comparisonsByMetric,
       );
     }
@@ -544,6 +581,37 @@ export class ReportService extends BaseService {
   }
 
   /**
+   * The automatic result notes (band and note per metric) that generateIndividualReport would show, without the
+   * percentiles, trends and charts. For a note save, which only needs to know the metrics and their current band.
+   */
+  async getCurrentResultNotes(reportId: string, userId: string, athleteId: string): Promise<Record<string, MetricResultNote>> {
+    this.metricInfoCache.clear();
+    const [report] = await db.select().from(reports).where(eq(reports.id, reportId)).limit(1);
+    if (!report) throw new Error('Report not found');
+    if (!(await this.validateOrganizationAccess(userId, report.organizationId))) throw new Error('Access denied to this report');
+    const config = report.config as ReportConfig;
+    const { startDate, endDate } = this.calculateDateRange(config.timeframe);
+    const conditions = [
+      eq(measurements.userId, athleteId),
+      eq(measurements.organizationId, report.organizationId),
+      gte(measurements.date, startDate),
+      lte(measurements.date, endDate),
+      inArray(measurements.metric, config.metrics),
+      ...(config.eventId ? [eq(measurements.eventId, config.eventId)] : []),
+    ];
+    const rows = await db.select().from(measurements).where(and(...conditions));
+    const bestPerformances: Record<string, number> = {};
+    for (const metric of config.metrics) {
+      const values = rows.filter((m) => m.metric === metric).map((m) => parseFloat(m.value));
+      if (values.length === 0) continue;
+      const info = await this.getMetricInfo(metric, report.organizationId);
+      bestPerformances[metric] = info.lowerIsBetter ? Math.min(...values) : Math.max(...values);
+    }
+    const comparisons = await this.getBenchmarkComparisons(athleteId, report.organizationId, reportId, bestPerformances, config);
+    return buildIndividualResultNotes(comparisons);
+  }
+
+  /**
    * Generate an individual athlete report with percentiles and benchmarks
    */
   async generateIndividualReport(
@@ -577,6 +645,8 @@ export class ReportService extends BaseService {
 
     // Calculate date range
     const { startDate, endDate } = this.calculateDateRange(config.timeframe);
+
+    const todayYmd = new Date().toISOString().slice(0, 10);
 
     // Get athlete data
     const athlete = await db
@@ -685,13 +755,14 @@ export class ReportService extends BaseService {
     // Build time-series trends when the report opts in (additive; off by default)
     let trends: ReportTrends | undefined;
     if (chartSelection.trends) {
-      const directions: Record<string, 'higher' | 'lower'> = {};
+      const directions: Record<string, 'higher' | 'lower' | 'none'> = {};
       // getMetricInfo memoizes, but a selected metric with no measurements in
       // range was not pre-warmed by the bestPerformances loop above — resolve
       // any remaining cold lookups concurrently instead of serially.
       const infos = await Promise.all(config.metrics.map(m => this.getMetricInfo(m, report.organizationId)));
       config.metrics.forEach((metric, i) => {
-        directions[metric] = infos[i].lowerIsBetter ? 'lower' : 'higher';
+        // A tracking metric has no better direction (#805): no cue, no personal best, a neutral change
+        directions[metric] = trendDirection(infos[i]);
       });
       trends = assembleTrends(
         athleteMeasurements.map(m => ({
@@ -743,6 +814,8 @@ export class ReportService extends BaseService {
     // Device-imported dash runs in the report window, when selected. Not limited to config.metrics: a run's
     // gates span several DASH_* codes. Slimmed because the payload is frozen into public snapshots.
     let sprintRunMeasurements: SprintRunMeasurement[] | undefined;
+    let sprintRunsCapped: boolean | undefined;
+    let sprintRunsFrom: string | undefined;
     if (chartSelection.sprintRuns) {
       const runConditions = [
         eq(measurements.userId, athleteId),
@@ -766,9 +839,71 @@ export class ReportService extends BaseService {
         })
         .from(measurements)
         .where(and(...runConditions))
-        .orderBy(desc(measurements.date))
-        .limit(REPORT_SPRINT_RUN_ROW_CAP);
-      if (runRows.length > 0) sprintRunMeasurements = runRows.map(toReportSprintRunRow);
+        // Deterministic, as for the fly rows: newest date first, a run's rows together, so the cap always cuts at the
+        // same row and only the last run kept can lose rows
+        .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
+        // One row over the cap tells a full window from a capped one
+        .limit(REPORT_SPRINT_RUN_ROW_CAP + 1);
+      if (runRows.length > 0) {
+        sprintRunsCapped = runRows.length > REPORT_SPRINT_RUN_ROW_CAP;
+        const kept = runRows.slice(0, REPORT_SPRINT_RUN_ROW_CAP);
+        if (sprintRunsCapped) sprintRunsFrom = kept[kept.length - 1].date;
+        sprintRunMeasurements = kept.map(toReportSprintRunRow);
+      }
+    }
+
+    // Fly drills in the report window, when selected: own query and cap, separate from the dash rows. A Flying 20
+    // comes as its FLY20_TIME drill plus its two split legs (isSplit), one runId. Flies derived from dash gates
+    // (FLY10s and FLY20_TIME) are dropped here, since the slim rows do not carry calculationMetadata.
+    // Known limit (accepted, no backfill): derivedFrom only marks imports since #791; dash-derived flies imported
+    // before it carry no marker and are served as standalone device flies, so those days can count a fly twice.
+    let flyRunMeasurements: FlyRunMeasurement[] | undefined;
+    let flyRunsCapped: boolean | undefined;
+    let flyRunsFrom: string | undefined;
+    if (chartSelection.flyRuns) {
+      const flyConditions = [
+        eq(measurements.userId, athleteId),
+        eq(measurements.organizationId, report.organizationId),
+        eq(measurements.isVerified, true),
+        gte(measurements.date, startDate),
+        lte(measurements.date, endDate),
+        inArray(measurements.metric, [...Object.keys(FLY10_RUN_IN_YD), MetricCodes.FLY10M_TIME, MetricCodes.FLY20_TIME]),
+        sql`(${measurements.calculationMetadata}->>'derivedFrom') IS NULL`,
+      ];
+      if (config.eventId) flyConditions.push(eq(measurements.eventId, config.eventId));
+      const flyRows = await db
+        .select({
+          metric: measurements.metric,
+          value: measurements.value,
+          date: measurements.date,
+          isVerified: measurements.isVerified,
+          organizationId: measurements.organizationId,
+          importBatchId: measurements.importBatchId,
+          importSource: measurements.importSource,
+          notes: measurements.notes,
+          calculationMetadata: measurements.calculationMetadata,
+        })
+        .from(measurements)
+        .where(and(...flyConditions))
+        // Deterministic, so the cap always cuts at the same row: newest date first, a run's rows together. The cap
+        // can still cut inside a Flying 20 run (by design: no run-aware cap), so readers must tolerate a run with
+        // a row missing.
+        .orderBy(desc(measurements.date), sql`${measurements.calculationMetadata}->>'runId'`, measurements.id)
+        .limit(REPORT_FLY_RUN_ROW_CAP + 1);
+      if (flyRows.length > 0) {
+        flyRunsCapped = flyRows.length > REPORT_FLY_RUN_ROW_CAP;
+        const kept = flyRows.slice(0, REPORT_FLY_RUN_ROW_CAP);
+        if (flyRunsCapped) flyRunsFrom = kept[kept.length - 1].date;
+        flyRunMeasurements = kept.map(toReportFlyRunRow);
+      }
+    }
+
+    // Form reviews the coach opted into the report (AM-FEAT-035): shown under the runs sections, so only when one is selected
+    let runMedia: ReportRunMedia[] | undefined;
+    if (chartSelection.sprintRuns || chartSelection.flyRuns) {
+      const [viewer] = await db.select({ id: users.id, isSiteAdmin: users.isSiteAdmin }).from(users).where(eq(users.id, userId)).limit(1);
+      const media = viewer ? await loadReportRunMedia(viewer, athleteId, report.organizationId, startDate, endDate) : [];
+      if (media.length > 0) runMedia = media;
     }
 
     // Human label for the peer cohort (names the group in the "Where You Stand"
@@ -793,6 +928,9 @@ export class ReportService extends BaseService {
       eventPercentiles,
       teamAverages,
       benchmarkComparisons,
+      resultNotes: applyResultNoteOverrides(buildIndividualResultNotes(benchmarkComparisons), report.resultNotes),
+      // Age when the results were taken: the end of the report window, not today (an athlete who was 15 then is still shown the line)
+      resultNotesGrowthLine: isUnder16(athlete.birthDate, endDate < todayYmd ? endDate : todayYmd),
     };
 
     // Get metric display labels and units
@@ -843,6 +981,12 @@ export class ReportService extends BaseService {
       distributions,
       fvProfile,
       sprintRunMeasurements,
+      flyRunMeasurements,
+      sprintRunsCapped,
+      sprintRunsFrom,
+      flyRunsCapped,
+      flyRunsFrom,
+      runMedia,
       comparisonLabel,
     };
   }
@@ -1294,7 +1438,10 @@ export class ReportService extends BaseService {
       },
     };
 
-    // Decision 12: defense in depth - media links never appear in a public snapshot
+    // Decision 12: media links never appear in a public snapshot. runMedia carries video links under a name the deep
+    // strip below does not know, so it is dropped here (AM-FEAT-035).
+    delete (snapshotData as { runMedia?: unknown }).runMedia;
+    // defense in depth for the measurement mediaUrl keys
     snapshotData = stripMediaUrlDeep(snapshotData);
 
     // shareBlockedUnder13 is a coach-UI flag derived from the date of birth; never freeze it into a public snapshot

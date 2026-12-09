@@ -123,3 +123,40 @@ describe('strengths and development area overrides', () => {
     expect(evalReportRequestSchema.safeParse({ developmentAreasOverride: ['DASH_10', 'bad key!'] }).success).toBe(false);
   });
 });
+
+describe('evalReportRequestSchema: resultNotesOverride (AM-FEAT-033)', () => {
+  const parse = (resultNotesOverride: unknown) => evalReportRequestSchema.safeParse({ resultNotesOverride });
+
+  it('accepts a coach note and a hidden flag per metric id', () => {
+    const r = parse({ FLY_10: { text: '  Strong first step.  ' }, TOP_SPEED: { hidden: true } });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.resultNotesOverride).toEqual({ FLY_10: { text: 'Strong first step.' }, TOP_SPEED: { hidden: true } });
+  });
+
+  it('rejects more entries than the metric limit', () => {
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`M_${i}`, { hidden: true }]));
+    expect(parse(many).success).toBe(false);
+    expect(parse(Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`M_${i}`, { hidden: true }]))).success).toBe(true);
+  });
+
+  it('drops an empty note so it falls back to the automatic one', () => {
+    const r = parse({ FLY_10: { text: '   ' } });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.resultNotesOverride).toEqual({});
+  });
+
+  it('rejects a note over 200 characters, a bad metric id and injury or body wording', () => {
+    expect(parse({ FLY_10: { text: 'x'.repeat(201) } }).success).toBe(false);
+    expect(parse({ 'FLY 10!': { text: 'Fine.' } }).success).toBe(false);
+    expect(parse({ FLY_10: { text: 'Check the injury on the left leg.' } }).success).toBe(false);
+    expect(parse({ FLY_10: { text: 'Needs to lose weight.' } }).success).toBe(false);
+  });
+});
+
+describe('evalReportConfigSchema: resultNotesOverride (AM-FEAT-033)', () => {
+  it('keeps the frozen override on the saved config', () => {
+    const r = evalReportConfigSchema.safeParse({ ...config, resultNotesOverride: { FLY_10: { hidden: true } } });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.data.resultNotesOverride).toEqual({ FLY_10: { hidden: true } });
+  });
+});

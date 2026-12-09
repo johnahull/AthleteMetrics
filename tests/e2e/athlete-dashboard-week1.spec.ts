@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page, Locator } from '@playwright/test';
 import { loginAsAthlete } from './helpers/auth';
 
 /**
@@ -7,7 +7,7 @@ import { loginAsAthlete } from './helpers/auth';
  * Tests verify the Week 1 UX improvements for athlete home page:
  * - AthleteHomeHero with welcome message, streak, last activity
  * - MetricProgressCard with PRs and improvement indicators
- * - RecentActivityTimeline with last 5 measurements
+ * - LastSessionCard (newest test day in plain sentences) and FourWeekRecapCard
  * - WellnessStatusCard (conditional on wellness enabled)
  * - Mobile-responsive design
  *
@@ -21,6 +21,8 @@ import { loginAsAthlete } from './helpers/auth';
  */
 
 const BASE_URL = process.env.STAGING_URL || 'http://localhost:5000';
+const NOT_ATHLETE = 'Test user is not an athlete (redirected away from /my-dashboard)';
+const NO_VERIFIED_DATA = 'Seeded athlete has no verified results, so the dashboard shows the empty state';
 
 /**
  * Helper to navigate to my-dashboard and check if user is actually an athlete.
@@ -50,11 +52,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
 
   test.describe('AthleteHomeHero Component', () => {
     test('should display welcome message with athlete first name', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       const welcomeMessage = page.locator('[data-testid="welcome-message"]');
       await expect(welcomeMessage).toBeVisible();
@@ -62,11 +60,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
     });
 
     test('should display measurement streak for current month', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       const streakTracker = page.locator('[data-testid="streak-tracker"]');
       await expect(streakTracker).toBeVisible();
@@ -76,11 +70,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
     });
 
     test('should display last activity date', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       const lastActivity = page.locator('[data-testid="last-activity"]');
       await expect(lastActivity).toBeVisible();
@@ -88,11 +78,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
     });
 
     test('should have gradient hero background', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       const hero = page.locator('[data-testid="athlete-home-hero"]');
       await expect(hero).toBeVisible();
@@ -105,145 +91,135 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
 
   test.describe('MetricProgressCard Component', () => {
     test('should display metric progress cards', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Look for metric progress cards (there may be multiple)
       const metricCards = page.locator('[data-testid="metric-progress-card"]');
-      const count = await metricCards.count();
-
-      // At least one card should be visible if athlete has data
-      // Note: If no measurements exist, this test will pass with 0 cards
-      if (count > 0) {
-        await expect(metricCards.first()).toBeVisible();
-      }
+      test.skip((await metricCards.count()) === 0, NO_VERIFIED_DATA);
+      await expect(metricCards.first()).toBeVisible();
     });
 
     test('should show current value and PR for metrics', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Check for PR value display
       const prValues = page.locator('[data-testid="pr-value"]');
-      const count = await prValues.count();
-
-      if (count > 0) {
-        const firstPR = prValues.first();
-        await expect(firstPR).toBeVisible();
-
-        // Should contain a numeric value
-        const valueText = await firstPR.textContent();
-        expect(valueText).toMatch(/\d+\.?\d*/);
-      }
+      test.skip((await prValues.count()) === 0, NO_VERIFIED_DATA);
+      const firstPR = prValues.first();
+      await expect(firstPR).toBeVisible();
+      expect(await firstPR.textContent()).toMatch(/\d+\.?\d*/);
     });
 
     test('should show new PR badges for recent PRs', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Check for new PR badges (may or may not exist depending on data)
       const newPrBadges = page.locator('[data-testid="new-pr-badge"]');
-      const count = await newPrBadges.count();
+      test.skip((await newPrBadges.count()) === 0, 'Seeded athlete has no PR in the last 7 days');
+      await expect(newPrBadges.first()).toBeVisible();
+      await expect(newPrBadges.first()).toContainText(/new pr/i);
+    });
 
-      // If new PR badges exist, they should contain "New PR" text
-      if (count > 0) {
-        const badge = newPrBadges.first();
-        await expect(badge).toBeVisible();
-        await expect(badge).toContainText(/new pr/i);
+    test('should show trend badges with honest wording', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
+
+      const trendBadges = page.locator('[data-testid="trend-badge"]');
+      test.skip((await trendBadges.count()) === 0, 'Seeded athlete has no metric with two verified test days');
+      await expect(trendBadges.first()).toBeVisible();
+      for (const text of await trendBadges.allTextContents()) {
+        expect(text).toMatch(/Better than last test|About the same|Lower than last test/);
+        expect(text).not.toMatch(/declin|worse/i);
       }
     });
 
-    test('should show trend indicators', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+    test('should group metric cards by category, newest test first inside each group', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Check for trend badges
-      const trendBadges = page.locator('[data-testid="trend-badge"]');
-      const count = await trendBadges.count();
+      // Wait for the first card: while the metric categories load the grid is flat and has no group wrapper yet
+      await page.locator('[data-testid="metric-progress-card"]').first().waitFor({ state: 'visible' }).catch(() => undefined);
+      await page.waitForLoadState('networkidle');
 
-      if (count > 0) {
-        await expect(trendBadges.first()).toBeVisible();
+      // Groups in the main grid (not the collapsed "Older tests" section)
+      const groups = page.locator('[data-testid^="metric-group-"]:not([data-testid="older-tests"] *)');
+      test.skip((await groups.count()) === 0, 'Seeded athlete has no recently tested metrics');
+      const ids = await groups.evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.replace('metric-group-', '')));
+      // Same fixed group order as the reports
+      const order = ['speed', 'agility', 'power', 'strength', 'endurance', 'flexibility', 'movement', 'sport_specific', 'recovery', 'body_composition', 'custom', 'other'];
+      expect(ids).toEqual([...ids].sort((x, y) => order.indexOf(x) - order.indexOf(y)));
+
+      for (let i = 0; i < ids.length; i++) {
+        const days = await groups.nth(i).locator('[data-testid="metric-progress-card"]').evaluateAll(
+          (els) => els.map((el) => el.getAttribute('data-last-test-date') ?? ''),
+        );
+        expect(days.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))).toBe(true);
+        expect(days).toEqual([...days].sort().reverse());
       }
+      // Headings only appear when there is more than one group
+      if (ids.length > 1) await expect(page.locator('[data-testid^="metric-group-"] > h2').first()).toBeVisible();
     });
   });
 
-  test.describe('RecentActivityTimeline Component', () => {
-    test('should display recent activity timeline', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+  test.describe('Last session and 4-week recap', () => {
+    test('should show the last session card above the metric cards', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Check for timeline or empty state
-      const timeline = page.locator('[data-testid="recent-activity-timeline"]');
-      const emptyState = page.locator('[data-testid="no-recent-activity"]');
+      const lastSession = page.locator('[data-testid="last-session-card"]');
+      test.skip((await lastSession.count()) === 0, NO_VERIFIED_DATA);
+      await expect(lastSession).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Last session' })).toBeVisible();
+      await expect(page.locator('[data-testid="last-session-summary"]')).toContainText(/\d+ tests?\./);
 
-      // Either timeline or empty state should be visible
-      const timelineVisible = await timeline.isVisible().catch(() => false);
-      const emptyStateVisible = await emptyState.isVisible().catch(() => false);
-
-      expect(timelineVisible || emptyStateVisible).toBeTruthy();
+      const firstMetricCard = page.locator('[data-testid="metric-progress-card"]').first();
+      await expect(firstMetricCard).toBeVisible();
+      const sessionBox = await lastSession.boundingBox();
+      const cardBox = await firstMetricCard.boundingBox();
+      expect(sessionBox!.y).toBeLessThan(cardBox!.y);
     });
 
-    test('should display activity items', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+    test('should show the 4-week recap', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
+      test.skip((await page.locator('[data-testid="metric-progress-card"]').count()) === 0, NO_VERIFIED_DATA);
 
-      // Check for individual activity items (pattern: activity-{id})
-      const activities = page.locator('[data-testid^="activity-"]');
-      const count = await activities.count();
-
-      // If activities exist, verify first one is visible
-      if (count > 0) {
-        await expect(activities.first()).toBeVisible();
-      }
+      // The recap always renders on a dashboard with data: a summary or its empty state
+      await expect(page.getByRole('heading', { name: 'Last 4 weeks' })).toBeVisible();
+      await expect(
+        page.locator('[data-testid="four-week-recap-summary"], [data-testid="four-week-recap-empty"]').first(),
+      ).toBeVisible();
     });
+  });
 
-    test('should show heading for Recent Activity', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
+  test.describe('Standing and Set as goal', () => {
+    test('Set as goal opens the goal wizard prefilled with the next tier', async ({ page }) => {
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
+
+      // Shown only at 14+, with a tier for a verified result and a next tier further away than the noise band.
+      // Time (m:ss) metrics are skipped: their wizard input shows m:ss, not the raw target in seconds.
+      const cards = page.locator('[data-testid="metric-progress-card"]').filter({ has: page.getByRole('link', { name: 'Set as goal' }) });
+      let card: Locator | null = null;
+      for (let i = 0; i < (await cards.count()); i++) {
+        const current = (await cards.nth(i).getByTestId('current-value').textContent()) ?? '';
+        if (!/^\d+:\d{2}/.test(current.trim())) { card = cards.nth(i); break; }
       }
+      test.skip(card === null, 'No non-time metric with tier data and a reachable next tier for the seeded athlete');
 
-      // Verify Recent Activity heading exists
-      await expect(page.getByRole('heading', { name: /Recent Activity/i }).first()).toBeVisible();
+      const goalLink = card!.getByRole('link', { name: 'Set as goal' });
+      const href = await goalLink.getAttribute('href');
+      const target = new URL(href!, BASE_URL).searchParams.get('target');
+      await expect(card!.getByTestId('standing-line')).toContainText('Based on your best result');
+
+      await goalLink.click();
+      await expect(page).toHaveURL(/\/my-goals\?metric=.+&target=/);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/step 3/i)).toBeVisible();
+      await expect(dialog.getByLabel(/target value/i)).toHaveValue(target!);
     });
   });
 
   test.describe('WellnessStatusCard Component (Conditional)', () => {
     test('should show wellness card when wellness is enabled', async ({ page }) => {
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       const wellnessCard = page.locator('[data-testid="wellness-status-card"]');
-      const isVisible = await wellnessCard.isVisible().catch(() => false);
-
-      // If wellness is enabled for this org, card should be visible
-      if (isVisible) {
-        await expect(wellnessCard).toBeVisible();
-        await expect(page.getByRole('heading', { name: /Wellness Status/i })).toBeVisible();
-      }
-      // If not visible, that's okay - wellness might not be enabled
+      test.skip(!(await wellnessCard.isVisible().catch(() => false)), 'Wellness is not enabled for this organization');
+      await expect(page.getByRole('heading', { name: /Wellness Status/i })).toBeVisible();
     });
   });
 
@@ -252,11 +228,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
       // Set mobile viewport
       await page.setViewportSize({ width: 375, height: 667 });
 
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       // Hero should still be visible
       await expect(page.locator('[data-testid="athlete-home-hero"]')).toBeVisible();
@@ -267,20 +239,14 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
       expect(box).not.toBeNull();
 
       // Hero should fit within mobile viewport width
-      if (box) {
-        expect(box.width).toBeLessThanOrEqual(375);
-      }
+      expect(box!.width).toBeLessThanOrEqual(375);
     });
 
     test('should be readable on tablet viewport', async ({ page }) => {
       // Set tablet viewport
       await page.setViewportSize({ width: 768, height: 1024 });
 
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       // All main components should be visible and readable
       await expect(page.locator('[data-testid="athlete-home-hero"]')).toBeVisible();
@@ -310,11 +276,7 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
         }
       });
 
-      const isAthlete = await navigateToAthleteDashboard(page);
-      if (!isAthlete) {
-        test.skip();
-        return;
-      }
+      test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
       // Wait for components to render
       await page.waitForTimeout(2000);

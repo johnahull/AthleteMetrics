@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-09
+
+### Added
+- `FLY20_TIME` metric (20-Yard Fly, 20 yd run-in): 20 yards timed after a 20-yard run-in, validation 1.6-6.0 s, no benchmarks yet. Migration 0191 adds it and enables it for every organization that has `FLY10_TIME` enabled. A 40 yd dash now also derives `FLY20_TIME` (gate 20 to gate 40, one value per day, the fastest wins).
+- `DASH_60YD` and `DASH_50YD` metrics (60- and 50-Yard Dash), no benchmarks yet. Migration 0192 adds them and enables them, and `TOP_SPEED_MPH`, for every organization that has `DASH_40YD` enabled; it also adds `TOP_SPEED_MPH` (mph, higher is better) where it is missing. Device (DashR) import maps a yard Dash of 60 yd to `DASH_60YD` with its gates at 10-50 yd as splits (the 50 yd gate is `DASH_50YD`), and 50 yd to `DASH_50YD`. A 60 derives the same flies as a 40 (`FLY10_TIME`, `FLY10_TIME_RI30`, `FLY20_TIME`).
+- Device (DashR) import derives a top speed (`TOP_SPEED_MPH`) from every yard dash: 36000/1760 mph over the fastest 10 yards between two gates of one run (never a 5 yd gap or the start). One value per day, the fastest wins, values outside 10-25 mph are flagged, and nothing is derived when the file has a direct top speed. Gate-derived speed reads about 1-3% below a GPS or radar peak. New yard dash imports (20, 30, 40 and 60 yd) now create a top speed; earlier imports do not get one unless the file is imported again. AI insights treat that top speed and the fly time from the same 10 yards as one result, not two strengths.
+- Result chips and notes (AM-FEAT-033): each result row on eval reports and individual reports shows a status chip (Ahead / Near average / Behind) and one status sentence, built from templates with no AI and no numbers. Coaches can edit or hide a note on an individual report (`PATCH /api/reports/:id/result-notes`) and ask for AI drafts (`POST /api/reports/:id/result-notes/generate`, never saved by themselves; needs AI enabled and, for under-13 or unknown-DOB athletes, parental consent). Migration 0190 adds `reports.result_notes` (#837, #838, #839, #840).
+- Run media on form reviews (AM-FEAT-035): a review can link a training session and one device run, and can carry a kinogram image instead of or as well as the video. Review links and an add button appear on the run rows, kinograms open from the run row, and a review marked `include_on_reports` appears on the individual report (never on public report links). Kinograms are stored in a private S3-compatible bucket and served only through `GET /api/athlete-form-reviews/:id/image`. Migrations 0193 and 0194 (#861, #862, #863, #864, #865).
+- Athlete dashboard insights: ordered cards, honest trends, last session and a 4-week recap, then where you stand, the next level and set-as-goal (#829, #830). Metric cards on the athlete and coach dashboards are grouped by category (#866).
+- Sprint runs and Flying runs cards on the athlete profile: a Top mph column, collapse, and standalone fly drills grouped and summarized (#843, #844, #845, #846). Reports get an Off / Summary / Every run level for the run sections, and the report cards apply it with a note when rows are capped (#853, #854).
+
+### Changed
+- Device (DashR) import: a yard `Flying` row with Start Distance 20 and Final Distance 20 is now one `FLY20_TIME` run (Final Time) instead of the two separate 10 yd flies of 0.41.1 (#831). With a gate at 10 yd it carries both 10 yd legs as splits of the same run: `FLY10_TIME` (Split Time 1) and `FLY10_TIME_RI30` (Final Time minus Split Time 1). Other Start Distances get a `Flying 20: only a 20 yd run-in is supported` warning; a bad or missing gate keeps the run without splits. A "replace" re-import of a file imported by 0.41.1 deletes its old `FLY10_TIME` / `FLY10_TIME_RI30` rows; "skip" skips the run.
+- Dependencies: `zod` 3.25 to 4.6.7, `drizzle-zod` 0.7 to 0.8.3 and `@hookform/resolvers` 4 to 5.9 (#868, #869). API response keys and stored data are unchanged; a missing field still reports `Required`. Also `vite-plugin-pwa` 2.0.0, `chart.js` 4.6.2, `@playwright/test` 1.65.2 and `@anthropic-ai/claude-code` (#856, #857, #858, #860).
+- The production deploy workflow now verifies the new build and waits for it (#836). Device import derives its supported Start Distance list from one place and gives clearer duplicate keys (#833).
+
+### Fixed
+- Device (DashR) import: a date written with a one-digit month or day (DashR writes `12/3/2026 15:29:00`) now keeps its run time, so re-imports match runs by time instead of by value.
+- Device import: a derived value (for example a fly from a 40 yd dash) no longer deletes the day's direct runs on a "replace" import.
+- Reports: tracking metrics, which have no better direction, no longer get a better or worse trend (#867).
+
+### Security
+- `zod` 4.6.7 fixes GHSA-mrhx-c7xc-m3w5 (memory exhaustion on oversized constrained collections). The Security Audit no longer accepts that advisory (#869).
+
+### Deployment notes
+- Migrations 0190 to 0194 (`npm run db:migrate:manual`): report result notes, FLY20_TIME, DASH_50YD / DASH_60YD / TOP_SPEED_MPH enablement, form review run link, form review image.
+- Optional environment variables for kinogram uploads: `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` (and `BUCKET_REGION`, `MAX_KINOGRAM_FILE_SIZE`). Without all four, image upload answers 503 and everything else works. The bucket must stay private.
+- Run `npm install --legacy-peer-deps` for a fresh local install (the lockfile now holds zod 4).
+
 ## [0.41.1] - 2026-12-03
 
 ### Fixed

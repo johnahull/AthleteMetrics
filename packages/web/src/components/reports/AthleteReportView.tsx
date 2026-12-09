@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
@@ -63,8 +64,11 @@ import {
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useTeams } from "@/hooks/use-teams";
 import type { Report, TeamReportData, TeamStatistic, AthleteRanking, PdfFormat, IndividualReportData, BenchmarkComparison, TeamReportConfig } from "@/types/report-types";
-import { isGroupComparisonOn, resolveChartSelection } from "@shared/report-charts";
+import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@shared/report-charts";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { hasFlyRunInTiles } from "@/utils/fly-runs";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import { RunMediaReportCard } from '@/components/reports/RunMediaReportCard';
 import { ReadOnlyCoachingInsights } from "./ReadOnlyCoachingInsights";
 
 interface AthleteReportViewProps {
@@ -154,6 +158,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
   const { athlete, metricLabels, metricUnits, metricFormats } = reportData;
   const showComparison = isGroupComparisonOn(reportData.reportConfig);
   const sel = resolveChartSelection(reportData.reportConfig);
+  const runDetail = resolveRunDetail(reportData.reportConfig);
   const resolveLabel = (code: string) => metricLabels?.[code] ?? getLabel(code);
 
   return (
@@ -238,6 +243,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                   const percentile = athlete.percentiles[metricCode];
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
+                  const resultNote = athlete.resultNotes?.[metricCode];
                   const metricLabel = resolveLabel(metricCode);
                   const unit = metricUnits?.[metricCode] || "";
 
@@ -272,18 +278,21 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                       <TableCell>
                         {benchmarks.length > 0 ? (
                           <div className="space-y-1">
+                            <ResultNote result={resultNote} />
                             {benchmarks.map((b: BenchmarkComparison, idx: number) => (
                               <div key={idx} className="text-sm">
                                 <span className="font-medium">{b.benchmarkName}:</span>{" "}
                                 {isFly10Metric(metricCode)
                                   ? formatFly10Dual(b.benchmarkValue)
                                   : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ""}`)}
-                                <Badge
-                                  variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                  className="ml-2"
-                                >
-                                  {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                </Badge>
+                                {!resultNote && (
+                                  <Badge
+                                    variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                    className="ml-2"
+                                  >
+                                    {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                  </Badge>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -297,12 +306,27 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                 </TableBody>
               ))}
             </Table>
+            <ResultGrowthLine athlete={athlete} />
           </CardContent>
         </Card>
       )}
 
-      {sel.sprintRuns && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard measurements={reportData.sprintRunMeasurements} reportMode />
+      {runDetail.sprintRuns !== 'off' && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
+        <SprintRunsCard
+          measurements={reportData.sprintRunMeasurements}
+          reportMode
+          detail={runDetail.sprintRuns}
+          cappedFrom={reportData.sprintRunsFrom}
+          showBestFlies={!hasFlyRunInTiles(reportData.flyRunMeasurements)}
+        />
+      )}
+
+      {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
+        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
+      )}
+
+      {(sel.sprintRuns || sel.flyRuns) && reportData.runMedia && reportData.runMedia.length > 0 && (
+        <RunMediaReportCard items={reportData.runMedia} />
       )}
     </div>
   );

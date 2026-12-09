@@ -32,6 +32,7 @@ import { eq, and, inArray, sql } from "drizzle-orm";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import { PAGINATION } from "../constants/pagination";
 import { storage } from "../storage";
+import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { clipViewer, omitClipsHiddenFromViewer } from "../utils/measurement-redaction";
 import type { MeasurementVisibilityScope } from "../services/derived-metric-calculator";
 
@@ -42,6 +43,8 @@ const measurementLimiter = rateLimit({
   message: { message: "Too many measurement requests, please try again later." },
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  // Same bypass as the other limiters: the E2E suite seeds more measurements from one IP than this allows
+  skip: (req) => shouldSkipRateLimiting(req, 'general'),
 });
 
 // Stricter rate limiting for delete operations
@@ -304,7 +307,7 @@ export function registerMeasurementRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Invalid query parameters",
-          errors: error.errors
+          errors: error.issues
         });
       }
       const message = error instanceof Error ? error.message : "Failed to fetch measurements";
@@ -487,7 +490,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Calculate preview error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid query parameters", errors: error.errors });
+        return res.status(400).json({ message: "Invalid query parameters", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to calculate preview";
       res.status(500).json({ message });
@@ -666,7 +669,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Create measurement error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (
         error instanceof MovementQualityPermissionError ||
@@ -740,7 +743,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Batch create measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid batch data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid batch data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to create measurements batch";
       res.status(400).json({ message });
@@ -825,7 +828,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Update measurement error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (
         error instanceof MovementQualityPermissionError ||
@@ -1006,7 +1009,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Bulk verify measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to bulk verify measurements";
       res.status(400).json({ message });
@@ -1073,7 +1076,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Bulk unverify measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to bulk unverify measurements";
       res.status(400).json({ message });
@@ -1188,7 +1191,7 @@ export function registerMeasurementRoutes(app: Express) {
       // other internal structure.
       console.error("Bulk delete measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       // Non-Zod errors here are server-side (unexpected service throws,
       // unhandled DB errors, etc.); 500 is the correct semantics rather
@@ -1263,7 +1266,7 @@ export function registerMeasurementRoutes(app: Express) {
       });
     } catch (error) {
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (error instanceof PairedInputValidationError) {
         return res.status(400).json({ message: error.message, field: error.field });

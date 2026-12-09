@@ -15,8 +15,9 @@ export interface FormReviewRow {
   authorName: string | null;
   eventId: string | null;
   eventName: string | null;
-  videoId: string;
-  videoUrl: string;
+  /** null on an image-only review (AM-FEAT-035) */
+  videoId: string | null;
+  videoUrl: string | null;
   source: string;
   title: string;
   sprintPhase: SprintPhase | null;
@@ -26,6 +27,12 @@ export interface FormReviewRow {
   mediaReleaseConfirmed: boolean;
   /** Calendar date, YYYY-MM-DD */
   reviewedOn: string;
+  /** AM-FEAT-035: the training day the clip shows (YYYY-MM-DD), the device run on that day, and the report opt-in */
+  sessionDate: string | null;
+  runId: string | null;
+  includeOnReports: boolean;
+  /** AM-FEAT-035: a kinogram is on file (GET /api/athlete-form-reviews/:id/image) */
+  hasImage: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,7 +43,8 @@ export interface FormReviewsResponse {
 }
 
 export interface FormReviewFields {
-  videoUrl: string;
+  /** AM-FEAT-035: omitted on an image-only create (with withImage); null on update removes the video */
+  videoUrl?: string | null;
   title: string;
   reviewedOn: string;
   sprintPhase?: SprintPhase | null;
@@ -44,13 +52,17 @@ export interface FormReviewFields {
   drill?: string | null;
   summary?: string | null;
   eventId?: string | null;
+  sessionDate?: string | null;
+  runId?: string | null;
+  includeOnReports?: boolean;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: "include",
     ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    // A FormData body sets its own multipart content type (with the boundary)
+    headers: typeof init?.body === "string" ? { "Content-Type": "application/json" } : undefined,
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -75,7 +87,7 @@ export function useFormReviews(athleteId: string | undefined) {
 export function useCreateFormReview() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ athleteId, ...fields }: FormReviewFields & { athleteId: string; organizationId: string; mediaReleaseConfirmed: true }) =>
+    mutationFn: ({ athleteId, ...fields }: FormReviewFields & { athleteId: string; organizationId: string; mediaReleaseConfirmed: true; withImage?: boolean }) =>
       request<{ review: FormReviewRow }>(`/api/athletes/${athleteId}/form-reviews`, { method: "POST", body: JSON.stringify(fields) }),
     onSuccess: (_data, vars) => queryClient.invalidateQueries({ queryKey: formReviewsKey(vars.athleteId) }),
   });
@@ -97,3 +109,20 @@ export function useDeleteFormReview(athleteId: string) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: formReviewsKey(athleteId) }),
   });
 }
+
+/**
+ * AM-FEAT-035 kinogram. The route checks access (the athlete, or a writer of the review's organization) and answers no-store;
+ * `version` (the row's updatedAt) only changes the URL so a replaced image is fetched again.
+ */
+export const formReviewImageUrl = (id: string, version?: string) =>
+  `/api/athlete-form-reviews/${id}/image${version ? `?v=${encodeURIComponent(version)}` : ""}`;
+
+/** Upload or replace the kinogram (multipart field "file"). The global fetch wrapper adds the CSRF token. Rejects with the server message and status (413 / 400 / 503). */
+export function uploadFormReviewImage(id: string, file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<{ hasImage: true }>(`/api/athlete-form-reviews/${id}/image`, { method: "POST", body });
+}
+
+/** Remove the kinogram. The server refuses (400) when the review has no video. */
+export const deleteFormReviewImage = (id: string) => request<void>(`/api/athlete-form-reviews/${id}/image`, { method: "DELETE" });

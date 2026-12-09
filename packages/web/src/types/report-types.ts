@@ -1,7 +1,8 @@
 import type { MetricExplanation } from '@shared/metric-explanations';
 import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDistributions } from '@shared/report-trends-types';
 import type { ReportFvProfile } from '@shared/report-fv-types';
-import type { SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
+import type { ReportRunMedia } from '@shared/report-run-media-types';
 import type { MetricGroup } from '@shared/metric-order';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import type { ChartSelection, TeamChartSelection } from '@shared/report-charts';
@@ -132,6 +133,18 @@ export interface TeamReportData {
   unrankedMetrics?: string[];
 }
 
+/** Status chip band and one-line note for a metric on an individual report (AM-FEAT-033) */
+export interface MetricResultNote {
+  band: 'ahead' | 'near' | 'behind';
+  note: string | null;
+  /** The automatic note, present when a coach override is in play */
+  autoNote?: string | null;
+  /** Coach marked the metric not representative: readers see no chip and no note */
+  hidden?: boolean;
+  /** The coach's text was written at another band; the automatic note shows (coach view only) */
+  stale?: boolean;
+}
+
 export interface IndividualAthleteData {
   userName: string;
   age?: number;
@@ -145,6 +158,10 @@ export interface IndividualAthleteData {
   percentiles: Record<string, number>;
   teamAverages?: Record<string, number>;
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
+  /** Absent on reports and snapshots generated before result notes existed */
+  resultNotes?: Record<string, MetricResultNote>;
+  /** True: show the growth-timing line once under the results */
+  resultNotesGrowthLine?: boolean;
 }
 
 export interface IndividualReportData {
@@ -162,6 +179,18 @@ export interface IndividualReportData {
   fvProfile?: ReportFvProfile; // present only when charts.fvProfile is selected and the sprint-FV flag is on
   /** Verified dash rows in the report window; present only when charts.sprintRuns is selected and there are some */
   sprintRunMeasurements?: SprintRunMeasurement[];
+  /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */
+  flyRunMeasurements?: FlyRunMeasurement[];
+  /** Set with sprintRunMeasurements: true when the row cap dropped older rows; absent in older snapshots */
+  sprintRunsCapped?: boolean;
+  /** Oldest date kept, only when sprintRunsCapped. The views read this one; the ...Capped booleans are informational */
+  sprintRunsFrom?: string;
+  /** Set with flyRunMeasurements: true when the row cap dropped older rows; absent in older snapshots */
+  flyRunsCapped?: boolean;
+  /** Oldest date kept, only when flyRunsCapped. The views read this one; the ...Capped booleans are informational */
+  flyRunsFrom?: string;
+  /** Form reviews the coach opted into the report (AM-FEAT-035); never present on public links */
+  runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
   /** Metric groups in display order; absent on data from before grouping existed */
   metricGroups?: MetricGroup[];
@@ -190,6 +219,10 @@ export interface EvalMetricResultView {
   collegeStandard: { kind: "average"; status: "at_or_better" | "below"; distancePct: number } | null;
   collegeGauge: boolean;
   trend: { change: number; direction: "improved" | "declined" | "unchanged" } | null;
+  /** AM-FEAT-033: absent on models saved before result notes existed */
+  band?: "ahead" | "near" | "behind" | null;
+  trendBand?: "improved" | "declined" | "about_the_same" | null;
+  note?: string | null;
 }
 
 export interface EvalReportModelView {

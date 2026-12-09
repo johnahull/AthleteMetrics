@@ -46,18 +46,12 @@ const emailSchema = z.string()
 
 // Privacy settings validation schema
 const privacySettingsSchema = z.object({
-  allowCrossOrgLinking: z.boolean({
-    required_error: "allowCrossOrgLinking is required",
-    invalid_type_error: "allowCrossOrgLinking must be a boolean"
-  })
+  allowCrossOrgLinking: z.boolean({ error: (iss) => iss.input === undefined ? "allowCrossOrgLinking is required" : "allowCrossOrgLinking must be a boolean" })
 });
 
 // Sharing settings validation schema
 const sharingSettingsSchema = z.object({
-  shareMeasurements: z.boolean({
-    required_error: "shareMeasurements is required",
-    invalid_type_error: "shareMeasurements must be a boolean"
-  })
+  shareMeasurements: z.boolean({ error: (iss) => iss.input === undefined ? "shareMeasurements is required" : "shareMeasurements must be a boolean" })
 });
 
 // Rate limiting for global athlete endpoints
@@ -193,7 +187,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = privacySettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -236,7 +230,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = sharingSettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -496,7 +490,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate email format using Zod
       const validationResult = emailSchema.safeParse(email);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid email format";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid email format";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -704,7 +698,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = privacySettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 

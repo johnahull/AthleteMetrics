@@ -23,6 +23,7 @@ import { Lock } from "lucide-react";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useToast } from "@/hooks/use-toast";
 import { MetricExplanation } from "@/components/reports/MetricExplanation";
+import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "@/components/reports/MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups, type MetricGroup } from "@shared/metric-order";
@@ -32,9 +33,11 @@ import { PercentileRadarSection } from "@/components/reports/PercentileRadarSect
 import { DistributionSection } from "@/components/reports/DistributionSection";
 import { FvProfileSection } from "@/components/reports/FvProfileSection";
 import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
-import type { SprintRunMeasurement } from "@shared/report-sprint-runs-types";
+import { hasFlyRunInTiles } from "@/utils/fly-runs";
+import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
+import type { FlyRunMeasurement, SprintRunMeasurement } from "@shared/report-sprint-runs-types";
 import type { ReportFvProfile } from "@shared/report-fv-types";
-import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
+import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail, resolveTeamChartSelection } from "@shared/report-charts";
 import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
 import { TeamTrendSection } from "@/components/reports/TeamTrendSection";
@@ -102,7 +105,14 @@ export default function PublicReport() {
   const fvProfile = snapshotData.fvProfile as ReportFvProfile | undefined;
   // Snapshots taken before sprint runs existed have no rows, so the section stays hidden
   const sprintRunMeasurements = snapshotData.sprintRunMeasurements as SprintRunMeasurement[] | undefined;
+  // Keep the dash-split fly bests unless the Flying runs card shows yard run-in tiles (older snapshots have no fly rows)
+  const flyRunMeasurements = snapshotData.flyRunMeasurements as FlyRunMeasurement[] | undefined;
+  const hasFlyRunRows = hasFlyRunInTiles(flyRunMeasurements);
   const sel = resolveChartSelection(snapshotData.reportConfig);
+  const runDetail = resolveRunDetail(snapshotData.reportConfig);
+  // Oldest date kept when the run rows hit their cap; older snapshots have no such field
+  const sprintRunsFrom = snapshotData.sprintRunsFrom as string | undefined;
+  const flyRunsFrom = snapshotData.flyRunsFrom as string | undefined;
   const showComparison = isGroupComparisonOn(snapshotData.reportConfig as { groupComparison?: boolean } | undefined);
   // Team charts: separate resolver + payload fields (mirrors TeamReportView).
   // Does NOT touch the individual `sel` computation above.
@@ -500,6 +510,7 @@ export default function PublicReport() {
                         const percentile = athlete.percentiles?.[metricCode];
                         const teamAverage = athlete.teamAverages?.[metricCode];
                         const benchmarks = athlete.benchmarkComparisons?.[metricCode] || [];
+                        const resultNote = athlete.resultNotes?.[metricCode];
                         const metricLabel = metricLabels[metricCode] || metricCode;
                         const unit = metricUnits[metricCode] || '';
 
@@ -539,6 +550,7 @@ export default function PublicReport() {
                             <TableCell>
                               {benchmarks.length > 0 ? (
                                 <div className="space-y-2">
+                                  <ResultNote result={resultNote} />
                                   {benchmarks.map((b: any, idx: number) => (
                                     <div key={idx}>
                                       {b.tierName ? (
@@ -561,12 +573,14 @@ export default function PublicReport() {
                                           {isFly10Metric(metricCode)
                                             ? formatFly10Dual(b.benchmarkValue)
                                             : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
-                                          <Badge
-                                            variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                            className="ml-2"
-                                          >
-                                            {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                          </Badge>
+                                          {!resultNote && (
+                                            <Badge
+                                              variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                              className="ml-2"
+                                            >
+                                              {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                            </Badge>
+                                          )}
                                         </div>
                                       )}
                                     </div>
@@ -582,6 +596,7 @@ export default function PublicReport() {
                       </TableBody>
                     ))}
                   </Table>
+                  <ResultGrowthLine athlete={athlete} />
                 </CardContent>
               </Card>
             )}
@@ -670,8 +685,18 @@ export default function PublicReport() {
               />
             )}
 
-            {sel.sprintRuns && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
-              <SprintRunsCard measurements={sprintRunMeasurements} reportMode />
+            {runDetail.sprintRuns !== 'off' && sprintRunMeasurements && sprintRunMeasurements.length > 0 && (
+              <SprintRunsCard
+                measurements={sprintRunMeasurements}
+                reportMode
+                detail={runDetail.sprintRuns}
+                cappedFrom={sprintRunsFrom}
+                showBestFlies={!hasFlyRunRows}
+              />
+            )}
+
+            {runDetail.flyRuns !== 'off' && (flyRunMeasurements?.length ?? 0) > 0 && (
+              <FlyingRunsCard flyRows={flyRunMeasurements} reportMode cappedFrom={flyRunsFrom} />
             )}
 
             {/* Glossary of metrics (Individual) */}

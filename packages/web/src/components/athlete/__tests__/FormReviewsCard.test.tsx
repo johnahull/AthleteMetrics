@@ -26,6 +26,7 @@ vi.mock("@/lib/athlete-form-reviews-api", () => ({
     data: query.isSuccess || query.refetchFailed ? { reviews: query.data ?? [], writableOrganizations: writable } : undefined,
   }),
   useDeleteFormReview: () => ({ mutateAsync: removeReview, isPending: false }),
+  formReviewImageUrl: (id: string) => `/api/athlete-form-reviews/${id}/image`,
 }));
 
 vi.mock("../AddFormReviewDialog", () => ({
@@ -57,6 +58,10 @@ const review = (over: Partial<FormReviewRow>): FormReviewRow => ({
   summary: "Shin angles are improving.",
   mediaReleaseConfirmed: true,
   reviewedOn: "2026-03-05",
+  sessionDate: null,
+  runId: null,
+  includeOnReports: false,
+  hasImage: false,
   createdAt: "2026-03-05T12:00:00.000Z",
   updatedAt: "2026-03-05T12:00:00.000Z",
   ...over,
@@ -97,6 +102,23 @@ describe("FormReviewsCard", () => {
     renderCard();
     expect(screen.getByTestId("no-form-reviews")).toBeInTheDocument();
     expect(screen.getByTestId("add-form-review-button")).toBeInTheDocument();
+  });
+
+  it("an image-only review shows no YouTube thumbnail or link", () => {
+    query = { isSuccess: true, data: [review({ videoId: null, videoUrl: null, hasImage: true })] };
+    renderCard();
+    expect(screen.getByTestId("form-review")).toHaveTextContent("30m acceleration, rep 3");
+    expect(screen.queryByText(/Watch on YouTube/)).toBeNull();
+    expect(document.querySelector('img[src*="ytimg"]')).toBeNull();
+  });
+
+  it("a review with a kinogram shows its thumbnail, which opens the image; the video link stays", () => {
+    query = { isSuccess: true, data: [review({ hasImage: true })] };
+    renderCard();
+    const row = screen.getByTestId("form-review");
+    const open = within(row).getByRole("button", { name: "Kinogram: 30m acceleration, rep 3" });
+    expect(open.querySelector("img")).toHaveAttribute("src", expect.stringContaining("/api/athlete-form-reviews/"));
+    expect(within(row).getByText(/Watch on YouTube/)).toBeInTheDocument();
   });
 
   it("athlete empty state, no add button", () => {

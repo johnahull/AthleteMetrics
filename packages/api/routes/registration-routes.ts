@@ -176,7 +176,7 @@ export function registerRegistrationRoutes(app: Express) {
       // Validate input
       const validationResult = registrationSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errors = validationResult.error.errors.map(e => ({
+        const errors = validationResult.error.issues.map(e => ({
           field: e.path.join('.'),
           message: e.message
         }));
@@ -421,7 +421,7 @@ export function registerRegistrationRoutes(app: Express) {
     try {
       const validationResult = parentRegistrationSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errors = validationResult.error.errors.map(e => ({
+        const errors = validationResult.error.issues.map(e => ({
           field: e.path.join('.'),
           message: e.message,
         }));

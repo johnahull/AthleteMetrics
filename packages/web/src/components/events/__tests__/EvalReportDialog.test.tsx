@@ -721,3 +721,53 @@ describe("EvalReportDialog", () => {
     });
   });
 });
+
+describe("EvalReportDialog: result notes (AM-FEAT-033)", () => {
+  const user = userEvent.setup();
+
+  /** The preview model carries a status chip and an automatic note on the first metric only */
+  function setupWithNotes() {
+    setupApi();
+    const base = mockApiRequest.getMockImplementation()!;
+    mockApiRequest.mockImplementation(async (method: string, url: string, body?: any) => {
+      if (method === "POST" && url.endsWith("/eval-report/preview")) {
+        const model = modelFor(body, 16);
+        model.metrics = model.metrics.map((m: any, i: number) => (i === 0 ? { ...m, band: "near", note: "Auto note text." } : m));
+        return { json: async () => ({ model }) };
+      }
+      return base(method, url, body);
+    });
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("offers a note editor only after a preview, and only for results that have a status", async () => {
+    setupWithNotes();
+    renderDialog();
+    await ready();
+    expect(screen.queryByRole("group", { name: "Result notes" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const group = await screen.findByRole("group", { name: "Result notes" });
+    expect(within(group).getByRole("textbox", { name: "Note for 10-yard dash" })).toHaveAttribute("placeholder", "Auto note text.");
+    expect(within(group).queryByRole("textbox", { name: "Note for Fly 10" })).not.toBeInTheDocument();
+  });
+
+  it("sends the coach's own note and the not-representative flag with the next request", async () => {
+    setupWithNotes();
+    renderDialog();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const group = await screen.findByRole("group", { name: "Result notes" });
+
+    await user.type(within(group).getByRole("textbox", { name: "Note for 10-yard dash" }), "Great first ten yards.");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(callsTo("POST", "/eval-report/preview").length).toBeGreaterThan(1));
+    expect(lastBody("POST", "/eval-report/preview").resultNotesOverride).toEqual({ DASH_10: { text: "Great first ten yards." } });
+
+    await user.click(within(group).getByRole("checkbox", { name: "Not representative of this day: 10-yard dash" }));
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(callsTo("POST", "/eval-report/preview").length).toBeGreaterThan(2));
+    expect(lastBody("POST", "/eval-report/preview").resultNotesOverride).toEqual({ DASH_10: { text: "Great first ten yards.", hidden: true } });
+  });
+});

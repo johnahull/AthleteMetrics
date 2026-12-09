@@ -43,7 +43,7 @@ export function registerDerivedTotalRoutes(app: Express) {
     async (req, res) => {
       const parsed = reconcileBodySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid request data", errors: parsed.error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: parsed.error.issues });
       }
 
       try {

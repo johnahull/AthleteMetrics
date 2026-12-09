@@ -57,7 +57,7 @@ export function registerSearchRoutes(app: Express) {
       if (!validation.success) {
         return res.status(400).json({
           message: "Invalid search parameters",
-          errors: validation.error.errors,
+          errors: validation.error.issues,
         });
       }
 
@@ -126,7 +126,7 @@ export function registerSearchRoutes(app: Express) {
       if (!validation.success) {
         return res.status(400).json({
           message: "Invalid query parameter",
-          errors: validation.error.errors,
+          errors: validation.error.issues,
         });
       }
 

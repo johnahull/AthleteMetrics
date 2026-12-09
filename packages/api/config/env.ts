@@ -57,6 +57,14 @@ const envSchema = z
     ADMIN_PASS: z.string().optional(),
     APP_URL: z.string().optional(),
     BASE_URL: z.string().optional(),
+    // Kinogram storage (AM-FEAT-035): a private S3-compatible bucket. Unless the first four are all set, image upload
+    // answers 503 and everything else works. Read by packages/api/services/media-storage.ts.
+    BUCKET_ENDPOINT: z.string().optional(),
+    BUCKET_NAME: z.string().optional(),
+    BUCKET_ACCESS_KEY_ID: z.string().optional(),
+    BUCKET_SECRET_ACCESS_KEY: z.string().optional(),
+    BUCKET_REGION: z.string().default('auto'),
+    MAX_KINOGRAM_FILE_SIZE: z.coerce.number().int().positive().default(5242880),
   })
   .superRefine((env, ctx) => {
     // If SESSION_SECRET is missing or not a string, the base z.string() check

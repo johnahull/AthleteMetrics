@@ -3,7 +3,8 @@ import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 
 /**
- * Sprint form reviews (AM-FEAT-028): one row per YouTube video per athlete, posted by a coach.
+ * Sprint form reviews (AM-FEAT-028): one row per YouTube video per athlete, posted by a coach. Since AM-FEAT-035 a review
+ * may instead (or also) carry a kinogram image, uploaded separately after the row is created.
  * The client sends a URL; the server derives videoId and rebuilds the stored URL from it (the client never supplies either).
  */
 export const SPRINT_PHASES = ["start", "acceleration", "transition", "max_velocity", "other"] as const;
@@ -12,6 +13,7 @@ export const FORM_REVIEW_CUE_MAX = 200;
 export const FORM_REVIEW_DRILL_MAX = 200;
 export const FORM_REVIEW_SUMMARY_MAX = 2000;
 export const FORM_REVIEW_URL_MAX = 300;
+export const FORM_REVIEW_RUN_ID_MAX = 64;
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const WATCH_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
@@ -41,7 +43,8 @@ export const youtubeCanonicalUrl = (videoId: string) => `https://www.youtube.com
 const text = (max: number) => z.string().transform(stripControlChars).pipe(z.string().min(1).max(max));
 
 const fields = {
-  videoUrl: z.string().max(FORM_REVIEW_URL_MAX).refine((v) => youtubeVideoId(v) !== null, "Enter a YouTube link (youtube.com or youtu.be)"),
+  // AM-FEAT-035: optional, a review may be image-only (a kinogram); null on update removes the video
+  videoUrl: z.string().max(FORM_REVIEW_URL_MAX).refine((v) => youtubeVideoId(v) !== null, "Enter a YouTube link (youtube.com or youtu.be)").nullable().optional(),
   title: text(FORM_REVIEW_TITLE_MAX),
   reviewedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Invalid date"),
   sprintPhase: z.enum(SPRINT_PHASES).nullable().optional(),
@@ -49,13 +52,29 @@ const fields = {
   drill: text(FORM_REVIEW_DRILL_MAX).nullable().optional(),
   summary: text(FORM_REVIEW_SUMMARY_MAX).nullable().optional(),
   eventId: z.string().uuid().nullable().optional(),
+  // AM-FEAT-035: the training day the clip shows, and optionally the device run (calculationMetadata.runId, a UUID).
+  // Only the bare runId is accepted: client-built run keys (pool|, batch|, row|) change when rows are added.
+  sessionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Invalid date").nullable().optional(),
+  runId: z.string().regex(/^[A-Za-z0-9_-]+$/).max(FORM_REVIEW_RUN_ID_MAX).nullable().optional(),
+  includeOnReports: z.boolean().optional(),
 };
 
-/** Create: organizationId is separate (a review never moves); the release checkbox must be literally true. */
+/** A run link only makes sense inside a session; null when the pair is fine. Used by the service, the route and (as a CHECK) the database. */
+export function runLinkIssue(v: { sessionDate?: string | null; runId?: string | null }): string | null {
+  return v.runId && !v.sessionDate ? "A run link needs a session date" : null;
+}
+
+/** A new review needs a video, or withImage: the client creates the row and then uploads the kinogram. null when fine. */
+export function videoOrImageIssue(v: { videoUrl?: string | null; withImage?: boolean }): string | null {
+  return v.videoUrl || v.withImage === true ? null : "Add a YouTube link or an image";
+}
+
+/** Create: organizationId is separate (a review never moves); the release checkbox (it covers kinograms too) must be literally true. */
 export const formReviewCreateSchema = z.object({
   ...fields,
   organizationId: z.string().uuid(),
   mediaReleaseConfirmed: z.literal(true),
+  withImage: z.boolean().optional(),
 }).strict();
 
 /** Update: any editable field; neither the organization nor the release flag can change. */

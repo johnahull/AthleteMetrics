@@ -1,12 +1,14 @@
 // packages/web/src/components/reports/TrendAtAGlanceCards.tsx
 import { Badge } from '@/components/ui/badge';
 import type { BenchmarkOverlay } from '@shared/report-trends-types';
-import { formatDelta, currentTierName } from '@/components/charts/trend-utils';
+import { formatDelta, formatChange, currentTierName } from '@/components/charts/trend-utils';
 import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
 
 /** The subset of a trend (individual or team) the at-a-glance cards need. */
 interface TrendCardData {
-  delta: { to: number; pct: number };
+  delta: { from: number; to: number; pct: number };
+  /** 'none' = a tracking metric (height, weight): neutral change, no improvement wording */
+  direction?: 'higher' | 'lower' | 'none';
   benchmark: BenchmarkOverlay;
 }
 
@@ -37,7 +39,9 @@ export function TrendAtAGlanceCards({ entries, metricLabels = {}, metricUnits = 
               {metricFormats[code] ? formatMeasurement(trend.delta.to, metricFormats[code]) : `${trend.delta.to}${unit ? ` ${unit}` : ''}`}
             </div>
             <div className="flex flex-wrap gap-1 mt-1">
-              <Badge variant={improving ? 'default' : 'secondary'}>{formatDelta(trend.delta)}</Badge>
+              {trend.direction === 'none'
+                ? <Badge variant="secondary">{formatChange(trend.delta, unit, metricFormats[code])}</Badge>
+                : <Badge variant={improving ? 'default' : 'secondary'}>{formatDelta(trend.delta)}</Badge>}
               {tier && <Badge variant="outline">{tier}</Badge>}
             </div>
           </div>

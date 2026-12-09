@@ -14,7 +14,8 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { useAthleteDashboardData } from "@/hooks/useAthleteDashboardData";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
-import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
+import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
+import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { useDashboardTrends } from "@/hooks/use-dashboard-trends";
 import { KPICardWithTrend } from "@/components/kpi-card-with-trend";
 import { KPICardSkeleton, ChartSkeleton } from "@/components/ui/loading-states";
@@ -37,6 +38,10 @@ interface BestMetricResult {
   value: string;
   userName: string;
 }
+
+// Type guard to check if bestResult is a BestMetricResult object
+const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult =>
+  value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
 
 interface DashboardStats {
   totalAthletes: number;
@@ -246,6 +251,18 @@ export default function Dashboard() {
     });
     return grouped;
   }, [athleteDashboardData?.measurements]);
+
+  const teamViewMetrics = useMemo(
+    () => availableMetrics.filter((m) => m.metricType !== 'tracking'),
+    [availableMetrics],
+  );
+
+  const teamViewMetricByCode = useMemo(() => new Map(teamViewMetrics.map((m) => [m.code, m])), [teamViewMetrics]);
+
+  const metricCategories = useMemo(
+    () => Object.fromEntries(availableMetrics.map((m) => [m.code, m.category])),
+    [availableMetrics],
+  );
 
   // Debug logging (MUST be before any early returns)
   useEffect(() => {
@@ -479,49 +496,51 @@ export default function Dashboard() {
 
       {/* Performance Metrics Cards - Best from Last 30 Days - Only show for org/team view */}
       {effectiveOrganizationId && scope.view !== 'athlete' && (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-8">
-        {/* Dynamic metric cards for organization-enabled metrics only (exclude tracking metrics) */}
-        {!metricsLoading && availableMetrics
-          .filter((metric) => metric.metricType !== 'tracking')
-          .map((metric) => {
-          const metricCode = metric.code;
-          const bestResult = stats[`best${metricCode}Last30Days`];
+      <div className="mb-8">
+        {/* Dynamic metric cards for organization-enabled metrics only (exclude tracking metrics), grouped by category */}
+        {!metricsLoading && (
+          <MetricGroupGrid
+            codes={teamViewMetrics.map((m) => m.code)}
+            categories={metricCategories}
+            headingLevel={2}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+            renderCard={(metricCode) => {
+              const metric = teamViewMetricByCode.get(metricCode);
+              if (!metric) return null;
+              const bestResult = stats[`best${metricCode}Last30Days`];
           
-          // Type guard to check if bestResult is a BestMetricResult object
-          const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult => {
-            return value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
-          };
-
-          return (
-            <Card key={metricCode} className="bg-white">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600">
-                      Best {metric.label} ({scope.timeframe})
-                    </p>
-                    <p className="text-2xl font-bold text-gray-900" data-testid={`stat-best-${metricCode.toLowerCase()}`}>
-                      {isBestMetricResult(bestResult)
-                        ? metricFormats[metricCode]
-                          ? formatMeasurement(parseFloat(bestResult.value), metricFormats[metricCode])
-                          : formatValueWithUnit(parseFloat(bestResult.value), metric.unit)
-                        : "N/A"}
-                    </p>
-                    <p className="text-sm text-gray-500 mt-1" data-testid={`stat-best-${metricCode.toLowerCase()}-athlete`}>
-                      {isBestMetricResult(bestResult) ? bestResult.userName : "No data"}
-                    </p>
-                  </div>
-                  <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
-                    <Clock className="h-6 w-6 text-gray-800" />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
+              return (
+                <Card key={metricCode} className="bg-white">
+                  <CardContent className="p-6">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-gray-600">
+                          Best {metric.label} ({scope.timeframe})
+                        </p>
+                        <p className="text-2xl font-bold text-gray-900" data-testid={`stat-best-${metricCode.toLowerCase()}`}>
+                          {isBestMetricResult(bestResult)
+                            ? metricFormats[metricCode]
+                              ? formatMeasurement(parseFloat(bestResult.value), metricFormats[metricCode])
+                              : formatValueWithUnit(parseFloat(bestResult.value), metric.unit)
+                            : "N/A"}
+                        </p>
+                        <p className="text-sm text-gray-500 mt-1" data-testid={`stat-best-${metricCode.toLowerCase()}-athlete`}>
+                          {isBestMetricResult(bestResult) ? bestResult.userName : "No data"}
+                        </p>
+                      </div>
+                      <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
+                        <Clock className="h-6 w-6 text-gray-800" />
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            }}
+          />
+        )}
         {/* Loading state for metrics */}
         {metricsLoading && (
-          <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {[...Array(4)].map((_, i) => (
               <Card key={`loading-${i}`} className="bg-white">
                 <CardContent className="p-6">
@@ -533,7 +552,7 @@ export default function Dashboard() {
                 </CardContent>
               </Card>
             ))}
-          </>
+          </div>
         )}
       </div>
       )}
@@ -562,25 +581,34 @@ export default function Dashboard() {
 
       {/* Athlete Metric Progress Cards - Only show in athlete view */}
       {effectiveOrganizationId && scope.view === 'athlete' && athleteDashboardData && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-          {athleteDashboardData.availableMetrics.map((metric) => (
-            <MetricProgressCard
-              key={metric}
-              metric={metric}
-              displayName={getMetricLabel(metric)}
-              measurements={athleteMeasurementsByMetric[metric] || []}
-              units={getUnit(metric)}
-              personalRecord={athleteDashboardData.personalRecords.find(pr => pr.metric === metric)}
-              showConfetti={false}
-              metricType={availableMetrics.find(m => m.code === metric)?.metricType}
-            />
-          ))}
+        <div className="mb-8">
+          <MetricGroupGrid
+            codes={athleteDashboardData.availableMetrics}
+            categories={metricCategories}
+            loading={metricsLoading}
+            headingLevel={2}
+            // Fixed test order (the default), not newest-first like the athlete's own page: a coach compares athletes, so a card keeps its place
+            renderCard={(metric) => (
+              <MetricProgressCard
+                key={metric}
+                metric={metric}
+                displayName={getMetricLabel(metric)}
+                measurements={athleteMeasurementsByMetric[metric] || []}
+                units={getUnit(metric)}
+                personalRecord={athleteDashboardData.personalRecords.find(pr => pr.metric === metric)}
+                showConfetti={false}
+                metricType={availableMetrics.find(m => m.code === metric)?.metricType}
+              />
+            )}
+          />
         </div>
       )}
 
-      {/* Sprint runs - athlete view only; renders nothing without dash runs */}
+      {/* Sprint runs and flying runs - athlete view only; each renders nothing without its runs */}
       {effectiveOrganizationId && scope.view === 'athlete' && athleteDashboardData && (
-        <SprintRunsCard measurements={athleteDashboardData.measurements} className="mb-8" />
+        <>
+          <AthleteRunCards athleteId={scope.athleteId ?? undefined} athleteName={athleteDashboardData.athleteName ?? 'this athlete'} measurements={athleteDashboardData.measurements} canAdd />
+        </>
       )}
 
       {/* Charts Section - Only show when org is selected */}

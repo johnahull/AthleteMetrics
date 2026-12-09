@@ -120,6 +120,9 @@ export interface OfferedMetric {
 const OTHER_GROUPS: Record<string, OfferedGroup> = {
   TOP_SPEED: "speed",
   TOP_SPEED_MPH: "speed",
+  FLY20_TIME: "speed",
+  DASH_50YD: "speed",
+  DASH_60YD: "speed",
   VERTICAL_JUMP: "power",
   JUMP_BROAD: "power",
   ...Object.fromEntries(Object.keys(FLY10_RUN_IN_YD).map((code) => [code, "speed" as const])),

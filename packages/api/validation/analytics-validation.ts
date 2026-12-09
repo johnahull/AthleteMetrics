@@ -135,11 +135,11 @@ const metricsSelectionSchema = z.object({
 // Timeframe configuration schema
 const timeframeConfigSchema = z.object({
   type: z.enum(ALLOWED_TIMEFRAME_TYPES, {
-    errorMap: () => ({ message: `Timeframe type must be one of: ${ALLOWED_TIMEFRAME_TYPES.join(', ')}` })
+    error: () => `Timeframe type must be one of: ${ALLOWED_TIMEFRAME_TYPES.join(', ')}`
   }),
 
   period: z.enum(ALLOWED_TIMEFRAME_PERIODS, {
-    errorMap: () => ({ message: `Timeframe period must be one of: ${ALLOWED_TIMEFRAME_PERIODS.join(', ')}` })
+    error: () => `Timeframe period must be one of: ${ALLOWED_TIMEFRAME_PERIODS.join(', ')}`
   }),
 
   startDate: z
@@ -170,7 +170,7 @@ const timeframeConfigSchema = z.object({
 // Main analytics request schema
 export const analyticsRequestSchema = z.object({
   analysisType: z.enum(ALLOWED_ANALYSIS_TYPES, {
-    errorMap: () => ({ message: `Analysis type must be one of: ${ALLOWED_ANALYSIS_TYPES.join(', ')}` })
+    error: () => `Analysis type must be one of: ${ALLOWED_ANALYSIS_TYPES.join(', ')}`
   }),
 
   filters: analyticsFiltersSchema,

@@ -10,7 +10,7 @@ describe('report sections: duration (mm:ss) metrics', () => {
   it('TrendAtAGlanceCards shows the latest value as m:ss', () => {
     render(
       <TrendAtAGlanceCards
-        entries={[['MILE_RUN', { delta: { to: 402.5, pct: 2 }, benchmark: { kind: 'none' } }]]}
+        entries={[['MILE_RUN', { delta: { from: 394.6, to: 402.5, pct: 2 }, benchmark: { kind: 'none' } }]]}
         metricUnits={{ MILE_RUN: 's' }}
         metricFormats={formats}
       />

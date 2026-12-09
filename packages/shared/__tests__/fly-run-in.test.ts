@@ -9,6 +9,10 @@ import {
 import { MeasurementValueValidationError } from '../measurement-value-validation';
 
 describe('FLY10_RUN_IN_YD', () => {
+  it('leaves out FLY20_TIME: it times 20 yd, so it is not a 10 yd fly run-in variant', () => {
+    expect(Object.keys(FLY10_RUN_IN_YD)).not.toContain('FLY20_TIME');
+  });
+
   it('maps the five fly codes to their run-in in yards', () => {
     expect(FLY10_RUN_IN_YD).toEqual({
       FLY10_TIME_RI5: 5,

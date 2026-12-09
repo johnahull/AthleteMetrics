@@ -121,6 +121,8 @@ export interface ExportBundle {
     organizationId: string;
     reportName: string;
     coachNotes: unknown;
+    /** Coach edits of the result notes (AM-FEAT-033); these are shown to the family on the report */
+    resultNotes: unknown;
   }>;
   /** Coaching notes about this athlete, every organization (coach-authored data about the child; not shown to athletes in-app) */
   athleteNotes: Array<{
@@ -135,13 +137,18 @@ export interface ExportBundle {
     createdAt: Date;
     updatedAt: Date;
   }>;
-  /** Sprint form reviews (YouTube links) about this athlete, every organization */
+  /**
+   * Sprint form reviews (YouTube links and kinogram images) about this athlete, every organization. The image itself is
+   * not in this JSON: imageFile names it, and support sends it on request (docs/FORM_REVIEWS.md).
+   */
   formReviews: Array<{
     id: string;
     organizationId: string;
     authorId: string | null;
     eventId: string | null;
-    videoUrl: string;
+    videoUrl: string | null;
+    hasImage: boolean;
+    imageFile: string | null;
     title: string;
     sprintPhase: string | null;
     cue: string | null;
@@ -467,12 +474,13 @@ export class CoppaExportService extends BaseService {
       organizationId: reports.organizationId,
       reportName: reports.name,
       coachNotes: reports.coachNotes,
+      resultNotes: reports.resultNotes,
     })
       .from(reports)
       .where(and(
         eq(reports.reportType, 'individual'),
         sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
-        sql`${reports.coachNotes} IS NOT NULL`,
+        sql`(${reports.coachNotes} IS NOT NULL OR ${reports.resultNotes} IS NOT NULL)`,
       ));
 
     const athleteNoteRows = await db.select({
@@ -496,6 +504,7 @@ export class CoppaExportService extends BaseService {
       authorId: athleteFormReviews.authorId,
       eventId: athleteFormReviews.eventId,
       videoUrl: athleteFormReviews.videoUrl,
+      hasImage: athleteFormReviews.hasImage,
       title: athleteFormReviews.title,
       sprintPhase: athleteFormReviews.sprintPhase,
       cue: athleteFormReviews.cue,
@@ -531,7 +540,7 @@ export class CoppaExportService extends BaseService {
       evalReports: athleteEvalReports,
       coachNotes: athleteCoachNotes,
       athleteNotes: athleteNoteRows,
-      formReviews: formReviewRows,
+      formReviews: formReviewRows.map((r) => ({ ...r, imageFile: r.hasImage ? `form-review-${r.id}.jpg` : null })),
     };
   }
 

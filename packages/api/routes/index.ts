@@ -2,7 +2,7 @@
  * Main route registration - imports and registers all route modules
  */
 
-import type { Express } from "express";
+import type { Express, RequestHandler } from "express";
 import { registerAuthRoutes } from "./auth-routes";
 import { registerUserRoutes } from "./user-routes";
 import { registerOrganizationRoutes } from "./organization-routes";
@@ -63,9 +63,9 @@ import { registerLlmExportRoutes } from "./llm-export-routes";
 import { registerWebhookRoutes } from "./webhook-routes";
 
 /**
- * Register all application routes
+ * Register all application routes. uploadLimiter: the file-upload rate limiter built in routes.ts.
  */
-export function registerAllRoutes(app: Express) {
+export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimiter?: RequestHandler } = {}) {
   // Authentication routes
   registerAuthRoutes(app);
 
@@ -230,7 +230,7 @@ export function registerAllRoutes(app: Express) {
 
   // Athlete coaching notes (AM-FEAT-025)
   registerAthleteNoteRoutes(app);
-  registerAthleteFormReviewRoutes(app);
+  registerAthleteFormReviewRoutes(app, { uploadLimiter });
 
   // LLM export route (athlete → Markdown/JSON for paste-into-LLM program design)
   registerLlmExportRoutes(app);
