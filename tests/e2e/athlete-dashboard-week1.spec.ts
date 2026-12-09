@@ -132,6 +132,10 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
     test('should group metric cards by category, newest test first inside each group', async ({ page }) => {
       test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
+      // Wait for the first card: while the metric categories load the grid is flat and has no group wrapper yet
+      await page.locator('[data-testid="metric-progress-card"]').first().waitFor({ state: 'visible' }).catch(() => undefined);
+      await page.waitForLoadState('networkidle');
+
       // Groups in the main grid (not the collapsed "Older tests" section)
       const groups = page.locator('[data-testid^="metric-group-"]:not([data-testid="older-tests"] *)');
       test.skip((await groups.count()) === 0, 'Seeded athlete has no recently tested metrics');

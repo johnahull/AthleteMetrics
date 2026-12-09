@@ -3,8 +3,8 @@
  * instead of the hard-coded fallback names (a FLY20_TIME showed as "FLY20 TIME").
  */
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AthleteProfile from '@/pages/athlete-profile';
@@ -58,6 +58,10 @@ describe('athlete profile Recent Activity labels', () => {
 });
 
 describe('athlete profile Performance Progress by category', () => {
+  beforeEach(() => {
+    metricsState.metrics = [];
+  });
+
   const at = (metric: string, id: string) => ({ ...fly20, id, metric });
   const renderProfile = (measurements: unknown[]) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, queryFn: async () => [] } } });
@@ -75,5 +79,16 @@ describe('athlete profile Performance Progress by category', () => {
     renderProfile([at('VERTICAL_JUMP', 'm1'), at('DASH_40YD', 'm2'), at('AGILITY_5105', 'm3')]);
     expect(screen.getByRole('heading', { level: 2, name: 'Performance Progress' })).toBeInTheDocument();
     expect(screen.getAllByTestId(/^metric-group-/).map((g) => g.querySelector('h3')?.textContent)).toEqual(['Speed', 'Agility', 'Power']);
+  });
+
+  it('places a custom metric by its category, not by its code', () => {
+    metricsState.metrics = [
+      { code: 'DASH_40YD', label: '40', unit: 's', category: 'speed' },
+      { code: 'CUSTOM_X', label: 'Custom X', unit: 'lb', category: 'strength' },
+    ];
+    renderProfile([at('DASH_40YD', 'm1'), at('CUSTOM_X', 'm2')]);
+    const groups = screen.getAllByTestId(/^metric-group-/);
+    expect(groups.map((g) => g.querySelector('h3')?.textContent)).toEqual(['Speed', 'Strength']);
+    expect(within(screen.getByTestId('metric-group-strength')).getByText('CUSTOM_X')).toBeInTheDocument();
   });
 });

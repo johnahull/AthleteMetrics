@@ -253,6 +253,8 @@ export default function Dashboard() {
     [availableMetrics],
   );
 
+  const teamViewMetricByCode = useMemo(() => new Map(teamViewMetrics.map((m) => [m.code, m])), [teamViewMetrics]);
+
   const metricCategories = useMemo(
     () => Object.fromEntries(availableMetrics.map((m) => [m.code, m.category])),
     [availableMetrics],
@@ -499,7 +501,7 @@ export default function Dashboard() {
             headingLevel={2}
             gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
             renderCard={(metricCode) => {
-          const metric = teamViewMetrics.find((m) => m.code === metricCode)!;
+          const metric = teamViewMetricByCode.get(metricCode)!;
           const bestResult = stats[`best${metricCode}Last30Days`];
           
           // Type guard to check if bestResult is a BestMetricResult object
