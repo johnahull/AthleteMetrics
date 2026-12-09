@@ -65,7 +65,7 @@ jobs:
           CRITICAL_COUNT=$(jq '.metadata.vulnerabilities.critical // 0' audit-results.json)
           # Advisories with no fix on our major version, accepted until the follow-up named here lands.
           # GHSA-mrhx-c7xc-m3w5 (zod DoS on oversized constrained collections): fixed only in zod 4.6.6+; we are on
-          # zod 3 across api/shared/web and drizzle-zod 0.7.1. Remove once zod is migrated to 4.
+          # zod 3 across api/shared/web and drizzle-zod 0.7.1. Remove once zod is migrated to 4 (#488).
           ACCEPTED='["https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"]'
           # A high vulnerability is not counted when every advisory behind it is accepted
           HIGH_COUNT=$(jq --argjson accepted "$ACCEPTED" '
