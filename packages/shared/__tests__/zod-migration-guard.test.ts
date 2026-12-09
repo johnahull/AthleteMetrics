@@ -45,6 +45,8 @@ describe('object defaults still fill their inner defaults', () => {
 });
 
 describe('PATCH {} writes nothing (a partial schema must not apply base defaults)', () => {
+  // insertUserSchema is the real guard: it has role / isSiteAdmin defaults, which v4 would apply inside partial().
+  // The others have no zod defaults today; they catch a drizzle-zod change.
   it.each([
     ['athlete', insertAthleteSchema],
     ['team', insertTeamSchema],
@@ -52,6 +54,19 @@ describe('PATCH {} writes nothing (a partial schema must not apply base defaults
     ['user', insertUserSchema],
   ] as const)('%s', (_name, schema) => {
     expect(schema.partial().parse({})).toEqual({});
+  });
+});
+
+describe('a default inside optional stays undefined when the field is absent', () => {
+  it('insertUserSchema isSiteAdmin', () => {
+    const parsed = insertUserSchema.safeParse({
+      username: 'coach1', emails: ['coach1@example.com'], firstName: 'Ada', lastName: 'Lee', password: 'Str0ng!Passw0rd#',
+    });
+    expect(parsed.success, JSON.stringify(parsed.success ? '' : parsed.error.issues)).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.isSiteAdmin).toBeUndefined();
+      expect(parsed.data.role).toBe('athlete');
+    }
   });
 });
 

@@ -128,7 +128,7 @@ export function registerSprintFvRoutes(app: Express) {
         res.status(201).json(profile);
       } catch (error: any) {
         if (error.name === 'ZodError') {
-          return res.status(400).json({ message: "Validation error", errors: error.errors });
+          return res.status(400).json({ message: "Validation error", errors: error.issues });
         }
         console.error("Error generating F-V profile:", error);
         const statusCode = error instanceof SprintFvValidationError ? error.statusCode : 500;
@@ -158,7 +158,7 @@ export function registerSprintFvRoutes(app: Express) {
         res.json(result);
       } catch (error: any) {
         if (error.name === 'ZodError') {
-          return res.status(400).json({ message: "Validation error", errors: error.errors });
+          return res.status(400).json({ message: "Validation error", errors: error.issues });
         }
         console.error("Error listing athlete profiles:", error);
         res.status(500).json({ message: "Failed to list profiles" });
@@ -204,7 +204,7 @@ export function registerSprintFvRoutes(app: Express) {
         res.json(result);
       } catch (error: any) {
         if (error.name === 'ZodError') {
-          return res.status(400).json({ message: "Validation error", errors: error.errors });
+          return res.status(400).json({ message: "Validation error", errors: error.issues });
         }
         console.error("Error listing org profiles:", error);
         res.status(500).json({ message: "Failed to list profiles" });

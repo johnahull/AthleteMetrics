@@ -1090,7 +1090,7 @@ export function registerWellnessRoutes(app: Express) {
           console.error('Response validation error:', validationError.message || 'Unknown validation error');
 
           // Transform Zod errors into user-friendly messages
-          const friendlyErrors = validationError.errors?.map((err: any) => {
+          const friendlyErrors = validationError.issues?.map((err: any) => {
             const field = err.path.join('.');
             let message = err.message;
 

@@ -475,7 +475,7 @@ export const errorHandler = (error: any, req: Request, res: Response, next: Next
   if (error.name === 'ZodError') {
     return res.status(400).json({
       message: "Validation error",
-      errors: error.errors
+      errors: error.issues
     });
   }
 
