@@ -29,6 +29,7 @@ import { AthleteHomeHero } from "@/components/athlete/AthleteHomeHero";
 import { RecentActivityTimeline } from "@/components/athlete/RecentActivityTimeline";
 import { WellnessStatusCard } from "@/components/athlete/WellnessStatusCard";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
+import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
 import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { CoachingNotesCard } from "@/components/athlete/CoachingNotesCard";
 import { FormReviewsCard } from "@/components/athlete/FormReviewsCard";
@@ -63,7 +64,7 @@ export default function AthleteProfile() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { getLabel, getUnit, labels: metricLabels, formats: metricFormats, types: metricTypes } = useMetricLabels();
-  const { metrics: metricConfigs } = useAvailableMetrics();
+  const { metrics: metricConfigs, isLoading: metricConfigsLoading } = useAvailableMetrics();
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddMeasurementModal, setShowAddMeasurementModal] = useState(false);
@@ -427,8 +428,12 @@ export default function AthleteProfile() {
       {availableMetrics.length > 0 && (
         <div className="mb-8">
           <h2 className="text-xl font-semibold text-gray-900 mb-4">Performance Progress</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {availableMetrics.map((metric) => (
+          <MetricGroupGrid
+            codes={availableMetrics}
+            categories={Object.fromEntries(metricConfigs.map((m) => [m.code, m.category]))}
+            loading={metricConfigsLoading}
+            headingLevel={3}
+            renderCard={(metric) => (
               <MetricProgressCard
                 key={metric}
                 metric={metric}
@@ -438,8 +443,8 @@ export default function AthleteProfile() {
                 personalRecord={personalRecords.find(pr => pr.metric === metric)}
                 metricType={metricConfigs.find(m => m.code === metric)?.metricType}
               />
-            ))}
-          </div>
+            )}
+          />
         </div>
       )}
 
