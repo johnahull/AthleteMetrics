@@ -3513,6 +3513,12 @@ export const insertEventSchema = baseEventSchema.refine((data) => {
 });
 
 export const updateEventSchema = baseEventSchema.partial().extend({
+  // zod 4 applies a default inside partial(); an update must not reset these when the field is absent
+  timezone: z.string().optional(),
+  visibility: z.enum(eventVisibilityEnum).optional(),
+  registrationMode: z.enum(registrationModeEnum).optional(),
+  status: z.enum(eventStatusEnum).optional(),
+  resultsVisibility: z.enum(resultsVisibilityEnum).optional(),
   description: z.string().nullable().optional(),
   location: z.string().nullable().optional(),
   endDate: z.coerce.date().nullable().optional(),

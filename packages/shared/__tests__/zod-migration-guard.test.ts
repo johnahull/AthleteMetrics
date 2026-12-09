@@ -12,6 +12,7 @@ import {
   insertMeasurementSchema,
   insertTeamSchema,
   insertUserSchema,
+  updateEventSchema,
 } from '../schema-original';
 
 /** Names of the fields a schema requires (an absent value does not parse). */
@@ -51,6 +52,7 @@ describe('PATCH {} writes nothing (a partial schema must not apply base defaults
     ['athlete', insertAthleteSchema],
     ['team', insertTeamSchema],
     ['measurement', insertMeasurementSchema],
+    ['event update', updateEventSchema],
   ] as const)('%s', (_name, schema) => {
     expect(schema.partial().parse({})).toEqual({});
   });
