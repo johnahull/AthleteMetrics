@@ -34,7 +34,7 @@ export function MetricGroupGrid({
   const position = new Map(codes.map((code, i) => [code, i]));
   const groups = groupMetricCodes(codes, categories).map((g) => ({
     ...g,
-    codes: sortWithinGroup === 'input' ? [...g.codes].sort((a, b) => position.get(a)! - position.get(b)!) : g.codes,
+    codes: sortWithinGroup === 'input' ? [...g.codes].sort((a, b) => (position.get(a) ?? 0) - (position.get(b) ?? 0)) : g.codes,
   }));
 
   if (groups.length === 1) {

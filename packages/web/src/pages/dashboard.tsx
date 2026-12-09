@@ -501,40 +501,41 @@ export default function Dashboard() {
             headingLevel={2}
             gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
             renderCard={(metricCode) => {
-          const metric = teamViewMetricByCode.get(metricCode)!;
-          const bestResult = stats[`best${metricCode}Last30Days`];
+              const metric = teamViewMetricByCode.get(metricCode);
+              if (!metric) return null;
+              const bestResult = stats[`best${metricCode}Last30Days`];
           
-          // Type guard to check if bestResult is a BestMetricResult object
-          const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult => {
-            return value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
-          };
+              // Type guard to check if bestResult is a BestMetricResult object
+              const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult => {
+                return value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
+              };
 
-          return (
-            <Card key={metricCode} className="bg-white">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-gray-600">
-                      Best {metric.label} ({scope.timeframe})
-                    </p>
-                    <p className="text-2xl font-bold text-gray-900" data-testid={`stat-best-${metricCode.toLowerCase()}`}>
-                      {isBestMetricResult(bestResult)
-                        ? metricFormats[metricCode]
-                          ? formatMeasurement(parseFloat(bestResult.value), metricFormats[metricCode])
-                          : formatValueWithUnit(parseFloat(bestResult.value), metric.unit)
-                        : "N/A"}
-                    </p>
-                    <p className="text-sm text-gray-500 mt-1" data-testid={`stat-best-${metricCode.toLowerCase()}-athlete`}>
-                      {isBestMetricResult(bestResult) ? bestResult.userName : "No data"}
-                    </p>
-                  </div>
-                  <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
-                    <Clock className="h-6 w-6 text-gray-800" />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
+              return (
+                <Card key={metricCode} className="bg-white">
+                  <CardContent className="p-6">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-gray-600">
+                          Best {metric.label} ({scope.timeframe})
+                        </p>
+                        <p className="text-2xl font-bold text-gray-900" data-testid={`stat-best-${metricCode.toLowerCase()}`}>
+                          {isBestMetricResult(bestResult)
+                            ? metricFormats[metricCode]
+                              ? formatMeasurement(parseFloat(bestResult.value), metricFormats[metricCode])
+                              : formatValueWithUnit(parseFloat(bestResult.value), metric.unit)
+                            : "N/A"}
+                        </p>
+                        <p className="text-sm text-gray-500 mt-1" data-testid={`stat-best-${metricCode.toLowerCase()}-athlete`}>
+                          {isBestMetricResult(bestResult) ? bestResult.userName : "No data"}
+                        </p>
+                      </div>
+                      <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center">
+                        <Clock className="h-6 w-6 text-gray-800" />
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
             }}
           />
         )}
