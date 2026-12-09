@@ -1,3 +1,4 @@
+import type { z } from "zod";
 /**
  * Organization Settings Page (Site Admin Only)
  * Allows site admins to manage organization settings including:
@@ -58,7 +59,7 @@ export default function OrganizationSettings() {
   const updateMutation = useUpdateOrganization(organizationId!);
 
   // Form setup with React Hook Form + Zod validation
-  const form = useForm<UpdateOrganization>({
+  const form = useForm<z.input<typeof updateOrganizationSchema>, unknown, UpdateOrganization>({
     resolver: zodResolver(updateOrganizationSchema),
     values: organization ? {
       name: organization.name,

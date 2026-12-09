@@ -94,7 +94,7 @@ export function EventForm({ initialData, onSubmit, onCancel, isSubmitting, organ
     return "custom";
   };
 
-  const form = useForm<EventFormValues>({
+  const form = useForm<z.input<typeof eventFormSchema>, unknown, EventFormValues>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: {
       name: initialData?.name || "",

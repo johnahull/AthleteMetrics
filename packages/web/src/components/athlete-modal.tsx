@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { useEffect, useState, useMemo } from "react";
 import { format } from "date-fns";
 import { useForm, useFieldArray } from "react-hook-form";
@@ -38,7 +39,7 @@ export default function AthleteModal({ isOpen, onClose, athlete }: AthleteModalP
   // Fetch available sports from the API
   const { data: sports = [], isLoading: sportsLoading } = useSports();
 
-  const form = useForm<InsertAthlete>({
+  const form = useForm<z.input<typeof insertAthleteSchema>, unknown, InsertAthlete>({
     resolver: zodResolver(insertAthleteSchema),
     defaultValues: {
       firstName: "",
@@ -464,7 +465,7 @@ export default function AthleteModal({ isOpen, onClose, athlete }: AthleteModalP
                         disabled={isPending}
                         onChange={(e) => field.onChange(e.target.value ? parseInt(e.target.value) : undefined)}
                         data-testid="input-athlete-graduationyear"
-                        value={field.value || ""}
+                        value={typeof field.value === "number" ? field.value : ""}
                       />
                     </FormControl>
                     <FormMessage />

@@ -84,7 +84,7 @@ const reportConfigSchema = z.object({
     leaderboard: z.boolean().default(true),
     tierDistribution: z.boolean().default(true),
     boxSwarm: z.boolean().default(true),
-  }).default(DEFAULT_CHART_SELECTION),
+  }).prefault(DEFAULT_CHART_SELECTION),
   compositeWeights: z.record(z.string(), z.number()).optional(),
 }).superRefine((data, ctx) => {
   if (data.reportType === "individual" && (!data.athleteIds || data.athleteIds.length === 0)) {
@@ -124,7 +124,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
     setValue,
     handleSubmit,
     formState: { errors },
-  } = useForm<ReportFormData>({
+  } = useForm<z.input<typeof reportConfigSchema>, unknown, ReportFormData>({
     resolver: zodResolver(reportConfigSchema),
     defaultValues: {
       reportType: "team",
@@ -319,7 +319,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
       value={charts}
       isDisabled={comparisonChartOff}
       onChange={(key, checked) => setValue(`charts.${key}` as const, checked)}
-      onLevelChange={(key, level) => setValue("charts", withRunLevel(getValues("charts"), key, level))}
+      onLevelChange={(key, level) => setValue("charts", withRunLevel(getValues("charts") ?? DEFAULT_CHART_SELECTION, key, level))}
     />
   );
 
@@ -1002,7 +1002,8 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
         onClose={() => setSaveTemplateOpen(false)}
         organizationId={organizationContext || ""}
         payload={formToTemplate(
-          { ...getValues(), benchmarkSetIds: selectedBenchmarkSetIds },
+          // getValues() is the form input type; defaultValues fill every field the output type requires
+          { ...(getValues() as ReportFormData), benchmarkSetIds: selectedBenchmarkSetIds },
           reportType,
           loadedTemplate ?? undefined,
         )}

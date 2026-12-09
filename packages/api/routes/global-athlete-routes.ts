@@ -46,18 +46,12 @@ const emailSchema = z.string()
 
 // Privacy settings validation schema
 const privacySettingsSchema = z.object({
-  allowCrossOrgLinking: z.boolean({
-    required_error: "allowCrossOrgLinking is required",
-    invalid_type_error: "allowCrossOrgLinking must be a boolean"
-  })
+  allowCrossOrgLinking: z.boolean({ error: (iss) => iss.input === undefined ? "allowCrossOrgLinking is required" : "allowCrossOrgLinking must be a boolean" })
 });
 
 // Sharing settings validation schema
 const sharingSettingsSchema = z.object({
-  shareMeasurements: z.boolean({
-    required_error: "shareMeasurements is required",
-    invalid_type_error: "shareMeasurements must be a boolean"
-  })
+  shareMeasurements: z.boolean({ error: (iss) => iss.input === undefined ? "shareMeasurements is required" : "shareMeasurements must be a boolean" })
 });
 
 // Rate limiting for global athlete endpoints

@@ -125,7 +125,7 @@ export default function MetricFormDialog({
 
   const isEditMode = !!metric;
 
-  const form = useForm<MetricFormValues>({
+  const form = useForm<z.input<typeof metricFormSchema>, unknown, MetricFormValues>({
     resolver: zodResolver(metricFormSchema),
     defaultValues: {
       code: "",

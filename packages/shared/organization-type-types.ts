@@ -417,7 +417,7 @@ export interface OrganizationTypeContext {
 /**
  * Zod schema types for runtime validation
  */
-export type OrganizationTypeSchema = z.ZodEnum<[OrganizationType, ...OrganizationType[]]>;
+export type OrganizationTypeSchema = z.ZodEnum<{ [K in OrganizationType]: K }>;
 export type OrganizationTypeArraySchema = z.ZodArray<OrganizationTypeSchema>;
 export type OptionalOrganizationTypeSchema = z.ZodOptional<OrganizationTypeSchema>;
 

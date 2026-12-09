@@ -125,7 +125,7 @@ export function CustomOrgMetricForm({
   const createMutation = useCreateCustomOrgMetric();
   const updateMutation = useUpdateCustomOrgMetric();
 
-  const form = useForm<FormData>({
+  const form = useForm<z.input<typeof formSchema>, unknown, FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       label: "",

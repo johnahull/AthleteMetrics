@@ -45,26 +45,25 @@ describe('object defaults still fill their inner defaults', () => {
 });
 
 describe('PATCH {} writes nothing (a partial schema must not apply base defaults)', () => {
-  // insertUserSchema is the real guard: it has role / isSiteAdmin defaults, which v4 would apply inside partial().
-  // The others have no zod defaults today; they catch a drizzle-zod change.
+  // None of these schemas has a zod default today, so partial() adds nothing; this catches a new default or a drizzle-zod change.
+  // (insertUserSchema has role / isSiteAdmin defaults but is never used with partial().)
   it.each([
     ['athlete', insertAthleteSchema],
     ['team', insertTeamSchema],
     ['measurement', insertMeasurementSchema],
-    ['user', insertUserSchema],
   ] as const)('%s', (_name, schema) => {
     expect(schema.partial().parse({})).toEqual({});
   });
 });
 
-describe('a default inside optional stays undefined when the field is absent', () => {
-  it('insertUserSchema isSiteAdmin', () => {
+describe('create defaults for insertUserSchema', () => {
+  it('role defaults to athlete and isSiteAdmin is never true (v4 applies the default inside optional(): false, was undefined)', () => {
     const parsed = insertUserSchema.safeParse({
       username: 'coach1', emails: ['coach1@example.com'], firstName: 'Ada', lastName: 'Lee', password: 'Str0ng!Passw0rd#',
     });
     expect(parsed.success, JSON.stringify(parsed.success ? '' : parsed.error.issues)).toBe(true);
     if (parsed.success) {
-      expect(parsed.data.isSiteAdmin).toBeUndefined();
+      expect(parsed.data.isSiteAdmin).not.toBe(true);
       expect(parsed.data.role).toBe('athlete');
     }
   });
@@ -125,6 +124,12 @@ describe('stored JSON still parses to the same value', () => {
 });
 
 describe('messages users see', () => {
+  it('a missing field still says Required', () => {
+    const result = insertUserSchema.safeParse({});
+    const messages = result.success ? [] : result.error.issues.filter((i) => i.path[0] === 'firstName').map((i) => i.message);
+    expect(messages).toEqual(['Required']);
+  });
+
   it('explicit messages survive', () => {
     const result = insertUserSchema.safeParse({ firstName: '' });
     expect(result.success).toBe(false);

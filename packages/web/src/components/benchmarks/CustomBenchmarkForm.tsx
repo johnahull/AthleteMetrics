@@ -147,7 +147,7 @@ export function CustomBenchmarkForm({
 
   type FormData = z.infer<typeof formSchema>;
 
-  const form = useForm<FormData>({
+  const form = useForm<z.input<typeof formSchema>, unknown, FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       metricCode: "",
