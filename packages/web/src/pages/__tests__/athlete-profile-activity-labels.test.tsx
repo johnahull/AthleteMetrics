@@ -5,6 +5,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AthleteProfile from '@/pages/athlete-profile';
 import { generateActivityTimeline } from '@/utils/athlete-dashboard-utils';
@@ -28,7 +29,8 @@ vi.mock('wouter', async (importOriginal) => ({
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: { id: 'c1', role: 'coach' }, organizationContext: null }),
 }));
-vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => ({ metrics: [] }) }));
+const metricsState = vi.hoisted(() => ({ metrics: [] as Array<{ code: string; label: string; unit: string; category?: string }> }));
+vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => metricsState }));
 vi.mock('@/components/athlete-modal', () => ({ default: () => null }));
 vi.mock('@/components/athlete-measurement-form', () => ({ default: () => null }));
 vi.mock('@/components/athletes/LlmExportButton', () => ({ LlmExportButton: () => null }));
@@ -52,5 +54,26 @@ describe('athlete profile Recent Activity labels', () => {
   it('without a label the timeline falls back as before', () => {
     expect(generateActivityTimeline([fly20 as any])[0].displayName).toBe('FLY20 TIME');
     expect(generateActivityTimeline([fly20 as any], { FLY20_TIME: LABEL })[0].displayName).toBe(LABEL);
+  });
+});
+
+describe('athlete profile Performance Progress by category', () => {
+  const at = (metric: string, id: string) => ({ ...fly20, id, metric });
+  const renderProfile = (measurements: unknown[]) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, queryFn: async () => [] } } });
+    client.setQueryData(['/api/athletes', 'u1'], { id: 'u1', firstName: 'Lucy', lastName: 'Ortiz', fullName: 'Lucy Ortiz', sports: [], teams: [] });
+    client.setQueryData(['/api/measurements', { athleteId: 'u1' }], measurements);
+    render(<QueryClientProvider client={client}><AthleteProfile /></QueryClientProvider>);
+  };
+
+  it('groups the cards under category headings in the fixed group order', () => {
+    metricsState.metrics = [
+      { code: 'VERTICAL_JUMP', label: 'Vertical', unit: 'in', category: 'Power' },
+      { code: 'DASH_40YD', label: '40', unit: 's', category: 'speed' },
+      { code: 'AGILITY_5105', label: '5-10-5', unit: 's', category: 'agility' },
+    ];
+    renderProfile([at('VERTICAL_JUMP', 'm1'), at('DASH_40YD', 'm2'), at('AGILITY_5105', 'm3')]);
+    expect(screen.getByRole('heading', { level: 2, name: 'Performance Progress' })).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^metric-group-/).map((g) => g.querySelector('h3')?.textContent)).toEqual(['Speed', 'Agility', 'Power']);
   });
 });

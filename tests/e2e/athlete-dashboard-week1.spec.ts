@@ -129,15 +129,26 @@ test.describe('Athlete Dashboard - Week 1 UX Improvements', () => {
       }
     });
 
-    test('should order metric cards by latest test date, newest first', async ({ page }) => {
+    test('should group metric cards by category, newest test first inside each group', async ({ page }) => {
       test.skip(!(await navigateToAthleteDashboard(page)), NOT_ATHLETE);
 
-      // Cards in the main grid (not the collapsed "Older tests" section)
-      const cards = page.locator('[data-testid="metric-progress-card"]:not([data-testid="older-tests"] *)');
-      const days = await cards.evaluateAll((els) => els.map((el) => el.getAttribute('data-last-test-date') ?? ''));
-      test.skip(days.length < 2, 'Seeded athlete has fewer than 2 recently tested metrics, so order cannot be checked');
-      expect(days.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))).toBe(true);
-      expect(days).toEqual([...days].sort().reverse());
+      // Groups in the main grid (not the collapsed "Older tests" section)
+      const groups = page.locator('[data-testid^="metric-group-"]:not([data-testid="older-tests"] *)');
+      test.skip((await groups.count()) === 0, 'Seeded athlete has no recently tested metrics');
+      const ids = await groups.evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.replace('metric-group-', '')));
+      // Same fixed group order as the reports
+      const order = ['speed', 'agility', 'power', 'strength', 'endurance', 'flexibility', 'movement', 'sport_specific', 'recovery', 'body_composition', 'custom', 'other'];
+      expect(ids).toEqual([...ids].sort((x, y) => order.indexOf(x) - order.indexOf(y)));
+
+      for (let i = 0; i < ids.length; i++) {
+        const days = await groups.nth(i).locator('[data-testid="metric-progress-card"]').evaluateAll(
+          (els) => els.map((el) => el.getAttribute('data-last-test-date') ?? ''),
+        );
+        expect(days.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))).toBe(true);
+        expect(days).toEqual([...days].sort().reverse());
+      }
+      // Headings only appear when there is more than one group
+      if (ids.length > 1) await expect(page.locator('[data-testid^="metric-group-"] > h2').first()).toBeVisible();
     });
   });
 

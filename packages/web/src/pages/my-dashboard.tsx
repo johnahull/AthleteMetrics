@@ -33,6 +33,7 @@ import { WellnessStatusCard } from '@/components/athlete/WellnessStatusCard';
 import { PendingTasksBanner } from '@/components/athlete/PendingTasksBanner';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
 import { AthleteRunCards } from '@/components/athlete/AthleteRunCards';
+import { MetricGroupGrid } from '@/components/athlete/MetricGroupGrid';
 import { AchievementsCard } from '@/components/athlete/AchievementsCard';
 import { GoalProgressCard } from '@/components/athlete/GoalProgressCard';
 import { PeerComparisonCard } from '@/components/athlete/PeerComparisonCard';
@@ -65,7 +66,7 @@ export default function MyDashboardPage() {
   const { data: activeGoals = [] } = useActiveGoals();
 
   // Fetch available metrics to get isDerived and dependentMetrics info
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics();
 
   // Fetch metric explanations for every metric the athlete has access to
   const availableMetricCodes = useMemo(
@@ -116,6 +117,11 @@ export default function MyDashboardPage() {
     });
     return grouped;
   }, [dashboardData?.measurements]);
+
+  const metricCategories = useMemo(
+    () => Object.fromEntries(availableMetrics.map((m) => [m.code, m.category])),
+    [availableMetrics],
+  );
 
   // Most recently tested first; no test in 180 days goes under "Older tests"
   const metricOrder = useMemo(
@@ -262,12 +268,15 @@ export default function MyDashboardPage() {
       {/* Last session in plain sentences */}
       <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
 
-      {/* Performance Metrics Grid (includes PRs), most recently tested first */}
-      {metricOrder.recent.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {metricOrder.recent.map(renderMetricCard)}
-        </div>
-      )}
+      {/* Performance Metrics (includes PRs): grouped by category, most recently tested first inside a group */}
+      <MetricGroupGrid
+        codes={metricOrder.recent}
+        categories={metricCategories}
+        loading={metricsLoading}
+        sortWithinGroup="input"
+        headingLevel={2}
+        renderCard={renderMetricCard}
+      />
 
       {/* Tests with no result in the last 180 days */}
       {metricOrder.older.length > 0 && (

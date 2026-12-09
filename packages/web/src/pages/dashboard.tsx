@@ -14,6 +14,7 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { useAthleteDashboardData } from "@/hooks/useAthleteDashboardData";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
+import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
 import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { useDashboardTrends } from "@/hooks/use-dashboard-trends";
 import { KPICardWithTrend } from "@/components/kpi-card-with-trend";
@@ -247,6 +248,16 @@ export default function Dashboard() {
     return grouped;
   }, [athleteDashboardData?.measurements]);
 
+  const teamViewMetrics = useMemo(
+    () => availableMetrics.filter((m) => m.metricType !== 'tracking'),
+    [availableMetrics],
+  );
+
+  const metricCategories = useMemo(
+    () => Object.fromEntries(availableMetrics.map((m) => [m.code, m.category])),
+    [availableMetrics],
+  );
+
   // Debug logging (MUST be before any early returns)
   useEffect(() => {
     console.log('Dashboard Debug Info:', {
@@ -479,12 +490,16 @@ export default function Dashboard() {
 
       {/* Performance Metrics Cards - Best from Last 30 Days - Only show for org/team view */}
       {effectiveOrganizationId && scope.view !== 'athlete' && (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 mb-8">
-        {/* Dynamic metric cards for organization-enabled metrics only (exclude tracking metrics) */}
-        {!metricsLoading && availableMetrics
-          .filter((metric) => metric.metricType !== 'tracking')
-          .map((metric) => {
-          const metricCode = metric.code;
+      <div className="mb-8">
+        {/* Dynamic metric cards for organization-enabled metrics only (exclude tracking metrics), grouped by category */}
+        {!metricsLoading && (
+          <MetricGroupGrid
+            codes={teamViewMetrics.map((m) => m.code)}
+            categories={metricCategories}
+            headingLevel={2}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+            renderCard={(metricCode) => {
+          const metric = teamViewMetrics.find((m) => m.code === metricCode)!;
           const bestResult = stats[`best${metricCode}Last30Days`];
           
           // Type guard to check if bestResult is a BestMetricResult object
@@ -518,10 +533,12 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           );
-        })}
+            }}
+          />
+        )}
         {/* Loading state for metrics */}
         {metricsLoading && (
-          <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {[...Array(4)].map((_, i) => (
               <Card key={`loading-${i}`} className="bg-white">
                 <CardContent className="p-6">
@@ -533,7 +550,7 @@ export default function Dashboard() {
                 </CardContent>
               </Card>
             ))}
-          </>
+          </div>
         )}
       </div>
       )}
@@ -562,19 +579,25 @@ export default function Dashboard() {
 
       {/* Athlete Metric Progress Cards - Only show in athlete view */}
       {effectiveOrganizationId && scope.view === 'athlete' && athleteDashboardData && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-          {athleteDashboardData.availableMetrics.map((metric) => (
-            <MetricProgressCard
-              key={metric}
-              metric={metric}
-              displayName={getMetricLabel(metric)}
-              measurements={athleteMeasurementsByMetric[metric] || []}
-              units={getUnit(metric)}
-              personalRecord={athleteDashboardData.personalRecords.find(pr => pr.metric === metric)}
-              showConfetti={false}
-              metricType={availableMetrics.find(m => m.code === metric)?.metricType}
-            />
-          ))}
+        <div className="mb-8">
+          <MetricGroupGrid
+            codes={athleteDashboardData.availableMetrics}
+            categories={metricCategories}
+            loading={metricsLoading}
+            headingLevel={2}
+            renderCard={(metric) => (
+              <MetricProgressCard
+                key={metric}
+                metric={metric}
+                displayName={getMetricLabel(metric)}
+                measurements={athleteMeasurementsByMetric[metric] || []}
+                units={getUnit(metric)}
+                personalRecord={athleteDashboardData.personalRecords.find(pr => pr.metric === metric)}
+                showConfetti={false}
+                metricType={availableMetrics.find(m => m.code === metric)?.metricType}
+              />
+            )}
+          />
         </div>
       )}
 
