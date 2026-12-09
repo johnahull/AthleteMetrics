@@ -5731,6 +5731,8 @@ export async function buildReportDataForAI(
     // Change over the report window, per metric in the prompt. Team: the team-average delta only.
     let biggestChange: { pct: number; fact: string } | undefined;
     for (const m of metrics) {
+      // A tracking metric (height, weight) has no better side: its change is never an improvement or a concern (#805)
+      if (m.metricType === 'tracking') continue;
       const d = (report.reportType === 'team' ? teamTrends : trends)?.[m.code]?.delta;
       // No trend, NaN, no baseline (from = 0 gives pct 0) or a change that prints as 0.0%
       if (!d || !Number.isFinite(d.pct) || Math.abs(d.pct) < 0.05) continue;

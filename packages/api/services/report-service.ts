@@ -206,6 +206,12 @@ function reportMetricCodes(data: Record<string, any>): string[] {
   return [...new Set([...collectMetricCodes(data), ...configured.filter((c: unknown): c is string => typeof c === 'string')])];
 }
 
+/** Trend direction of a metric: 'none' for a tracking metric, which has no better side (#805). */
+function trendDirection(info: { lowerIsBetter: boolean; metricType: MetricType }): 'higher' | 'lower' | 'none' {
+  if (info.metricType === 'tracking') return 'none'; // not isRankableMetric: that also excludes MQ/MQI, which keep a direction
+  return info.lowerIsBetter ? 'lower' : 'higher';
+}
+
 /** Copy of a report with `unrankedMetrics` set and no percentile, top performer or distribution for those codes. */
 function withoutRanking<T extends Record<string, any>>(data: T, unranked: string[]): T & { unrankedMetrics: string[] } {
   const skip = new Set(unranked);
@@ -233,6 +239,13 @@ function withoutRanking<T extends Record<string, any>>(data: T, unranked: string
   }
   if ('distributions' in data) out.distributions = omit(data.distributions);
   if ('teamDistributions' in data) out.teamDistributions = omit(data.teamDistributions);
+  // Snapshots stored before the fix carry direction 'higher' for a tracking metric: serve it as 'none' (#805)
+  const noDirection = (map: unknown) =>
+    map && typeof map === 'object' && !Array.isArray(map)
+      ? Object.fromEntries(Object.entries(map).map(([code, t]) => [code, skip.has(code) && t && typeof t === 'object' ? { ...t, direction: 'none' } : t]))
+      : map;
+  if ('trends' in data) out.trends = noDirection(data.trends);
+  if ('teamTrends' in data) out.teamTrends = noDirection(data.teamTrends);
   return out as T & { unrankedMetrics: string[] };
 }
 
@@ -467,8 +480,11 @@ export class ReportService extends BaseService {
     // itself — can evaluate tier standing correctly without a client hook.
     const directionInfos = await Promise.all(config.metrics.map(m => this.getMetricInfo(m, report.organizationId)));
     const metricDirections: Record<string, 'higher' | 'lower'> = {};
+    // Trends only: unlike metricDirections (sent to the client for tier standing) this may be 'none' (#805)
+    const trendDirections: Record<string, 'higher' | 'lower' | 'none'> = {};
     config.metrics.forEach((metric, i) => {
       metricDirections[metric] = directionInfos[i].lowerIsBetter ? 'lower' : 'higher';
+      trendDirections[metric] = trendDirection(directionInfos[i]);
     });
 
     // Build team-average time-series trends when the report opts in (additive; off by default)
@@ -496,7 +512,7 @@ export class ReportService extends BaseService {
           value: m.measurement.value,
         })),
         config.metrics,
-        metricDirections,
+        trendDirections,
         comparisonsByMetric,
       );
     }
@@ -739,13 +755,14 @@ export class ReportService extends BaseService {
     // Build time-series trends when the report opts in (additive; off by default)
     let trends: ReportTrends | undefined;
     if (chartSelection.trends) {
-      const directions: Record<string, 'higher' | 'lower'> = {};
+      const directions: Record<string, 'higher' | 'lower' | 'none'> = {};
       // getMetricInfo memoizes, but a selected metric with no measurements in
       // range was not pre-warmed by the bestPerformances loop above — resolve
       // any remaining cold lookups concurrently instead of serially.
       const infos = await Promise.all(config.metrics.map(m => this.getMetricInfo(m, report.organizationId)));
       config.metrics.forEach((metric, i) => {
-        directions[metric] = infos[i].lowerIsBetter ? 'lower' : 'higher';
+        // A tracking metric has no better direction (#805): no cue, no personal best, a neutral change
+        directions[metric] = trendDirection(infos[i]);
       });
       trends = assembleTrends(
         athleteMeasurements.map(m => ({

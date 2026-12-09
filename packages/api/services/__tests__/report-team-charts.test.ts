@@ -168,3 +168,35 @@ describe('computeTeamDistribution', () => {
     expect(dist).not.toBeNull();
   });
 });
+
+describe("assembleTeamTrends with direction 'none' (tracking metric, #805)", () => {
+  it('keeps direction none and averages an athlete\'s same-day rows', () => {
+    const rows = [
+      row('a1', 'Alice', 'WEIGHT', '2026-01-01', 90),
+      row('a1', 'Alice', 'WEIGHT', '2026-04-01', 94),
+      row('a1', 'Alice', 'WEIGHT', '2026-04-01', 98), // mean 96, not max 98
+    ];
+    const trends = assembleTeamTrends(rows, ['WEIGHT'], { WEIGHT: 'none' }, { WEIGHT: [] });
+    expect(trends.WEIGHT.direction).toBe('none');
+    expect(trends.WEIGHT.teamSeries).toEqual([
+      { date: '2026-01-01', value: 90 },
+      { date: '2026-04-01', value: 96 },
+    ]);
+    expect(trends.WEIGHT.delta.pct).toBeCloseTo(6.667, 2);
+  });
+
+  it('averages the athletes on each date for the team line (Alice 90 + Bob 110 = 100)', () => {
+    const rows = [
+      row('a1', 'Alice', 'WEIGHT', '2026-01-01', 90),
+      row('a2', 'Bob', 'WEIGHT', '2026-01-01', 110),
+      row('a1', 'Alice', 'WEIGHT', '2026-04-01', 94),
+      row('a2', 'Bob', 'WEIGHT', '2026-04-01', 114),
+      row('a2', 'Bob', 'WEIGHT', '2026-04-01', 118), // same-day: Bob's value that day is 116
+    ];
+    const trends = assembleTeamTrends(rows, ['WEIGHT'], { WEIGHT: 'none' }, { WEIGHT: [] });
+    expect(trends.WEIGHT.teamSeries).toEqual([
+      { date: '2026-01-01', value: 100 },
+      { date: '2026-04-01', value: 105 },
+    ]);
+  });
+});

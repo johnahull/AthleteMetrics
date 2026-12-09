@@ -25,10 +25,11 @@ const DEFAULT_THRESHOLD_COLOR = '#ef4444';
 /**
  * Direction-aware percent change from `from` to `to` (0 when `from` is 0, to
  * avoid a division-by-zero blowup). Shared by individual and team trend
- * assembly so "improvement" is defined identically for both.
+ * assembly so "improvement" is defined identically for both. For 'none' (a
+ * tracking metric) it falls through to the plain signed change, not an improvement.
  */
 export function computeTrendDelta(
-  direction: 'higher' | 'lower',
+  direction: 'higher' | 'lower' | 'none',
   from: number,
   to: number,
 ): { from: number; to: number; pct: number } {
@@ -63,16 +64,24 @@ export function deriveOverlay(comparisons: ComparisonLike[] | undefined): Benchm
  * Collapse a date-ascending series to at most one point per day, keeping the
  * best value for that day. "Best" is direction-aware: 'lower' means
  * lower-is-better (sprint times), 'higher' means higher-is-better (jumps).
+ * 'none' (tracking metric) has no best, so a day's rows are averaged: the date is
+ * a calendar date with no order within a day.
  */
 export function bestPerDay(
   series: Array<{ date: string; value: number }>,
-  direction: 'higher' | 'lower',
+  direction: 'higher' | 'lower' | 'none',
 ): Array<{ date: string; value: number }> {
   const deduped: Array<{ date: string; value: number }> = [];
+  const counts: number[] = [];
   for (const point of series) {
     const last = deduped[deduped.length - 1];
     if (last?.date !== point.date) {
       deduped.push({ ...point });
+      counts.push(1);
+    } else if (direction === 'none') {
+      const n = counts[counts.length - 1];
+      last.value = (last.value * n + point.value) / (n + 1);
+      counts[counts.length - 1] = n + 1;
     } else if (direction === 'lower' ? point.value < last.value : point.value > last.value) {
       last.value = point.value;
     }
@@ -90,7 +99,7 @@ export function bestPerDay(
 export function assembleTrends(
   rows: TrendMeasurementRow[],
   metrics: string[],
-  directions: Record<string, 'higher' | 'lower'>,
+  directions: Record<string, 'higher' | 'lower' | 'none'>,
   comparisons: Record<string, ComparisonLike[]>,
 ): ReportTrends {
   const trends: ReportTrends = {};

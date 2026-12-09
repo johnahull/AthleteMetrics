@@ -24,7 +24,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import request from 'supertest';
 import express, { type Express } from 'express';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, measurements } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, measurements, siteMetrics, customOrgMetrics } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
 import bcrypt from 'bcrypt';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -36,6 +36,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { ReportService } from '../../packages/api/services/report-service';
 
 // A tiny but valid 1x1 PNG, encoded as a data URL (what the client captures).
 // NOTE: jsPDF parses and CRC-validates the PNG when embedding it, so the data
@@ -393,5 +394,103 @@ describe('POST /api/reports/:id/pdf — chart image embedding', () => {
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toContain('application/pdf');
     expect(response.body.length).toBeGreaterThan(1000);
+  });
+});
+
+describe("tracking metrics have no better direction (#805)", () => {
+  const SITE_TRACK = `ZTRK_SITE_${Date.now()}`;
+  const ORG_TRACK = `ZTRK_ORG_${Date.now()}`;
+
+  beforeEach(async () => {
+    await db.insert(siteMetrics).values({ code: SITE_TRACK, label: 'Site Track', unit: 'in', metricType: 'tracking', displayOrder: 99 } as any).onConflictDoNothing();
+    await db.insert(customOrgMetrics).values({ organizationId: testOrg.id, code: ORG_TRACK, label: 'Org Track', unit: 'lb', metricType: 'tracking' } as any);
+    const row = (metric: string, date: string, value: string) => ({
+      userId: testAthlete.id, submittedBy: testCoach.id, date, age: 17, metric, value,
+      units: 'in', organizationId: testOrg.id, isVerified: true,
+    });
+    await db.insert(measurements).values([
+      row(SITE_TRACK, '2024-01-15', '57.700'), row(SITE_TRACK, '2024-03-15', '58.600'),
+      row(ORG_TRACK, '2024-01-15', '96.000'), row(ORG_TRACK, '2024-03-15', '101.500'),
+    ]);
+  });
+
+  afterEach(async () => {
+    await db.delete(measurements).where(eq(measurements.userId, testAthlete.id));
+    await db.delete(customOrgMetrics).where(eq(customOrgMetrics.organizationId, testOrg.id));
+    await db.delete(siteMetrics).where(eq(siteMetrics.code, SITE_TRACK));
+  });
+
+  const metrics = () => ['VERTICAL_JUMP', SITE_TRACK, ORG_TRACK];
+
+  it('an individual report gives a site and a custom tracking metric direction none, and a normal metric higher', async () => {
+    const [report] = await db.insert(reports).values({
+      name: 'Tracking individual', organizationId: testOrg.id, reportType: 'individual',
+      config: { timeframe: { type: 'preset', preset: 'all_time' }, metrics: metrics(), showTrends: true },
+      createdBy: testCoach.id,
+    }).returning();
+    createdReportIds.push(report.id);
+
+    const response = await request(app).post(`/api/reports/${report.id}/generate`).set('Cookie', coachAuthCookie).send({ athleteId: testAthlete.id });
+
+    expect(response.status).toBe(200);
+    expect(response.body.trends[SITE_TRACK].direction).toBe('none');
+    expect(response.body.trends[ORG_TRACK].direction).toBe('none');
+    expect(response.body.trends.VERTICAL_JUMP.direction).toBe('higher');
+  });
+
+  it('a Movement Quality metric (unranked, but not tracking) keeps its direction', async () => {
+    const mq = (date: string, value: string) => ({ userId: testAthlete.id, submittedBy: testCoach.id, date, age: 17, metric: 'MQI_TOTAL', value, units: 'pts', organizationId: testOrg.id, isVerified: true });
+    await db.insert(measurements).values([mq('2024-01-15', '60.000'), mq('2024-03-15', '70.000')]);
+    const [report] = await db.insert(reports).values({
+      name: 'MQ individual', organizationId: testOrg.id, reportType: 'individual',
+      config: { timeframe: { type: 'preset', preset: 'all_time' }, metrics: ['MQI_TOTAL'], showTrends: true },
+      createdBy: testCoach.id,
+    }).returning();
+    createdReportIds.push(report.id);
+
+    const response = await request(app).post(`/api/reports/${report.id}/generate`).set('Cookie', coachAuthCookie).send({ athleteId: testAthlete.id });
+
+    expect(response.status).toBe(200);
+    expect(response.body.trends.MQI_TOTAL.direction).toBe('higher');
+  });
+
+  it('a team report gives a tracking metric direction none and keeps metricDirections to higher/lower', async () => {
+    const [report] = await db.insert(reports).values({
+      name: 'Tracking team', organizationId: testOrg.id, reportType: 'team',
+      config: { timeframe: { type: 'preset', preset: 'all_time' }, metrics: metrics(), charts: { trends: true } },
+      createdBy: testCoach.id,
+    }).returning();
+    createdReportIds.push(report.id);
+
+    const response = await request(app).post(`/api/reports/${report.id}/generate`).set('Cookie', coachAuthCookie).send({});
+
+    expect(response.status).toBe(200);
+    expect(response.body.teamTrends[SITE_TRACK].direction).toBe('none');
+    expect(response.body.teamTrends[ORG_TRACK].direction).toBe('none');
+    expect(response.body.teamTrends.VERTICAL_JUMP.direction).toBe('higher');
+    // metricDirections reaches the client and drives tier standing: it never carries 'none'
+    expect(response.body.metricDirections[SITE_TRACK]).toBe('higher');
+  });
+
+  it('a snapshot stored before the fix is served with direction none on a tracking metric', async () => {
+    const stored = {
+      reportType: 'individual',
+      reportConfig: { metrics: ['VERTICAL_JUMP', SITE_TRACK] },
+      athlete: { measurements: { VERTICAL_JUMP: 27.5, [SITE_TRACK]: 58.6 } },
+      trends: {
+        VERTICAL_JUMP: { series: [], direction: 'higher', delta: { from: 1, to: 2, pct: 100 }, benchmark: { kind: 'none' } },
+        [SITE_TRACK]: { series: [], direction: 'higher', delta: { from: 57.7, to: 58.6, pct: 1.6 }, benchmark: { kind: 'none' } },
+      },
+      teamTrends: {
+        [SITE_TRACK]: { teamSeries: [], athleteSeries: [], direction: 'higher', delta: { from: 1, to: 2, pct: 100 }, benchmark: { kind: 'none' } },
+        VERTICAL_JUMP: { teamSeries: [], athleteSeries: [], direction: 'higher', delta: { from: 1, to: 2, pct: 100 }, benchmark: { kind: 'none' } },
+      },
+    };
+    const served: any = await new ReportService().orderForResponse(stored, testOrg.id);
+
+    expect(served.trends[SITE_TRACK].direction).toBe('none');
+    expect(served.teamTrends[SITE_TRACK].direction).toBe('none');
+    expect(served.teamTrends.VERTICAL_JUMP.direction).toBe('higher');
+    expect(served.trends.VERTICAL_JUMP.direction).toBe('higher');
   });
 });
