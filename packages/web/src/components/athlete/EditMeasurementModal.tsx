@@ -37,7 +37,7 @@ import { useMetricLabels } from '@/hooks/use-metric-labels';
 // Form validation schema
 const editMeasurementSchema = z.object({
   value: z.coerce
-    .number({ required_error: 'Value is required', invalid_type_error: 'Value is required' })
+    .number({ error: (iss) => iss.input === undefined ? 'Value is required' : 'Value is required' })
     .positive('Value must be positive'),
   date: z
     .string()
@@ -73,7 +73,7 @@ export function EditMeasurementModal({
   onClose,
   isSaving = false,
 }: EditMeasurementModalProps) {
-  const form = useForm<EditMeasurementFormData>({
+  const form = useForm<z.input<typeof editMeasurementSchema>, unknown, EditMeasurementFormData>({
     resolver: zodResolver(editMeasurementSchema),
     defaultValues: {
       value: measurement ? parseFloat(measurement.value) : 0,
@@ -136,6 +136,7 @@ export function EditMeasurementModal({
                       step="any"
                       placeholder="Enter value"
                       {...field}
+                      value={typeof field.value === "number" || typeof field.value === "string" ? field.value : ""}
                       onChange={(e) => field.onChange(e.target.value)}
                     />
                   </FormControl>

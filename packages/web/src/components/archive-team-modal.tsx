@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -27,7 +28,7 @@ export default function ArchiveTeamModal({
   isLoading = false
 }: ArchiveTeamModalProps) {
   const labels = useContextualLabels();
-  const form = useForm<ArchiveTeam>({
+  const form = useForm<z.input<typeof archiveTeamSchema>, unknown, ArchiveTeam>({
     resolver: zodResolver(archiveTeamSchema),
     defaultValues: {
       teamId: team?.id || "",
@@ -92,7 +93,7 @@ export default function ArchiveTeamModal({
                       min="1970-01-01"
                       disabled={isLoading}
                       data-testid="input-archive-date"
-                      value={field.value?.toISOString().split('T')[0] || ""}
+                      value={field.value instanceof Date ? field.value.toISOString().split('T')[0] : ""}
                       onChange={(e) => field.onChange(new Date(e.target.value))}
                     />
                   </FormControl>

@@ -124,7 +124,7 @@ export const questionConfigSchema = z.union([
  */
 export const wellnessStatusConfigSchema = z.object({
   scaleOrientation: z.enum(['higher_is_better', 'lower_is_better'], {
-    errorMap: () => ({ message: 'Scale orientation must be either "higher_is_better" or "lower_is_better"' }),
+    error: () => 'Scale orientation must be either "higher_is_better" or "lower_is_better"',
   }),
   calculationMethod: z.enum(['average', 'sum']).optional().default('average'),
   redThreshold: z.number().min(0, 'Red threshold must be >= 0'),

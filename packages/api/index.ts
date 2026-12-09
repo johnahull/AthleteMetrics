@@ -1,4 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
+import "@shared/zod-config";
 import { registerRoutes } from "./routes";
 import { log } from "./utils/logger.js";
 import { shutdownSecurityStore } from "./middleware/organization-type-security";

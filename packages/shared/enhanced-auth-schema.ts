@@ -109,7 +109,7 @@ export const createLoginSessionSchema = createInsertSchema(loginSessions).omit({
   lastActivityAt: true,
 }).extend({
   sessionToken: z.string().min(32, "Session token must be at least 32 characters"),
-  ipAddress: z.string().ip("Invalid IP address"),
+  ipAddress: z.union([z.ipv4(), z.ipv6()], { error: "Invalid IP address" }),
   expiresAt: z.date(),
 });
 

@@ -42,7 +42,7 @@ export default function TemplateBuilder({ isOpen, onClose, template, organizatio
   const [showLibrary, setShowLibrary] = useState(false);
   const [newTag, setNewTag] = useState('');
 
-  const form = useForm<FormData>({
+  const form = useForm<z.input<typeof createWellnessTemplateSchema>, unknown, FormData>({
     resolver: zodResolver(createWellnessTemplateSchema),
     defaultValues: {
       name: template?.name || '',

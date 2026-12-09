@@ -86,7 +86,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
   // State for tier mode toggle
   const [isTierMode, setIsTierMode] = useState(false);
 
-  const form = useForm<InsertSiteBenchmark>({
+  const form = useForm<z.input<typeof insertSiteBenchmarkSchema>, unknown, InsertSiteBenchmark>({
     resolver: zodResolver(insertSiteBenchmarkSchema),
     defaultValues: {
       metricCode: "",

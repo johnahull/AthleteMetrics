@@ -184,7 +184,7 @@ describe.skip("Organization Type API Endpoints", () => {
         })
         .expect(400);
 
-      expect(response.body.message).toContain("Invalid enum value");
+      expect(response.body.message).toContain("Invalid option");
     });
 
     it("should default orgType to 'club' when not provided", async () => {

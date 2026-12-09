@@ -267,9 +267,7 @@ export function createOrganizationTypeSchema(
   errorMessage?: string
 ): z.ZodSchema<OrganizationType | undefined> {
   const baseSchema = z.enum(organizationTypeEnum, {
-    errorMap: () => ({
-      message: errorMessage || 'Please select a valid organization type'
-    })
+    error: () => errorMessage || 'Please select a valid organization type'
   });
   
   return required ? baseSchema : baseSchema.optional();

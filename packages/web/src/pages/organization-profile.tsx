@@ -78,9 +78,7 @@ const createUserSchema = z.object({
   lastName: z.string().min(1, "Last name is required"),
   username: z.string().refine(
     (username) => validateUsername(username).valid,
-    (username) => ({
-      message: validateUsername(username).errors[0] || "Invalid username"
-    })
+    { error: (iss) => validateUsername(String(iss.input)).errors[0] || "Invalid username" }
   ),
   role: z.enum(["org_admin", "coach", "athlete"]),
 });
@@ -161,7 +159,7 @@ function UserManagementModal({ organizationId }: { organizationId: string }) {
   const { user } = useAuth();
 
 
-  const createUserForm = useForm<CreateUserForm>({
+  const createUserForm = useForm<z.input<typeof createUserSchema>, unknown, CreateUserForm>({
     resolver: zodResolver(createUserSchema),
     defaultValues: {
       email: "",
@@ -173,7 +171,7 @@ function UserManagementModal({ organizationId }: { organizationId: string }) {
     },
   });
 
-  const invitationForm = useForm<InvitationForm>({
+  const invitationForm = useForm<z.input<typeof invitationSchema>, unknown, InvitationForm>({
     resolver: zodResolver(invitationSchema),
     defaultValues: {
       email: "",
