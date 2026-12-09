@@ -70,7 +70,7 @@ export function assembleTeamTrends(
       const key = `${r.athleteId}|${r.date}`;
       const existing = bestByAthleteDate.get(key);
       if (direction === 'none' && existing) {
-        const n = sameDayCount.get(key)!;
+        const n = sameDayCount.get(key) ?? 1;
         bestByAthleteDate.set(key, { ...existing, value: (existing.value * n + r.value) / (n + 1) });
         sameDayCount.set(key, n + 1);
       } else if (!existing || (direction !== 'none' && isBetter(r.value, existing.value))) {
