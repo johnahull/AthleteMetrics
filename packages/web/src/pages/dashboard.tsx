@@ -39,6 +39,10 @@ interface BestMetricResult {
   userName: string;
 }
 
+// Type guard to check if bestResult is a BestMetricResult object
+const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult =>
+  value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
+
 interface DashboardStats {
   totalAthletes: number;
   activeAthletes: number;
@@ -505,11 +509,6 @@ export default function Dashboard() {
               if (!metric) return null;
               const bestResult = stats[`best${metricCode}Last30Days`];
           
-              // Type guard to check if bestResult is a BestMetricResult object
-              const isBestMetricResult = (value: number | BestMetricResult | null): value is BestMetricResult => {
-                return value !== null && typeof value === 'object' && 'value' in value && 'userName' in value;
-              };
-
               return (
                 <Card key={metricCode} className="bg-white">
                   <CardContent className="p-6">
@@ -588,6 +587,7 @@ export default function Dashboard() {
             categories={metricCategories}
             loading={metricsLoading}
             headingLevel={2}
+            // Fixed test order (the default), not newest-first like the athlete's own page: a coach compares athletes, so a card keeps its place
             renderCard={(metric) => (
               <MetricProgressCard
                 key={metric}
