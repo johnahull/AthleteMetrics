@@ -102,7 +102,7 @@ export const ocrConfigSchema = z.object({
     convertToPng: z.boolean().default(true),
   }).default({}),
   validation: z.object({
-    measurementRanges: z.record(z.object({
+    measurementRanges: z.record(z.string(), z.object({
       min: z.number(),
       max: z.number(),
     })).default({

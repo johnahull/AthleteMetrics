@@ -34,7 +34,7 @@ async function eventInOrganization(eventId: string, organizationId: string): Pro
 
 function sendError(res: Response, error: unknown, what: string) {
   if (error instanceof z.ZodError) {
-    return res.status(400).json({ message: "Invalid note", errors: error.errors });
+    return res.status(400).json({ message: "Invalid note", errors: error.issues });
   }
   console.error(`${what} error:`, error);
   return res.status(500).json({ message: `An error occurred while ${what}` });

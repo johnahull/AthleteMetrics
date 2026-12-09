@@ -213,7 +213,7 @@ export function registerEventRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors
+          errors: error.issues
         });
       }
       const message = error instanceof Error ? error.message : "Failed to create event";

@@ -143,7 +143,7 @@ export function registerAdminUtilityRoutes(app: Express) {
       // Validate request body using Zod schema
       const parseResult = testEmailSchema.safeParse(req.body);
       if (!parseResult.success) {
-        const errorMessage = parseResult.error.errors[0]?.message ||
+        const errorMessage = parseResult.error.issues[0]?.message ||
           'Invalid request. emailType must be one of: invitation, welcome, verification, password-reset';
         return res.status(400).json({
           success: false,

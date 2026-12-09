@@ -100,7 +100,7 @@ export function registerAdminWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid template data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 
@@ -137,7 +137,7 @@ export function registerAdminWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid template data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 

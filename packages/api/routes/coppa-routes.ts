@@ -187,7 +187,7 @@ export function registerCoppaRoutes(app: Express) {
 
       const bodyResult = verifyTokenSchema.safeParse(req.body);
       if (!bodyResult.success) {
-        return res.status(400).json({ message: "Invalid request body", errors: bodyResult.error.errors });
+        return res.status(400).json({ message: "Invalid request body", errors: bodyResult.error.issues });
       }
 
       const { granted, aiConsentGranted } = bodyResult.data;

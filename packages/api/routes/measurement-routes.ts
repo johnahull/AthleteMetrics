@@ -307,7 +307,7 @@ export function registerMeasurementRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Invalid query parameters",
-          errors: error.errors
+          errors: error.issues
         });
       }
       const message = error instanceof Error ? error.message : "Failed to fetch measurements";
@@ -490,7 +490,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Calculate preview error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid query parameters", errors: error.errors });
+        return res.status(400).json({ message: "Invalid query parameters", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to calculate preview";
       res.status(500).json({ message });
@@ -669,7 +669,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Create measurement error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (
         error instanceof MovementQualityPermissionError ||
@@ -743,7 +743,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Batch create measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid batch data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid batch data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to create measurements batch";
       res.status(400).json({ message });
@@ -828,7 +828,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Update measurement error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (
         error instanceof MovementQualityPermissionError ||
@@ -1009,7 +1009,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Bulk verify measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to bulk verify measurements";
       res.status(400).json({ message });
@@ -1076,7 +1076,7 @@ export function registerMeasurementRoutes(app: Express) {
     } catch (error) {
       console.error("Bulk unverify measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to bulk unverify measurements";
       res.status(400).json({ message });
@@ -1191,7 +1191,7 @@ export function registerMeasurementRoutes(app: Express) {
       // other internal structure.
       console.error("Bulk delete measurements error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid request data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid request data", errors: error.issues });
       }
       // Non-Zod errors here are server-side (unexpected service throws,
       // unhandled DB errors, etc.); 500 is the correct semantics rather
@@ -1266,7 +1266,7 @@ export function registerMeasurementRoutes(app: Express) {
       });
     } catch (error) {
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (error instanceof PairedInputValidationError) {
         return res.status(400).json({ message: error.message, field: error.field });
