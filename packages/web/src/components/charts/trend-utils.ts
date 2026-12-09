@@ -3,6 +3,7 @@ import type { AnnotationOptions } from 'chartjs-plugin-annotation';
 import type { BenchmarkOverlay, MetricTrend, TrendPoint } from '@shared/report-trends-types';
 import type { MultiMetricData } from '@shared/analytics-types';
 import { parseColorToRgba } from '@/lib/color-utils';
+import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
 
 /**
  * Team trend charts render one bold team-average series plus faint
@@ -15,11 +16,13 @@ export const MAX_FAINT_ATHLETES = 8;
  * render in conventional orientation — so we surface which way "better" points:
  * higher-is-better improves upward, lower-is-better improves downward.
  */
-export function directionCue(direction: 'higher' | 'lower'): {
+export function directionCue(direction: 'higher' | 'lower' | 'none'): {
   betterText: string;
   arrow: string;
   word: string;
-} {
+} | null {
+  // A tracking metric (height, weight) has no better direction: no cue at all
+  if (direction === 'none') return null;
   return direction === 'lower'
     ? { betterText: 'Lower is better', arrow: '↓', word: 'downward' }
     : { betterText: 'Higher is better', arrow: '↑', word: 'upward' };
@@ -37,6 +40,17 @@ export function formatDelta(delta: { pct: number }): string {
   if (rounded > 0) return `+${rounded}% improvement`;
   if (rounded < 0) return `${Math.abs(rounded)}% decline`;
   return 'No change';
+}
+
+/**
+ * Neutral change for a tracking metric (height, weight): the signed value change, with no
+ * improvement/decline wording. A duration (mm:ss) metric shows the change as mm:ss too.
+ */
+export function formatChange(delta: { from: number; to: number }, unit?: string, format?: MeasurementFormat): string {
+  const diff = Math.round((delta.to - delta.from) * 100) / 100;
+  if (diff === 0) return 'No change';
+  if (format?.displayFormat === 'duration') return `${diff > 0 ? '+' : '-'}${formatMeasurement(Math.abs(diff), format)}`;
+  return `${diff > 0 ? '+' : ''}${diff}${unit ? ` ${unit}` : ''}`;
 }
 
 /** Which tier does `value` fall in? Above the top band counts as the best tier. */
@@ -107,8 +121,9 @@ export function buildTrendChartData(trend: MetricTrend, label: string) {
 }
 
 /** Index of the personal-best point (min for lower-is-better, max otherwise); -1 if empty. */
-export function personalBestIndex(series: TrendPoint[], direction: 'higher' | 'lower'): number {
-  if (series.length === 0) return -1;
+export function personalBestIndex(series: TrendPoint[], direction: 'higher' | 'lower' | 'none'): number {
+  // A tracking metric has no better direction, so no personal best
+  if (series.length === 0 || direction === 'none') return -1;
   let bestIdx = 0;
   for (let i = 1; i < series.length; i++) {
     const better = direction === 'lower' ? series[i].value < series[bestIdx].value

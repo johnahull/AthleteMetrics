@@ -82,7 +82,8 @@ export function BenchmarkTrendChart({ metricCode, trend, label, unit, format, ba
     // different tier in the improving direction. TierBand carries no explicit
     // order, so "better" is inferred from a tier-name change combined with a
     // value movement toward the metric's better direction.
-    if (trend.benchmark.kind === 'tiers') {
+    // A tracking metric has no better direction, so no "improved" crossing either
+    if (trend.benchmark.kind === 'tiers' && trend.direction !== 'none') {
       let crossIdx = -1;
       for (let i = 1; i < trend.series.length; i++) {
         const prev = currentTierName(trend.benchmark, trend.series[i - 1].value);
@@ -154,7 +155,7 @@ export function BenchmarkTrendChart({ metricCode, trend, label, unit, format, ba
         title: { display: true, text: 'Date' },
       },
       y: {
-        title: { display: true, text: `${yTitle}  ${cue.arrow} better` },
+        title: { display: true, text: cue ? `${yTitle}  ${cue.arrow} better` : yTitle },
         ...(durationFormat ? durationAxis(durationFormat) : {}),
       },
     },
@@ -165,16 +166,18 @@ export function BenchmarkTrendChart({ metricCode, trend, label, unit, format, ba
       data-chart-metric={metricCode}
       className="w-full"
       role="img"
-      aria-label={`Progress over time for ${label}. ${cue.betterText}; improvement is ${cue.word}.`}
+      aria-label={cue ? `Progress over time for ${label}. ${cue.betterText}; improvement is ${cue.word}.` : `Progress over time for ${label}.`}
     >
       {/* Plain-language direction cue (HTML, not canvas) so it renders crisply
           on screen and is captured into the PDF. */}
-      <div className="mb-1">
-        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-          <span aria-hidden="true">{cue.arrow}</span>
-          {cue.betterText} — improvement trends {cue.word}
-        </span>
-      </div>
+      {cue && (
+        <div className="mb-1">
+          <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            <span aria-hidden="true">{cue.arrow}</span>
+            {cue.betterText} — improvement trends {cue.word}
+          </span>
+        </div>
+      )}
       <div className="w-full h-[300px]">
         <Line data={styledData} options={options} />
       </div>

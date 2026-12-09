@@ -43,7 +43,7 @@ interface ComparisonLike {
 export function assembleTeamTrends(
   rowsByAthlete: TeamTrendMeasurementRow[],
   metrics: string[],
-  directions: Record<string, 'higher' | 'lower'>,
+  directions: Record<string, 'higher' | 'lower' | 'none'>,
   comparisonsByMetric: Record<string, ComparisonLike[]>,
 ): TeamReportTrends {
   const trends: TeamReportTrends = {};
@@ -63,12 +63,19 @@ export function assembleTeamTrends(
     // Collapse same-day retests to the best value per athlete before
     // averaging — otherwise a retested athlete counts twice in that date's
     // team average, silently double-weighting them relative to teammates.
+    // A tracking metric ('none') has no best, so same-day rows are averaged instead.
     const bestByAthleteDate = new Map<string, typeof parsedRows[number]>();
+    const sameDayCount = new Map<string, number>();
     for (const r of parsedRows) {
       const key = `${r.athleteId}|${r.date}`;
       const existing = bestByAthleteDate.get(key);
-      if (!existing || isBetter(r.value, existing.value)) {
+      if (direction === 'none' && existing) {
+        const n = sameDayCount.get(key)!;
+        bestByAthleteDate.set(key, { ...existing, value: (existing.value * n + r.value) / (n + 1) });
+        sameDayCount.set(key, n + 1);
+      } else if (!existing || (direction !== 'none' && isBetter(r.value, existing.value))) {
         bestByAthleteDate.set(key, r);
+        sameDayCount.set(key, 1);
       }
     }
     const metricRows = Array.from(bestByAthleteDate.values());

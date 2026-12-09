@@ -7,6 +7,7 @@ import {
   overlayToAnnotations,
   buildTrendChartData,
   personalBestIndex,
+  formatChange,
   radarDataFromPercentiles,
 } from '../trend-utils';
 import type { BenchmarkOverlay, MetricTrend } from '@shared/report-trends-types';
@@ -174,3 +175,22 @@ describe('radarDataFromPercentiles', () => {
   });
 });
 
+
+describe("tracking metrics (direction 'none')", () => {
+  it('has no direction cue', () => {
+    expect(directionCue('none')).toBeNull();
+  });
+
+  it('has no personal best', () => {
+    expect(personalBestIndex([{ date: 'a', value: 96 }, { date: 'b', value: 101 }], 'none')).toBe(-1);
+  });
+
+  it('formatChange shows a neutral signed value change with the unit', () => {
+    expect(formatChange({ from: 57.7, to: 58.6 }, 'in')).toBe('+0.9 in');
+    expect(formatChange({ from: 101, to: 96 }, 'lb')).toBe('-5 lb');
+    expect(formatChange({ from: 96, to: 96 }, 'lb')).toBe('No change');
+    expect(formatChange({ from: 10, to: 12.25 })).toBe('+2.25');
+    // a duration-format tracking metric shows the change as mm:ss too, not raw seconds
+    expect(formatChange({ from: 60, to: 72 }, 's', { unit: 's', displayFormat: 'duration', decimalPrecision: 0 })).toBe('+0:12');
+  });
+});

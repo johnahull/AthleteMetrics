@@ -120,3 +120,25 @@ describe('assembleTrends', () => {
     expect(deriveOverlay(undefined)).toEqual({ kind: 'none' });
   });
 });
+
+describe("assembleTrends with direction 'none' (tracking metric, #805)", () => {
+  it('keeps direction none, averages same-day rows and gives a plain signed change', () => {
+    const rows = [
+      m('WEIGHT', '2026-01-01', 96),
+      m('WEIGHT', '2026-04-01', 100),
+      m('WEIGHT', '2026-04-01', 102), // same day: the mean (101) is kept, not the max
+    ];
+    const trends = assembleTrends(rows, ['WEIGHT'], { WEIGHT: 'none' }, { WEIGHT: [] });
+    expect(trends.WEIGHT.direction).toBe('none');
+    expect(trends.WEIGHT.series.map(p => p.value)).toEqual([96, 101]);
+    expect(trends.WEIGHT.delta.from).toBe(96);
+    expect(trends.WEIGHT.delta.to).toBe(101);
+    expect(trends.WEIGHT.delta.pct).toBeCloseTo(5.208, 2);
+  });
+
+  it('does not average same-day rows of a higher-is-better metric (still best of day)', () => {
+    const rows = [m('VJ', '2026-01-01', 20), m('VJ', '2026-04-01', 24), m('VJ', '2026-04-01', 28)];
+    const trends = assembleTrends(rows, ['VJ'], { VJ: 'higher' }, { VJ: [] });
+    expect(trends.VJ.series.map(p => p.value)).toEqual([20, 28]);
+  });
+});
