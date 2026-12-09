@@ -503,7 +503,7 @@ export function handleOrganizationTypeError(
       error: {
         type: OrganizationTypeErrorType.TYPE_VALIDATION_FAILED,
         message: 'Organization type validation failed',
-        details: error.errors,
+        details: error.issues,
       },
     };
 

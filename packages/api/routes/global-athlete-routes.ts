@@ -193,7 +193,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = privacySettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -236,7 +236,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = sharingSettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -496,7 +496,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate email format using Zod
       const validationResult = emailSchema.safeParse(email);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid email format";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid email format";
         return res.status(400).json({ message: errorMessage });
       }
 
@@ -704,7 +704,7 @@ export function registerGlobalAthleteRoutes(app: Express) {
       // Validate request body with Zod schema
       const validationResult = privacySettingsSchema.safeParse(req.body);
       if (!validationResult.success) {
-        const errorMessage = validationResult.error.errors[0]?.message || "Invalid input";
+        const errorMessage = validationResult.error.issues[0]?.message || "Invalid input";
         return res.status(400).json({ message: errorMessage });
       }
 

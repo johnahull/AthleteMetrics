@@ -633,7 +633,7 @@ export function registerBenchmarkRoutes(app: Express) {
             filters = peerFilterSchema.parse(parsed);
           } catch (parseError) {
             if (parseError instanceof z.ZodError) {
-              return res.status(400).json({ message: "Invalid filters format", errors: parseError.errors });
+              return res.status(400).json({ message: "Invalid filters format", errors: parseError.issues });
             }
             return res.status(400).json({ message: "Invalid filters JSON" });
           }
@@ -678,7 +678,7 @@ export function registerBenchmarkRoutes(app: Express) {
             filters = peerFilterSchema.parse(parsed);
           } catch (parseError) {
             if (parseError instanceof z.ZodError) {
-              return res.status(400).json({ message: "Invalid filters format", errors: parseError.errors });
+              return res.status(400).json({ message: "Invalid filters format", errors: parseError.issues });
             }
             return res.status(400).json({ message: "Invalid filters JSON" });
           }

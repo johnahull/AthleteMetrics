@@ -217,7 +217,7 @@ export function registerAthleteRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Invalid query parameters",
-          errors: error.errors
+          errors: error.issues
         });
       }
       const message = error instanceof Error ? error.message : "Failed to fetch athletes";

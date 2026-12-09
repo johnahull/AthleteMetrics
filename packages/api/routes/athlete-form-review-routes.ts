@@ -56,7 +56,7 @@ const uuid = z.string().uuid();
 
 function sendError(res: Response, error: unknown, what: string) {
   if (error instanceof z.ZodError) {
-    return res.status(400).json({ message: "Invalid form review", errors: error.errors });
+    return res.status(400).json({ message: "Invalid form review", errors: error.issues });
   }
   console.error(`${what} error:`, error);
   return res.status(500).json({ message: `An error occurred while ${what}` });

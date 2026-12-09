@@ -185,7 +185,7 @@ export function registerTeamRoutes(app: Express) {
     } catch (error) {
       console.error("Create team error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to create team";
       res.status(400).json({ message });
@@ -230,7 +230,7 @@ export function registerTeamRoutes(app: Express) {
     } catch (error) {
       console.error("Update team error:", error);
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Invalid input data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       const message = error instanceof Error ? error.message : "Failed to update team";
       res.status(400).json({ message });

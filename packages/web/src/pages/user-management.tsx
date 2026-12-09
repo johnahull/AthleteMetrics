@@ -297,10 +297,10 @@ export default function UserManagement() {
     // Force validation of all required fields
     const validationResult = inviteSchema.safeParse(data);
     if (!validationResult.success) {
-      console.error("Validation failed:", validationResult.error.errors);
+      console.error("Validation failed:", validationResult.error.issues);
       
       // Show specific validation errors
-      validationResult.error.errors.forEach(error => {
+      validationResult.error.issues.forEach(error => {
         toast({
           title: "Validation Error",
           description: `${error.path.join('.')}: ${error.message}`,

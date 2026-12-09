@@ -301,7 +301,7 @@ export function registerReportRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error creating report:", error);
@@ -703,7 +703,7 @@ export function registerReportRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error updating report:", error);
@@ -1920,7 +1920,7 @@ export function registerReportRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
 
@@ -2002,7 +2002,7 @@ export function registerReportRoutes(app: Express) {
       res.json({ coachNotes: updated.coachNotes, ...(shareLocked ? { shareLocked: true } : {}) });
     } catch (error) {
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error updating coach notes:", error);
       res.status(500).json({ message: "Failed to update coach notes" });
@@ -2083,7 +2083,7 @@ export function registerReportRoutes(app: Express) {
       res.json({ stored: updated.resultNotes, resultNotes: applyResultNoteOverrides(current, updated.resultNotes) });
     } catch (error) {
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error updating result notes:", error);
       res.status(500).json({ message: "Failed to update result notes" });
@@ -2375,7 +2375,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error sharing report:", error);
@@ -2775,7 +2775,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error bulk sharing report:", error);
@@ -3193,7 +3193,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error bulk distributing reports:", error);
@@ -3304,7 +3304,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error bulk archiving reports:", error);
@@ -3407,7 +3407,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error bulk unarchiving reports:", error);
@@ -3482,7 +3482,7 @@ export function registerReportRoutes(app: Express) {
         if (error instanceof ZodError) {
           return res.status(400).json({
             message: "Validation error",
-            errors: error.errors,
+            errors: error.issues,
           });
         }
         console.error("Error bulk deleting reports:", error);

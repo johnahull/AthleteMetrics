@@ -355,7 +355,7 @@ export function registerProfileRoutes(app: Express) {
       });
     } catch (error) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ message: "Validation error", errors: error.errors });
+        res.status(400).json({ message: "Validation error", errors: error.issues });
       } else {
         console.error("Error updating profile:", error);
         res.status(500).json({ message: "Failed to update profile" });
@@ -413,7 +413,7 @@ export function registerProfileRoutes(app: Express) {
       if (!parseResult.success) {
         return res.status(400).json({
           message: "Invalid request body",
-          errors: parseResult.error.errors
+          errors: parseResult.error.issues
         });
       }
 
@@ -472,7 +472,7 @@ export function registerProfileRoutes(app: Express) {
       res.json({ message: "Password updated successfully" });
     } catch (error) {
       if (error instanceof z.ZodError) {
-        res.status(400).json({ message: "Validation error", errors: error.errors });
+        res.status(400).json({ message: "Validation error", errors: error.issues });
       } else {
         console.error("Error changing password:", error);
         res.status(500).json({ message: "Failed to change password" });
@@ -489,7 +489,7 @@ export function registerProfileRoutes(app: Express) {
     const userId = req.session.user!.id;
     const parsed = completeProfileSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      return res.status(400).json({ message: "Validation error", errors: parsed.error.errors });
+      return res.status(400).json({ message: "Validation error", errors: parsed.error.issues });
     }
     const body = parsed.data;
     const fail = (status: number, message: string, field?: string) =>

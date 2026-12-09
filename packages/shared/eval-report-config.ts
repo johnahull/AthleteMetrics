@@ -116,10 +116,10 @@ export type EvalReportRequest = z.infer<typeof evalReportRequestSchema>;
 /** The EvalReportModel (packages/api/services/eval-report/model.ts), frozen at generation. Top-level keys are checked. */
 export const frozenModelSchema = z
   .object({
-    athlete: z.record(z.unknown()),
+    athlete: z.record(z.string(), z.unknown()),
     eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    metrics: z.array(z.record(z.unknown())),
-    freshAndHealthy: z.record(z.unknown()),
+    metrics: z.array(z.record(z.string(), z.unknown())),
+    freshAndHealthy: z.record(z.string(), z.unknown()),
     strengths: z.array(z.string()),
     developmentAreas: z.array(z.string()),
     limiter: z.string().nullable(),

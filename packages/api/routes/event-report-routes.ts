@@ -121,7 +121,7 @@ async function resolveEvalTarget(req: AuthenticatedRequest, res: Response) {
 }
 
 function sendEvalError(res: Response, error: unknown, fallback: string) {
-  if (error instanceof ZodError) return res.status(400).json({ message: "Invalid request", errors: error.errors });
+  if (error instanceof ZodError) return res.status(400).json({ message: "Invalid request", errors: error.issues });
   if (error instanceof EvalReportInputError) {
     const { status, message } = evalInputErrorResponse(error.code);
     return res.status(status).json({ message });
@@ -277,7 +277,7 @@ export function registerEventReportRoutes(app: Express) {
         }
         console.error("Error creating event report:", error);
         if (error instanceof ZodError) {
-          return res.status(400).json({ message: "Invalid report data", errors: error.errors });
+          return res.status(400).json({ message: "Invalid report data", errors: error.issues });
         }
         const message = error instanceof Error ? error.message : "Failed to create event report";
         return res.status(500).json({ message });
@@ -387,7 +387,7 @@ export function registerEventReportRoutes(app: Express) {
       } catch (error: unknown) {
         console.error("Error generating quick event report:", error);
         if (error instanceof ZodError) {
-          return res.status(400).json({ message: "Invalid report data", errors: error.errors });
+          return res.status(400).json({ message: "Invalid report data", errors: error.issues });
         }
         const message = error instanceof Error ? error.message : "Failed to generate quick report";
         return res.status(500).json({ message });
@@ -470,7 +470,7 @@ export function registerEventReportRoutes(app: Express) {
         });
         // The model is built by the server: a config that does not validate is a server fault, not a bad request
         if (!parsedConfig.success) {
-          console.error("Eval report config failed validation", parsedConfig.error.errors);
+          console.error("Eval report config failed validation", parsedConfig.error.issues);
           return res.status(500).json({ message: "Failed to save eval report" });
         }
         const config = parsedConfig.data;

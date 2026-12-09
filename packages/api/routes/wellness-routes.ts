@@ -195,7 +195,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid template data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 
@@ -331,7 +331,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid template data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 
@@ -517,7 +517,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid request data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 
@@ -1016,7 +1016,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!validation.success) {
           return res.status(400).json({
             message: "Invalid response data",
-            errors: validation.error.errors,
+            errors: validation.error.issues,
           });
         }
 

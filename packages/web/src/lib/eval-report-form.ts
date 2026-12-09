@@ -38,7 +38,7 @@ export const evalFormSchema = z.object({
   metricKeys: z.array(z.string()).min(1, "Choose at least one metric"),
   /** null = follow the preset and the athlete's age */
   collegeGauge: z.boolean().nullable(),
-  metricCollegeGauge: z.record(z.boolean()),
+  metricCollegeGauge: z.record(z.string(), z.boolean()),
   freshAndHealthy: z.boolean(),
   coachNoteOn: z.boolean(),
   strengthsOn: z.boolean(),
@@ -53,7 +53,7 @@ export const evalFormSchema = z.object({
   /** null = not edited; "" = the coach chose no limiter */
   limiter: z.string().nullable(),
   /** AM-FEAT-033, by metric id: the coach's own note ("" = keep the automatic one) and "not representative of this day" */
-  resultNotes: z.record(z.object({ text: z.string(), hidden: z.boolean() })).optional(),
+  resultNotes: z.record(z.string(), z.object({ text: z.string(), hidden: z.boolean() })).optional(),
 });
 
 export type EvalFormValues = z.infer<typeof evalFormSchema>;
@@ -210,7 +210,7 @@ export function toRequest(values: EvalFormValues, ctx: RequestContext): BuiltReq
     ...(values.resultNotes ? { resultNotesOverride: Object.fromEntries(Object.entries(values.resultNotes).filter(([id]) => selected.has(id))) } : {}),
   };
   const parsed = evalReportRequestSchema.safeParse(candidate);
-  if (!parsed.success) return { ok: false, message: parsed.error.errors[0]?.message ?? "Check the selection" };
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Check the selection" };
   return { ok: true, body: parsed.data };
 }
 
