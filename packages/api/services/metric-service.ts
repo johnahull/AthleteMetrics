@@ -14,7 +14,7 @@ import type {
 } from "@shared/schema";
 import { validateFormula, detectCircularDependencies } from "./formula-service";
 import { getDerivedMetricCalculator } from "./derived-metric-calculator";
-import { withAlternativeSources } from "@shared/derived-sources";
+import { withAlternativeSources, alternativeKeysMissingFrom } from "@shared/derived-sources";
 import { db } from "../db";
 import { violatesDurationUnit, DURATION_UNIT_ERROR } from "@shared/duration-format";
 
@@ -288,6 +288,11 @@ export class MetricService extends BaseService {
 
         // The admin form sends the formula's metrics only: keep the alternative source codes of the config listed too
         if (validatedData.dependentMetrics) {
+          // The schema only sees this patch; a stored config may name a key the patch's dependents no longer have
+          const orphaned = alternativeKeysMissingFrom(validatedData.dependentMetrics, validatedData.calculationConfig);
+          if (orphaned.length > 0) {
+            throw new Error(`alternativeSources key ${orphaned.join(', ')} must be one of the dependent metrics`);
+          }
           validatedData.dependentMetrics = withAlternativeSources(validatedData.dependentMetrics, validatedData.calculationConfig);
         }
 

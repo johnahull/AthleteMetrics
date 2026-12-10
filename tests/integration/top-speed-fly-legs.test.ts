@@ -105,7 +105,7 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
     if (topSpeedBefore) {
       await db.execute(sql`
         UPDATE site_metrics SET is_derived = ${topSpeedBefore.is_derived}, formula = ${topSpeedBefore.formula},
-          dependent_metrics = ${topSpeedBefore.dependent_metrics as any}, calculation_config = ${topSpeedBefore.calculation_config == null ? null : JSON.stringify(topSpeedBefore.calculation_config)}::jsonb
+          dependent_metrics = ${topSpeedBefore.dependent_metrics == null ? null : `{${topSpeedBefore.dependent_metrics.join(',')}}`}::text[], calculation_config = ${topSpeedBefore.calculation_config == null ? null : JSON.stringify(topSpeedBefore.calculation_config)}::jsonb
         WHERE code = 'TOP_SPEED_MPH'`);
     }
     if (createdMetrics.length > 0) {

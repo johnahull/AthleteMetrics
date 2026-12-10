@@ -505,6 +505,23 @@ describe('MetricService', () => {
         expect(second.calculationConfig?.alternativeSources).toEqual({ [srcA]: [srcB] });
       });
 
+      it('update rejects a patch whose dependentMetrics no longer contain a key of the stored alternativeSources', async () => {
+        const alt = { dateMatchStrategy: 'same_date' as const, missingSourceBehavior: 'skip' as const, alternativeSources: { [srcA]: [srcB] } };
+        await metricService.updateSiteMetric(
+          derivedSrc,
+          { isDerived: true, formula: `${srcA.toLowerCase()} * 2`, dependentMetrics: [srcA], calculationConfig: alt } as any,
+          siteAdminUserId
+        );
+        // The stored config still names srcA as a key, but the patch drops srcA from the formula and dependents
+        await expect(
+          metricService.updateSiteMetric(
+            derivedSrc,
+            { isDerived: true, formula: `${srcB.toLowerCase()} * 2`, dependentMetrics: [srcB] } as any,
+            siteAdminUserId
+          )
+        ).rejects.toThrow(/alternativeSources/);
+      });
+
       it('create accepts a non-derived anchorMetric among the dependents', async () => {
         const m = await metricService.createSiteMetric(createInput(srcA, [srcA, srcB]), siteAdminUserId);
         expect(m.calculationConfig?.anchorMetric).toBe(srcA);

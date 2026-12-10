@@ -41,7 +41,13 @@ describe("site metric schemas: alternativeSources", () => {
     expect(r.success).toBe(false);
   });
 
-  it("accepts an empty-free list only: an alternatives list may not be empty", () => {
+  it("rejects a code that is both a key and an alternative of another key", () => {
+    const calculationConfig = { ...config, alternativeSources: { FLY10_TIME: ["FLY10_TIME_RI30"], FLY10_TIME_RI30: ["FLY10_TIME_RI15"] } };
+    const r = updateSiteMetricSchema.safeParse({ ...derived, dependentMetrics: ["FLY10_TIME", "FLY10_TIME_RI30"], calculationConfig });
+    expect(r.success).toBe(false);
+  });
+
+  it("an alternatives list may not be empty", () => {
     const calculationConfig = { ...config, alternativeSources: { FLY10_TIME: [] } };
     expect(updateSiteMetricSchema.safeParse({ ...derived, calculationConfig }).success).toBe(false);
   });

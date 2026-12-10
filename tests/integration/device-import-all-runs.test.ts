@@ -164,7 +164,7 @@ describe('device import keeps every run', () => {
 
       const { result } = await importFile([SLOW_20], strategy);
       // DASH_20YD drill + its DASH_10YD split are new. The derived FLY10_TIME_RI10 (one per day) is a
-      // duplicates; under replace the earlier, faster ones are kept
+      // duplicate; under replace the earlier, faster one is kept
       expect(result).toMatchObject({ measurementsCreated: 2, measurementsSkipped: 1, measurementsReplaced: 0 });
 
       const after = await dashRows();
@@ -530,7 +530,7 @@ describe('device import keeps every run', () => {
 
     describe('one value per day (derived fly, RSI)', () => {
       // RUN_A's derived FLY10_TIME_RI10 is 1.3 s; FAST_20's is 2.95 - 1.75 = 1.2 s; SLOW_20's is 1.4 s.
-            const FAST_20 = dash('14:00:00', 20, 2.95, [[1.75, 10]]);
+      const FAST_20 = dash('14:00:00', 20, 2.95, [[1.75, 10]]);
       const fly = async () => (await rows('FLY10_TIME_RI10')).map((r) => Number(r.value)).sort();
 
       it('skip adds a faster derived fly next to the earlier one', async () => {

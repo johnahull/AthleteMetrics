@@ -1739,11 +1739,13 @@ function addSameRunInputsIssue(
       data.calculationConfig?.dateMatchStrategy !== 'same_date' ||
       data.calculationConfig?.sourceSelection ||
       data.calculationConfig?.anchorMetric ||
-      (keyDeps && !Object.keys(alternatives).every((k) => keyDeps.includes(k.toUpperCase())))
+      (keyDeps && !Object.keys(alternatives).every((k) => keyDeps.includes(k.toUpperCase()))) ||
+      // a code that feeds another key cannot also be a formula variable of its own
+      Object.values(alternatives).flat().some((c) => Object.keys(alternatives).some((k) => k.toUpperCase() === c.toUpperCase()))
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "alternativeSources requires the plain same_date strategy (no sourceSelection or anchorMetric) and its keys must be dependent metrics",
+        message: "alternativeSources requires the plain same_date strategy (no sourceSelection or anchorMetric), its keys must be dependent metrics, and no key may also be an alternative",
         path: ['calculationConfig', 'alternativeSources'],
       });
     }

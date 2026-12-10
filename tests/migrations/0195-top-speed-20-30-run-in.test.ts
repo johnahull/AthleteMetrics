@@ -91,6 +91,17 @@ describe('Migration 0195: TOP_SPEED_MPH from 20 and 30 yd run-in flies', () => {
       });
     });
 
+    it('leaves a row alone whose date strategy is not plain same_date (the admin schema would reject alternativeSources)', async () => {
+      await rollbackable(async (tx) => {
+        await asProduction(tx);
+        await tx`UPDATE site_metrics SET calculation_config = ${tx.json({ dateMatchStrategy: 'closest', maxDateDifference: 7, missingSourceBehavior: 'skip' })} WHERE code = 'TOP_SPEED_MPH'`;
+        await tx.unsafe(UP);
+        const r = await row(tx);
+        expect(r.dependent_metrics).toEqual(['fly10_time']);
+        expect(r.calculation_config).not.toHaveProperty('alternativeSources');
+      });
+    });
+
     it('does nothing on a database where TOP_SPEED_MPH is a plain metric (CI shape)', async () => {
       await rollbackable(async (tx) => {
         await asProduction(tx);
