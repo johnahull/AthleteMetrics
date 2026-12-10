@@ -1727,10 +1727,27 @@ function addAnchorMetricIssue(
 function addSameRunInputsIssue(
   data: {
     dependentMetrics?: string[] | null;
-    calculationConfig?: { dateMatchStrategy?: string; sourceSelection?: string; anchorMetric?: string; sameRunInputs?: string[] } | null;
+    calculationConfig?: { dateMatchStrategy?: string; sourceSelection?: string; anchorMetric?: string; sameRunInputs?: string[]; alternativeSources?: Record<string, string[]> } | null;
   },
   ctx: z.RefinementCtx
 ) {
+  // alternativeSources: plain same_date only, and each key (the formula variable) is a dependent metric
+  const alternatives = data.calculationConfig?.alternativeSources;
+  if (alternatives) {
+    const keyDeps = data.dependentMetrics?.map((d) => d.toUpperCase());
+    if (
+      data.calculationConfig?.dateMatchStrategy !== 'same_date' ||
+      data.calculationConfig?.sourceSelection ||
+      data.calculationConfig?.anchorMetric ||
+      (keyDeps && !Object.keys(alternatives).every((k) => keyDeps.includes(k.toUpperCase())))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "alternativeSources requires the plain same_date strategy (no sourceSelection or anchorMetric) and its keys must be dependent metrics",
+        path: ['calculationConfig', 'alternativeSources'],
+      });
+    }
+  }
   const inputs = data.calculationConfig?.sameRunInputs;
   if (!inputs) return;
   const deps = data.dependentMetrics?.map((d) => d.toUpperCase());
@@ -1756,6 +1773,8 @@ export const derivedCalculationConfigSchema = z.object({
   sourceSelection: z.enum(['latest_event']).optional(),
   anchorMetric: z.string().max(50).optional(),
   sameRunInputs: z.array(z.string().max(50)).min(2).optional(),
+  // A source code fed by other codes (see derived-sources.ts), e.g. { FLY10_TIME: ['FLY10_TIME_RI30'] }
+  alternativeSources: z.record(z.string().max(50), z.array(z.string().max(50)).min(1)).optional(),
 });
 
 export const insertSiteMetricSchema = createInsertSchema(siteMetrics).omit({

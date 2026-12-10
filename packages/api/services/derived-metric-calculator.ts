@@ -1907,11 +1907,12 @@ export class DerivedMetricCalculator {
         // Find all unique (userId, date) combinations with the primary source metric
         // that don't already have a derived measurement
         // (its alternative source codes also start a day: a 30 yd run-in fly alone is a source for top speed)
-        const primaryCodes = [
-          primaryDepMetric,
-          ...(Object.entries(derivedMetric.calculationConfig?.alternativeSources ?? {})
-            .find(([key]) => key.toUpperCase() === primaryDepMetric)?.[1] ?? []).map((c) => c.toUpperCase()),
-        ];
+        const alternatives = Object.entries(derivedMetric.calculationConfig?.alternativeSources ?? {}).map(
+          ([key, codes]) => [key.toUpperCase(), codes.map((c) => c.toUpperCase())] as const
+        );
+        // The first dependent may itself be an alternative code: start from the key it feeds
+        const primaryKey = alternatives.find(([, codes]) => codes.includes(primaryDepMetric))?.[0] ?? primaryDepMetric;
+        const primaryCodes = [primaryKey, ...(alternatives.find(([key]) => key === primaryKey)?.[1] ?? [])];
         const sourceConditions = [
           inArray(measurements.metric, primaryCodes),
           eq(measurements.isVerified, true),

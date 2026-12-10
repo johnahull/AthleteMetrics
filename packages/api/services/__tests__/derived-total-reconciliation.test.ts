@@ -189,3 +189,37 @@ describe('detectDrift', () => {
     expect(detectDrift({ dependentMetrics: [], hasDirectTotal: false, sources: [], totals: [] })).toBeNull();
   });
 });
+
+describe('detectDrift with alternativeSources (TOP_SPEED_MPH from FLY10_TIME or FLY10_TIME_RI30)', () => {
+  const flyBase = {
+    dependentMetrics: ['FLY10_TIME', 'FLY10_TIME_RI30'],
+    alternativeSources: { FLY10_TIME: ['FLY10_TIME_RI30'] },
+    higherIsBetter: { FLY10_TIME: false, FLY10_TIME_RI30: false },
+    hasDirectTotal: false,
+  };
+  const speed = (ids: string[], fly10: number, over: Record<string, unknown> = {}) => ({
+    id: 't1', value: '19.000', calculatedFromMeasurementIds: ids, calculationMetadata: { sourceValues: { fly10_time: fly10 } }, ...over,
+  });
+
+  it('a 30 yd run-in leg alone is a complete source set: no drift with its total, missing_total without one', () => {
+    const sources = [src('r', 'FLY10_TIME_RI30', '1.090')];
+    expect(detectDrift({ ...flyBase, sources, totals: [speed(['r'], 1.09)] })).toBeNull();
+    expect(detectDrift({ ...flyBase, sources, totals: [] })).toBe('missing_total');
+  });
+
+  it('expects the faster of the two codes, so a total built from the slower leg is stale', () => {
+    const sources = [src('a', 'FLY10_TIME', '1.050'), src('b', 'FLY10_TIME_RI30', '1.000')];
+    expect(detectDrift({ ...flyBase, sources, totals: [speed(['b'], 1.0)] })).toBeNull();
+    expect(detectDrift({ ...flyBase, sources, totals: [speed(['a'], 1.05)] })).toBe('stale_total');
+  });
+
+  it('notices a changed value of the chosen leg through the recorded source value', () => {
+    const sources = [src('b', 'FLY10_TIME_RI30', '1.000')];
+    expect(detectDrift({ ...flyBase, sources, totals: [speed(['b'], 0.99)] })).toBe('stale_total');
+  });
+
+  it('without alternativeSources both codes are still required, as before', () => {
+    const { alternativeSources, ...plain } = flyBase;
+    expect(detectDrift({ ...plain, sources: [src('r', 'FLY10_TIME_RI30', '1.090')], totals: [] })).toBeNull();
+  });
+});

@@ -474,6 +474,37 @@ describe('MetricService', () => {
         calculationConfig: config(anchor),
       } as any);
 
+      it('create keeps alternativeSources and lists the alternative codes as dependents (an admin save must not turn it off)', async () => {
+        const m = await metricService.createSiteMetric(
+          {
+            code: `${testMetricCode}_NEW`, label: 'Alt', metricType: 'lower_is_better', isDerived: true,
+            formula: `${srcA.toLowerCase()} * 2`, dependentMetrics: [srcA],
+            calculationConfig: { dateMatchStrategy: 'same_date', missingSourceBehavior: 'skip', alternativeSources: { [srcA]: [srcB] } },
+          } as any,
+          siteAdminUserId
+        );
+        expect(m.calculationConfig?.alternativeSources).toEqual({ [srcA]: [srcB] });
+        expect(m.dependentMetrics).toEqual([srcA, srcB]);
+      });
+
+      it('update keeps the alternative codes listed, also when a later patch has no calculationConfig', async () => {
+        const alt = { dateMatchStrategy: 'same_date' as const, missingSourceBehavior: 'skip' as const, alternativeSources: { [srcA]: [srcB] } };
+        const first = await metricService.updateSiteMetric(
+          derivedSrc,
+          { isDerived: true, formula: `${srcA.toLowerCase()} * 2`, dependentMetrics: [srcA], calculationConfig: alt } as any,
+          siteAdminUserId
+        );
+        expect(first.dependentMetrics).toEqual([srcA, srcB]);
+        // The admin form sends the formula's metrics only
+        const second = await metricService.updateSiteMetric(
+          derivedSrc,
+          { isDerived: true, formula: `${srcA.toLowerCase()} * 3`, dependentMetrics: [srcA] } as any,
+          siteAdminUserId
+        );
+        expect(second.dependentMetrics).toEqual([srcA, srcB]);
+        expect(second.calculationConfig?.alternativeSources).toEqual({ [srcA]: [srcB] });
+      });
+
       it('create accepts a non-derived anchorMetric among the dependents', async () => {
         const m = await metricService.createSiteMetric(createInput(srcA, [srcA, srcB]), siteAdminUserId);
         expect(m.calculationConfig?.anchorMetric).toBe(srcA);

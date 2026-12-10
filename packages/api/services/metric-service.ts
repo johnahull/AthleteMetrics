@@ -14,6 +14,7 @@ import type {
 } from "@shared/schema";
 import { validateFormula, detectCircularDependencies } from "./formula-service";
 import { getDerivedMetricCalculator } from "./derived-metric-calculator";
+import { withAlternativeSources } from "@shared/derived-sources";
 import { db } from "../db";
 import { violatesDurationUnit, DURATION_UNIT_ERROR } from "@shared/duration-format";
 
@@ -169,6 +170,8 @@ export class MetricService extends BaseService {
         if (!validatedData.dependentMetrics || validatedData.dependentMetrics.length === 0) {
           validatedData.dependentMetrics = formulaValidation.referencedMetrics;
         }
+        // The admin form sends the formula's metrics only: keep the alternative source codes listed too
+        validatedData.dependentMetrics = withAlternativeSources(validatedData.dependentMetrics, validatedData.calculationConfig);
 
         // Check for circular dependencies
         // Create a hypothetical metric list with the new metric
@@ -273,17 +276,23 @@ export class MetricService extends BaseService {
           validatedData.dependentMetrics = formulaValidation.referencedMetrics;
         }
 
-        // Set default calculationConfig if not provided (required by DB constraint)
+        // A patch without calculationConfig keeps the stored one; a default is only for a metric that has none
+        // (required by DB constraint). Resetting it would also drop options such as alternativeSources.
+        const existingMetric = await this.storage.getSiteMetric(code);
         if (!validatedData.calculationConfig) {
-          validatedData.calculationConfig = {
+          validatedData.calculationConfig = existingMetric?.calculationConfig ?? {
             dateMatchStrategy: 'same_date',
             missingSourceBehavior: 'skip',
           };
         }
 
+        // The admin form sends the formula's metrics only: keep the alternative source codes of the config listed too
+        if (validatedData.dependentMetrics) {
+          validatedData.dependentMetrics = withAlternativeSources(validatedData.dependentMetrics, validatedData.calculationConfig);
+        }
+
         // Check for circular dependencies
         // Create a hypothetical metric list with the updated metric
-        const existingMetric = await this.storage.getSiteMetric(code);
         const hypotheticalMetrics = allMetrics
           .map(m => m.code === code ? {
             code: code,

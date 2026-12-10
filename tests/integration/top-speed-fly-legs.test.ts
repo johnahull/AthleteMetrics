@@ -92,6 +92,9 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
 
   afterEach(async () => {
     await db.delete(measurements).where(eq(measurements.userId, athleteId));
+    // Some tests change the metric's config: back to the migration's shape
+    await db.execute(sql`UPDATE site_metrics SET dependent_metrics = ARRAY['FLY10_TIME', 'FLY10_TIME_RI30'],
+      calculation_config = '{"dateMatchStrategy":"same_date","maxDateDifference":7,"missingSourceBehavior":"skip","alternativeSources":{"FLY10_TIME":["FLY10_TIME_RI30"]}}'::jsonb WHERE code = 'TOP_SPEED_MPH'`);
   });
 
   afterAll(async () => {
@@ -159,6 +162,29 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
     expect(Number(rows[0].value)).toBeCloseTo(mph(1.09), 2);
   });
 
+  it('records the chosen leg as the source of the calculated value', async () => {
+    await typed('FLY10_TIME', 1.05);
+    const fast = await typed('FLY10_TIME_RI30', 1.0);
+    const [row] = await topSpeeds();
+    expect(row.calculatedFromMeasurementIds).toEqual([fast.id]);
+    expect((row.calculationMetadata as { sourceValues?: Record<string, number> }).sourceValues).toEqual({ fly10_time: 1 });
+  });
+
+  it('matches the config case-insensitively (the production row used lowercase codes before the migration)', async () => {
+    await db.execute(sql`UPDATE site_metrics SET dependent_metrics = ARRAY['fly10_time', 'fly10_time_ri30'],
+      calculation_config = '{"dateMatchStrategy":"same_date","missingSourceBehavior":"skip","alternativeSources":{"fly10_time":["fly10_time_ri30"]}}'::jsonb WHERE code = 'TOP_SPEED_MPH'`);
+    await typed('FLY10_TIME_RI30', 1.09);
+    expect(Number((await topSpeeds())[0].value)).toBeCloseTo(mph(1.09), 2);
+  });
+
+  it('the createMissing backfill also works when the alternative code is listed first', async () => {
+    await db.execute(sql`UPDATE site_metrics SET dependent_metrics = ARRAY['FLY10_TIME_RI30', 'FLY10_TIME'] WHERE code = 'TOP_SPEED_MPH'`);
+    // The day only has the 20 yd run-in leg, whose code is the key, not the first dependent
+    await db.insert(measurements).values({ userId: athleteId, submittedBy: coachId, date: DAY, metric: 'FLY10_TIME', value: '1.050', units: 's', age: 15, isVerified: true, isCalculated: false } as any);
+    await new DerivedMetricCalculator(db).recalculateAllDerivedMetrics({ metricCode: 'TOP_SPEED_MPH', createMissing: true });
+    expect(Number((await topSpeeds())[0].value)).toBeCloseTo(mph(1.05), 2);
+  });
+
   it('an unverified leg gives no top speed', async () => {
     const [leg] = await db
       .insert(measurements)
@@ -170,8 +196,9 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
 
   it('a 5, 10 or 15 yd run-in fly never gives a top speed', async () => {
     for (const metric of ['FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15']) {
-      await db.execute(sql`INSERT INTO site_metrics (code, label, category, unit, metric_type, is_system_default, is_active, display_order, decimal_precision)
-        VALUES (${metric}, ${metric}, 'speed', 's', 'lower_is_better', false, true, 940, 3) ON CONFLICT (code) DO NOTHING`);
+      const made = await db.execute<{ code: string }>(sql`INSERT INTO site_metrics (code, label, category, unit, metric_type, is_system_default, is_active, display_order, decimal_precision)
+        VALUES (${metric}, ${metric}, 'speed', 's', 'lower_is_better', false, true, 940, 3) ON CONFLICT (code) DO NOTHING RETURNING code`);
+      createdMetrics.push(...made.map((r) => r.code));
       await typed(metric, 1.1);
     }
     expect(await topSpeeds()).toHaveLength(0);
