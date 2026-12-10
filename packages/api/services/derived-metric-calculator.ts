@@ -1369,9 +1369,19 @@ export class DerivedMetricCalculator {
       }
     }
 
+    // Alternative codes feed their key's source (same_date only) and are not required sources of their own
+    const alternatives = new Map<string, string[]>();
+    if (config.dateMatchStrategy === 'same_date') {
+      for (const [key, codes] of Object.entries(config.alternativeSources ?? {})) {
+        alternatives.set(key.toUpperCase(), codes.map((c) => c.toUpperCase()));
+      }
+    }
+    const alternativeCodes = new Set([...alternatives.values()].flat());
+
     for (const metricCode of dependentMetrics) {
       // Normalize metric code to uppercase to match database convention
       const normalizedMetricCode = metricCode.toUpperCase();
+      if (alternativeCodes.has(normalizedMetricCode) && !alternatives.has(normalizedMetricCode)) continue;
       let sourceMeasurement: Measurement | undefined;
 
       const sameRunSource = sameRun?.get(normalizedMetricCode);
@@ -1410,7 +1420,7 @@ export class DerivedMetricCalculator {
             .where(
               and(
                 eq(measurements.userId, userId),
-                eq(measurements.metric, normalizedMetricCode),
+                inArray(measurements.metric, [normalizedMetricCode, ...(alternatives.get(normalizedMetricCode) ?? [])]),
                 eq(measurements.date, targetDate),
                 eq(measurements.isVerified, true),
                 visible,
@@ -1896,8 +1906,14 @@ export class DerivedMetricCalculator {
 
         // Find all unique (userId, date) combinations with the primary source metric
         // that don't already have a derived measurement
+        // (its alternative source codes also start a day: a 30 yd run-in fly alone is a source for top speed)
+        const primaryCodes = [
+          primaryDepMetric,
+          ...(Object.entries(derivedMetric.calculationConfig?.alternativeSources ?? {})
+            .find(([key]) => key.toUpperCase() === primaryDepMetric)?.[1] ?? []).map((c) => c.toUpperCase()),
+        ];
         const sourceConditions = [
-          eq(measurements.metric, primaryDepMetric),
+          inArray(measurements.metric, primaryCodes),
           eq(measurements.isVerified, true),
           eq(measurements.isCalculated, false), // Only use non-calculated source data
         ];
