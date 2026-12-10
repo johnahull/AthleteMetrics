@@ -1739,6 +1739,7 @@ function addSameRunInputsIssue(
       data.calculationConfig?.dateMatchStrategy !== 'same_date' ||
       data.calculationConfig?.sourceSelection ||
       data.calculationConfig?.anchorMetric ||
+      // keyDeps is unset when a patch omits dependentMetrics: MetricService then checks against the metric's dependents
       (keyDeps && !Object.keys(alternatives).every((k) => keyDeps.includes(k.toUpperCase()))) ||
       // a code that feeds another key cannot also be a formula variable of its own
       Object.values(alternatives).flat().some((c) => Object.keys(alternatives).some((k) => k.toUpperCase() === c.toUpperCase()))

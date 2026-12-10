@@ -292,6 +292,7 @@ export class MetricService extends BaseService {
         }
 
         // The admin form sends the formula's metrics only: keep the alternative source codes of the config listed too
+        // (dependentMetrics is always set here: from the patch, else from the formula, so a config-only patch is checked too)
         if (validatedData.dependentMetrics) {
           // The schema only sees this patch; a stored config may name a key the patch's dependents no longer have
           const orphaned = alternativeKeysMissingFrom(validatedData.dependentMetrics, validatedData.calculationConfig);

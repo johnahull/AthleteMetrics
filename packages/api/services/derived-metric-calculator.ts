@@ -2043,7 +2043,8 @@ export class DerivedMetricCalculator {
                   }
                 }
 
-                // A direct (typed or imported) value of the derived metric itself wins: no calculated row beside it
+                // A direct (typed or imported) value of the derived metric itself wins: no calculated row beside it.
+                // Deleting that direct value later is not noticed here: run a recalculation to fill the day in.
                 const [directOwn] = await tx
                   .select({ id: measurements.id })
                   .from(measurements)

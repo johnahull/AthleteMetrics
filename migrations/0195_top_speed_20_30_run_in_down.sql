@@ -5,6 +5,8 @@
 -- that came from a FLY10_TIME_RI30 leg are not removed; recalculate to refresh them.
 -- Also forgets the manual_migrations row so db:migrate:manual re-applies 0195.
 
+-- Lowercase on purpose: that is the pre-0195 production value (the up migration writes the uppercase codes; the calculator
+-- matches case-insensitively).
 UPDATE site_metrics
    SET dependent_metrics = ARRAY['fly10_time'],
        calculation_config = calculation_config - 'alternativeSources',
