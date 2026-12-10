@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Top Speed (MPH) is the fastest 10-yard fly with a 20 or 30 yard run-in of the day (`FLY10_TIME` and `FLY10_TIME_RI30`), for every way of entering results: typed, CSV, photo, event grid and device import. It is made by the derived-metric calculator (`10 / time * 2.045`), so a Flying 20 (both legs) and the 20-30 and 30-40 yd gaps of a dash count, and run-ins of 5, 10 and 15 yd never do. The device import no longer writes its own top speed from dash gates (the 10-20 yd gap, a 10 yd run-in, and the 40-50 / 50-60 yd gaps of a 60 yd dash stopped counting); top speeds it wrote since 0.42.0 stay, and as direct values they still win over a calculated one for their day (a later faster typed leg does not replace them).
+- Derived metrics can take a source from alternative metric codes (`calculationConfig.alternativeSources`); migration 0195 sets this up for `TOP_SPEED_MPH` (only where it still has the production formula).
+
+### Fixed
+- Device import: derived metrics are recalculated for the imported dates, so a Flying 20 on a new day now gets its first calculated top speed (before, only days that already had a calculated value were recalculated), including organization-own derived metrics. Earlier imports are not changed: recalculate them with the org-admin derived-metric recalculation.
+
 ## [0.42.0] - 2026-12-09
 
 ### Added

@@ -13,6 +13,17 @@ export const FLY10_RUN_IN_YD: Readonly<Record<string, number>> = {
   FLY10_TIME_RI30: 30,
 };
 
+/**
+ * Top speed (TOP_SPEED_MPH) comes from a 10 yd fly with a run-in of at least this many yards: the athlete has built speed
+ * for 20 yd or more. Shorter run-ins still include acceleration, so they are average speeds, not top speed.
+ */
+export const TOP_SPEED_MIN_RUN_IN_YD = 20;
+
+/** The 10 yd fly codes top speed is made from: FLY10_TIME (run-in 20) and FLY10_TIME_RI30. */
+export const TOP_SPEED_FLY_CODES: readonly string[] = Object.entries(FLY10_RUN_IN_YD)
+  .filter(([, runIn]) => runIn >= TOP_SPEED_MIN_RUN_IN_YD)
+  .map(([code]) => code);
+
 /** Run-in distances (yd) a user can pick when a photo import finds a 10-yard fly reading. */
 export type FlyRunInYd = 5 | 10 | 15 | 20 | 30;
 
