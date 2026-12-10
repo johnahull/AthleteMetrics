@@ -10,7 +10,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { db } from '../../packages/api/db';
 import { DeviceImportService } from '../../packages/api/services/device-import-service';
-import { importBatches, measurements, organizations, userOrganizations, users } from '@shared/schema';
+import { customOrgMetrics, importBatches, measurements, organizations, userOrganizations, users } from '@shared/schema';
 
 const HEADER =
   'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed';
@@ -23,6 +23,7 @@ describe('device import: recalculation uses the imported dates', () => {
   let coachId: string;
   let athleteId: string;
   const createdMetrics: string[] = [];
+  const ORG_DERIVED = `ORG_FLY_COPY_${Date.now()}`;
   let topSpeedBefore: { is_derived: boolean; formula: string | null; dependent_metrics: string[] | null; calculation_config: unknown } | null = null;
 
   /** A Flying 20 row (Start 20, Final 20) with a gate at 10: legs FLY10_TIME (split) and FLY10_TIME_RI30 (final - split) */
@@ -75,6 +76,12 @@ describe('device import: recalculation uses the imported dates', () => {
 
     const [org] = await db.insert(organizations).values({ name: `Recalc Org ${suffix}` }).returning();
     orgId = org.id;
+    // An organization's own derived metric: it is only created for the organization that triggered the calculation
+    await db.insert(customOrgMetrics).values({
+      organizationId: orgId, code: ORG_DERIVED, label: 'Org fly copy', unit: 's', metricType: 'lower_is_better',
+      isDerived: true, formula: 'fly10_time * 1', dependentMetrics: ['FLY10_TIME'],
+      calculationConfig: { dateMatchStrategy: 'same_date', missingSourceBehavior: 'skip' },
+    } as any);
     const mk = async (name: string, extra: object = {}) =>
       (
         await db
@@ -104,13 +111,14 @@ describe('device import: recalculation uses the imported dates', () => {
 
   afterAll(async () => {
     await db.delete(importBatches).where(eq(importBatches.organizationId, orgId));
+    await db.delete(customOrgMetrics).where(eq(customOrgMetrics.organizationId, orgId));
     await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, orgId));
     await db.delete(users).where(inArray(users.id, [athleteId, coachId]));
     await db.delete(organizations).where(eq(organizations.id, orgId));
     if (topSpeedBefore) {
       await db.execute(sql`
         UPDATE site_metrics SET is_derived = ${topSpeedBefore.is_derived}, formula = ${topSpeedBefore.formula},
-          dependent_metrics = ${topSpeedBefore.dependent_metrics as any}, calculation_config = ${JSON.stringify(topSpeedBefore.calculation_config)}::jsonb
+          dependent_metrics = ${topSpeedBefore.dependent_metrics as any}, calculation_config = ${topSpeedBefore.calculation_config == null ? null : JSON.stringify(topSpeedBefore.calculation_config)}::jsonb
         WHERE code = 'TOP_SPEED_MPH'`);
     }
     if (createdMetrics.length > 0) {
@@ -127,6 +135,18 @@ describe('device import: recalculation uses the imported dates', () => {
     expect(rows[0].date).toBe('2026-12-05');
     // 10 / 1.05 * 2.045
     expect(Number(rows[0].value)).toBeCloseTo(19.476, 2);
+  });
+
+  it("creates an organization's own derived metric on a new day too", async () => {
+    const parsed = await parse(file(flying20('12/05/2026', 1.05, 2.14)));
+    await commit(parsed.batchId);
+    const rows = await db
+      .select()
+      .from(measurements)
+      .where(and(eq(measurements.userId, athleteId), eq(measurements.metric, ORG_DERIVED)));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].isCalculated).toBe(true);
+    expect(Number(rows[0].value)).toBeCloseTo(1.05, 3);
   });
 
   it('a rollback removes the calculated top speed again', async () => {

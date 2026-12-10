@@ -358,7 +358,8 @@ export class DeviceImportService {
     let replaced = 0;
     const importedAthleteIds = new Set<string>();
     // "userId|metric|date" triples: recalculating without a date only revisits days that already have a calculated
-    // row, so a new day would never get its first one
+    // row, so a new day would never get its first one. Sources on other dates (closest / latest_before) are not
+    // revisited, the same as on the typed, CSV and event-grid paths.
     const recalcPairs = new Set<string>();
 
     // Wrap all measurement operations in a single transaction so that either all succeed
@@ -576,6 +577,8 @@ export class DeviceImportService {
       try {
         await calculator.recalculateForAthlete(userId, metric, date, {
           triggerContext: { event: 'bulk_import', userId: committedBy },
+          // An organization's own derived metric is only created for the organization that triggered it
+          organizationId,
         });
       } catch (err: any) {
         console.error(`Failed to recalculate derived metrics for ${userId}/${metric}:`, err.message);
@@ -660,6 +663,7 @@ export class DeviceImportService {
       try {
         await calculator.recalculateForAthlete(athleteId, metric, date, {
           triggerContext: { event: 'measurement_delete', userId },
+          organizationId,
         });
       } catch (err: any) {
         console.error(`Failed to recalculate after rollback for ${athleteId}/${metric}:`, err.message);
