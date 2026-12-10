@@ -79,6 +79,17 @@ describe('Migration 0195: TOP_SPEED_MPH from 20 and 30 yd run-in flies', () => {
       });
     });
 
+    it('writes an explicit same_date when the stored config has none (the calculator needs it for alternativeSources)', async () => {
+      await rollbackable(async (tx) => {
+        await asProduction(tx);
+        await tx`UPDATE site_metrics SET calculation_config = ${tx.json({ missingSourceBehavior: 'skip' })} WHERE code = 'TOP_SPEED_MPH'`;
+        await tx.unsafe(UP);
+        expect((await row(tx)).calculation_config).toEqual({
+          dateMatchStrategy: 'same_date', missingSourceBehavior: 'skip', alternativeSources: { FLY10_TIME: ['FLY10_TIME_RI30'] },
+        });
+      });
+    });
+
     it("leaves an admin's own formula and description alone", async () => {
       await rollbackable(async (tx) => {
         await asProduction(tx);

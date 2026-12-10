@@ -487,6 +487,19 @@ describe('MetricService', () => {
         expect(m.dependentMetrics).toEqual([srcA, srcB]);
       });
 
+      it('create rejects an alternativeSources key that is not a formula metric when dependentMetrics is left out', async () => {
+        await expect(
+          metricService.createSiteMetric(
+            {
+              code: `${testMetricCode}_ORPH`, label: 'Orphan', metricType: 'lower_is_better', isDerived: true,
+              formula: `${srcA.toLowerCase()} * 2`,
+              calculationConfig: { dateMatchStrategy: 'same_date', missingSourceBehavior: 'skip', alternativeSources: { [srcB]: [srcA] } },
+            } as any,
+            siteAdminUserId
+          )
+        ).rejects.toThrow(/alternativeSources/);
+      });
+
       it('update keeps the alternative codes listed, also when a later patch has no calculationConfig', async () => {
         const alt = { dateMatchStrategy: 'same_date' as const, missingSourceBehavior: 'skip' as const, alternativeSources: { [srcA]: [srcB] } };
         const first = await metricService.updateSiteMetric(

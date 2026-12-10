@@ -218,7 +218,7 @@ describe('detectDrift with alternativeSources (TOP_SPEED_MPH from FLY10_TIME or 
     expect(detectDrift({ ...flyBase, sources, totals: [speed(['b'], 0.99)] })).toBe('stale_total');
   });
 
-  it('without alternativeSources both codes are still required, as before', () => {
+  it('without alternativeSources a lone 30 yd leg is an incomplete source set: null (cannot tell), not missing_total', () => {
     const { alternativeSources, ...plain } = flyBase;
     expect(detectDrift({ ...plain, sources: [src('r', 'FLY10_TIME_RI30', '1.090')], totals: [] })).toBeNull();
   });

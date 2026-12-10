@@ -2043,6 +2043,23 @@ export class DerivedMetricCalculator {
                   }
                 }
 
+                // A direct (typed or imported) value of the derived metric itself wins: no calculated row beside it
+                const [directOwn] = await tx
+                  .select({ id: measurements.id })
+                  .from(measurements)
+                  .where(and(
+                    eq(measurements.userId, source.userId),
+                    eq(measurements.metric, derivedMetric.code),
+                    eq(measurements.date, source.date),
+                    eq(measurements.isCalculated, false)
+                  ))
+                  .limit(1);
+                if (directOwn) {
+                  result.skipped++;
+                  result.total++;
+                  continue;
+                }
+
                 // Find all required source measurements for this (user, date)
                 const sourceMeasurementsMap = await this.findSourceMeasurementsWithDb(
                   tx,

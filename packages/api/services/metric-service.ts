@@ -170,6 +170,11 @@ export class MetricService extends BaseService {
         if (!validatedData.dependentMetrics || validatedData.dependentMetrics.length === 0) {
           validatedData.dependentMetrics = formulaValidation.referencedMetrics;
         }
+        // The schema skipped this check when dependentMetrics came from the formula: a key that is no dependent never feeds it
+        const orphaned = alternativeKeysMissingFrom(validatedData.dependentMetrics, validatedData.calculationConfig);
+        if (orphaned.length > 0) {
+          throw new Error(`alternativeSources key ${orphaned.join(', ')} must be one of the dependent metrics`);
+        }
         // The admin form sends the formula's metrics only: keep the alternative source codes listed too
         validatedData.dependentMetrics = withAlternativeSources(validatedData.dependentMetrics, validatedData.calculationConfig);
 

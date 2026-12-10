@@ -12,7 +12,9 @@
 
 UPDATE site_metrics
    SET dependent_metrics = ARRAY['FLY10_TIME', 'FLY10_TIME_RI30'],
-       calculation_config = COALESCE(calculation_config, '{"dateMatchStrategy":"same_date","missingSourceBehavior":"skip"}'::jsonb)
+       -- the calculator only reads alternativeSources with an explicit same_date, so a config without one gets it
+       calculation_config = '{"dateMatchStrategy":"same_date"}'::jsonb
+         || COALESCE(calculation_config, '{"missingSourceBehavior":"skip"}'::jsonb)
          || '{"alternativeSources":{"FLY10_TIME":["FLY10_TIME_RI30"]}}'::jsonb,
        updated_at = NOW()
  WHERE code = 'TOP_SPEED_MPH'

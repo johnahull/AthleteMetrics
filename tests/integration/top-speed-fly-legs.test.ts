@@ -162,6 +162,17 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
     expect(Number(rows[0].value)).toBeCloseTo(mph(1.09), 2);
   });
 
+  it('the createMissing backfill leaves a day that has a direct top speed alone', async () => {
+    await db.insert(measurements).values([
+      { userId: athleteId, submittedBy: coachId, date: DAY, metric: 'FLY10_TIME', value: '1.050', units: 's', age: 15, isVerified: true, isCalculated: false },
+      { userId: athleteId, submittedBy: coachId, date: DAY, metric: 'TOP_SPEED_MPH', value: '19.000', units: 'mph', age: 15, isVerified: true, isCalculated: false },
+    ] as any);
+    await new DerivedMetricCalculator(db).recalculateAllDerivedMetrics({ metricCode: 'TOP_SPEED_MPH', createMissing: true });
+    const rows = await topSpeeds();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].isCalculated).toBe(false);
+  });
+
   it('records the chosen leg as the source of the calculated value', async () => {
     await typed('FLY10_TIME', 1.05);
     const fast = await typed('FLY10_TIME_RI30', 1.0);
