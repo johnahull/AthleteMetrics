@@ -148,6 +148,12 @@ describe('top-speed-is-a-fly: a top speed derived from dash gates and a fly time
     expect(ids({ values: { TOP_SPEED_MPH: 18.6, FLY10_TIME_RI30: 1.1, FLY10_TIME: 1.2 }, standing: good })).toContain('top-speed-is-a-fly');
     expect(ids({ values: { TOP_SPEED_MPH: 17.05, FLY10_TIME: 1.2 }, standing: {} })).toContain('top-speed-is-a-fly');
   });
+  it('only the 20 and 30 yd run-in flies count: top speed is never made from a shorter run-in', () => {
+    // 1.3 s over 10 yd is 15.73 mph: a 10 or 15 yd run-in fly of that time is a different result from a top speed
+    for (const code of ['FLY10_TIME_RI10', 'FLY10_TIME_RI15']) {
+      expect(ids({ values: { TOP_SPEED_MPH: 15.73, [code]: 1.3 }, standing: {} })).not.toContain('top-speed-is-a-fly');
+    }
+  });
   it('is silent for a top speed from another source (radar, GPS) or without a fly time', () => {
     expect(ids({ values: { TOP_SPEED_MPH: 19.4, FLY10_TIME_RI30: 1.1 }, standing: good })).not.toContain('top-speed-is-a-fly');
     expect(ids({ values: { TOP_SPEED_MPH: 18.6 }, standing: good })).not.toContain('top-speed-is-a-fly');

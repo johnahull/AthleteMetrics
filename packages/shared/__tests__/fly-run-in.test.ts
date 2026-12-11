@@ -1,12 +1,24 @@
 import { describe, it, expect } from 'vitest';
 import {
   FLY10_RUN_IN_YD,
+  TOP_SPEED_FLY_CODES,
+  TOP_SPEED_MIN_RUN_IN_YD,
   assertFlyInDistanceMatches,
   assertFlyInDistanceOnUpdate,
   parseFlyInInput,
   formatFlyInDistance,
 } from '../fly-run-in';
 import { MeasurementValueValidationError } from '../measurement-value-validation';
+
+describe('TOP_SPEED_FLY_CODES', () => {
+  it('are the 10 yd flies with a 20 or 30 yd run-in, never a shorter one', () => {
+    expect(TOP_SPEED_MIN_RUN_IN_YD).toBe(20);
+    expect([...TOP_SPEED_FLY_CODES].sort()).toEqual(['FLY10_TIME', 'FLY10_TIME_RI30']);
+    for (const code of ['FLY10_TIME_RI5', 'FLY10_TIME_RI10', 'FLY10_TIME_RI15', 'FLY20_TIME', 'FLY10M_TIME']) {
+      expect(TOP_SPEED_FLY_CODES as readonly string[]).not.toContain(code);
+    }
+  });
+});
 
 describe('FLY10_RUN_IN_YD', () => {
   it('leaves out FLY20_TIME: it times 20 yd, so it is not a 10 yd fly run-in variant', () => {

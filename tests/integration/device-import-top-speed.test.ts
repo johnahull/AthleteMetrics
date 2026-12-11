@@ -1,6 +1,6 @@
 /**
- * Device import: a yard dash derives TOP_SPEED_MPH from its fastest 10 yd gap. The commit stores it in the unit of
- * the site metric (mph) and, being higher-is-better, a slower re-import never replaces a faster top speed.
+ * Device import: a yard dash gives the 20 and 30 yd run-in flies (yards 20-30 and 30-40) and the calculator makes
+ * TOP_SPEED_MPH from the faster one (10 / time * 2.045, in mph). A slower re-import never replaces a faster top speed.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
@@ -22,6 +22,7 @@ describe('device import: derived top speed', () => {
   let coachId: string;
   let athleteId: string;
   const createdMetrics: string[] = [];
+  let topSpeedBefore: { is_derived: boolean; formula: string | null; dependent_metrics: string[] | null; calculation_config: unknown } | null = null;
 
   /** One 40 yd Dash row with 10 / 20 / 30 yd gates; the 30-40 gap is final - 4.3 */
   const row = (final: number) => {
@@ -51,12 +52,22 @@ describe('device import: derived top speed', () => {
       VALUES
         ('DASH_10YD', 'Test 10 yd', 'speed', 's', 'lower_is_better', false, true, 920, 3),
         ('DASH_20YD', 'Test 20 yd', 'speed', 's', 'lower_is_better', false, true, 921, 3),
-        ('DASH_30YD', 'Test 30 yd', 'speed', 's', 'lower_is_better', false, true, 923, 3),
-        ('TOP_SPEED_MPH', 'Top Speed (MPH)', 'speed', 'mph', 'higher_is_better', false, true, 924, 2)
+        ('DASH_30YD', 'Test 30 yd', 'speed', 's', 'lower_is_better', false, true, 923, 3)
       ON CONFLICT (code) DO NOTHING
       RETURNING code
     `);
     createdMetrics.push(...inserted.map((r) => r.code));
+    // TOP_SPEED_MPH as production has it after migration 0195; restored in afterAll (the CI seed has a plain metric)
+    const existing = await db.execute<any>(sql`SELECT is_derived, formula, dependent_metrics, calculation_config FROM site_metrics WHERE code = 'TOP_SPEED_MPH'`);
+    topSpeedBefore = (existing[0] as any) ?? null;
+    await db.execute(sql`
+      INSERT INTO site_metrics (code, label, category, unit, metric_type, is_system_default, is_active, display_order, decimal_precision, is_derived, formula, dependent_metrics, calculation_config)
+      VALUES ('TOP_SPEED_MPH', 'Top Speed (MPH)', 'speed', 'mph', 'higher_is_better', false, true, 924, 2, true,
+        '10/fly10_time*2.045', ARRAY['FLY10_TIME', 'FLY10_TIME_RI30'],
+        '{"dateMatchStrategy":"same_date","maxDateDifference":7,"missingSourceBehavior":"skip","alternativeSources":{"FLY10_TIME":["FLY10_TIME_RI30"]}}'::jsonb)
+      ON CONFLICT (code) DO UPDATE SET is_derived = true, formula = EXCLUDED.formula, dependent_metrics = EXCLUDED.dependent_metrics, calculation_config = EXCLUDED.calculation_config
+    `);
+    if (!topSpeedBefore) createdMetrics.push('TOP_SPEED_MPH');
     const [org] = await db.insert(organizations).values({ name: `TopSpeed Org ${suffix}` }).returning();
     orgId = org.id;
     const mk = async (name: string, extra: object = {}) =>
@@ -91,26 +102,33 @@ describe('device import: derived top speed', () => {
     await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, orgId));
     await db.delete(users).where(inArray(users.id, [athleteId, coachId]));
     await db.delete(organizations).where(eq(organizations.id, orgId));
+    if (topSpeedBefore) {
+      await db.execute(sql`
+        UPDATE site_metrics SET is_derived = ${topSpeedBefore.is_derived}, formula = ${topSpeedBefore.formula},
+          dependent_metrics = ${topSpeedBefore.dependent_metrics == null ? null : `{${topSpeedBefore.dependent_metrics.join(',')}}`}::text[], calculation_config = ${topSpeedBefore.calculation_config == null ? null : JSON.stringify(topSpeedBefore.calculation_config)}::jsonb
+        WHERE code = 'TOP_SPEED_MPH'`);
+    }
     if (createdMetrics.length > 0) {
       await db.execute(sql`DELETE FROM site_metrics WHERE code IN (${sql.join(createdMetrics.map((c) => sql`${c}`), sql`, `)})`);
     }
   });
 
-  it('stores the derived top speed in mph with its source', async () => {
+  it('makes the top speed from the faster of the 20 and 30 yd run-in flies of the dash', async () => {
     await importFile(file(row(5.2)), 'skip');
     const rows = await topSpeeds();
     expect(rows).toHaveLength(1);
-    // 36000 / 1760 / 0.9 s (30-40)
-    expect(Number(rows[0].value)).toBe(22.73);
+    // 10 / 0.9 s (yards 30-40, FLY10_TIME_RI30) * 2.045; yards 20-30 took 1.2 s
+    expect(Number(rows[0].value)).toBeCloseTo(22.72, 2);
     expect(rows[0].units).toBe('mph');
-    expect((rows[0].calculationMetadata as { derivedFrom?: string }).derivedFrom).toBe('DASH_40YD splits');
+    expect(rows[0].isCalculated).toBe(true);
   });
 
-  it('a slower replace re-import keeps the faster top speed (higher is better)', async () => {
+  it('a slower replace re-import keeps the faster top speed (higher is better), a faster one raises it', async () => {
     await importFile(file(row(5.2)), 'skip');
     await importFile(file(row(5.4)), 'replace');
-    expect((await topSpeeds()).map((r) => Number(r.value))).toEqual([22.73]);
+    expect((await topSpeeds()).map((r) => Number(r.value))).toEqual([expect.closeTo(22.72, 2)]);
     await importFile(file(row(5.15)), 'replace');
-    expect((await topSpeeds()).map((r) => Number(r.value))).toEqual([24.06]);
+    // 30-40 yd in 0.85 s
+    expect((await topSpeeds()).map((r) => Number(r.value))).toEqual([expect.closeTo(24.06, 2)]);
   });
 });

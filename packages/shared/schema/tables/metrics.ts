@@ -29,6 +29,14 @@ export type DerivedCalculationConfig = {
    * Rows without a run id (manual entry, older imports) form one pool that is never mixed with runs.
    */
   sameRunInputs?: string[];
+  /**
+   * same_date only: a source metric code (key, one of dependentMetrics) can also be fed by other metric codes
+   * (values), e.g. TOP_SPEED_MPH `{ FLY10_TIME: ['FLY10_TIME_RI30'] }`: the formula variable `fly10_time` takes the best
+   * verified value of the day across those codes. List the alternatives in dependentMetrics too, so writing any of
+   * them triggers the calculation; they are not required sources of their own. All codes must share one direction
+   * (the key's higher/lower-is-better decides which value is best).
+   */
+  alternativeSources?: Record<string, string[]>;
 };
 
 // Site-level metric definitions (master catalog)

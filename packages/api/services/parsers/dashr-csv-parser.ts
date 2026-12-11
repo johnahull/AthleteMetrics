@@ -484,11 +484,8 @@ function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult 
   };
 }
 
-// mph per (yards per second) over 10 yd: 10 yd/s is 36000 yd/h, over 1760 yd/mi
-const MPH_OVER_10_YD = 36000 / 1760;
-
 /**
- * Derive every yard fly 10, the fly 20 (gate 20 to gate 40) and the top speed from the gates of an athlete's yard dashes.
+ * Derive every yard fly 10 and the fly 20 (gate 20 to gate 40) from the gates of an athlete's yard dashes.
  *
  * Any two gates of one dash row 10 yd apart bound a fly 10 whose run-in is the
  * start gate's distance (see FLY10_YD_BY_START). Final Time stands in for the gate at the
@@ -498,9 +495,9 @@ const MPH_OVER_10_YD = 36000 / 1760;
  * keeps (known DASH_*YD codes: 5/10/20/30/40/50), so in practice 10-20, 20-30 and 30-40; a 60 yd dash
  * gives the same codes (there is no fly code for 40-50 or 50-60).
  *
- * TOP_SPEED_MPH is 36000/1760 / the fastest exact 10 yd gap between two gates of one row (every gap of a 60 counts).
- * Never a 5 yd gap (gate 5 to 10) and never the start leg (there is no gate at 0). Higher is better, so the fastest
- * speed wins; it is skipped when the athlete has a direct TOP_SPEED_MPH. Exported for that test only.
+ * Top speed is not made here: the calculator derives TOP_SPEED_MPH from the FLY10_TIME (20 yd run-in) and
+ * FLY10_TIME_RI30 rows written from these gates (or from a Flying 20's legs), the same way for every entry method.
+ * Exported for tests only.
  */
 export function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult[] {
   // Direct codes: drills and their splits (a Flying 20 carries FLY10_TIME and FLY10_TIME_RI30 as splits)
@@ -527,7 +524,7 @@ export function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedD
     const consider = (metric: string, value: number) => {
       const outlierReason = checkOutlier(metric, value);
       const cur = best.get(metric);
-      const faster = cur && (metric === MetricType.TOP_SPEED_MPH ? value > cur.value : value < cur.value);
+      const faster = cur && value < cur.value;
       // An in-range candidate beats an outlier; otherwise the faster one wins
       if (!cur || (!!cur.outlierReason === !!outlierReason ? faster : !outlierReason)) {
         best.set(metric, { value, source: drill.metric, outlierReason });
@@ -540,20 +537,12 @@ export function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedD
       const value = parseFloat((t1 - t0).toFixed(3));
       if (value > 0) consider(metric, value);
     }
-    if (!have.has(MetricType.TOP_SPEED_MPH)) {
-      const tens = [...gates]
-        .filter(([start]) => start >= 10 && gates.has(start + 10))
-        .map(([start, t0]) => parseFloat((gates.get(start + 10)! - t0).toFixed(3)))
-        .filter(t => t > 0);
-      // Each gap on its own, so one glitched gate (an outlier) never hides the row's in-range gaps
-      for (const t of tens) consider(MetricType.TOP_SPEED_MPH, parseFloat((MPH_OVER_10_YD / t).toFixed(2)));
-    }
   }
 
   return [...best].map(([metric, { value, source, outlierReason }]) => ({
     metric,
     value,
-    units: metric === MetricType.TOP_SPEED_MPH ? 'mph' : 's',
+    units: 's',
     derivedFrom: `${source} splits`,
     runIndex: 0,
     ...(outlierReason ? { isOutlier: true, outlierReason } : {}),
