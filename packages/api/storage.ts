@@ -51,6 +51,7 @@ import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-acc
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
 import { verifyUserPassword } from "./auth/pending-password";
+import { revokeAllApiTokensForUser } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "./lib/pg-error";
@@ -834,6 +835,8 @@ export class DatabaseStorage implements IStorage {
       .set(updateData)
       .where(eq(users.id, id))
       .returning();
+    // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036)
+    if (updateData.password) await revokeAllApiTokensForUser(id, executor);
     return updatedUser;
   }
 
@@ -875,6 +878,8 @@ export class DatabaseStorage implements IStorage {
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       const { sessions } = await import('@shared/schema');
       await tx.delete(sessions).where(eq(sessions.userId, id));
+      // API tokens too (AM-FEAT-036): a soft-deleted user's agents must stop at once
+      await revokeAllApiTokensForUser(id, tx);
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -4768,6 +4773,7 @@ export class DatabaseStorage implements IStorage {
     await db.update(users)
       .set({ password: hashedPassword })
       .where(eq(users.id, userId));
+    await revokeAllApiTokensForUser(userId);
   }
 
   async updatePasswordChangedAt(userId: string): Promise<void> {

@@ -421,11 +421,14 @@ export function registerOrganizationRoutes(app: Express) {
       // Org-admin authorization is enforced by requireOrgAccess middleware.
 
       // Only allow updating specific org-admin fields
-      const { aiEnabled, wellnessEnabled, eventsEnabled, sprintFvEnabled, brandLogoUrl, brandPrimaryColor, brandSecondaryColor, brandTagline, aiPromptContext, aiStyleExample, aiPromptOverrides } = req.body;
+      const { aiEnabled, mcpEnabled, mcpNoticeAccepted, wellnessEnabled, eventsEnabled, sprintFvEnabled, brandLogoUrl, brandPrimaryColor, brandSecondaryColor, brandTagline, aiPromptContext, aiStyleExample, aiPromptOverrides } = req.body;
 
       // Build updates object with only the fields that were provided
       const updates: {
         aiEnabled?: boolean;
+        mcpEnabled?: boolean;
+        mcpNoticeAcceptedBy?: string;
+        mcpNoticeAcceptedAt?: Date;
         wellnessEnabled?: boolean;
         eventsEnabled?: boolean;
         sprintFvEnabled?: boolean;
@@ -452,6 +455,21 @@ export function registerOrganizationRoutes(app: Express) {
         }
 
         updates.aiEnabled = aiEnabled;
+      }
+
+      // Validate and handle mcpEnabled (AM-FEAT-036): turning it on means accepting the data notice
+      if (mcpEnabled !== undefined) {
+        if (typeof mcpEnabled !== 'boolean') {
+          return res.status(400).json({ message: "mcpEnabled must be boolean" });
+        }
+        if (mcpEnabled === true && !org.mcpEnabled) {
+          if (mcpNoticeAccepted !== true) {
+            return res.status(400).json({ message: "The AI agent access notice must be accepted to enable it" });
+          }
+          updates.mcpNoticeAcceptedBy = user.id;
+          updates.mcpNoticeAcceptedAt = new Date();
+        }
+        updates.mcpEnabled = mcpEnabled;
       }
 
       // Validate and handle wellnessEnabled
@@ -677,6 +695,23 @@ export function registerOrganizationRoutes(app: Express) {
             organizationName: org.name,
             previousValue: org.aiEnabled,
             newValue: updates.aiEnabled
+          }),
+          ipAddress: context.ipAddress || null,
+          userAgent: context.userAgent || null,
+        });
+      }
+
+      // Create audit log for AI agent (MCP) access change by org admin
+      if (updates.mcpEnabled !== undefined && updates.mcpEnabled !== org.mcpEnabled) {
+        await storage.createAuditLog({
+          userId: user.id,
+          action: updates.mcpEnabled ? 'org_mcp_enabled' : 'org_mcp_disabled',
+          resourceType: 'organization',
+          resourceId: organizationId,
+          details: JSON.stringify({
+            organizationName: org.name,
+            previousValue: org.mcpEnabled,
+            newValue: updates.mcpEnabled
           }),
           ipAddress: context.ipAddress || null,
           userAgent: context.userAgent || null,

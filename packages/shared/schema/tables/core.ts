@@ -46,6 +46,10 @@ export const organizations = pgTable("organizations", {
   brandPrimaryColor: varchar("brand_primary_color", { length: 7 }),
   brandSecondaryColor: varchar("brand_secondary_color", { length: 7 }),
   brandTagline: varchar("brand_tagline", { length: 200 }),
+  // AI agent (MCP) access switch (AM-FEAT-036, migration 0196): an org admin turns it on and accepts the notice
+  mcpEnabled: boolean("mcp_enabled").default(false).notNull(),
+  mcpNoticeAcceptedBy: varchar("mcp_notice_accepted_by", { length: 36 }),
+  mcpNoticeAcceptedAt: timestamp("mcp_notice_accepted_at"),
   // COPPA compliance fields (added in migration 0024_coppa_compliance)
   coppaEnabled: boolean("coppa_enabled").default(false).notNull(),
   coppaContactEmail: text("coppa_contact_email"),
