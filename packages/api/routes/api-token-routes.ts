@@ -16,13 +16,14 @@ import rateLimit from "express-rate-limit";
 import { z, ZodError } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
-import { verifyUserPassword } from "../auth/pending-password";
+import { isPasswordPending, verifyUserPassword } from "../auth/pending-password";
 import { emailService } from "../services/email-service";
 import {
   createApiToken, hasWriterMembership, listActiveTokensForUser, listOrganizationTokens, revokeApiToken, revokeOrganizationToken,
 } from "../services/api-token-service";
 import { getOrgRole } from "../permissions/measurement-helpers";
 import { apiTokenCreateSchema } from "@shared/api-tokens";
+import { isPlaceholderEmail } from "@shared/email-utils";
 
 const NOT_FOUND = { message: "API token not found" };
 const uuid = z.string().uuid();
@@ -59,7 +60,7 @@ export function registerApiTokenRoutes(app: Express) {
 
       const input = apiTokenCreateSchema.parse(req.body);
       const account = await storage.getUser(user.id);
-      if (!account?.password) {
+      if (!account?.password || (await isPasswordPending(account.password))) {
         return res.status(400).json({ message: "Set a password on your account before creating an API token" });
       }
       if (!(await verifyUserPassword(input.password, account.password))) {
@@ -67,7 +68,7 @@ export function registerApiTokenRoutes(app: Express) {
       }
 
       const created = await createApiToken(user.id, input);
-      const email = account.emails?.[0];
+      const email = account.emails?.find((address) => !isPlaceholderEmail(address));
       if (email) {
         await emailService.sendApiTokenCreated(email, {
           tokenName: created.apiToken.name, scope: created.apiToken.scope, expiresAt: created.apiToken.expiresAt,

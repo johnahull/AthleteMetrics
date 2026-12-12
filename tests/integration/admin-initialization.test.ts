@@ -11,7 +11,8 @@ process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test:test@l
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import bcrypt from 'bcrypt';
 import { db } from '../../packages/api/db';
-import { users, auditLogs } from '@shared/schema';
+import { users, auditLogs, apiTokens } from '@shared/schema';
+import crypto from 'crypto';
 import { eq } from 'drizzle-orm';
 import type { User } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -261,6 +262,24 @@ describe('Admin User Initialization', () => {
       // Verify old password no longer works
       const oldPasswordMatches = await bcrypt.compare('InitialPass123!', user!.password);
       expect(oldPasswordMatches).toBe(false);
+    });
+
+    it('revokes the admin\'s API tokens when the environment password changes (AM-FEAT-036)', async () => {
+      process.env.ADMIN_USER = 'test-admin';
+      process.env.ADMIN_PASSWORD = 'InitialPass123!';
+      await initializeDefaultUser();
+      const admin = await storage.getUserByUsername('test-admin');
+      const [token] = await db.insert(apiTokens).values({
+        userId: admin!.id, name: 'admin-init-test', tokenHash: crypto.randomBytes(32).toString('hex'), tokenPrefix: 'abcdefgh',
+        expiresAt: new Date(Date.now() + 86_400_000),
+      }).returning();
+
+      await initializeDefaultUser(); // same password: tokens stay
+      expect((await db.select().from(apiTokens).where(eq(apiTokens.id, token.id)))[0].revokedAt).toBeNull();
+
+      process.env.ADMIN_PASSWORD = 'NewPassword456!';
+      await initializeDefaultUser();
+      expect((await db.select().from(apiTokens).where(eq(apiTokens.id, token.id)))[0].revokedAt).not.toBeNull();
     });
 
     it('should update passwordChangedAt when password syncs', async () => {

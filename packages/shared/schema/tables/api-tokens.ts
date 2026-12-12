@@ -18,7 +18,7 @@ export const apiTokens = pgTable("api_tokens", {
   userId: varchar("user_id", { length: 36 }).notNull().references(() => users.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 100 }).notNull(),
   tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
-  // First 8 characters of the token ("am_pat_x"): lets the owner tell tokens apart; never enough to use one
+  // The 8 characters after "am_pat_": lets the owner tell tokens apart; never enough to use one
   tokenPrefix: varchar("token_prefix", { length: 8 }).notNull(),
   scope: text("scope", { enum: API_TOKEN_SCOPES }).default("read").notNull(),
   lastUsedAt: timestamp("last_used_at"),
