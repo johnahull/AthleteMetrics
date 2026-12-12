@@ -19,7 +19,7 @@ import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { isPasswordPending, verifyUserPassword } from "../auth/pending-password";
 import { emailService } from "../services/email-service";
 import {
-  createApiToken, hasWriterMembership, listActiveTokensForUser, listOrganizationTokens, revokeApiToken, revokeOrganizationToken,
+  createApiToken, ApiTokenPasswordChangedError, hasWriterMembership, listActiveTokensForUser, listOrganizationTokens, revokeApiToken, revokeOrganizationToken,
 } from "../services/api-token-service";
 import { getOrgRole } from "../permissions/measurement-helpers";
 import { apiTokenCreateSchema } from "@shared/api-tokens";
@@ -54,20 +54,23 @@ export function registerApiTokenRoutes(app: Express) {
       if (req.session.isImpersonating) {
         return res.status(403).json({ message: "API tokens cannot be created while impersonating" });
       }
+      const account = await storage.getUser(user.id);
+      if (!account || account.isActive === false) {
+        return res.status(403).json({ message: "Your account is not active" });
+      }
       if (!(await hasWriterMembership(user.id))) {
         return res.status(403).json({ message: "Only coaches and organization admins can create API tokens" });
       }
 
       const input = apiTokenCreateSchema.parse(req.body);
-      const account = await storage.getUser(user.id);
-      if (!account?.password || (await isPasswordPending(account.password))) {
+      if (!account.password || (await isPasswordPending(account.password))) {
         return res.status(400).json({ message: "Set a password on your account before creating an API token" });
       }
       if (!(await verifyUserPassword(input.password, account.password))) {
         return res.status(403).json({ message: "Password is incorrect" });
       }
 
-      const created = await createApiToken(user.id, input);
+      const created = await createApiToken(user.id, input, account.password);
       const email = account.emails?.find((address) => !isPlaceholderEmail(address));
       if (email) {
         await emailService.sendApiTokenCreated(email, {
@@ -77,6 +80,7 @@ export function registerApiTokenRoutes(app: Express) {
       res.status(201).json(created);
     } catch (error) {
       if (error instanceof ZodError) return res.status(400).json({ message: "Invalid input data", errors: error.issues });
+      if (error instanceof ApiTokenPasswordChangedError) return res.status(409).json({ message: "Your password changed while the token was being created. Try again." });
       console.error("Create API token error:", error);
       res.status(500).json({ message: "Failed to create API token" });
     }

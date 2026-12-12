@@ -23,8 +23,13 @@ describe('parseBearerToken', () => {
     expect(parseBearerToken(`Bearer ${token}`)).toBe(token);
   });
 
+  it('accepts the Bearer scheme in any case', () => {
+    expect(parseBearerToken(`bearer ${token}`)).toBe(token);
+    expect(parseBearerToken(`BEARER ${token}`)).toBe(token);
+  });
+
   it.each([
-    undefined, '', 'Bearer', `Bearer ${token} extra`, `bearer ${token}`, `Basic ${token}`, token,
+    undefined, '', 'Bearer', `Bearer ${token} extra`, `Basic ${token}`, token,
     'Bearer notapat_abcdefghijklmnopqrstuvwxyz', 'Bearer am_pat_short', `Bearer ${token}\n`,
   ])('refuses %j', (header) => {
     expect(parseBearerToken(header as string | undefined)).toBeNull();
