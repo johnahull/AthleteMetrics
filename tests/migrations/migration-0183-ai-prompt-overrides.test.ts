@@ -60,7 +60,8 @@ describe('Migration 0183: static analysis', () => {
     expect(used).toContain(ACTION);
     const allowed = new Set(listOf(UP));
     // waiver_submission_received: also needs a resource_type and user_id the table rejects (see the 0173 test)
-    expect([...used].filter((a) => !allowed.has(a)).sort()).toEqual(['waiver_submission_received']);
+    // mcp_tool_call is allowed by migration 0196
+    expect([...used].filter((a) => !allowed.has(a) && a !== 'mcp_tool_call').sort()).toEqual(['waiver_submission_received']);
   });
 });
 
