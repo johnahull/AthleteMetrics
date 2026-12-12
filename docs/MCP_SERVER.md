@@ -45,7 +45,7 @@ Results are JSON text. Text people wrote (notes, wellness answers, measurement n
 | `get_leaderboard` | read | Best verified results for a metric, from this organization's rows |
 | `create_measurement` | read_write | One plain measurement (no event); saved **unverified** |
 
-An athlete in several of your organizations needs `organizationId`. Unknown and out-of-scope athletes both answer "Athlete not found". Batch JSON-RPC requests are refused; the limit is 300 requests per token per 15 minutes.
+An athlete in several of your organizations needs `organizationId`. Unknown and out-of-scope athletes both answer "Athlete not found". Batch JSON-RPC requests are refused; the limit is 300 requests per token per 15 minutes, plus 60 failed authentications per IP per 15 minutes.
 
 ## Pushed measurements
 
@@ -63,7 +63,6 @@ One `audit_logs` row per tool call (`mcp_tool_call`: user, token id, tool, athle
 ## Known limits
 
 - Lists page with `offset` / `nextOffset`, not cursors.
-- No per-IP limit before token authentication.
 
 ## Tests
 
