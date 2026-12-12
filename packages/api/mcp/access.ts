@@ -43,21 +43,18 @@ export async function requireMcpOrganization(userId: string, organizationId: str
 
 /**
  * The organization an athlete tool works in: one of the caller's MCP organizations the athlete belongs to (as an
- * athlete member or on one of its teams). Unknown athlete and out-of-scope athlete answer the same text. An athlete in
+ * athlete member). Unknown athlete and out-of-scope athlete answer the same text. An athlete in
  * several of the caller's organizations needs organizationId.
  */
 export async function resolveAthleteOrganization(userId: string, athleteId: string, organizationId?: string): Promise<McpOrganization> {
   const callerOrgs = (await mcpOrganizations(userId)).filter((o) => !organizationId || o.id === organizationId);
   if (callerOrgs.length === 0) throw new McpToolError(organizationId ? NOT_AVAILABLE : ATHLETE_NOT_FOUND);
 
-  const [memberships, athleteTeams] = await Promise.all([
-    storage.getUserOrganizations(athleteId),
-    storage.getUserTeams(athleteId),
-  ]);
-  const athleteOrgIds = new Set<string>([
-    ...(memberships ?? []).filter((m: any) => m.role === "athlete").map((m: any) => m.organizationId),
-    ...athleteTeams.map((t) => t.team.organizationId),
-  ]);
+  // Current athletes only: an athlete membership, as list_athletes uses. A leftover or inactive team row, or a
+  // coach / parent on a team, does not make someone an athlete of the organization.
+  const athleteOrgIds = new Set<string>(
+    ((await storage.getUserOrganizations(athleteId)) ?? []).filter((m: any) => m.role === "athlete").map((m: any) => m.organizationId),
+  );
   const candidates = callerOrgs.filter((o) => athleteOrgIds.has(o.id));
 
   if (candidates.length === 0) throw new McpToolError(ATHLETE_NOT_FOUND);

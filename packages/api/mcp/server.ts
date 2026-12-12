@@ -39,6 +39,10 @@ const methodNotAllowed = (_req: Request, res: Response) =>
 
 export function registerMcpRoutes(app: Express) {
   app.post("/mcp", enabled, requireApiToken, tokenLimiter, async (req, res) => {
+    // Batching was removed from the protocol (2025-06-18); refusing it keeps one request = one tool call for the limiter
+    if (Array.isArray(req.body)) {
+      return res.status(400).json({ jsonrpc: "2.0", error: { code: -32600, message: "Batch requests are not supported" }, id: null });
+    }
     const server = new McpServer({ name: "athletemetrics", version: "1.0.0" }, { instructions: MCP_INSTRUCTIONS });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {

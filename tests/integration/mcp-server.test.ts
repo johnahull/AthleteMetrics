@@ -311,11 +311,12 @@ describe('read tools', () => {
   });
 
   it('writes an audit row per call: user, token, tool, athlete, organization; no free text', async () => {
-    const before = (await db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.coach.id), eq(auditLogs.action, 'mcp_tool_call')))).length;
+    const beforeIds = new Set((await db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.coach.id), eq(auditLogs.action, 'mcp_tool_call')))).map((r) => r.id));
     await call(await connect(tokens['coach:read']), 'get_coaching_notes', { athleteId: u.athlete.id });
     const rows = await db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.coach.id), eq(auditLogs.action, 'mcp_tool_call')));
-    expect(rows.length).toBe(before + 1);
-    const details = JSON.parse(rows[rows.length - 1].details as string);
+    const fresh = rows.filter((r) => !beforeIds.has(r.id));
+    expect(fresh).toHaveLength(1);
+    const details = JSON.parse(fresh[0].details as string);
     expect(details).toMatchObject({ tool: 'get_coaching_notes', athleteId: u.athlete.id, organizationId: orgOn });
     expect(details.tokenId).toBeTruthy();
     expect(JSON.stringify(rows)).not.toContain(SECRET_NOTE);
@@ -368,5 +369,57 @@ describe('create_measurement', () => {
     const [row] = await db.select().from(measurements).where(eq(measurements.id, res.json.id));
     expect(row.submittedBy).toBe(u.orgadmin.id);
     expect(notifyNewMeasurement).not.toHaveBeenCalled();
+  });
+});
+
+describe('review hardening', () => {
+  it('a team row alone does not make someone an athlete of the organization', async () => {
+    const stale = await mkUser('staleteam');
+    await db.insert(userTeams).values({ userId: stale.id, teamId: teamOn, isActive: false });
+    const coachTeam = await mkUser('coachteam');
+    await join(coachTeam.id, orgOn, 'coach');
+    await db.insert(userTeams).values({ userId: coachTeam.id, teamId: teamOn, isActive: true });
+    const client = await connect(tokens['coach:read']);
+    for (const who of [stale, coachTeam]) {
+      const res = await call(client, 'get_athlete_profile', { athleteId: who.id });
+      expect(res.isError).toBe(true);
+      expect(res.text).toBe('Athlete not found');
+    }
+  });
+
+  it('the profile lists only the chosen organization\'s teams and carries no account-level notes', async () => {
+    const [other] = await db.insert(teams).values({ name: `${PREFIX}other team`, organizationId: orgOn2, level: 'College' } as any).returning();
+    await db.insert(userTeams).values({ userId: u.athleteTwo.id, teamId: other.id, isActive: true });
+    await join(u.athleteTwo.id, orgOn, 'athlete');
+    const res = await call(await connect(tokens['mixed:read']), 'get_athlete_profile', { athleteId: u.athleteTwo.id, organizationId: orgOn });
+    expect(res.isError).toBe(false);
+    expect(JSON.stringify(res.json.athlete.teams)).not.toContain('other team');
+    expect(res.json.notes).toBeUndefined();
+    await db.delete(userTeams).where(eq(userTeams.teamId, other.id));
+    await db.delete(teams).where(eq(teams.id, other.id));
+  });
+
+  it('wellness data stays hidden while the organization switch is off, even when rows exist', async () => {
+    await db.insert(wellnessResponses).values({
+      organizationId: orgOn2, templateId: crypto.randomUUID(), userId: u.athleteNW.id, userFullName: 'NW', submittedAt: new Date(), date: new Date().toISOString().slice(0, 10), responses: { sleep: 'bad' },
+    } as any);
+    const client = await connect(tokens['mixed:read']);
+    expect((await call(client, 'get_athlete_profile', { athleteId: u.athleteNW.id, organizationId: orgOn2 })).json.recentWellness).toEqual([]);
+    expect((await call(client, 'get_wellness', { athleteId: u.athleteNW.id, organizationId: orgOn2 })).isError).toBe(true);
+  });
+
+  it('a JSON-RPC batch is refused', async () => {
+    const res = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${tokens['coach:read']}` },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/list' }]),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('an unknown metric in get_leaderboard is a readable error', async () => {
+    const res = await call(await connect(tokens['coach:read']), 'get_leaderboard', { organizationId: orgOn, metric: 'NOT_A_METRIC' });
+    expect(res.isError).toBe(true);
+    expect(res.text).not.toMatch(/tool failed/i);
   });
 });

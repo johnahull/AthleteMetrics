@@ -569,6 +569,9 @@ export function registerMeasurementRoutes(app: Express) {
       );
       res.status(201).json(measurement);
     } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error("Create measurement error:", error);
       if (error instanceof MeasurementCreateDenied) {
         return res.status(error.status).json({ message: error.message });

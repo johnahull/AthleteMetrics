@@ -585,7 +585,11 @@ export async function gatherAthleteExportData(
           })
           .from(userTeams)
           .innerJoin(teams, eq(teams.id, userTeams.teamId))
-          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true))),
+          .where(and(
+            eq(userTeams.userId, athleteId),
+            eq(userTeams.isActive, true),
+            ...(organizationId ? [eq(teams.organizationId, organizationId)] : []),
+          )),
       [] as Array<{ name: string; level: string | null; season: string | null }>,
     ),
     organizationId
