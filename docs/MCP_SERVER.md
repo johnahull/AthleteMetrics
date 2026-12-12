@@ -41,6 +41,7 @@ Results are JSON text. Text people wrote (notes, wellness answers, measurement n
 | `get_measurements` | read | Newest first; verified only unless `includeUnverified`; rows carry `isVerified` and `source` |
 | `get_wellness` | read | Check-ins from the last N days; refused when the organization turned wellness off |
 | `get_coaching_notes` | read | Coaching notes, all categories (including injury and readiness) |
+| `get_benchmark_standing` | read | Which enabled benchmarks (site and custom) the athlete meets: target, value, met, progress |
 | `get_leaderboard` | read | Best verified results for a metric, from this organization's rows |
 | `create_measurement` | read_write | One plain measurement (no event); saved **unverified** |
 
@@ -48,7 +49,7 @@ An athlete in several of your organizations needs `organizationId`. Unknown and 
 
 ## Pushed measurements
 
-`create_measurement` saves the row unverified with `import_source = 'mcp'`, submitted by the token's user. Reports ignore it and the athlete is not notified, and no achievements are checked. The coach reviews it at **Pending AI entries** (`/pending-ai-entries`, or `GET /api/measurements?pendingAiEntries=true`) and verifies it (`POST /api/measurements/bulk-verify`, coaches and org admins in their own organizations); verification sends one notification per athlete and checks achievements. Pushing the same athlete, metric, date and value again returns the existing row (`created: false`).
+`create_measurement` saves the row unverified with `import_source = 'mcp'`, submitted by the token's user. Reports ignore it and the athlete is not notified, and no achievements are checked. The coach reviews it at **Pending AI entries** (`/pending-ai-entries`: the coach Measurements page, `/publish`, is a metric-first ranking view with delete, and the site-admin list is not available to coaches, so the queue has its own small page on the same `pendingAiEntries` filter; or `GET /api/measurements?pendingAiEntries=true`) and verifies it (`POST /api/measurements/bulk-verify`, coaches and org admins in their own organizations); verification sends one notification per athlete and checks achievements. Pushing the same athlete, metric, date and value again returns the existing row (`created: false`).
 
 ## Decisions that override earlier rules (owner decision)
 
@@ -61,7 +62,6 @@ One `audit_logs` row per tool call (`mcp_tool_call`: user, token id, tool, athle
 
 ## Known limits
 
-- `get_benchmark_standing` is not implemented yet.
 - Lists page with `offset` / `nextOffset`, not cursors.
 - No per-IP limit before token authentication.
 
