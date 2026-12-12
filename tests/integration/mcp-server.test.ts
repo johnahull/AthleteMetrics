@@ -29,7 +29,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { db } from '../../packages/api/db';
 import { users, organizations, teams, userTeams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { measurements, athleteNotes, wellnessResponses, auditLogs } from '@shared/schema';
+import { measurements, athleteNotes, wellnessResponses, auditLogs, customBenchmarks, organizationBenchmarks } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { createApiToken } from '../../packages/api/services/api-token-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -186,7 +186,7 @@ describe('POST /mcp transport and authentication', () => {
   it('lists the read tools for a read token and adds create_measurement for read_write', async () => {
     const read = (await (await connect(tokens['coach:read'])).listTools()).tools.map((t) => t.name);
     expect(read).toEqual(expect.arrayContaining([
-      'list_organizations', 'list_athletes', 'list_metrics', 'get_athlete_profile', 'get_measurements', 'get_wellness', 'get_coaching_notes', 'get_leaderboard',
+      'list_organizations', 'list_athletes', 'list_metrics', 'get_athlete_profile', 'get_measurements', 'get_wellness', 'get_coaching_notes', 'get_benchmark_standing', 'get_leaderboard',
     ]));
     expect(read).not.toContain('create_measurement');
     const rw = (await (await connect(tokens['coach:rw'])).listTools()).tools.map((t) => t.name);
@@ -432,5 +432,20 @@ describe('review hardening', () => {
     const board = await call(await connect(tokens['coach:read']), 'get_leaderboard', { organizationId: orgOn, metric: 'FLY10_TIME' });
     expect(JSON.stringify(board.json)).not.toContain('0.5');
     await db.delete(measurements).where(eq(measurements.id, foreign.id));
+  });
+
+  it('get_benchmark_standing reports met / unmet benchmarks for the athlete in the organization', async () => {
+    const [b] = await db.insert(customBenchmarks).values({
+      organizationId: orgOn, metricCode: 'FLY10_TIME', name: `${PREFIX}fly standard`, isActive: true, comparisonOperator: 'lte', benchmarkValue: '1.300',
+    } as any).returning();
+    await db.insert(organizationBenchmarks).values({ organizationId: orgOn, benchmarkId: b.id, benchmarkType: 'custom', isEnabled: true, displayOrder: 1 } as any);
+    const client = await connect(tokens['coach:read']);
+    const res = await call(client, 'get_benchmark_standing', { athleteId: u.athlete.id, metric: 'FLY10_TIME' });
+    expect(res.isError).toBe(false);
+    expect(res.json.benchmarks.find((x: any) => x.benchmarkId === b.id)).toMatchObject({ metricCode: 'FLY10_TIME', isMet: true });
+    const foreign = await call(client, 'get_benchmark_standing', { athleteId: u.athleteOff.id });
+    expect(foreign.isError).toBe(true);
+    await db.delete(organizationBenchmarks).where(eq(organizationBenchmarks.benchmarkId, b.id));
+    await db.delete(customBenchmarks).where(eq(customBenchmarks.id, b.id));
   });
 });

@@ -18,6 +18,7 @@ import { MeasurementValueValidationError } from "@shared/measurement-value-valid
 import { MeasurementService, AI_IMPORT_SOURCE, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
 import { PairedInputValidationError } from "../services/paired-input-compute";
 import { MetricService } from "../services/metric-service";
+import { BenchmarkService } from "../services/benchmark-service";
 import { AnalyticsService } from "../services/analytics-service";
 import { gatherAthleteExportData, renderJson } from "../services/llm-export-service";
 import { listAthleteNotes } from "../services/athlete-note-service";
@@ -34,6 +35,7 @@ export interface McpContext {
 
 const measurementService = new MeasurementService();
 const metricService = new MetricService();
+const benchmarkService = new BenchmarkService();
 const analyticsService = new AnalyticsService();
 
 const uuid = z.string().uuid();
@@ -237,6 +239,16 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
         id: n.id, observedOn: n.observedOn, category: n.category, flagged: n.flagged, authorName: n.authorName, eventName: n.eventName, untrustedText: n.body,
       })),
     };
+  });
+
+  tool("get_benchmark_standing", {
+    title: "Get benchmark standing",
+    description: "Which of the organization's enabled benchmarks (site and custom) the athlete meets, from their latest results: benchmark, target, athlete value, met or not, progress. Optionally one metric.",
+    inputSchema: { athleteId: uuid, organizationId: optionalOrganizationId, metric: metricCode.optional() },
+  }, async (args, scope) => {
+    const org = await resolveAthlete(args.athleteId, scope, args.organizationId);
+    const status = await benchmarkService.getAthleteBenchmarkStatus(args.athleteId, org.id);
+    return { benchmarks: args.metric ? status.filter((b) => b.metricCode === args.metric) : status };
   });
 
   tool("get_leaderboard", {
