@@ -25,7 +25,7 @@ test.describe('API tokens', () => {
 
     test.skip(!password, 'TESTING_PASSWORD or STAGING_PASSWORD is not set');
     const card = page.getByTestId('api-tokens-card');
-    if (!(await card.isVisible({ timeout: 10000 }).catch(() => false))) {
+    if (!(await card.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) {
       test.skip(true, 'The default E2E user is not a coach or org admin, so it cannot hold API tokens');
     }
 
@@ -61,6 +61,9 @@ test.describe('API tokens', () => {
 });
 
 test.describe('Pending AI entries', () => {
+  // The app's service worker serves these fetches, which page.route cannot intercept
+  test.use({ serviceWorkers: 'block' });
+
   test('verify the selected entries and refresh the list', async ({ page }) => {
     await loginAsDefaultUser(page);
 
