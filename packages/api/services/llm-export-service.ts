@@ -525,7 +525,7 @@ const MEASUREMENT_HISTORY_LIMIT = 1000;
 export async function gatherAthleteExportData(
   athleteId: string,
   organizationId: string | null,
-  opts: { monthsBack?: number } = {},
+  opts: { monthsBack?: number; verifiedOnly?: boolean } = {},
 ): Promise<AthleteExportData> {
   const monthsBack = opts.monthsBack ?? 12;
   // Calendar-month arithmetic in UTC, without the month-end rollover bug.
@@ -613,6 +613,8 @@ export async function gatherAthleteExportData(
         if (organizationId) {
           conditions.push(eq(measurements.organizationId, organizationId));
         }
+        // MCP reads: agent-pushed and self-entered rows wait for a coach, so they are not a current result
+        if (opts.verifiedOnly) conditions.push(eq(measurements.isVerified, true));
         // Cap the 12-month window: an athlete testing ~weekly across 8 metrics
         // would produce ~400 rows. 1000 gives plenty of headroom while keeping
         // the export bounded in both memory and Markdown size.

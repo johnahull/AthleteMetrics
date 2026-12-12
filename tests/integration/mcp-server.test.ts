@@ -422,4 +422,15 @@ describe('review hardening', () => {
     expect(res.isError).toBe(true);
     expect(res.text).not.toMatch(/tool failed/i);
   });
+
+  it('the profile and the leaderboard count only verified rows of the chosen organization', async () => {
+    const res = await call(await connect(tokens['coach:read']), 'get_athlete_profile', { athleteId: u.athlete.id });
+    const values = JSON.stringify(res.json);
+    expect(values).not.toContain('1.100'); // the unverified agent row
+    const [foreign] = await db.insert(measurements).values({ userId: u.athleteTwo.id, submittedBy: u.mixed.id, isVerified: true, verifiedBy: u.mixed.id, date: '2026-11-05', age: 18, metric: 'FLY10_TIME', value: '0.500', units: 's', organizationId: orgOn2 } as any).returning();
+    await join(u.athleteTwo.id, orgOn, 'athlete').catch(() => undefined);
+    const board = await call(await connect(tokens['coach:read']), 'get_leaderboard', { organizationId: orgOn, metric: 'FLY10_TIME' });
+    expect(JSON.stringify(board.json)).not.toContain('0.5');
+    await db.delete(measurements).where(eq(measurements.id, foreign.id));
+  });
 });
