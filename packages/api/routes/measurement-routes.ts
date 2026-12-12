@@ -19,6 +19,7 @@ import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import {
   getOrgRole,
   isMeasurementWriterRole,
+  writerOrgIds,
   canVerifyMeasurement,
   canUseBatchEndpoint,
   canQueryCrossOrganization,
@@ -113,6 +114,8 @@ const measurementQuerySchema = z.object({
   dateFrom: dateStringSchema.optional(),
   dateTo: dateStringSchema.optional(),
   includeUnverified: z.enum(['true', 'false']).optional(),
+  // The coach's review queue of AI-pushed rows (AM-FEAT-036)
+  pendingAiEntries: z.enum(['true', 'false']).optional(),
   includeUnknownBirthYear: z
     .string()
     .transform(val => val === 'true')
@@ -238,6 +241,7 @@ export function registerMeasurementRoutes(app: Express) {
         ...(validatedParams.dateFrom && { dateFrom: validatedParams.dateFrom }),
         ...(validatedParams.dateTo && { dateTo: validatedParams.dateTo }),
         includeUnverified: validatedParams.includeUnverified === 'true',
+        ...(validatedParams.pendingAiEntries === 'true' && { pendingAiEntries: true }),
         ...(validatedParams.includeUnknownBirthYear !== undefined && { includeUnknownBirthYear: validatedParams.includeUnknownBirthYear }),
         ...(validatedParams.birthYearFrom !== undefined && { birthYearFrom: validatedParams.birthYearFrom }),
         ...(validatedParams.birthYearTo !== undefined && { birthYearTo: validatedParams.birthYearTo }),
@@ -949,13 +953,25 @@ export function registerMeasurementRoutes(app: Express) {
   });
 
   /**
-   * Bulk verify measurements (site admins only)
+   * Bulk verify measurements (site admins anywhere; coaches and org admins in the organizations where they are one).
+   * A row outside the caller's writer organizations fails per row as "Measurement not found".
    */
-  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireSiteAdmin, async (req, res) => {
+  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
         return res.status(401).json({ message: "User not authenticated" });
+      }
+
+      // The role that counts is the one in each row's organization (issue #514), so the caller's writer organizations
+      // are resolved once and the service checks every row against them
+      let writerOrganizations: Set<string> | undefined;
+      if (!isSiteAdmin(user)) {
+        const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
+        writerOrganizations = await writerOrgIds(user, memberships.map((m: { organizationId: string }) => m.organizationId));
+        if (writerOrganizations.size === 0) {
+          return res.status(403).json({ message: "Only coaches and administrators can verify measurements" });
+        }
       }
 
       // Validate request body
@@ -966,13 +982,8 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBody = bodySchema.parse(req.body);
       const { measurementIds } = validatedBody;
 
-      // Call bulk verify service method
-      // Site admins can verify across organizations, so pass undefined for expectedOrganizationId
-      const result = await measurementService.bulkVerify(
-        measurementIds,
-        user.id,
-        undefined // Site admins bypass org restriction
-      );
+      // No single expected organization: site admins verify anywhere, others anywhere in writerOrganizations
+      const result = await measurementService.bulkVerify(measurementIds, user.id, undefined, writerOrganizations);
 
       // Create audit log for bulk verify operation
       if (result.success > 0 || result.failed > 0) {

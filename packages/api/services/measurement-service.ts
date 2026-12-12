@@ -140,6 +140,9 @@ export interface MeasurementWriteOptions {
   expectedOrganizationId?: string | null;
 }
 
+/** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
+export const AI_IMPORT_SOURCE = 'mcp';
+
 export interface MeasurementFilters {
   userId?: string;
   athleteId?: string;
@@ -157,6 +160,8 @@ export interface MeasurementFilters {
   gender?: string;
   position?: string;
   includeUnverified?: boolean;
+  /** Only unverified rows an AI agent pushed (importSource 'mcp'): the coach's review queue. Ignores includeUnverified. */
+  pendingAiEntries?: boolean;
   includeUnknownBirthYear?: boolean;
   limit?: number;
   offset?: number;
@@ -672,6 +677,17 @@ export class MeasurementService {
       return result;
     }
 
+    await this.runRecordedSideEffects(newMeasurement, submittedBy);
+
+    return result;
+  }
+
+  /**
+   * Achievements and the athlete notification for a recorded measurement. Runs after the write has committed; a failure
+   * is logged and never undoes the write. createMeasurement calls it at once; an AI-pushed ('mcp') row skips it there
+   * and gets it when a coach verifies the row (verifyMeasurement / bulkVerify).
+   */
+  private async runRecordedSideEffects(newMeasurement: Measurement, submittedBy: string): Promise<void> {
     // ACHIEVEMENTS: Check for newly unlocked achievements AFTER transaction commits
     // This ensures measurement data is persisted before checking achievements
     // Wrapped in try/catch so achievement failures don't affect measurement creation
@@ -703,8 +719,6 @@ export class MeasurementService {
         date: newMeasurement.date,
       }).catch(err => console.error('Measurement notification failed:', err));
     }
-
-    return result;
   }
 
   /**
@@ -1320,6 +1334,7 @@ export class MeasurementService {
       });
       if (!wasVerified) {
         await this.recalculateAfterVerificationChange([result]);
+        if (result.importSource === AI_IMPORT_SOURCE) await this.runRecordedSideEffects(result, verifiedBy);
       }
       return result;
     } catch (error) {
@@ -1348,12 +1363,15 @@ export class MeasurementService {
    * @param measurementIds Array of measurement IDs to verify
    * @param verifiedByUserId User ID of verifier
    * @param expectedOrganizationId Optional organization ID for IDOR protection (site admins pass undefined)
+   * @param allowedOrganizationIds Organizations the caller may verify in (coaches / org admins: where they are writers).
+   *   A row outside them, or with no organization, answers "Measurement not found" like a missing row. Undefined: no limit.
    * @returns Result with success count and errors
    */
   async bulkVerify(
     measurementIds: string[],
     verifiedByUserId: string,
-    expectedOrganizationId?: string
+    expectedOrganizationId?: string,
+    allowedOrganizationIds?: ReadonlySet<string>
   ): Promise<{ success: number; failed: number; errors: Array<{ id: string; message: string }> }> {
     const errors: Array<{ id: string; message: string }> = [];
 
@@ -1384,6 +1402,11 @@ export class MeasurementService {
           // Defense-in-depth: Verify organization ownership
           if (expectedOrganizationId && measurement.organizationId !== expectedOrganizationId) {
             errors.push({ id, message: 'Access denied - measurement belongs to different organization' });
+            continue;
+          }
+
+          if (allowedOrganizationIds && !(measurement.organizationId && allowedOrganizationIds.has(measurement.organizationId))) {
+            errors.push({ id, message: 'Measurement not found' });
             continue;
           }
 
@@ -1422,6 +1445,9 @@ export class MeasurementService {
         };
       });
       await this.recalculateAfterVerificationChange(changed);
+      for (const row of changed) {
+        if (row.importSource === AI_IMPORT_SOURCE) await this.runRecordedSideEffects(row, verifiedByUserId);
+      }
       return outcome;
     } catch (error) {
       // Transaction failed - all measurements failed
@@ -1776,7 +1802,9 @@ export class MeasurementService {
       conditions.push(lte(measurements.date, dateOnly));
     }
 
-    if (!filters?.includeUnverified) {
+    if (filters?.pendingAiEntries) {
+      conditions.push(eq(measurements.isVerified, false), eq(measurements.importSource, AI_IMPORT_SOURCE));
+    } else if (!filters?.includeUnverified) {
       conditions.push(eq(measurements.isVerified, true));
     }
 
