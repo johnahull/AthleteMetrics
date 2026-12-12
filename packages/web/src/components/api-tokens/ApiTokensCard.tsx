@@ -19,7 +19,7 @@ export function ApiTokensCard() {
   const { userOrganizations } = useAuth();
   const { toast } = useToast();
   const canHaveTokens = !!userOrganizations?.some((o) => o.role === "coach" || o.role === "org_admin");
-  const { data } = useApiTokens(canHaveTokens);
+  const { data, isLoading, isError } = useApiTokens(canHaveTokens);
   const create = useCreateApiToken();
   const revoke = useRevokeApiToken();
 
@@ -34,11 +34,13 @@ export function ApiTokensCard() {
   if (!canHaveTokens) return null;
 
   const reset = () => {
+    create.reset(); // the mutation state holds the token too
     setName(""); setScope("read"); setDays(90); setPassword(""); setError(null); setSecret(null);
   };
   const onOpenChange = (next: boolean) => {
+    if (!next && secret) return; // the secret is shown once: only Done closes the dialog
     setOpen(next);
-    if (!next) reset(); // the secret is never kept once the dialog closes
+    if (!next) reset();
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -87,7 +89,11 @@ export function ApiTokensCard() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {tokens.length === 0 ? (
+        {isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading tokens...</p>
+        ) : isError ? (
+          <p role="alert" className="text-sm text-destructive">Could not load your tokens. Reload the page to try again.</p>
+        ) : tokens.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="no-api-tokens">No active tokens.</p>
         ) : (
           <TokenList tokens={tokens} onRevoke={handleRevoke} />
@@ -95,7 +101,7 @@ export function ApiTokensCard() {
       </CardContent>
 
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
+        <DialogContent className={secret ? "[&>button]:hidden" : undefined}>
           {secret ? (
             <>
               <DialogHeader>
@@ -120,7 +126,7 @@ export function ApiTokensCard() {
                 </div>
               </div>
               <DialogFooter>
-                <Button onClick={() => onOpenChange(false)}>Done</Button>
+                <Button onClick={() => { setOpen(false); reset(); }}>Done</Button>
               </DialogFooter>
             </>
           ) : (

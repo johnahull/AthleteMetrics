@@ -7,16 +7,21 @@ import PendingAiEntries from "../pending-ai-entries";
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 
-let mockOrgs: any[];
-vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u1" }, userOrganizations: mockOrgs, organizationContext: null }) }));
+let mockOrgs: any[] | null;
+let orgsLoading = false;
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ user: { id: "u1" }, userOrganizations: mockOrgs, organizationContext: null, isLoading: false, organizationsLoading: orgsLoading }),
+}));
 
 let rows: any[];
+let failed = false;
+const refetch = vi.fn();
 const orgSeen = vi.fn();
 const verify = vi.fn();
 vi.mock("@/lib/api-tokens-api", () => ({
   usePendingAiEntries: (orgId: string) => {
     orgSeen(orgId);
-    return { data: rows, isSuccess: true };
+    return failed ? { data: undefined, isSuccess: false, isError: true, refetch } : { data: rows, isSuccess: true, isError: false, refetch };
   },
   useBulkVerify: () => ({ mutateAsync: verify, isPending: false }),
   errorMessage: (e: Error) => e.message,
@@ -29,6 +34,8 @@ const row = (id: string, name: string, over = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  failed = false;
+  orgsLoading = false;
   mockOrgs = [{ organizationId: "o1", organizationName: "Org One", role: "coach" }];
   rows = [row("m1", "Ann Athlete"), row("m2", "Bob Athlete")];
 });
@@ -68,8 +75,40 @@ describe("PendingAiEntries page", () => {
     const { unmount } = render(<PendingAiEntries />);
     expect(screen.queryByLabelText("Organization")).not.toBeInTheDocument();
     unmount();
-    mockOrgs = [...mockOrgs, { organizationId: "o2", organizationName: "Org Two", role: "org_admin" }, { organizationId: "o3", organizationName: "Kid Org", role: "athlete" }];
+    mockOrgs = [...(mockOrgs ?? []), { organizationId: "o2", organizationName: "Org Two", role: "org_admin" }, { organizationId: "o3", organizationName: "Kid Org", role: "athlete" }];
     render(<PendingAiEntries />);
     expect(screen.getByLabelText("Organization")).toBeInTheDocument();
+  });
+
+  it("shows a message, not an empty review page, to a user with no coach organization", () => {
+    mockOrgs = [{ organizationId: "o3", organizationName: "Kid Org", role: "athlete" }];
+    render(<PendingAiEntries />);
+    expect(screen.getByTestId("not-a-coach")).toBeInTheDocument();
+    expect(orgSeen).not.toHaveBeenCalledWith("o3");
+  });
+
+  it("shows an error with retry when the list fails to load", () => {
+    failed = true;
+    render(<PendingAiEntries />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load/i);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+
+  it("waits for the memberships before deciding the user is not a coach", () => {
+    mockOrgs = null;
+    orgsLoading = true;
+    render(<PendingAiEntries />);
+    expect(screen.queryByTestId("not-a-coach")).not.toBeInTheDocument();
+  });
+
+  it("passes every selected id to the verify call (the hook splits them into batches)", async () => {
+    rows = Array.from({ length: 150 }, (_, i) => row(`m${i}`, `Athlete ${i}`));
+    verify.mockResolvedValue({ verified: 150, failed: 0 });
+    render(<PendingAiEntries />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: /Verify selected \(150\)/ }));
+    await waitFor(() => expect(verify.mock.calls[0][0]).toHaveLength(150));
   });
 });

@@ -12,18 +12,20 @@ vi.mock("@/lib/organization-api", () => ({ useUpdateOrgAdminSettings: () => ({ m
 
 const revoke = vi.fn();
 let orgTokens: any[];
+let query: { isLoading: boolean; isError: boolean };
 vi.mock("@/lib/api-tokens-api", () => ({
-  useOrgApiTokens: () => ({ data: { tokens: orgTokens } }),
+  useOrgApiTokens: () => ({ data: query.isError || query.isLoading ? undefined : { tokens: orgTokens }, ...query }),
   useRevokeOrgApiToken: () => ({ mutateAsync: revoke, isPending: false }),
   errorMessage: (e: Error) => e.message,
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  query = { isLoading: false, isError: false };
   update.mockResolvedValue({});
   revoke.mockResolvedValue(undefined);
   orgTokens = [
-    { id: "t1", name: "Coach laptop", ownerName: "Jo Coach", tokenPrefix: "amt_zz99", scope: "read_write",
+    { id: "t1", name: "Coach laptop", ownerName: "Jo Coach", tokenPrefix: "am_pat_zz99", scope: "read_write",
       lastUsedAt: null, expiresAt: "2027-03-01T00:00:00.000Z", createdAt: "2026-12-01T00:00:00.000Z" },
   ];
 });
@@ -36,8 +38,10 @@ describe("McpAccessCard", () => {
 
     fireEvent.click(toggle);
     expect(update).not.toHaveBeenCalled();
-    expect(screen.getByText(/including minors' wellness and injury notes/i)).toBeInTheDocument();
-    expect(screen.getByText(/responsible for notifying parents/i)).toBeInTheDocument();
+    expect(screen.getByText(/coaching notes including injury and readiness notes, some about minors/i)).toBeInTheDocument();
+    expect(screen.getByText(/no per-athlete AI or parental-consent check applies/i)).toBeInTheDocument();
+    expect(screen.getByText(/responsible for informing parents and guardians/i)).toBeInTheDocument();
+    expect(screen.getByText(/time of it are recorded/i)).toBeInTheDocument();
 
     const enable = screen.getByRole("button", { name: "Enable AI agent access" });
     expect(enable).toBeDisabled();
@@ -56,5 +60,17 @@ describe("McpAccessCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Revoke Coach laptop" }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("t1"));
+  });
+
+  it("does not claim there are no tokens while loading or after an error", () => {
+    query = { isLoading: true, isError: false };
+    const { unmount } = render(<McpAccessCard organizationId="o1" mcpEnabled={true} />);
+    expect(screen.getByText(/loading tokens/i)).toBeInTheDocument();
+    expect(screen.queryByText("No active tokens.")).not.toBeInTheDocument();
+    unmount();
+    query = { isLoading: false, isError: true };
+    render(<McpAccessCard organizationId="o1" mcpEnabled={true} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not load/i);
+    expect(screen.queryByText("No active tokens.")).not.toBeInTheDocument();
   });
 });

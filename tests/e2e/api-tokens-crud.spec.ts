@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import { loginAsDefaultUser } from './helpers/auth';
-import { getUserByRole } from './fixtures/test-users';
 
 /**
  * AI AGENT ACCESS E2E Tests (AM-FEAT-036)
@@ -16,11 +15,15 @@ import { getUserByRole } from './fixtures/test-users';
 
 const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
 
+// loginAsDefaultUser signs in with the shared TESTING_/STAGING_ credentials, so tokens need that user's real password
+const password = process.env.TESTING_PASSWORD || process.env.STAGING_PASSWORD || '';
+
 test.describe('API tokens', () => {
   test('create a token, see it once, then revoke it', async ({ page }) => {
     await loginAsDefaultUser(page);
     await page.goto(`${BASE_URL}/notification-settings`);
 
+    test.skip(!password, 'TESTING_PASSWORD or STAGING_PASSWORD is not set');
     const card = page.getByTestId('api-tokens-card');
     if (!(await card.isVisible({ timeout: 10000 }).catch(() => false))) {
       test.skip(true, 'The default E2E user is not a coach or org admin, so it cannot hold API tokens');
@@ -30,7 +33,7 @@ test.describe('API tokens', () => {
     await page.getByTestId('create-api-token').click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Name').fill(name);
-    await dialog.getByLabel('Account password').fill(getUserByRole('site_admin').password);
+    await dialog.getByLabel('Account password').fill(password);
     await dialog.getByTestId('submit-api-token').click();
 
     // The secret and the command are shown once
@@ -79,7 +82,9 @@ test.describe('Pending AI entries', () => {
 
     await page.goto(`${BASE_URL}/pending-ai-entries`);
     const rows = page.getByTestId('pending-entry-row');
-    test.skip((await rows.count()) === 0 && (await page.getByTestId('no-pending-entries').isVisible()), 'The default E2E user has no coach or org admin organization');
+    const notACoach = page.getByTestId('not-a-coach');
+    await expect(rows.first().or(notACoach)).toBeVisible({ timeout: 15000 });
+    test.skip(await notACoach.isVisible(), 'The default E2E user is not a coach or org admin of any organization');
     await expect(rows).toHaveCount(2);
 
     await expect(page.getByTestId('verify-selected')).toBeDisabled();

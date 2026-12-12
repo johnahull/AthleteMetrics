@@ -56,6 +56,9 @@ async function getJson<T>(url: string): Promise<T> {
   return response.json();
 }
 
+/** The server accepts at most this many ids per bulk-verify call */
+export const BULK_VERIFY_MAX = 100;
+
 const tokensKey = ["/api/api-tokens"] as const;
 const orgTokensKey = (organizationId: string) => ["/api/organizations", organizationId, "api-tokens"] as const;
 export const pendingAiKey = (organizationId: string) => ["/api/measurements", "pending-ai", organizationId] as const;
@@ -73,11 +76,21 @@ export function useCreateApiToken() {
   });
 }
 
-export function useRevokeApiToken() {
+/** A token covers all its owner's organizations, so a revoke anywhere changes both the personal and the org lists */
+function useInvalidateTokenLists() {
   const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: tokensKey }),
+      queryClient.invalidateQueries({ queryKey: ["/api/organizations"] }),
+    ]);
+}
+
+export function useRevokeApiToken() {
+  const invalidate = useInvalidateTokenLists();
   return useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/api-tokens/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: tokensKey }),
+    onSuccess: invalidate,
   });
 }
 
@@ -90,10 +103,10 @@ export function useOrgApiTokens(organizationId: string, enabled = true) {
 }
 
 export function useRevokeOrgApiToken(organizationId: string) {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateTokenLists();
   return useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/organizations/${organizationId}/api-tokens/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: orgTokensKey(organizationId) }),
+    onSuccess: invalidate,
   });
 }
 
@@ -109,9 +122,22 @@ export function useBulkVerify(organizationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (measurementIds: string[]) => {
-      // 207 (partial) is a success status for apiRequest
-      return (await apiRequest("POST", "/api/measurements/bulk-verify", { measurementIds })).json() as Promise<BulkVerifyResult>;
+      const total: BulkVerifyResult = { verified: 0, failed: 0, errors: [] };
+      for (let i = 0; i < measurementIds.length; i += BULK_VERIFY_MAX) {
+        // 207 (partial) is a success status for apiRequest
+        const res = await apiRequest("POST", "/api/measurements/bulk-verify", { measurementIds: measurementIds.slice(i, i + BULK_VERIFY_MAX) });
+        const part = (await res.json()) as BulkVerifyResult;
+        total.verified += part.verified;
+        total.failed += part.failed;
+        total.errors!.push(...(part.errors ?? []));
+      }
+      return total;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: pendingAiKey(organizationId) }),
+    // Settled, not success: earlier batches may have been verified before a later one failed
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: pendingAiKey(organizationId) }),
+        queryClient.invalidateQueries({ queryKey: ["/api/measurements"] }),
+      ]),
   });
 }

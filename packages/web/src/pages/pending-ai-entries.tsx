@@ -22,13 +22,13 @@ const calendarDay = (value: string) => {
 };
 
 export default function PendingAiEntriesPage() {
-  const { userOrganizations, organizationContext } = useAuth();
+  const { userOrganizations, organizationContext, isLoading: authLoading, organizationsLoading } = useAuth();
   const { toast } = useToast();
   const orgs = (userOrganizations ?? []).filter((o) => o.role === "coach" || o.role === "org_admin");
   const [chosen, setChosen] = useState<string | undefined>();
   const organizationId = chosen ?? orgs.find((o) => o.organizationId === organizationContext)?.organizationId ?? orgs[0]?.organizationId;
 
-  const { data: rows, isSuccess } = usePendingAiEntries(organizationId);
+  const { data: rows, isSuccess, isError, refetch } = usePendingAiEntries(organizationId);
   const bulkVerify = useBulkVerify(organizationId ?? "");
   const [selected, setSelected] = useState<string[]>([]);
 
@@ -57,6 +57,17 @@ export default function PendingAiEntriesPage() {
       toast({ title: "Error", description: errorMessage(err, "Failed to verify the entries"), variant: "destructive" });
     }
   };
+
+  if (authLoading || organizationsLoading) {
+    return <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
+  }
+  if (orgs.length === 0) {
+    return (
+      <p className="p-6 text-sm text-muted-foreground" data-testid="not-a-coach">
+        Pending AI entries are for coaches and organization admins.
+      </p>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 px-4 py-6">
@@ -87,7 +98,7 @@ export default function PendingAiEntriesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle>Waiting for review</CardTitle>
-              <CardDescription>{isSuccess ? `${pending.length} ${pending.length === 1 ? "entry" : "entries"}` : "Loading..."}</CardDescription>
+              <CardDescription>{isSuccess ? `${pending.length} ${pending.length === 1 ? "entry" : "entries"}` : isError ? "Could not load" : "Loading..."}</CardDescription>
             </div>
             <Button onClick={verify} disabled={chosenIds.length === 0 || bulkVerify.isPending} data-testid="verify-selected">
               {bulkVerify.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -96,7 +107,12 @@ export default function PendingAiEntriesPage() {
           </div>
         </CardHeader>
         <CardContent className="px-3 sm:px-6">
-          {isSuccess && pending.length === 0 ? (
+          {isError ? (
+            <div role="alert" className="space-y-2 text-sm">
+              <p className="text-destructive">Could not load the pending entries.</p>
+              <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>
+            </div>
+          ) : isSuccess && pending.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="no-pending-entries">No entries waiting for review.</p>
           ) : (
             <Table>

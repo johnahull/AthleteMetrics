@@ -15,7 +15,7 @@ import { TokenList } from "./TokenTable";
 export function McpAccessCard({ organizationId, mcpEnabled }: { organizationId: string; mcpEnabled: boolean }) {
   const { toast } = useToast();
   const update = useUpdateOrgAdminSettings(organizationId);
-  const { data } = useOrgApiTokens(organizationId);
+  const { data, isLoading, isError } = useOrgApiTokens(organizationId);
   const revoke = useRevokeOrgApiToken(organizationId);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -63,7 +63,11 @@ export function McpAccessCard({ organizationId, mcpEnabled }: { organizationId: 
 
         <div>
           <h3 className="mb-1 text-sm font-medium">Members' active tokens</h3>
-          {tokens.length === 0 ? (
+          {isLoading ? (
+            <p className="text-sm text-muted-foreground">Loading tokens...</p>
+          ) : isError ? (
+            <p role="alert" className="text-sm text-destructive">Could not load the members' tokens. Reload the page to try again.</p>
+          ) : tokens.length === 0 ? (
             <p className="text-sm text-muted-foreground">No active tokens.</p>
           ) : (
             <TokenList tokens={tokens} onRevoke={handleRevoke} />
@@ -76,8 +80,10 @@ export function McpAccessCard({ organizationId, mcpEnabled }: { organizationId: 
           <DialogHeader>
             <DialogTitle>Before you turn on AI agent access</DialogTitle>
             <DialogDescription>
-              The organization's athletes' data, including minors' wellness and injury notes, will go to the AI provider each
-              member chooses. The organization is responsible for notifying parents. By accepting, you accept this for the organization.
+              The organization's athletes' data (measurements, profiles, wellness responses, and coaching notes including injury
+              and readiness notes, some about minors) will be sent to the AI provider each member chooses. No per-athlete AI or
+              parental-consent check applies to MCP. The organization is responsible for informing parents and guardians. Your
+              acceptance, as the organization admin, and the time of it are recorded.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-start gap-2">
