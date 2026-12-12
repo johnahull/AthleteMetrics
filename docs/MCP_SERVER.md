@@ -58,7 +58,7 @@ An athlete in several of your organizations needs `organizationId`. Unknown and 
 
 ## Audit and privacy
 
-One `audit_logs` row per tool call (`mcp_tool_call`: user, token id, tool, athlete, organization; no free text). The request logger prints only `/api` paths, so the Authorization header and tool output are not logged. Calls rejected by the SDK before a tool runs (invalid arguments, unknown tool) leave no audit row. Tokens belong to coaches, so COPPA export, deletion and profile merge need no step: the table cascades on user delete.
+One `audit_logs` row per tool call (`mcp_tool_call`, resource type `user`: user, token id, tool, athlete, organization in details; no free text). Migration 0196 adds `mcp_tool_call`, `org_mcp_enabled` and `org_mcp_disabled` to the audit action CHECK. The request logger prints only `/api` paths, so the Authorization header and tool output are not logged. Calls rejected by the SDK before a tool runs (invalid arguments, unknown tool) leave no audit row. Tokens belong to coaches, so COPPA export, deletion and profile merge need no step: the table cascades on user delete.
 
 ## Known limits
 
