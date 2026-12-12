@@ -24,6 +24,17 @@ export const MCP_INSTRUCTIONS = [
 const enabled = (req: Request, res: Response, next: NextFunction) =>
   process.env.MCP_ENABLED === "true" ? next() : res.status(404).json({ message: "Not found" });
 
+// Per IP, before authentication: only failed requests count, so a flood of bad tokens is throttled
+// without limiting an agent that authenticates
+const failedAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  skipSuccessfulRequests: true,
+  message: { jsonrpc: "2.0", error: { code: -32029, message: "Too many requests, please try again later." }, id: null },
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+});
+
 // Per token, after authentication: an agent loop makes many small requests
 const tokenLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -38,7 +49,7 @@ const methodNotAllowed = (_req: Request, res: Response) =>
   res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
 
 export function registerMcpRoutes(app: Express) {
-  app.post("/mcp", enabled, requireApiToken, tokenLimiter, async (req, res) => {
+  app.post("/mcp", enabled, failedAuthLimiter, requireApiToken, tokenLimiter, async (req, res) => {
     // Batching was removed from the protocol (2025-06-18); refusing it keeps one request = one tool call for the limiter
     if (Array.isArray(req.body)) {
       return res.status(400).json({ jsonrpc: "2.0", error: { code: -32600, message: "Batch requests are not supported" }, id: null });

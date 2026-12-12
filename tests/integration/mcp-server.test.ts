@@ -448,4 +448,15 @@ describe('review hardening', () => {
     await db.delete(organizationBenchmarks).where(eq(organizationBenchmarks.benchmarkId, b.id));
     await db.delete(customBenchmarks).where(eq(customBenchmarks.id, b.id));
   });
+
+  it('bad tokens are throttled per IP after 60 failures', async () => {
+    const hit = () => fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer am_pat_' + 'x'.repeat(43) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    let last = 0;
+    for (let i = 0; i < 62; i++) last = (await hit()).status;
+    expect(last).toBe(429);
+  });
 });
