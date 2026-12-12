@@ -22,6 +22,7 @@ import bcrypt from 'bcrypt';
 import { eq, and } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
+import { createApiToken, ApiTokenPasswordChangedError } from '../../packages/api/services/api-token-service';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { apiTokens, auditLogs } from '@shared/schema';
@@ -154,7 +155,12 @@ describe('POST /api/api-tokens', () => {
     const ok = await create(who, { scope: 'read_write', expiresInDays: 30 });
     expect(ok.status).toBe(201);
     expect(ok.body.apiToken.scope).toBe('read_write');
-    expect((await create(who, { expiresInDays: 365 })).status).toBe(201);
+    const days = (t: any) => Math.round((new Date(t.expiresAt).getTime() - Date.now()) / 86_400_000);
+    expect(days(ok.body.apiToken)).toBe(30);
+    const year = await create(who, { expiresInDays: 365 });
+    expect(year.status).toBe(201);
+    expect(days(year.body.apiToken)).toBe(365);
+    expect(days((await create(who)).body.apiToken)).toBe(90); // the default
     expect((await create(who, { expiresInDays: 7 })).status).toBe(400);
     expect((await create(who, { scope: 'admin' })).status).toBe(400);
     expect((await create(who, { userId: u.coach2.id })).status).toBe(400);
@@ -351,8 +357,8 @@ describe('more guards', () => {
     await as(who);
     await db.update(users).set({ password: 'INVITATION_PENDING' }).where(eq(users.id, who.id));
     const res = await create(who);
-    expect([400, 403]).toContain(res.status);
-    if (res.status === 400) expect(res.body.message).toMatch(/set a password/i);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/set a password/i);
   });
 
   it('soft-deleting the user revokes their tokens', async () => {
@@ -386,5 +392,33 @@ describe('more guards', () => {
     const res = await request(app).patch(`/api/organizations/${orgB}/org-settings`).set('Cookie', await as(u.orgadminA)).send({ mcpEnabled: true, mcpNoticeAccepted: true });
     expect([403, 404]).toContain(res.status);
     expect((await storage.getOrganization(orgB))?.mcpEnabled).toBe(false);
+  });
+});
+
+describe('review hardening', () => {
+  it('a site_admin membership role alone is not a token user, and inactive accounts cannot create', async () => {
+    const siteRole = await mkUser('siterole');
+    await join(siteRole.id, orgB, 'site_admin');
+    expect((await create(siteRole)).status).toBe(403);
+    const gone = await mkUser('inactive');
+    await join(gone.id, orgB, 'coach');
+    await as(gone);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id));
+    expect((await create(gone)).status).toBe(403);
+  });
+
+  it('a password change between the check and the insert refuses the token (no token survives it)', async () => {
+    const who = await mkUser('racer');
+    await join(who.id, orgB, 'coach');
+    const staleHash = (await storage.getUser(who.id))!.password!;
+    await storage.updateUserPassword(who.id, 'AnotherPass456!');
+    await expect(createApiToken(who.id, { name: 'late', scope: 'read', expiresInDays: 30 }, staleHash)).rejects.toThrow(ApiTokenPasswordChangedError);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).toHaveLength(0);
+  });
+
+  it('the Bearer scheme is case-insensitive', async () => {
+    const t = await mkToken(u.coach2.id);
+    const res = await request(app).get('/__test/token-probe').set('Authorization', `bearer ${t.raw}`);
+    expect(res.status).toBe(200);
   });
 });
