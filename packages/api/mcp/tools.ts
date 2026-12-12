@@ -97,8 +97,8 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
           await storage.createAuditLog({
             userId: user.id,
             action: "mcp_tool_call",
-            resourceType: "mcp_tool",
-            resourceId: name,
+            resourceType: "user", // an allowed audit resource type; the tool name is in details
+            resourceId: user.id,
             details: JSON.stringify({ tool: name, tokenId: token.id, athleteId: scope.athleteId ?? null, organizationId: scope.organizationId ?? null }),
             ipAddress: ctx.ipAddress ?? null,
             userAgent: ctx.userAgent ?? null,
