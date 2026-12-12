@@ -679,7 +679,8 @@ export class MeasurementService {
 
     // Event entries before results are published (and in-place score edits) do not
     // notify the athlete or award achievements.
-    if (options.suppressSideEffects || replaced) {
+    // Rows an AI agent pushes wait for a coach: their side effects run when the coach verifies (AM-FEAT-036)
+    if (options.suppressSideEffects || replaced || newMeasurement.importSource === AI_IMPORT_SOURCE) {
       return result;
     }
 
@@ -693,7 +694,7 @@ export class MeasurementService {
    * is logged and never undoes the write. createMeasurement calls it at once; an AI-pushed ('mcp') row skips it there
    * and gets it when a coach verifies the row (verifyMeasurement / bulkVerify).
    */
-  private async runRecordedSideEffects(newMeasurement: Measurement, submittedBy: string): Promise<void> {
+  private async runRecordedSideEffects(newMeasurement: Measurement, submittedBy: string, notifyAthlete = true): Promise<void> {
     // ACHIEVEMENTS: Check for newly unlocked achievements AFTER transaction commits
     // This ensures measurement data is persisted before checking achievements
     // Wrapped in try/catch so achievement failures don't affect measurement creation
@@ -713,7 +714,7 @@ export class MeasurementService {
     // NOTIFICATIONS: Notify athlete when a coach/admin records their measurement
     // Fire-and-forget to avoid adding latency to the request path
     const actualSubmitter = newMeasurement.submittedBy ?? submittedBy;
-    if (actualSubmitter !== newMeasurement.userId) {
+    if (notifyAthlete && actualSubmitter !== newMeasurement.userId) {
       notifyNewMeasurement({
         measurementId: newMeasurement.id,
         userId: newMeasurement.userId,
@@ -1451,8 +1452,12 @@ export class MeasurementService {
         };
       });
       await this.recalculateAfterVerificationChange(changed);
-      for (const row of changed) {
-        if (row.importSource === AI_IMPORT_SOURCE) await this.runRecordedSideEffects(row, verifiedByUserId);
+      // One notification per athlete, not one per row: a coach verifying a whole agent session must not flood them
+      const lastRowOfAthlete = new Map<string, string>();
+      const agentRows = changed.filter(row => row.importSource === AI_IMPORT_SOURCE);
+      for (const row of agentRows) lastRowOfAthlete.set(row.userId, row.id);
+      for (const row of agentRows) {
+        await this.runRecordedSideEffects(row, verifiedByUserId, lastRowOfAthlete.get(row.userId) === row.id);
       }
       return outcome;
     } catch (error) {
