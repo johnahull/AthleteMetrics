@@ -974,7 +974,7 @@ test.describe('Admin Bulk Verify/Unverify Tests', () => {
     // These tests require distinct users for each role to properly test authorization
     // In CI with same-user mode (all roles share one account), these tests are skipped
 
-    test('should reject bulk verify API calls from org_admin', async ({ page }) => {
+    test('should answer a dummy id per row (not found) for org_admin: verifying is allowed in own organizations', async ({ page }) => {
       // Skip if org_admin and site_admin share the same user (can't test RBAC)
       test.skip(!canTestRoleAuthorization('org_admin', 'site_admin'),
         'RBAC test skipped: org_admin and site_admin share same credentials in CI');
@@ -990,11 +990,12 @@ test.describe('Admin Bulk Verify/Unverify Tests', () => {
         }
       });
 
-      // Should be rejected with 403 Forbidden (site admin only)
-      expect(response.status()).toBe(403);
+      // Coaches and org admins may verify rows of their own organizations; a foreign / unknown id fails per row
+      expect(response.status()).toBe(207);
+      expect((await response.json()).verified).toBe(0);
     });
 
-    test('should reject bulk verify API calls from coach', async ({ page }) => {
+    test('should answer a dummy id per row (not found) for coach: verifying is allowed in own organizations', async ({ page }) => {
       // Skip if coach and site_admin share the same user (can't test RBAC)
       test.skip(!canTestRoleAuthorization('coach', 'site_admin'),
         'RBAC test skipped: coach and site_admin share same credentials in CI');
@@ -1010,8 +1011,9 @@ test.describe('Admin Bulk Verify/Unverify Tests', () => {
         }
       });
 
-      // Should be rejected with 403 Forbidden (site admin only)
-      expect(response.status()).toBe(403);
+      // Coaches and org admins may verify rows of their own organizations; a foreign / unknown id fails per row
+      expect(response.status()).toBe(207);
+      expect((await response.json()).verified).toBe(0);
     });
 
     test('should reject bulk unverify API calls from org_admin', async ({ page }) => {

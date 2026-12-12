@@ -148,6 +148,7 @@ describe('POST /api/measurements/bulk-verify for coaches and org admins', () => 
     expect(new Set(res.body.errors.map((e: any) => e.message))).toEqual(new Set(['Measurement not found']));
     expect((await stored(own.id)).isVerified).toBe(true);
     for (const row of [other, personal]) expect((await stored(row.id)).isVerified).toBe(false);
+    expect(notifyNewMeasurement).toHaveBeenCalledTimes(1); // rows filtered out run no side effects
   });
 
   it('the role in the row\'s organization decides, not the session role', async () => {
@@ -199,6 +200,21 @@ describe('the athlete is told when an AI-pushed row is verified, once', () => {
     expect((await verifyOne(u.orgadmin, ai.id)).status).toBe(200); // a different verifier: still no second notice
     expect((await bulk(u.coach, [ai.id])).status).toBe(200);
     expect(notifyNewMeasurement).toHaveBeenCalledTimes(1);
+  });
+
+  it('a bulk verify sends one notification per athlete, not one per row', async () => {
+    const rows = [await mkRow(orgB, u.athlete.id), await mkRow(orgB, u.athlete.id, { metric: 'VERTICAL_JUMP', value: '30.0', units: 'in' }), await mkRow(orgB, u.athlete.id, { metric: 'T_TEST', value: '9.5' })];
+    await bulk(u.coach, rows.map((r) => r.id));
+    expect(notifyNewMeasurement).toHaveBeenCalledTimes(1);
+  });
+
+  it('a row created by an agent notifies no one at creation, even without suppressSideEffects', async () => {
+    const { MeasurementService } = await import('../../packages/api/services/measurement-service');
+    await new MeasurementService().createMeasurement(
+      { userId: u.athlete.id, metric: 'FLY10_TIME', value: 1.5, date: '2026-11-20', teamId: undefined } as any,
+      u.coach.id, 'coach', undefined, { expectedOrganizationId: orgB, forceUnverified: true, importSource: 'mcp' },
+    ).catch(() => undefined);
+    expect(notifyNewMeasurement).not.toHaveBeenCalled();
   });
 
   it('no notification when the athlete submitted the row themselves', async () => {
