@@ -205,6 +205,7 @@ export function registerMeasurementRoutes(app: Express) {
    * @param {string} [dateFrom] - Filter measurements from this date (ISO 8601 or YYYY-MM-DD)
    * @param {string} [dateTo] - Filter measurements to this date (ISO 8601 or YYYY-MM-DD)
    * @param {boolean} [includeUnverified=false] - Include unverified measurements
+   * @param {boolean} [pendingAiEntries=false] - Only unverified rows an AI agent pushed (import_source 'mcp'): the coach review queue; coaches and org admins of the organization only (403 otherwise)
    * @param {number} [birthYearFrom] - Filter by birth year range (1900-2100)
    * @param {number} [birthYearTo] - Filter by birth year range (1900-2100)
    * @param {number} [ageFrom] - Filter by age range (0-120)
@@ -297,6 +298,13 @@ export function registerMeasurementRoutes(app: Express) {
 
       // Site admins can query across organizations, non-admins cannot
       const allowCrossOrganization = canQueryCrossOrganization(user);
+      // The AI review queue is for the organization's coaches and org admins, not athletes (AM-FEAT-036)
+      if (validatedParams.pendingAiEntries === 'true' && !allowCrossOrganization) {
+        const queueRole = filters.organizationId ? await getOrgRole(user, filters.organizationId) : undefined;
+        if (!isMeasurementWriterRole(queueRole)) {
+          return res.status(403).json({ message: "Only coaches and organization admins can review pending AI entries" });
+        }
+      }
       // SECURITY: personal (no-org) rows returned by filterMode queries are the requester's own
       if (filters.filterMode && !allowCrossOrganization) {
         filters.personalOwnerId = user.id;

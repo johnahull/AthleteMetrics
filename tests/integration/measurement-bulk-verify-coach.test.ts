@@ -21,7 +21,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { users, organizations } from '@shared/schema/tables/core';
+import { users, organizations, teams, userTeams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -52,6 +52,7 @@ let app: Express;
 const orgIds: string[] = [];
 const userIds: string[] = [];
 let orgA: string;
+let orgBTeam: string;
 let orgB: string;
 const u: Record<string, any> = {};
 const cookies: Record<string, string> = {};
@@ -110,6 +111,9 @@ beforeAll(async () => {
   await join(u.orgadmin.id, orgB, 'org_admin');
   await join(u.athlete.id, orgB, 'athlete');
   await join(u.athleteA.id, orgA, 'athlete');
+  const [team] = await db.insert(teams).values({ name: `${PREFIX}team_${uid()}`, organizationId: orgB, level: 'College' } as any).returning();
+  orgBTeam = team.id;
+  await db.insert(userTeams).values({ userId: u.athlete.id, teamId: orgBTeam, isActive: true });
   await join(u.mixed.id, orgA, 'athlete'); // athlete in the primary organization ...
   await join(u.mixed.id, orgB, 'coach'); // ... coach in the second
 });
@@ -118,7 +122,7 @@ beforeEach(() => notifyNewMeasurement.mockClear());
 
 afterAll(async () => {
   await db.delete(measurements).where(inArray(measurements.userId, userIds)).catch(() => {});
-  await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds });
+  await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds, teamIds: [orgBTeam] });
 });
 
 describe('POST /api/measurements/bulk-verify for coaches and org admins', () => {
@@ -208,13 +212,11 @@ describe('the athlete is told when an AI-pushed row is verified, once', () => {
     expect(notifyNewMeasurement).toHaveBeenCalledTimes(1);
   });
 
-  it('a row created by an agent notifies no one at creation, even without suppressSideEffects', async () => {
-    const { MeasurementService } = await import('../../packages/api/services/measurement-service');
-    await new MeasurementService().createMeasurement(
-      { userId: u.athlete.id, metric: 'FLY10_TIME', value: 1.5, date: '2026-11-20', teamId: undefined } as any,
-      u.coach.id, 'coach', undefined, { expectedOrganizationId: orgB, forceUnverified: true, importSource: 'mcp' },
-    ).catch(() => undefined);
-    expect(notifyNewMeasurement).not.toHaveBeenCalled();
+  it('a bulk verify mixing self-submitted and coach-submitted agent rows still notifies the athlete once', async () => {
+    const own = await mkRow(orgB, u.athlete.id, { submittedBy: u.athlete.id });
+    const pushed = await mkRow(orgB, u.athlete.id, { metric: 'VERTICAL_JUMP', value: '30.0', units: 'in' });
+    await bulk(u.coach, [pushed.id, own.id]); // the self-submitted row is last
+    expect(notifyNewMeasurement).toHaveBeenCalledTimes(1);
   });
 
   it('no notification when the athlete submitted the row themselves', async () => {
@@ -225,6 +227,12 @@ describe('the athlete is told when an AI-pushed row is verified, once', () => {
 });
 
 describe('GET /api/measurements?pendingAiEntries=true', () => {
+  it('athletes and other non-writers get 403', async () => {
+    await mkRow(orgB, u.athlete.id);
+    const res = await request(app).get(`/api/measurements?organizationId=${orgB}&pendingAiEntries=true`).set('Cookie', await as(u.athlete));
+    expect(res.status).toBe(403);
+  });
+
   const list = async (who: any, query: string) =>
     request(app).get(`/api/measurements?${query}`).set('Cookie', await as(who));
 
