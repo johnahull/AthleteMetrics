@@ -32,7 +32,8 @@ export function toPublicApiToken(row: ApiToken): PublicApiToken {
 
 export function generateApiToken(): { token: string; tokenHash: string; tokenPrefix: string } {
   const token = `${API_TOKEN_PREFIX}${crypto.randomBytes(32).toString("base64url")}`;
-  return { token, tokenHash: hashToken(token), tokenPrefix: token.slice(0, 8) };
+  // The 8 characters after the shared "am_pat_": enough to tell a user's tokens apart, never enough to use one
+  return { token, tokenHash: hashToken(token), tokenPrefix: token.slice(API_TOKEN_PREFIX.length, API_TOKEN_PREFIX.length + 8) };
 }
 
 /** The token from an `Authorization: Bearer ...` header, or null when it is absent or not shaped like ours */
@@ -65,7 +66,7 @@ export async function createApiToken(
 
 export async function listActiveTokensForUser(userId: string): Promise<PublicApiToken[]> {
   const rows = await db.select().from(apiTokens)
-    .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)));
+    .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt), gt(apiTokens.expiresAt, new Date())));
   return rows.map(toPublicApiToken);
 }
 
@@ -87,7 +88,7 @@ export async function listOrganizationTokens(organizationId: string) {
       eq(userOrganizations.organizationId, organizationId),
       inArray(userOrganizations.role, ["coach", "org_admin"]),
     ))
-    .where(isNull(apiTokens.revokedAt));
+    .where(and(isNull(apiTokens.revokedAt), gt(apiTokens.expiresAt, new Date())));
   return rows.map(({ token, ownerName }) => ({ ...toPublicApiToken(token), ownerName }));
 }
 

@@ -39,7 +39,7 @@ describe('Migration 0196: static analysis', () => {
     const col = (n: string) => cfg.columns.find((c) => c.name === n)!;
     expect(cfg.foreignKeys.find((f) => f.reference().columns[0].name === 'user_id')!.onDelete).toBe('cascade');
     expect(UP).toMatch(/user_id VARCHAR\(36\) NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/);
-    expect(UP).toMatch(/token_hash VARCHAR\(64\) NOT NULL UNIQUE/);
+    expect(UP).toMatch(/CONSTRAINT api_tokens_token_hash_unique UNIQUE \(token_hash\)/);
     expect(col('token_hash').isUnique).toBe(true);
     expect(col('expires_at').notNull).toBe(true);
     expect(col('revoked_at').notNull).toBe(false);

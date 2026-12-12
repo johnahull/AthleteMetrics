@@ -90,7 +90,7 @@ const stored = async (id: string) => (await db.select().from(apiTokens).where(eq
 const mkToken = async (userId: string, extra: Record<string, unknown> = {}) => {
   const raw = `am_pat_${crypto.randomBytes(24).toString('base64url')}`;
   const [row] = await db.insert(apiTokens).values({
-    userId, name: `${PREFIX}direct`, tokenHash: hashToken(raw), tokenPrefix: raw.slice(0, 8), scope: 'read',
+    userId, name: `${PREFIX}direct`, tokenHash: hashToken(raw), tokenPrefix: raw.slice(7, 15), scope: 'read',
     expiresAt: new Date(Date.now() + 86_400_000), ...extra,
   } as any).returning();
   return { raw, row };
@@ -111,11 +111,12 @@ beforeAll(async () => {
 
   orgA = await mkOrg('a_org');
   orgB = await mkOrg('b_org');
-  for (const tag of ['coach', 'coach2', 'orgadmin', 'orgadminA', 'athlete', 'parent', 'mixed', 'oauth']) u[tag] = await mkUser(tag);
+  for (const tag of ['coach', 'coach2', 'orgadmin', 'orgadminA', 'athlete', 'parent', 'mixed', 'oauth', 'validator']) u[tag] = await mkUser(tag);
   u.siteadmin = await mkUser('siteadmin', { isSiteAdmin: true });
   u.siteadminCoach = await mkUser('siteadmincoach', { isSiteAdmin: true });
   await join(u.coach.id, orgB, 'coach');
   await join(u.coach2.id, orgB, 'coach');
+  await join(u.validator.id, orgB, 'coach');
   await join(u.orgadmin.id, orgB, 'org_admin');
   await join(u.orgadminA.id, orgA, 'org_admin');
   await join(u.athlete.id, orgB, 'athlete');
@@ -135,7 +136,7 @@ describe('POST /api/api-tokens', () => {
     const res = await create(u.coach);
     expect(res.status).toBe(201);
     expect(res.body.token).toMatch(/^am_pat_[A-Za-z0-9_-]{43}$/);
-    expect(res.body.apiToken).toMatchObject({ name: 'agent', scope: 'read', tokenPrefix: res.body.token.slice(0, 8) });
+    expect(res.body.apiToken).toMatchObject({ name: 'agent', scope: 'read', tokenPrefix: res.body.token.slice(7, 15) });
     expect(res.body.apiToken.tokenHash).toBeUndefined();
 
     const row = await stored(res.body.apiToken.id);
@@ -149,14 +150,15 @@ describe('POST /api/api-tokens', () => {
   });
 
   it('accepts read_write and 30 / 365 days; rejects other expiries, scopes and unknown keys', async () => {
-    const ok = await create(u.coach, { scope: 'read_write', expiresInDays: 30 });
+    const who = u.validator; // its own user: the create limiter allows 10 requests per user per window
+    const ok = await create(who, { scope: 'read_write', expiresInDays: 30 });
     expect(ok.status).toBe(201);
     expect(ok.body.apiToken.scope).toBe('read_write');
-    expect((await create(u.coach, { expiresInDays: 365 })).status).toBe(201);
-    expect((await create(u.coach, { expiresInDays: 7 })).status).toBe(400);
-    expect((await create(u.coach, { scope: 'admin' })).status).toBe(400);
-    expect((await create(u.coach, { userId: u.coach2.id })).status).toBe(400);
-    expect((await create(u.coach, { name: '  ' })).status).toBe(400);
+    expect((await create(who, { expiresInDays: 365 })).status).toBe(201);
+    expect((await create(who, { expiresInDays: 7 })).status).toBe(400);
+    expect((await create(who, { scope: 'admin' })).status).toBe(400);
+    expect((await create(who, { userId: u.coach2.id })).status).toBe(400);
+    expect((await create(who, { name: '  ' })).status).toBe(400);
   });
 
   it('an org admin and a user who is a coach only in a later organization may create one', async () => {
@@ -266,7 +268,7 @@ describe('password change revokes every token of the user', () => {
     expect((await stored(other.row.id)).revokedAt).toBeNull();
   });
 
-  it('storage.updateUser with a password (the reset path) revokes too', async () => {
+  it('storage.updateUser with a password (the admin-set path) revokes too', async () => {
     const who = await mkUser('resetter');
     await join(who.id, orgB, 'coach');
     const t = await mkToken(who.id);
@@ -329,6 +331,60 @@ describe('PATCH /api/organizations/:id/org-settings mcpEnabled', () => {
 
   it('a coach cannot change the switch', async () => {
     expect((await patch(u.coach, { mcpEnabled: true, mcpNoticeAccepted: true })).status).toBe(403);
+    expect((await storage.getOrganization(orgB))?.mcpEnabled).toBe(false);
+  });
+});
+
+describe('more guards', () => {
+  it('refuses to create a token while impersonating', async () => {
+    const agent = request.agent(app);
+    expect((await agent.post('/api/auth/login').send({ username: u.siteadmin.username, password: PASSWORD })).status).toBe(200);
+    expect((await agent.post(`/api/admin/impersonate/${u.coach2.id}`)).status).toBe(200);
+    const res = await agent.post('/api/api-tokens').send({ name: 'x', password: PASSWORD });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/impersonat/i);
+  });
+
+  it('an invitation-placeholder password is told to set one, not "incorrect"', async () => {
+    const who = await mkUser('pending');
+    await join(who.id, orgB, 'coach');
+    await as(who);
+    await db.update(users).set({ password: 'INVITATION_PENDING' }).where(eq(users.id, who.id));
+    const res = await create(who);
+    expect([400, 403]).toContain(res.status);
+    if (res.status === 400) expect(res.body.message).toMatch(/set a password/i);
+  });
+
+  it('soft-deleting the user revokes their tokens', async () => {
+    const who = await mkUser('leaver');
+    await join(who.id, orgB, 'coach');
+    const t = await mkToken(who.id);
+    await storage.deleteUser(who.id);
+    expect((await stored(t.row.id)).revokedAt).not.toBeNull();
+    expect((await probe(t.raw)).status).toBe(401);
+  });
+
+  it('a token stops working when the only organization it covers is deactivated', async () => {
+    const orgDead = await mkOrg('dead');
+    const who = await mkUser('deadcoach');
+    await join(who.id, orgDead, 'coach');
+    const t = await mkToken(who.id);
+    expect((await probe(t.raw)).status).toBe(200);
+    await db.update(organizations).set({ isActive: false }).where(eq(organizations.id, orgDead));
+    expect((await probe(t.raw)).status).toBe(401);
+  });
+
+  it('expired tokens are not listed', async () => {
+    const who = await mkUser('expirer');
+    await join(who.id, orgB, 'coach');
+    await mkToken(who.id, { name: `${PREFIX}old`, expiresAt: new Date(Date.now() - 1000) });
+    const list = await request(app).get('/api/api-tokens').set('Cookie', await as(who));
+    expect(list.body.tokens).toEqual([]);
+  });
+
+  it('an org admin of another organization cannot change the MCP switch', async () => {
+    const res = await request(app).patch(`/api/organizations/${orgB}/org-settings`).set('Cookie', await as(u.orgadminA)).send({ mcpEnabled: true, mcpNoticeAccepted: true });
+    expect([403, 404]).toContain(res.status);
     expect((await storage.getOrganization(orgB))?.mcpEnabled).toBe(false);
   });
 });

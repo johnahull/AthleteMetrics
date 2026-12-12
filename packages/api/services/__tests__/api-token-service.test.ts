@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { generateApiToken, parseBearerToken, API_TOKEN_PREFIX } from '../api-token-service';
+import { generateApiToken, parseBearerToken } from '../api-token-service';
 import { hashToken } from '../../lib/token-hash';
 
 describe('generateApiToken', () => {
-  it('returns a prefixed 43-character secret, its hash and an 8-character display prefix', () => {
+  it('returns a prefixed 43-character secret, its hash and the 8 characters after am_pat_ as display prefix', () => {
     const { token, tokenHash, tokenPrefix } = generateApiToken();
     expect(token).toMatch(/^am_pat_[A-Za-z0-9_-]{43}$/);
     expect(tokenHash).toBe(hashToken(token));
-    expect(tokenPrefix).toBe(token.slice(0, 8));
-    expect(tokenPrefix.startsWith(API_TOKEN_PREFIX)).toBe(true);
+    expect(tokenPrefix).toBe(token.slice(7, 15));
+    expect(tokenPrefix).toHaveLength(8);
   });
 
   it('never repeats', () => {
