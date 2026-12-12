@@ -91,7 +91,7 @@ export function McpAccessCard({ organizationId, mcpEnabled }: { organizationId: 
             <Label htmlFor="mcp-accept" className="leading-snug">I accept this on behalf of the organization</Label>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setNoticeOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => { setAccepted(false); setNoticeOpen(false); }}>Cancel</Button>
             <Button disabled={!accepted || update.isPending} onClick={() => save({ mcpEnabled: true, mcpNoticeAccepted: true })}>
               Enable AI agent access
             </Button>

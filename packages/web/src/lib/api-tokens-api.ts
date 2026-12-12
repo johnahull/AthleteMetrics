@@ -58,6 +58,8 @@ async function getJson<T>(url: string): Promise<T> {
 
 /** The server accepts at most this many ids per bulk-verify call */
 export const BULK_VERIFY_MAX = 100;
+/** The review queue is fetched in one page of at most this many rows (the server's maximum) */
+export const PENDING_PAGE_LIMIT = 1000;
 
 const tokensKey = ["/api/api-tokens"] as const;
 const orgTokensKey = (organizationId: string) => ["/api/organizations", organizationId, "api-tokens"] as const;
@@ -113,7 +115,7 @@ export function useRevokeOrgApiToken(organizationId: string) {
 export function usePendingAiEntries(organizationId: string | undefined) {
   return useQuery({
     queryKey: pendingAiKey(organizationId ?? ""),
-    queryFn: () => getJson<PendingAiEntry[]>(`/api/measurements?organizationId=${organizationId}&pendingAiEntries=true`),
+    queryFn: () => getJson<PendingAiEntry[]>(`/api/measurements?organizationId=${organizationId}&pendingAiEntries=true&limit=${PENDING_PAGE_LIMIT}`),
     enabled: !!organizationId,
   });
 }
@@ -124,12 +126,22 @@ export function useBulkVerify(organizationId: string) {
     mutationFn: async (measurementIds: string[]) => {
       const total: BulkVerifyResult = { verified: 0, failed: 0, errors: [] };
       for (let i = 0; i < measurementIds.length; i += BULK_VERIFY_MAX) {
-        // 207 (partial) is a success status for apiRequest
-        const res = await apiRequest("POST", "/api/measurements/bulk-verify", { measurementIds: measurementIds.slice(i, i + BULK_VERIFY_MAX) });
-        const part = (await res.json()) as BulkVerifyResult;
-        total.verified += part.verified;
-        total.failed += part.failed;
-        total.errors!.push(...(part.errors ?? []));
+        const batch = measurementIds.slice(i, i + BULK_VERIFY_MAX);
+        try {
+          // 207 (partial) is a success status for apiRequest
+          const res = await apiRequest("POST", "/api/measurements/bulk-verify", { measurementIds: batch });
+          const part = (await res.json()) as BulkVerifyResult;
+          total.verified += part.verified;
+          total.failed += part.failed;
+          total.errors!.push(...(part.errors ?? []));
+        } catch (error) {
+          // Earlier batches are already verified: report them, count this and the remaining ids as failed
+          const message = error instanceof Error ? error.message : "Request failed";
+          const rest = measurementIds.slice(i);
+          total.failed += rest.length;
+          total.errors!.push({ message });
+          break;
+        }
       }
       return total;
     },

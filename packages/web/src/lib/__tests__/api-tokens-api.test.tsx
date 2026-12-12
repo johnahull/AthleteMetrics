@@ -33,4 +33,26 @@ describe("useBulkVerify", () => {
     expect(total).toEqual({ verified: 148, failed: 2, errors: [{ message: "nope" }, { message: "nope" }] });
     await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["/api/measurements"] }));
   });
+
+  it("a failing later batch keeps the earlier counts and marks the rest failed", async () => {
+    apiRequest.mockReset();
+    apiRequest
+      .mockResolvedValueOnce({ json: async () => ({ verified: 100, failed: 0, errors: [] }) })
+      .mockRejectedValueOnce(new Error("429: too many requests"));
+    const client = new QueryClient();
+    const { result } = renderHook(() => useBulkVerify("o1"), { wrapper: wrapper(client) });
+
+    const total = await result.current.mutateAsync(Array.from({ length: 150 }, (_, i) => `id${i}`));
+
+    expect(total.verified).toBe(100);
+    expect(total.failed).toBe(50);
+    expect(total.errors).toEqual([{ message: "429: too many requests" }]);
+  });
+});
+
+describe("usePendingAiEntries", () => {
+  it("asks for the server's largest page", async () => {
+    const { PENDING_PAGE_LIMIT } = await import("../api-tokens-api");
+    expect(PENDING_PAGE_LIMIT).toBe(1000);
+  });
 });
