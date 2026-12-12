@@ -22,6 +22,23 @@ const dbUrl = process.env.DATABASE_URL || '';
 const isDisposableTestDb =
   process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
+const listOf = (sql: string) => {
+  const start = sql.indexOf('ADD CONSTRAINT audit_logs_action_valid');
+  const body = sql.slice(start, sql.indexOf('))', start));
+  return [...body.replace(/--.*$/gm, '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+};
+const MCP_ACTIONS = ['org_mcp_enabled', 'org_mcp_disabled', 'mcp_tool_call'];
+
+describe('Migration 0196: audit actions', () => {
+  const previous = listOf(read('0183_add_ai_prompt_overrides.sql'));
+  it('the up list is the 0183 list plus the MCP actions; the down list is exactly 0183 (NOT VALID)', () => {
+    expect(previous.length).toBeGreaterThan(100);
+    expect(listOf(UP)).toEqual([...previous, ...MCP_ACTIONS]);
+    expect(listOf(DOWN)).toEqual(previous);
+    expect(DOWN.match(/\)\) NOT VALID;/g)).toHaveLength(1);
+  });
+});
+
 describe('Migration 0196: static analysis', () => {
   it('is idempotent, runs no BEGIN/COMMIT, and down drops the table and columns and forgets the tracking row', () => {
     expect(UP).toMatch(/CREATE TABLE IF NOT EXISTS api_tokens/);
