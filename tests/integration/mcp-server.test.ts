@@ -29,7 +29,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { db } from '../../packages/api/db';
 import { users, organizations, teams, userTeams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { measurements, athleteNotes, wellnessResponses, auditLogs, customBenchmarks, organizationBenchmarks } from '@shared/schema';
+import { measurements, athleteNotes, wellnessResponses, auditLogs, customBenchmarks, organizationBenchmarks, siteSettings } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { createApiToken } from '../../packages/api/services/api-token-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -426,11 +426,14 @@ describe('review hardening', () => {
   it('the profile and the leaderboard count only verified rows of the chosen organization', async () => {
     const res = await call(await connect(tokens['coach:read']), 'get_athlete_profile', { athleteId: u.athlete.id });
     const values = JSON.stringify(res.json);
-    expect(values).not.toContain('1.100'); // the unverified agent row
+    expect(values).not.toContain('"1.100"'); // the unverified agent row
+    expect(values).toContain('1.2'); // the verified row is there
     const [foreign] = await db.insert(measurements).values({ userId: u.athleteTwo.id, submittedBy: u.mixed.id, isVerified: true, verifiedBy: u.mixed.id, date: '2026-11-05', age: 18, metric: 'FLY10_TIME', value: '0.500', units: 's', organizationId: orgOn2 } as any).returning();
     await join(u.athleteTwo.id, orgOn, 'athlete').catch(() => undefined);
     const board = await call(await connect(tokens['coach:read']), 'get_leaderboard', { organizationId: orgOn, metric: 'FLY10_TIME' });
+    expect(board.json.rankings.map((r: any) => r.athleteId)).toContain(u.athlete.id); // not an empty board
     expect(JSON.stringify(board.json)).not.toContain('0.5');
+    expect(board.json.rankings[0]).not.toHaveProperty('isPersonalBest');
     await db.delete(measurements).where(eq(measurements.id, foreign.id));
   });
 
@@ -447,6 +450,40 @@ describe('review hardening', () => {
     expect(foreign.isError).toBe(true);
     await db.delete(organizationBenchmarks).where(eq(organizationBenchmarks.benchmarkId, b.id));
     await db.delete(customBenchmarks).where(eq(customBenchmarks.id, b.id));
+  });
+
+  it('free text in the profile goes out under untrusted* names', async () => {
+    const res = await call(await connect(tokens['coach:read']), 'get_athlete_profile', { athleteId: u.athlete.id });
+    for (const w of res.json.recentWellness) {
+      expect(w).toHaveProperty('untrustedResponses');
+      expect(w).not.toHaveProperty('responses');
+    }
+  });
+
+  it('the site-wide wellness switch cuts wellness off even when the organization switch is on', async () => {
+    const [settings] = await db.select().from(siteSettings).limit(1);
+    if (!settings) return; // no site_settings row on this database: the app treats wellness as on
+    await db.update(siteSettings).set({ wellnessModuleEnabled: false } as any).where(eq(siteSettings.id, settings.id));
+    try {
+      const client = await connect(tokens['coach:read']);
+      expect((await call(client, 'get_wellness', { athleteId: u.athlete.id })).isError).toBe(true);
+      expect((await call(client, 'get_athlete_profile', { athleteId: u.athlete.id })).json.recentWellness).toEqual([]);
+    } finally {
+      await db.update(siteSettings).set({ wellnessModuleEnabled: settings.wellnessModuleEnabled } as any).where(eq(siteSettings.id, settings.id));
+    }
+  });
+
+  it('an impossible calendar date is an input error; an inactive athlete is not found', async () => {
+    const client = await connect(tokens['coach:read']);
+    const bad = await call(client, 'get_measurements', { athleteId: u.athlete.id, from: '2026-02-30' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).not.toMatch(/tool failed/i);
+    const gone = await mkUser('gone');
+    await join(gone.id, orgOn, 'athlete');
+    await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id));
+    const res = await call(client, 'get_athlete_profile', { athleteId: gone.id });
+    expect(res.text).toBe('Athlete not found');
+    expect((await call(client, 'list_athletes', { organizationId: orgOn })).json.athletes.map((a: any) => a.id)).not.toContain(gone.id);
   });
 
   it('bad tokens are throttled per IP after 60 failures', async () => {

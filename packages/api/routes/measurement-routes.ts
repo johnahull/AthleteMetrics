@@ -581,9 +581,6 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(error.status).json({ message: error.message });
       }
       console.error("Create measurement error:", error);
-      if (error instanceof MeasurementCreateDenied) {
-        return res.status(error.status).json({ message: error.message });
-      }
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
