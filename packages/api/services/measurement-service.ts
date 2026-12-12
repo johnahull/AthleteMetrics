@@ -138,6 +138,10 @@ export interface MeasurementWriteOptions {
    * transaction (the athlete's teams changing in between, a backdated date resolving to another team).
    */
   expectedOrganizationId?: string | null;
+  /** Store the row unverified even for a coach / org admin submitter (AI-pushed rows wait for a coach to verify them) */
+  forceUnverified?: boolean;
+  /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
+  importSource?: string;
 }
 
 /** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
@@ -494,9 +498,10 @@ export class MeasurementService {
 
       // Auto-verify measurements from coaches, org admins, and site admins
       // Athletes' self-submitted measurements remain unverified
-      const isVerified = submitterRole === 'coach' ||
+      const isVerified = !options.forceUnverified && (
+                        submitterRole === 'coach' ||
                         submitterRole === 'org_admin' ||
-                        submitterRole === 'site_admin';
+                        submitterRole === 'site_admin');
 
       // One score per (athlete, metric, event): edit the existing row in place
       if (eventContext?.upsertPerEvent) {
@@ -567,6 +572,7 @@ export class MeasurementService {
           isVerified,
           // Audit trail: an auto-verified entry is verified by its submitter
           verifiedBy: isVerified ? submittedBy : null,
+          importSource: options.importSource ?? null,
           eventId: eventContext?.eventId ?? null,
           eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
           eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,

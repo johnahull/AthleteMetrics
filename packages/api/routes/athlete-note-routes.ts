@@ -19,6 +19,7 @@ import { athleteNotes, events, organizations, users } from "@shared/schema";
 import { athleteNoteCreateSchema, athleteNoteUpdateSchema } from "@shared/athlete-notes";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { writerOrgIds } from "./report-coach-notes-access";
+import { listAthleteNotes } from "../services/athlete-note-service";
 
 const NOT_FOUND = { message: "Note not found" };
 
@@ -55,28 +56,7 @@ export function registerAthleteNoteRoutes(app: Express) {
       const writers = await writerOrgIds(user, [...memberships.map((m: Membership) => m.organizationId), ...noted.map((n) => n.organizationId)]);
       if (writers.size === 0) return res.status(404).json(NOT_FOUND);
 
-      const rows = await db.select({
-        id: athleteNotes.id,
-        athleteId: athleteNotes.athleteId,
-        organizationId: athleteNotes.organizationId,
-        organizationName: organizations.name,
-        authorId: athleteNotes.authorId,
-        authorName: users.fullName,
-        eventId: athleteNotes.eventId,
-        eventName: events.name,
-        category: athleteNotes.category,
-        flagged: athleteNotes.flagged,
-        observedOn: athleteNotes.observedOn,
-        body: athleteNotes.body,
-        createdAt: athleteNotes.createdAt,
-        updatedAt: athleteNotes.updatedAt,
-      })
-        .from(athleteNotes)
-        .innerJoin(organizations, eq(organizations.id, athleteNotes.organizationId))
-        .leftJoin(users, eq(users.id, athleteNotes.authorId))
-        .leftJoin(events, eq(events.id, athleteNotes.eventId))
-        .where(and(eq(athleteNotes.athleteId, athleteId.data), inArray(athleteNotes.organizationId, [...writers])))
-        .orderBy(desc(athleteNotes.flagged), desc(athleteNotes.observedOn), desc(athleteNotes.createdAt));
+      const rows = await listAthleteNotes(athleteId.data, [...writers]);
 
       // Where a note can be added: the athlete's CURRENT organizations in which the viewer is a writer (POST requires membership)
       const current = new Set(memberships.map((m: Membership) => m.organizationId));
