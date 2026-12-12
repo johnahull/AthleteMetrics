@@ -52,6 +52,8 @@ export async function resolveAthleteOrganization(userId: string, athleteId: stri
 
   // Current athletes only: an athlete membership, as list_athletes uses. A leftover or inactive team row, or a
   // coach / parent on a team, does not make someone an athlete of the organization.
+  const athleteAccount = await storage.getUser(athleteId);
+  if (!athleteAccount || athleteAccount.isActive === false || athleteAccount.deletedAt) throw new McpToolError(ATHLETE_NOT_FOUND);
   const athleteOrgIds = new Set<string>(
     ((await storage.getUserOrganizations(athleteId)) ?? []).filter((m: any) => m.role === "athlete").map((m: any) => m.organizationId),
   );

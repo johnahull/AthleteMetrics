@@ -15,7 +15,6 @@ import { AuthService } from "./auth-service";
 import { hashToken } from "../lib/token-hash";
 export { revokeAllApiTokensForUser } from "../lib/api-token-revocation";
 import { apiTokens, users, userOrganizations, type ApiToken, type ApiTokenScope } from "@shared/schema";
-import { isMeasurementWriterRole } from "../permissions/measurement-helpers";
 
 export const API_TOKEN_PREFIX = "am_pat_";
 /** lastUsedAt is written at most this often per token, so a busy agent does not cause a write per request */
@@ -38,30 +37,42 @@ export function generateApiToken(): { token: string; tokenHash: string; tokenPre
 
 /** The token from an `Authorization: Bearer ...` header, or null when it is absent or not shaped like ours */
 export function parseBearerToken(header: string | undefined): string | null {
-  const match = /^Bearer (am_pat_[A-Za-z0-9_-]{20,100})$/.exec(header ?? "");
+  const match = /^bearer (am_pat_[A-Za-z0-9_-]{20,100})$/i.exec(header ?? "");
   return match ? match[1] : null;
 }
 
 /** True when the user is a coach or org admin of at least one active organization (site-admin status does not count) */
 export async function hasWriterMembership(userId: string): Promise<boolean> {
   const memberships = (await storage.getUserOrganizations(userId)) ?? [];
-  return memberships.some((m: any) => isMeasurementWriterRole(m.role) && m.organization?.isActive === true);
+  return memberships.some((m: any) => (m.role === "coach" || m.role === "org_admin") && m.organization?.isActive === true);
 }
+
+/** The password changed between the check and the insert: the caller must start over */
+export class ApiTokenPasswordChangedError extends Error {}
 
 export async function createApiToken(
   userId: string,
   input: { name: string; scope: ApiTokenScope; expiresInDays: number },
+  /** The password hash the caller verified; the token is refused when the stored hash is no longer this one */
+  verifiedPasswordHash?: string,
 ): Promise<{ token: string; apiToken: PublicApiToken }> {
   const generated = generateApiToken();
-  const [row] = await db.insert(apiTokens).values({
-    userId,
-    name: input.name,
-    tokenHash: generated.tokenHash,
-    tokenPrefix: generated.tokenPrefix,
-    scope: input.scope,
-    expiresAt: new Date(Date.now() + input.expiresInDays * 86_400_000),
-  }).returning();
-  return { token: generated.token, apiToken: toPublicApiToken(row) };
+  return db.transaction(async (tx) => {
+    if (verifiedPasswordHash !== undefined) {
+      // Row lock: a concurrent password write (which also revokes tokens) waits for this insert or runs first
+      const [current] = await tx.select({ password: users.password }).from(users).where(eq(users.id, userId)).for("update");
+      if (!current || current.password !== verifiedPasswordHash) throw new ApiTokenPasswordChangedError();
+    }
+    const [row] = await tx.insert(apiTokens).values({
+      userId,
+      name: input.name,
+      tokenHash: generated.tokenHash,
+      tokenPrefix: generated.tokenPrefix,
+      scope: input.scope,
+      expiresAt: new Date(Date.now() + input.expiresInDays * 86_400_000),
+    }).returning();
+    return { token: generated.token, apiToken: toPublicApiToken(row) };
+  });
 }
 
 export async function listActiveTokensForUser(userId: string): Promise<PublicApiToken[]> {
