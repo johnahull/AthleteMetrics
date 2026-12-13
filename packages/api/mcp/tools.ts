@@ -70,6 +70,22 @@ function readableMessage(error: unknown): string | null {
 
 const toNextOffset = (start: number, returned: number, total: number) => (start + returned < total ? start + returned : null);
 
+/** get_wellness and get_coaching_notes are not paged: they stop here and say so with truncated: true */
+const MAX_UNPAGED_ROWS = 200;
+
+/** Serializes identical create_measurement calls within this process (the server is single-process), so a retry storm cannot double-write */
+const createChains = new Map<string, Promise<unknown>>();
+async function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = createChains.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(work);
+  createChains.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (createChains.get(key) === run) createChains.delete(key);
+  }
+}
+
 export function registerMcpTools(server: McpServer, ctx: McpContext): void {
   const { user, token } = ctx;
 
@@ -134,6 +150,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     inputSchema: { organizationId, teamId: uuid.optional(), search: z.string().max(100).optional(), limit: limit(500, 100), offset },
   }, async (args, scope) => {
     const org = await resolveOrganization(args.organizationId, scope);
+    // shortcut: storage.getAthletes has no DB-level paging, so the whole organization is loaded and sliced here; push limit/offset into the query if an organization passes a few thousand athletes
     const all = (await storage.getAthletes({ organizationId: org.id, teamId: args.teamId, search: args.search }))
       .filter((a) => a.isActive !== false && !a.deletedAt);
     const page = all.slice(args.offset, args.offset + args.limit);
@@ -231,8 +248,9 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     const wellness = await checkWellnessEnabled(org.id);
     if (!wellness.enabled) throw new McpToolError(wellness.message ?? "Wellness is turned off");
     const since = new Date(Date.now() - args.days * 86_400_000).toISOString().slice(0, 10);
-    const rows = (await storage.getWellnessResponsesByAthlete(args.athleteId, { organizationId: org.id, startDate: since })).slice(0, 200);
-    return { responses: rows.map((r) => ({ date: r.date, submittedAt: r.submittedAt, untrustedResponses: r.responses })) };
+    const found = await storage.getWellnessResponsesByAthlete(args.athleteId, { organizationId: org.id, startDate: since });
+    const rows = found.slice(0, MAX_UNPAGED_ROWS);
+    return { truncated: found.length > rows.length, responses: rows.map((r) => ({ date: r.date, submittedAt: r.submittedAt, untrustedResponses: r.responses })) };
   });
 
   tool("get_coaching_notes", {
@@ -241,8 +259,10 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     inputSchema: { athleteId: uuid, organizationId: optionalOrganizationId },
   }, async (args, scope) => {
     const org = await resolveAthlete(args.athleteId, scope, args.organizationId);
-    const rows = (await listAthleteNotes(args.athleteId, [org.id])).slice(0, 200); // pinned and newest first; a cap keeps the answer small
+    const found = await listAthleteNotes(args.athleteId, [org.id]); // pinned and newest first
+    const rows = found.slice(0, MAX_UNPAGED_ROWS);
     return {
+      truncated: found.length > rows.length,
       notes: rows.map((n) => ({
         id: n.id, observedOn: n.observedOn, category: n.category, flagged: n.flagged, authorName: n.authorName, eventName: n.eventName, untrustedText: n.body,
       })),
@@ -304,15 +324,18 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     }
 
     // A retry must not double-write: the same agent row for the same athlete, metric, date and value is the answer
-    const [existing] = await db.select({ id: measurements.id, isVerified: measurements.isVerified }).from(measurements).where(and(
-      eq(measurements.userId, args.athleteId), eq(measurements.organizationId, org.id), eq(measurements.metric, args.metric),
-      eq(measurements.date, args.date), eq(measurements.value, args.value.toFixed(3)), eq(measurements.importSource, AI_IMPORT_SOURCE),
-    )).limit(1);
-    if (existing) return { id: existing.id, created: false, isVerified: existing.isVerified };
+    const dedupeKey = [args.athleteId, org.id, args.metric, args.date, args.value.toFixed(3)].join("|");
+    return serialized(dedupeKey, async () => {
+      const [existing] = await db.select({ id: measurements.id, isVerified: measurements.isVerified }).from(measurements).where(and(
+        eq(measurements.userId, args.athleteId), eq(measurements.organizationId, org.id), eq(measurements.metric, args.metric),
+        eq(measurements.date, args.date), eq(measurements.value, args.value.toFixed(3)), eq(measurements.importSource, AI_IMPORT_SOURCE),
+      )).limit(1);
+      if (existing) return { id: existing.id, created: false, isVerified: existing.isVerified };
 
-    const created = await measurementService.createMeasurement(data, user.id, writerRole, undefined, {
-      expectedOrganizationId, forceUnverified: true, importSource: AI_IMPORT_SOURCE, suppressSideEffects: true,
+      const created = await measurementService.createMeasurement(data, user.id, writerRole, undefined, {
+        expectedOrganizationId, forceUnverified: true, importSource: AI_IMPORT_SOURCE, suppressSideEffects: true,
+      });
+      return { id: created.id, created: true, isVerified: created.isVerified, metric: created.metric, value: created.value, units: created.units, date: created.date, warnings: created.warnings };
     });
-    return { id: created.id, created: true, isVerified: created.isVerified, metric: created.metric, value: created.value, units: created.units, date: created.date, warnings: created.warnings };
   });
 }
