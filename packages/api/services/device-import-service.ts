@@ -357,7 +357,10 @@ export class DeviceImportService {
     let skipped = 0;
     let replaced = 0;
     const importedAthleteIds = new Set<string>();
-    const recalcPairs = new Set<string>(); // "userId|metric" pairs
+    // "userId|metric|date" triples: recalculating without a date only revisits days that already have a calculated
+    // row, so a new day would never get its first one. Sources on other dates (closest / latest_before) are not
+    // revisited, the same as on the typed, CSV and event-grid paths.
+    const recalcPairs = new Set<string>();
 
     // Wrap all measurement operations in a single transaction so that either all succeed
     // or all are rolled back together. Individual measurement insert failures are caught
@@ -501,7 +504,7 @@ export class DeviceImportService {
           });
           created++;
           if (!drill.derivedFrom && drill.metric !== MetricType.RSI) runsCreated++;
-          recalcPairs.add(`${athleteId}|${drill.metric}`);
+          recalcPairs.add(`${athleteId}|${drill.metric}|${date}`);
 
           // Also insert split measurements inside the same transaction
           if (drill.splits) {
@@ -541,7 +544,7 @@ export class DeviceImportService {
                 },
               });
               created++;
-              recalcPairs.add(`${athleteId}|${split.metric}`);
+              recalcPairs.add(`${athleteId}|${split.metric}|${date}`);
             }
           }
         }
@@ -570,10 +573,12 @@ export class DeviceImportService {
     // Recalculate derived metrics per unique athlete/metric pair
     const calculator = new DerivedMetricCalculator(db);
     for (const pair of recalcPairs) {
-      const [userId, metric] = pair.split('|');
+      const [userId, metric, date] = pair.split('|');
       try {
-        await calculator.recalculateForAthlete(userId, metric, undefined, {
+        await calculator.recalculateForAthlete(userId, metric, date, {
           triggerContext: { event: 'bulk_import', userId: committedBy },
+          // An organization's own derived metric is only created for the organization that triggered it
+          organizationId,
         });
       } catch (err: any) {
         console.error(`Failed to recalculate derived metrics for ${userId}/${metric}:`, err.message);
@@ -618,10 +623,10 @@ export class DeviceImportService {
       .from(measurements)
       .where(eq(measurements.importBatchId, batchId));
 
-    // Collect unique userId/metric pairs for recalculation
+    // Collect unique userId/metric/date triples for recalculation
     const recalcPairs = new Set<string>();
     for (const m of batchMeasurements) {
-      recalcPairs.add(`${m.userId}|${m.metric}`);
+      recalcPairs.add(`${m.userId}|${m.metric}|${m.date}`);
     }
 
     // Step 2: Bulk delete + status update in a single transaction.
@@ -654,10 +659,11 @@ export class DeviceImportService {
     // Step 3: Recalculate derived metrics
     const calculator = new DerivedMetricCalculator(db);
     for (const pair of recalcPairs) {
-      const [athleteId, metric] = pair.split('|');
+      const [athleteId, metric, date] = pair.split('|');
       try {
-        await calculator.recalculateForAthlete(athleteId, metric, undefined, {
+        await calculator.recalculateForAthlete(athleteId, metric, date, {
           triggerContext: { event: 'measurement_delete', userId },
+          organizationId,
         });
       } catch (err: any) {
         console.error(`Failed to recalculate after rollback for ${athleteId}/${metric}:`, err.message);

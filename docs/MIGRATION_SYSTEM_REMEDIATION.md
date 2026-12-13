@@ -65,6 +65,8 @@
 
 > 0194 (`has_image` on `athlete_form_reviews`, NOT NULL DEFAULT false, and `video_id` / `video_url` made nullable, AM-FEAT-035 run media: a review is video-only, image-only or both; the kinogram itself lives in the private bucket at `form-reviews/<organization_id>/<id>.jpg`; `_down` restores NOT NULL and drops `has_image`, and refuses while an image-only review exists) is provisional: renumber at merge if another branch lands 0194 first (file, `_down`, test `migration-0194-form-review-image`, tracking row, this line). Needs 0189.
 
+> 0195 (`TOP_SPEED_MPH` fed by the fastest 10 yd fly with a 20 or 30 yd run-in: `dependent_metrics` becomes `{FLY10_TIME, FLY10_TIME_RI30}` and `calculation_config` gets `alternativeSources {"FLY10_TIME":["FLY10_TIME_RI30"]}`; only the row still carrying the production formula `10/fly10_time*2.045` is touched, so a database where it is a plain metric or an admin edited the formula is left alone; the stock 0192 description is replaced; idempotent; `_down` restores `{fly10_time}`, drops `alternativeSources` and the description, and forgets the tracking row; existing days are not recalculated, use the org-admin derived-metric recalculation) is provisional: renumber at merge if another branch lands 0195 first (file, `_down`, test `0195-top-speed-20-30-run-in`, tracking row, this line).
+
 ## Current State (2025-10-30)
 
 ### Overview

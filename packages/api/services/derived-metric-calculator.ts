@@ -1369,9 +1369,19 @@ export class DerivedMetricCalculator {
       }
     }
 
+    // Alternative codes feed their key's source (same_date only) and are not required sources of their own
+    const alternatives = new Map<string, string[]>();
+    if (config.dateMatchStrategy === 'same_date') {
+      for (const [key, codes] of Object.entries(config.alternativeSources ?? {})) {
+        alternatives.set(key.toUpperCase(), codes.map((c) => c.toUpperCase()));
+      }
+    }
+    const alternativeCodes = new Set([...alternatives.values()].flat());
+
     for (const metricCode of dependentMetrics) {
       // Normalize metric code to uppercase to match database convention
       const normalizedMetricCode = metricCode.toUpperCase();
+      if (alternativeCodes.has(normalizedMetricCode) && !alternatives.has(normalizedMetricCode)) continue;
       let sourceMeasurement: Measurement | undefined;
 
       const sameRunSource = sameRun?.get(normalizedMetricCode);
@@ -1410,7 +1420,7 @@ export class DerivedMetricCalculator {
             .where(
               and(
                 eq(measurements.userId, userId),
-                eq(measurements.metric, normalizedMetricCode),
+                inArray(measurements.metric, [normalizedMetricCode, ...(alternatives.get(normalizedMetricCode) ?? [])]),
                 eq(measurements.date, targetDate),
                 eq(measurements.isVerified, true),
                 visible,
@@ -1896,8 +1906,15 @@ export class DerivedMetricCalculator {
 
         // Find all unique (userId, date) combinations with the primary source metric
         // that don't already have a derived measurement
+        // (its alternative source codes also start a day: a 30 yd run-in fly alone is a source for top speed)
+        const alternatives = Object.entries(derivedMetric.calculationConfig?.alternativeSources ?? {}).map(
+          ([key, codes]) => [key.toUpperCase(), codes.map((c) => c.toUpperCase())] as const
+        );
+        // The first dependent may itself be an alternative code: start from the key it feeds
+        const primaryKey = alternatives.find(([, codes]) => codes.includes(primaryDepMetric))?.[0] ?? primaryDepMetric;
+        const primaryCodes = [primaryKey, ...(alternatives.find(([key]) => key === primaryKey)?.[1] ?? [])];
         const sourceConditions = [
-          eq(measurements.metric, primaryDepMetric),
+          inArray(measurements.metric, primaryCodes),
           eq(measurements.isVerified, true),
           eq(measurements.isCalculated, false), // Only use non-calculated source data
         ];
@@ -2024,6 +2041,24 @@ export class DerivedMetricCalculator {
                     result.total++;
                     continue;
                   }
+                }
+
+                // A direct (typed or imported) value of the derived metric itself wins: no calculated row beside it.
+                // Deleting that direct value later is not noticed here: run a recalculation to fill the day in.
+                const [directOwn] = await tx
+                  .select({ id: measurements.id })
+                  .from(measurements)
+                  .where(and(
+                    eq(measurements.userId, source.userId),
+                    eq(measurements.metric, derivedMetric.code),
+                    eq(measurements.date, source.date),
+                    eq(measurements.isCalculated, false)
+                  ))
+                  .limit(1);
+                if (directOwn) {
+                  result.skipped++;
+                  result.total++;
+                  continue;
                 }
 
                 // Find all required source measurements for this (user, date)

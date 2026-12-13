@@ -264,7 +264,8 @@ async function seedMetrics() {
         icon: 'Gauge',
       },
       {
-        // Device imports derive it from dash gates; without this row CI ranks it lower-is-better
+        // Production makes it a derived metric (migration 0195: the fastest of FLY10_TIME and FLY10_TIME_RI30); this seed keeps
+        // it a plain metric so a CI or local database derives no top speed. Without this row CI ranks it lower-is-better
         code: 'TOP_SPEED_MPH',
         label: 'Top Speed (MPH)',
         category: 'speed',
@@ -273,7 +274,7 @@ async function seedMetrics() {
         isSystemDefault: true,
         isActive: true,
         displayOrder: 8,
-        description: 'Top running speed reached during a sprint, in miles per hour. From timing gates it is worked out from the fastest 10 yards of a dash and reads about 1-3% below a GPS or radar peak.',
+        description: 'Top running speed in miles per hour: the average speed over the fastest 10-yard fly with a 20 or 30 yard run-in. Being an average over 10 yards, it reads about 1-3% below a GPS or radar peak.',
         sportAssociations: null, // Available to all sports
         decimalPrecision: 2,
         color: 'teal',

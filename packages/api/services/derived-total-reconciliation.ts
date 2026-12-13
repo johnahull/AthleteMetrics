@@ -47,8 +47,18 @@ export interface DriftTotal {
  * event group only and every dependent metric must be present in it.
  * Returns null when the set is incomplete.
  */
+/**
+ * The sources the formula really needs: a code that only feeds another through calculationConfig.alternativeSources is
+ * not a source of its own. Each key lists the codes its value can come from (itself first), uppercase.
+ */
+function sourceKeys(deps: string[], alternativeSources?: Record<string, string[]>): Array<{ key: string; codes: string[] }> {
+  const alts = new Map(Object.entries(alternativeSources ?? {}).map(([k, v]) => [k.toUpperCase(), v.map((c) => c.toUpperCase())]));
+  const altOnly = new Set([...alts.values()].flat().filter((c) => !alts.has(c)));
+  return deps.filter((d) => !altOnly.has(d)).map((d) => ({ key: d, codes: [d, ...(alts.get(d) ?? [])] }));
+}
+
 function expectedSources(
-  deps: string[],
+  keys: Array<{ key: string; codes: string[] }>,
   sources: DriftSource[],
   higherIsBetter: Record<string, boolean>,
   latestEvent: boolean
@@ -85,8 +95,8 @@ function expectedSources(
   }
 
   const chosen: DriftSource[] = [];
-  for (const dep of deps) {
-    const candidates = pool.filter((s) => s.metric.toUpperCase() === dep);
+  for (const { key: dep, codes } of keys) {
+    const candidates = pool.filter((s) => codes.includes(s.metric.toUpperCase()));
     if (candidates.length === 0) return null;
     const higher = higherIsBetter[dep] ?? true;
     chosen.push(
@@ -114,13 +124,16 @@ export function detectDrift(input: {
   /** Per dependent metric (uppercase code); missing = higher is better */
   higherIsBetter?: Record<string, boolean>;
   latestEvent?: boolean;
+  /** calculationConfig.alternativeSources of the derived metric (same_date only) */
+  alternativeSources?: Record<string, string[]>;
 }): DriftReason | null {
   const deps = input.dependentMetrics.map((d) => d.toUpperCase());
   if (deps.length === 0) return null;
 
   if (input.totals.length > 1) return 'duplicate_totals';
 
-  const expected = expectedSources(deps, input.sources, input.higherIsBetter ?? {}, !!input.latestEvent);
+  const keys = sourceKeys(deps, input.alternativeSources);
+  const expected = expectedSources(keys, input.sources, input.higherIsBetter ?? {}, !!input.latestEvent);
 
   if (input.totals.length === 0) {
     return expected && !input.hasDirectTotal ? 'missing_total' : null;
@@ -137,8 +150,9 @@ export function detectDrift(input: {
   if (refs.length !== expectedIds.size || !refs.every((id) => expectedIds.has(id))) return 'stale_total';
 
   const recorded = total.calculationMetadata?.sourceValues ?? {};
-  for (const source of expected) {
-    const was = recorded[source.metric.toLowerCase()];
+  for (const [i, source] of expected.entries()) {
+    // The calculator records each value under its formula variable (the key), not under the code of the row it took
+    const was = recorded[keys[i].key.toLowerCase()];
     if (was !== undefined && Number(was) !== Number(source.value)) return 'stale_total';
   }
   return null;
@@ -368,6 +382,7 @@ export async function reconcileDerivedTotals(
           hasDirectTotal: g.hasDirectTotal,
           higherIsBetter,
           latestEvent,
+          alternativeSources: metric.calculationConfig?.alternativeSources,
         });
         if (!reason) continue;
         result.drifted++;
