@@ -20,10 +20,10 @@ const password = process.env.TESTING_PASSWORD || process.env.STAGING_PASSWORD ||
 
 test.describe('API tokens', () => {
   test('create a token, see it once, then revoke it', async ({ page }) => {
+    test.skip(!password, 'TESTING_PASSWORD or STAGING_PASSWORD is not set');
     await loginAsDefaultUser(page);
     await page.goto(`${BASE_URL}/notification-settings`);
 
-    test.skip(!password, 'TESTING_PASSWORD or STAGING_PASSWORD is not set');
     const card = page.getByTestId('api-tokens-card');
     if (!(await card.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) {
       test.skip(true, 'The default E2E user is not a coach or org admin, so it cannot hold API tokens');

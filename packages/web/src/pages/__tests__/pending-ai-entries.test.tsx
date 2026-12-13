@@ -14,6 +14,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 let rows: any[];
+let loadingState = false;
 let failed = false;
 const refetch = vi.fn();
 const orgSeen = vi.fn();
@@ -21,6 +22,7 @@ const verify = vi.fn();
 vi.mock("@/lib/api-tokens-api", () => ({
   usePendingAiEntries: (orgId: string) => {
     orgSeen(orgId);
+    if (loadingState) return { data: undefined, isSuccess: false, isError: false, refetch };
     return failed ? { data: undefined, isSuccess: false, isError: true, refetch } : { data: rows, isSuccess: true, isError: false, refetch };
   },
   useBulkVerify: () => ({ mutateAsync: verify, isPending: false }),
@@ -35,6 +37,7 @@ const row = (id: string, name: string, over = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   failed = false;
+  loadingState = false;
   orgsLoading = false;
   mockOrgs = [{ organizationId: "o1", organizationName: "Org One", role: "coach" }];
   rows = [row("m1", "Ann Athlete"), row("m2", "Bob Athlete")];
@@ -85,6 +88,13 @@ describe("PendingAiEntries page", () => {
     render(<PendingAiEntries />);
     expect(screen.getByTestId("not-a-coach")).toBeInTheDocument();
     expect(orgSeen).not.toHaveBeenCalledWith("o3");
+  });
+
+  it("shows a loading line, not an empty table, while the list loads", () => {
+    loadingState = true;
+    render(<PendingAiEntries />);
+    expect(screen.getByTestId("pending-entries-loading")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("shows an error with retry when the list fails to load", () => {

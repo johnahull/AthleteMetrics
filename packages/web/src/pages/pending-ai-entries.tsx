@@ -112,7 +112,9 @@ export default function PendingAiEntriesPage() {
               <p className="text-destructive">Could not load the pending entries.</p>
               <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>
             </div>
-          ) : isSuccess && pending.length === 0 ? (
+          ) : !isSuccess ? (
+            <p className="text-sm text-muted-foreground" data-testid="pending-entries-loading">Loading...</p>
+          ) : pending.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="no-pending-entries">No entries waiting for review.</p>
           ) : (
             <Table>
