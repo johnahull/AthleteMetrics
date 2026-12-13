@@ -104,12 +104,12 @@ beforeAll(async () => {
   // "a" sorts first: it is the session (primary) organization of `mixed`
   orgA = await mkOrg('a_org');
   orgB = await mkOrg('b_org');
-  for (const tag of ['coach', 'coachA', 'orgadmin', 'athlete', 'athleteA', 'mixed', 'loner']) u[tag] = await mkUser(tag);
+  for (const tag of ['coach', 'orgadmin', 'athlete', 'athlete2', 'athleteA', 'mixed', 'loner']) u[tag] = await mkUser(tag);
   u.siteadmin = await mkUser('siteadmin', { isSiteAdmin: true });
   await join(u.coach.id, orgB, 'coach');
-  await join(u.coachA.id, orgA, 'coach');
   await join(u.orgadmin.id, orgB, 'org_admin');
   await join(u.athlete.id, orgB, 'athlete');
+  await join(u.athlete2.id, orgB, 'athlete');
   await join(u.athleteA.id, orgA, 'athlete');
   const [team] = await db.insert(teams).values({ name: `${PREFIX}team_${uid()}`, organizationId: orgB, level: 'College' } as any).returning();
   orgBTeam = team.id;
@@ -197,6 +197,17 @@ describe('the athlete is told when an AI-pushed row is verified, once', () => {
     }));
   });
 
+  it('one bulk verify over two athletes notifies each athlete once; the submitter is whoever recorded the row', async () => {
+    const other = await mkRow(orgB, u.athlete2.id, { submittedBy: u.orgadmin.id });
+    const two = await mkRow(orgB, u.athlete.id);
+    const again = await mkRow(orgB, u.athlete.id, { metric: 'VERTICAL_JUMP', value: '30.0', units: 'in' });
+    await bulk(u.coach, [other.id, two.id, again.id]);
+    expect(notifyNewMeasurement).toHaveBeenCalledTimes(2);
+    const calls = notifyNewMeasurement.mock.calls.map((c) => c[0]);
+    expect(calls.map((c) => c.userId).sort()).toEqual([u.athlete.id, u.athlete2.id].sort());
+    expect(calls.find((c) => c.userId === u.athlete2.id)).toMatchObject({ submittedBy: u.orgadmin.id });
+  });
+
   it('single verify notifies once; verifying again (already verified) does not repeat it', async () => {
     const ai = await mkRow(orgB, u.athlete.id);
     expect((await verifyOne(u.coach, ai.id)).status).toBe(200);
@@ -227,6 +238,10 @@ describe('the athlete is told when an AI-pushed row is verified, once', () => {
 });
 
 describe('GET /api/measurements?pendingAiEntries=true', () => {
+  it('needs an organizationId, for site admins too', async () => {
+    expect((await request(app).get('/api/measurements?pendingAiEntries=true').set('Cookie', await as(u.siteadmin))).status).toBe(400);
+  });
+
   it('athletes and other non-writers get 403', async () => {
     await mkRow(orgB, u.athlete.id);
     const res = await request(app).get(`/api/measurements?organizationId=${orgB}&pendingAiEntries=true`).set('Cookie', await as(u.athlete));
