@@ -15,6 +15,7 @@ import { formatMeasurement } from "@shared/duration-format";
 import { useAthleteDashboardData } from "@/hooks/useAthleteDashboardData";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
 import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
+import { metricsNewestFirst } from "@/utils/athlete-dashboard-utils";
 import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { useDashboardTrends } from "@/hooks/use-dashboard-trends";
 import { KPICardWithTrend } from "@/components/kpi-card-with-trend";
@@ -583,11 +584,12 @@ export default function Dashboard() {
       {effectiveOrganizationId && scope.view === 'athlete' && athleteDashboardData && (
         <div className="mb-8">
           <MetricGroupGrid
-            codes={athleteDashboardData.availableMetrics}
+            codes={metricsNewestFirst(athleteDashboardData.measurements)}
+            sortWithinGroup="input"
             categories={metricCategories}
             loading={metricsLoading}
             headingLevel={2}
-            // Fixed test order (the default), not newest-first like the athlete's own page: a coach compares athletes, so a card keeps its place
+            // Newest test first inside each group, same as the athlete's own page
             renderCard={(metric) => (
               <MetricProgressCard
                 key={metric}
