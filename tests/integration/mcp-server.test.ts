@@ -278,6 +278,7 @@ describe('read tools', () => {
 
   it('get_coaching_notes returns every category, injury included, as untrusted text', async () => {
     const res = await call(await connect(tokens['coach:read']), 'get_coaching_notes', { athleteId: u.athlete.id });
+    expect(res.json.truncated).toBe(false);
     expect(res.isError).toBe(false);
     const note = res.json.notes.find((n: any) => n.category === 'injury');
     expect(note.untrustedText).toContain(SECRET_NOTE);
@@ -345,6 +346,15 @@ describe('create_measurement', () => {
     const again = await push(client, { date: '2026-12-02', value: 31 });
     expect(again.json).toMatchObject({ id: first.json.id, created: false });
     const rows = await db.select().from(measurements).where(and(eq(measurements.userId, u.athlete.id), eq(measurements.date, '2026-12-02')));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('identical pushes sent at the same time still write one row', async () => {
+    const client = await connect(tokens['coach:rw']);
+    const results = await Promise.all([1, 2, 3, 4].map(() => push(client, { date: '2026-12-03', value: 32 })));
+    expect(new Set(results.map((r) => r.json.id)).size).toBe(1);
+    expect(results.filter((r) => r.json.created).length).toBe(1);
+    const rows = await db.select().from(measurements).where(and(eq(measurements.userId, u.athlete.id), eq(measurements.date, '2026-12-03')));
     expect(rows).toHaveLength(1);
   });
 
