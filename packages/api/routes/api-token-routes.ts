@@ -108,6 +108,7 @@ export function registerApiTokenRoutes(app: Express) {
   app.get("/api/organizations/:organizationId/api-tokens", requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const organizationId = await orgAdminOf(req);
+      if (!uuid.safeParse(req.params.organizationId).success) return res.status(400).json({ message: "Invalid organization id" });
       if (!organizationId) return res.status(403).json({ message: "Organization admin access required" });
       res.json({ tokens: await listOrganizationTokens(organizationId) });
     } catch (error) {
@@ -119,6 +120,7 @@ export function registerApiTokenRoutes(app: Express) {
   app.delete("/api/organizations/:organizationId/api-tokens/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const organizationId = await orgAdminOf(req);
+      if (!uuid.safeParse(req.params.organizationId).success) return res.status(400).json({ message: "Invalid organization id" });
       if (!organizationId) return res.status(403).json({ message: "Organization admin access required" });
       const id = uuid.safeParse(req.params.id);
       if (!id.success || !(await revokeOrganizationToken(organizationId, id.data))) return res.status(404).json(NOT_FOUND);
