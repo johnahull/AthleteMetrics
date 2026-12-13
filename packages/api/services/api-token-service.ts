@@ -8,7 +8,7 @@
  */
 
 import crypto from "crypto";
-import { and, eq, gt, isNull, inArray } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import { AuthService } from "./auth-service";
@@ -105,8 +105,19 @@ export async function listOrganizationTokens(organizationId: string) {
 
 /** Revoke a token that belongs to a coach / org admin of the organization. A token covers all its owner's organizations. */
 export async function revokeOrganizationToken(organizationId: string, tokenId: string): Promise<boolean> {
-  const visible = (await listOrganizationTokens(organizationId)).some((t) => t.id === tokenId);
-  return visible ? revokeApiToken(tokenId) : false;
+  // One conditional UPDATE: the membership check and the revoke cannot drift apart
+  const revoked = await db.update(apiTokens).set({ revokedAt: new Date() })
+    .where(and(
+      eq(apiTokens.id, tokenId),
+      isNull(apiTokens.revokedAt),
+      exists(db.select({ one: sql`1` }).from(userOrganizations).where(and(
+        eq(userOrganizations.userId, apiTokens.userId),
+        eq(userOrganizations.organizationId, organizationId),
+        inArray(userOrganizations.role, ["coach", "org_admin"]),
+      ))),
+    ))
+    .returning({ id: apiTokens.id });
+  return revoked.length > 0;
 }
 
 export interface AuthenticatedApiToken {
@@ -128,8 +139,13 @@ export async function authenticateApiToken(rawToken: string): Promise<Authentica
   if (!(await hasWriterMembership(user.id))) return null;
 
   if (!token.lastUsedAt || Date.now() - token.lastUsedAt.getTime() >= LAST_USED_WRITE_INTERVAL_MS) {
-    token.lastUsedAt = new Date();
-    await db.update(apiTokens).set({ lastUsedAt: token.lastUsedAt }).where(eq(apiTokens.id, token.id));
+    // The staleness test is in the WHERE clause too, so concurrent requests write once
+    const now = new Date();
+    token.lastUsedAt = now;
+    await db.update(apiTokens).set({ lastUsedAt: now }).where(and(
+      eq(apiTokens.id, token.id),
+      or(isNull(apiTokens.lastUsedAt), lt(apiTokens.lastUsedAt, new Date(now.getTime() - LAST_USED_WRITE_INTERVAL_MS))),
+    ));
   }
 
   const context = await authService.determineUserRoleAndContext({ ...user, isSiteAdmin: false });

@@ -421,4 +421,35 @@ describe('review hardening', () => {
     const res = await request(app).get('/__test/token-probe').set('Authorization', `bearer ${t.raw}`);
     expect(res.status).toBe(200);
   });
+
+  it('a token created while the password is being changed never survives the change', async () => {
+    const who = await mkUser('racer2');
+    await join(who.id, orgB, 'coach');
+    const hash = (await storage.getUser(who.id))!.password!;
+    const results = await Promise.allSettled([
+      createApiToken(who.id, { name: 'race', scope: 'read', expiresInDays: 30 }, hash),
+      storage.updateUserPassword(who.id, 'AnotherPass789!'),
+    ]);
+    expect(results[1].status).toBe('fulfilled');
+    const active = (await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).filter((t) => t.revokedAt === null);
+    expect(active).toHaveLength(0);
+  });
+
+  it('a malformed organization id is a 400, not a 403; a second revoke of the same token is a 404', async () => {
+    const bad = await request(app).get('/api/organizations/not-a-uuid/api-tokens').set('Cookie', await as(u.orgadmin));
+    expect(bad.status).toBe(400);
+    const t = await mkToken(u.coach2.id);
+    const first = await request(app).delete(`/api/organizations/${orgB}/api-tokens/${t.row.id}`).set('Cookie', await as(u.orgadmin));
+    const again = await request(app).delete(`/api/organizations/${orgB}/api-tokens/${t.row.id}`).set('Cookie', await as(u.orgadmin));
+    expect([first.status, again.status]).toEqual([204, 404]);
+  });
+
+  it('simultaneous requests write lastUsedAt once', async () => {
+    const { raw, row } = await mkToken(u.coach.id);
+    await Promise.all([probe(raw), probe(raw), probe(raw)]);
+    const stamp = (await stored(row.id)).lastUsedAt;
+    expect(stamp).not.toBeNull();
+    await probe(raw);
+    expect((await stored(row.id)).lastUsedAt?.getTime()).toBe(stamp!.getTime());
+  });
 });

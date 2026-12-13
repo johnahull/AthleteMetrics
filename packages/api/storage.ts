@@ -4771,10 +4771,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    await revokeAllApiTokensForUser(userId); // first, as in updateUser
-    await db.update(users)
-      .set({ password: hashedPassword })
-      .where(eq(users.id, userId));
+    // One transaction: the password write takes the users row lock first, so a token being created against the old
+    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
+      await revokeAllApiTokensForUser(userId, tx);
+    });
   }
 
   async updatePasswordChangedAt(userId: string): Promise<void> {
