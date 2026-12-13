@@ -1,69 +1,196 @@
 {
   "auditReportVersion": 2,
   "vulnerabilities": {
-    "@anthropic-ai/sdk": {
-      "name": "@anthropic-ai/sdk",
+    "@vitest/mocker": {
+      "name": "@vitest/mocker",
       "severity": "moderate",
-      "isDirect": true,
+      "isDirect": false,
       "via": [
         {
-          "source": 1117805,
-          "name": "@anthropic-ai/sdk",
-          "dependency": "@anthropic-ai/sdk",
-          "title": "Claude SDK for TypeScript has Insecure Default File Permissions in Local Filesystem Memory Tool",
-          "url": "https://github.com/advisories/GHSA-p7fg-763f-g4gf",
+          "source": 1193684,
+          "name": "@vitest/mocker",
+          "dependency": "@vitest/mocker",
+          "title": "Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock",
+          "url": "https://github.com/advisories/GHSA-82fw-gwwq-j7x9",
           "severity": "moderate",
           "cwe": [
-            "CWE-732"
+            "CWE-22"
           ],
           "cvss": {
-            "score": 0,
-            "vectorString": null
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
           },
-          "range": ">=0.79.0 <0.91.1"
+          "range": ">=2.1.0 <4.1.11"
+        },
+        {
+          "source": 1242767,
+          "name": "@vitest/mocker",
+          "dependency": "@vitest/mocker",
+          "title": "Vitest: Code injection via unauthenticated manual mock registration",
+          "url": "https://github.com/advisories/GHSA-qxg6-89mg-rqv8",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-94",
+            "CWE-116",
+            "CWE-306"
+          ],
+          "cvss": {
+            "score": 4.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=2.1.0-beta.7 <4.1.12"
         }
       ],
-      "effects": [],
-      "range": "0.79.0 - 0.91.0",
+      "effects": [
+        "vitest"
+      ],
+      "range": "<=4.1.11",
       "nodes": [
-        "node_modules/@anthropic-ai/sdk"
+        "node_modules/@vitest/mocker"
       ],
       "fixAvailable": {
-        "name": "@anthropic-ai/sdk",
-        "version": "0.96.0",
+        "name": "vitest",
+        "version": "5.1.2",
         "isSemVerMajor": true
       }
     },
-    "drizzle-orm": {
-      "name": "drizzle-orm",
-      "severity": "high",
+    "@vitest/ui": {
+      "name": "@vitest/ui",
+      "severity": "moderate",
       "isDirect": true,
       "via": [
+        "vitest"
+      ],
+      "effects": [
+        "vitest"
+      ],
+      "range": "2.1.0-beta.1 - 4.1.10",
+      "nodes": [
+        "node_modules/@vitest/ui"
+      ],
+      "fixAvailable": {
+        "name": "@vitest/ui",
+        "version": "5.1.2",
+        "isSemVerMajor": true
+      }
+    },
+    "exceljs": {
+      "name": "exceljs",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        "uuid"
+      ],
+      "effects": [],
+      "range": ">=3.5.0",
+      "nodes": [
+        "node_modules/exceljs"
+      ],
+      "fixAvailable": {
+        "name": "exceljs",
+        "version": "3.4.0",
+        "isSemVerMajor": true
+      }
+    },
+    "minimatch": {
+      "name": "minimatch",
+      "severity": "low",
+      "isDirect": false,
+      "via": [
         {
-          "source": 1116251,
-          "name": "drizzle-orm",
-          "dependency": "drizzle-orm",
-          "title": "Drizzle ORM has SQL injection via improperly escaped SQL identifiers",
-          "url": "https://github.com/advisories/GHSA-gpj5-g38j-94v9",
-          "severity": "high",
+          "source": 1251593,
+          "name": "minimatch",
+          "dependency": "minimatch",
+          "title": "minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache",
+          "url": "https://github.com/advisories/GHSA-3924-r96c-gp9w",
+          "severity": "low",
           "cwe": [
-            "CWE-89"
+            "CWE-1321"
           ],
           "cvss": {
-            "score": 7.5,
-            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            "score": 3.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
           },
-          "range": "<0.45.2"
+          "range": ">=11.0.6 <=11.0.9"
         }
       ],
       "effects": [],
-      "range": "<0.45.2",
+      "range": "11.0.6 - 11.0.9",
       "nodes": [
-        "node_modules/drizzle-orm"
+        "node_modules/minimatch"
+      ],
+      "fixAvailable": true
+    },
+    "uuid": {
+      "name": "uuid",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1119441,
+          "name": "uuid",
+          "dependency": "uuid",
+          "title": "uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided",
+          "url": "https://github.com/advisories/GHSA-w5hq-g745-h8pq",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-787",
+            "CWE-1285"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N"
+          },
+          "range": "<11.1.1"
+        }
+      ],
+      "effects": [
+        "exceljs"
+      ],
+      "range": "<11.1.1",
+      "nodes": [
+        "node_modules/uuid"
       ],
       "fixAvailable": {
-        "name": "drizzle-orm",
-        "version": "0.45.2",
+        "name": "exceljs",
+        "version": "3.4.0",
+        "isSemVerMajor": true
+      }
+    },
+    "vitest": {
+      "name": "vitest",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        "@vitest/mocker",
+        "@vitest/ui",
+        {
+          "source": 1193683,
+          "name": "vitest",
+          "dependency": "vitest",
+          "title": "Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock",
+          "url": "https://github.com/advisories/GHSA-82fw-gwwq-j7x9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-22"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=2.1.0 <4.1.11"
+        }
+      ],
+      "effects": [
+        "@vitest/ui"
+      ],
+      "range": "2.1.0-beta.1 - 4.1.10",
+      "nodes": [
+        "node_modules/vitest"
+      ],
+      "fixAvailable": {
+        "name": "vitest",
+        "version": "5.1.2",
         "isSemVerMajor": true
       }
     }
@@ -71,19 +198,19 @@
   "metadata": {
     "vulnerabilities": {
       "info": 0,
-      "low": 0,
-      "moderate": 1,
-      "high": 1,
+      "low": 1,
+      "moderate": 5,
+      "high": 0,
       "critical": 0,
-      "total": 2
+      "total": 6
     },
     "dependencies": {
-      "prod": 796,
-      "dev": 684,
-      "optional": 116,
-      "peer": 32,
+      "prod": 787,
+      "dev": 580,
+      "optional": 131,
+      "peer": 0,
       "peerOptional": 0,
-      "total": 1535
+      "total": 1415
     }
   }
 }
