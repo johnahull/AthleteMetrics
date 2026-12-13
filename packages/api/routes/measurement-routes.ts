@@ -299,9 +299,12 @@ export function registerMeasurementRoutes(app: Express) {
       // Site admins can query across organizations, non-admins cannot
       const allowCrossOrganization = canQueryCrossOrganization(user);
       // The AI review queue is for the organization's coaches and org admins, not athletes (AM-FEAT-036)
-      if (validatedParams.pendingAiEntries === 'true' && !allowCrossOrganization) {
-        const queueRole = filters.organizationId ? await getOrgRole(user, filters.organizationId) : undefined;
-        if (!isMeasurementWriterRole(queueRole)) {
+      if (validatedParams.pendingAiEntries === 'true') {
+        // One organization at a time, for site admins too: the queue is never an unbounded cross-organization scan
+        if (!filters.organizationId) {
+          return res.status(400).json({ message: "organizationId is required with pendingAiEntries" });
+        }
+        if (!allowCrossOrganization && !isMeasurementWriterRole(await getOrgRole(user, filters.organizationId))) {
           return res.status(403).json({ message: "Only coaches and organization admins can review pending AI entries" });
         }
       }
