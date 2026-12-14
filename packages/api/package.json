@@ -27,7 +27,7 @@
     "express-rate-limit": "^8.7.5",
     "express-session": "^1.18.2",
     "express-validator": "^7.2.1",
-    "helmet": "^8.2.0",
+    "helmet": "^9.0.0",
     "iconv-lite": "^0.7.2",
     "isomorphic-dompurify": "^3.8.0",
     "jspdf": "^4.2.1",
