@@ -381,23 +381,44 @@ interface InsightMeasurement {
  * last `staleDays` days go to `older`.
  */
 export function orderMetricsByRecency(
-  measurements: Array<{ metric: string; date: string }>,
+  measurements: Array<{ metric: string; date: string; createdAt?: string | Date | null }>,
   staleDays = 180,
   today: string = todayYmd(),
 ): { recent: string[]; older: string[] } {
   const latest = new Map<string, string>();
+  // Same test day: the metric saved last goes first (a calendar date alone cannot tell them apart).
+  // Only rows of the metric's newest day count, so a late-entered old row cannot win the tie.
+  const savedAt = new Map<string, string>();
   for (const m of measurements) {
     const day = dayOf(m.date);
-    if ((latest.get(m.metric) ?? '') < day) latest.set(m.metric, day);
+    const t = m.createdAt ? new Date(m.createdAt).getTime() : NaN;
+    const saved = Number.isNaN(t) ? '' : new Date(t).toISOString();
+    const best = latest.get(m.metric) ?? '';
+    if (day > best) {
+      latest.set(m.metric, day);
+      savedAt.set(m.metric, saved);
+    } else if (day === best && (savedAt.get(m.metric) ?? '') < saved) {
+      savedAt.set(m.metric, saved);
+    }
   }
   const ordered = Array.from(latest.entries()).sort(
-    ([codeA, a], [codeB, b]) => (a === b ? codeA.localeCompare(codeB) : b.localeCompare(a)),
+    ([codeA, a], [codeB, b]) =>
+      b.localeCompare(a) || (savedAt.get(codeB) ?? '').localeCompare(savedAt.get(codeA) ?? '') || codeA.localeCompare(codeB),
   );
   const cutoff = addDaysYmd(today, -staleDays);
   return {
     recent: ordered.filter(([, day]) => day > cutoff).map(([code]) => code),
     older: ordered.filter(([, day]) => day <= cutoff).map(([code]) => code),
   };
+}
+
+/** Every metric code, newest test day first (stale ones last), for views that do not split off "older tests". */
+export function metricsNewestFirst(
+  measurements: Array<{ metric: string; date: string; createdAt?: string | Date | null }>,
+  today: string = todayYmd(),
+): string[] {
+  const { recent, older } = orderMetricsByRecency(measurements, 180, today);
+  return [...recent, ...older];
 }
 
 /** Best value per metric per day, as { metric: [{ day, value, units }] } sorted oldest day first. */
