@@ -11,8 +11,10 @@ import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
 import { placeReviews, reviewTarget, type RunReviews } from '@/utils/run-reviews';
 import { RunReviewActions } from './RunReviewActions';
+import { BestMark } from './BestMark';
 import { bestTopMph, dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
+  bestIntervalKeys,
   describeInterval,
   filterRunsByRange,
   groupSprintRuns,
@@ -131,6 +133,8 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   }, [runs]);
 
   const prKeys = useMemo(() => personalBestKeys(allRuns), [allRuns]);
+  // All runs, not the shown range; a report never stars
+  const bestKeys = useMemo(() => (reportMode ? new Set<string>() : bestIntervalKeys(allRuns)), [reportMode, allRuns]);
   const summary = useMemo(() => summarizeSprintRuns(runs), [runs]);
   const summaryLevel = reportMode && detail === 'summary';
   const topMph = useMemo(() => (summaryLevel ? bestTopMph(runs) : null), [summaryLevel, runs]);
@@ -205,9 +209,10 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
     : reportMode
       ? ' Green with a ▼ means faster than the same interval in the previous run of this report.'
       : ' Green with a ▼ means faster than the same interval in the previous run.';
+  const bestNote = bestKeys.size > 0 ? ' ★ marks the all-time best in each segment.' : '';
   const hint = (
     <p className="text-sm text-gray-600 mb-3">
-      {`Cumulative gate times, then the time between gates.${fasterNote}`}
+      {`Cumulative gate times, then the time between gates.${fasterNote}${bestNote}`}
       {reportMode && ' PR is the best final time in this report’s period.'}
       {shownRuns.length < runs.length && ` Showing the newest ${shownRuns.length} of ${runs.length} runs.`}
     </p>
@@ -275,13 +280,17 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
             {intervals.map(i => {
               const cell = run.intervals.find(x => x.from === i.from && x.to === i.to);
               const gain = cell ? fasterBy(run, i.from, i.to) : null;
+              const isBest = bestKeys.has(`${run.key}|${i.from}-${i.to}`);
               return (
                 <TableCell
                   key={`i${i.from}-${i.to}`}
-                  className={cn('text-right tabular-nums', gain !== null && 'text-green-700 font-medium')}
+                  className={cn('text-right tabular-nums', gain !== null && 'text-green-700 font-medium', isBest && 'font-bold whitespace-nowrap')}
                   data-faster={gain !== null ? 'true' : undefined}
+                  data-best={isBest ? 'true' : undefined}
+                  title={isBest ? 'All-time best' : undefined}
                 >
                   {cell ? cell.time.toFixed(2) : '—'}
+                  {isBest && <BestMark />}
                   {gain !== null && <span aria-hidden="true" className="ml-1 text-xs">▼</span>}
                   {gain !== null && <span className="sr-only">{`, ${gain.toFixed(2)} seconds faster than previous run`}</span>}
                 </TableCell>
