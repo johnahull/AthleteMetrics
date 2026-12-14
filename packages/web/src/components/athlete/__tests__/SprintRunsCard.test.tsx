@@ -98,6 +98,42 @@ describe('SprintRunsCard', () => {
     expect(rows[1].querySelectorAll('[data-faster="true"]')).toHaveLength(0);
   });
 
+  describe('best segment marker', () => {
+    const best = (row: Element) => Array.from(row.querySelectorAll<HTMLElement>('[data-best="true"]'));
+
+    it('stars the best time of each interval column, with a text alternative', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      const rows = screen.getAllByRole('row').slice(1);
+      // The cells are also faster than the older run, so the ▼ text follows
+      expect(best(rows[0]).map(c => c.textContent?.match(/^\d\.\d\d, best/)?.[0])).toEqual(['1.30, best', '1.20, best', '1.14, best']);
+      expect(best(rows[1])).toHaveLength(0);
+      expect(best(rows[0])[0]).toHaveAttribute('title', 'All-time best');
+    });
+
+    it('can sit on a cell that is also faster than the previous run', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      const cell = best(screen.getAllByRole('row')[1])[0];
+      expect(cell).toHaveAttribute('data-faster', 'true');
+    });
+
+    it('does not star a single run, or the gate columns', () => {
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(document.querySelectorAll('[data-best="true"]')).toHaveLength(0);
+    });
+
+    it('keeps the best of all runs, so a shown run is not starred when the best is outside the range', () => {
+      render(<SprintRunsCard measurements={[...dash40('best', '2025-01-01', [1.8, 2.9, 4.0, 5.0]), ...NEW]} />);
+      const rows = screen.getAllByRole('row').slice(1);
+      expect(rows).toHaveLength(1);
+      expect(best(rows[0])).toHaveLength(0);
+    });
+
+    it('explains the star in the hint', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      expect(screen.getByText(/★ marks the all-time best in each segment/)).toBeInTheDocument();
+    });
+  });
+
   it('shows 50 and 60 yd columns only when the athlete has a 60 yd run', () => {
     const { unmount } = render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
     for (const name of ['50 yd', '60 yd']) expect(screen.queryByRole('columnheader', { name })).not.toBeInTheDocument();

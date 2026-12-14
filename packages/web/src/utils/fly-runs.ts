@@ -1,6 +1,6 @@
 import type { FlyRunMeasurement } from '@shared/report-sprint-runs-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
+import { bestCellKeys, filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
 
 export type { FlyRunMeasurement };
 
@@ -309,6 +309,22 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
  */
 export function hasFlyRunInTiles(rows: FlyRunMeasurement[] | undefined): boolean {
   return !!rows?.length && !!summarizeFlyDrills(rows, 'YD')?.tiles.some(t => t.kind === 'runIn');
+}
+
+/**
+ * Cells (`${session.key}/${rep.key}|${column}`) holding the best time of the 10–20 / 20–30 / 30–40 columns across the
+ * sessions given. Hand-timed (manual) flies are neither marked nor counted: their timing error is as large as a real gain.
+ */
+export function bestFlyColumnKeys(sessions: FlySession[]): Set<string> {
+  return bestCellKeys(
+    sessions
+      .filter(s => s.source !== 'manual')
+      .flatMap(s =>
+        s.reps.flatMap(r =>
+          (Object.entries(r.columns) as [string, FlyLeg][]).map(([column, leg]) => ({ key: `${s.key}/${r.key}|${column}`, column, time: leg.time })),
+        ),
+      ),
+  );
 }
 
 /** Sessions in range, with the Sprint runs card's rule (same day 6 or 12 months back, month-end clamped) */
