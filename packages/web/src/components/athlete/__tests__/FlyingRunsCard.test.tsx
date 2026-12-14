@@ -247,9 +247,15 @@ describe('FlyingRunsCard', () => {
       expect(bestCells()).toEqual(['20-30:1.03, best']);
     });
 
-    it('never stars a hand-timed fly', () => {
+    it('stars a typed-in (manual) fly: it is laser-timed and entered by hand', () => {
       render(<FlyingRunsCard measurements={[...ALL, m({ metric: 'FLY10_TIME_RI30', value: 0.8, date: '2026-12-03', source: 'manual' })]} />);
-      expect(bestCells()).toEqual(['20-30:1.03, best', '30-40:0.99, best']);
+      expect(bestCells()).toEqual(['20-30:1.03, best', '30-40:0.80, best']);
+    });
+
+    it('stars the best in a column made only of manual entries', () => {
+      const manual = (value: number, date: string) => m({ metric: 'FLY10_TIME', value, date, source: 'manual' });
+      render(<FlyingRunsCard measurements={[manual(1.14, '2026-01-14'), manual(1.13, '2025-12-19'), manual(1.15, '2025-12-19')]} />);
+      expect(bestCells()).toEqual(['20-30:1.13, best']);
     });
 
     it('stars nothing in the meters view', () => {
@@ -259,7 +265,7 @@ describe('FlyingRunsCard', () => {
 
     it('explains the star in the yards legend', () => {
       render(<FlyingRunsCard measurements={ALL} />);
-      expect(screen.getByText(/★ marks the all-time best timed run in each segment column/)).toBeInTheDocument();
+      expect(screen.getByText(/★ marks the all-time best run in each segment column/)).toBeInTheDocument();
     });
 
     it('leaves the star out of the legend when nothing is starred', () => {

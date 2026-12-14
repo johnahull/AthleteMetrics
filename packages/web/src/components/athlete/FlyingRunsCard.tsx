@@ -238,7 +238,7 @@ function FlyHistory({ sessions, unit, runReviews, bestKeys }: { sessions: FlySes
           timed 10 yd. Top 10 yd mph is the fastest 10 yd in the rep. A session line gives the reps on that date, the
           best and lowest Top 10 yd mph, and the lowest as a % of the best (a coach can stop a session when reps fall
           below about 97% of best). Reps within a session are not listed in run order.
-          {bestKeys.size > 0 && ' ★ marks the all-time best timed run in each segment column (hand-timed entries are left out).'}
+          {bestKeys.size > 0 && ' ★ marks the all-time best run in each segment column.'}
         </p>
       )}
     </>

@@ -570,14 +570,18 @@ describe('bestFlyColumnKeys', () => {
     expect(bestFlyColumnKeys(sessionsOf(rows))).toEqual(new Set());
   });
 
-  it('never marks a hand-timed (manual) fly and does not let it count toward the two-leg minimum', () => {
-    const lone = [f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'p' }), f({ metric: 'FLY10_TIME_RI30', value: 0.8, source: 'manual', date: '2026-11-01' })];
-    expect(bestFlyColumnKeys(sessionsOf(lone))).toEqual(new Set());
+  it('counts typed-in (manual) flies: they are laser-timed, so they can hold the best and fill a column', () => {
+    // Only manual flies in the column (laser-timed, hand-entered): still starred
+    const manualOnly = sessionsOf([
+      f({ metric: 'FLY10_TIME', value: 1.15, source: 'manual', date: '2026-11-01' }),
+      f({ metric: 'FLY10_TIME', value: 1.13, source: 'manual', date: '2026-12-19' }),
+    ]);
+    expect(bestFlyColumnKeys(manualOnly).size).toBe(1);
 
     const sessions = sessionsOf([...base, f({ metric: 'FLY10_TIME_RI30', value: 0.8, source: 'manual', date: '2026-12-05' })]);
     const keys = bestFlyColumnKeys(sessions);
-    expect(keys.has(manualKey(sessions, '30-40'))).toBe(false);
-    expect(keys.has(cellKey(sessions, 'b', '30-40'))).toBe(true);
+    expect(keys.has(manualKey(sessions, '30-40'))).toBe(true);
+    expect(keys.has(cellKey(sessions, 'b', '30-40'))).toBe(false);
   });
 
   it('counts a photo fly, which is a picture of the device screen', () => {

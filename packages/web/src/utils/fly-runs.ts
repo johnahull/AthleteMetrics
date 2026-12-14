@@ -313,17 +313,15 @@ export function hasFlyRunInTiles(rows: FlyRunMeasurement[] | undefined): boolean
 
 /**
  * Cells (`${session.key}/${rep.key}|${column}`) holding the best time of the 10–20 / 20–30 / 30–40 columns across the
- * sessions given. Hand-timed (manual) flies are neither marked nor counted: their timing error is as large as a real gain.
+ * sessions given. Every source counts: manual and photo flies are laser-timed and typed in.
  */
 export function bestFlyColumnKeys(sessions: FlySession[]): Set<string> {
   return bestCellKeys(
-    sessions
-      .filter(s => s.source !== 'manual')
-      .flatMap(s =>
-        s.reps.flatMap(r =>
-          (Object.entries(r.columns) as [string, FlyLeg][]).map(([column, leg]) => ({ key: `${s.key}/${r.key}|${column}`, column, time: leg.time })),
-        ),
+    sessions.flatMap(s =>
+      s.reps.flatMap(r =>
+        (Object.entries(r.columns) as [string, FlyLeg][]).map(([column, leg]) => ({ key: `${s.key}/${r.key}|${column}`, column, time: leg.time })),
       ),
+    ),
   );
 }
 
