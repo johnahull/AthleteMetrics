@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Sprint runs and Flying runs cards on the athlete profile: the all-time best star now marks every time column (gate times too) and the Top mph column, including a column with only one value. The Flying card's "Other run-in" column is not starred.
+
 ## [0.44.0] - 2026-12-14
 
 ### Added

@@ -544,12 +544,15 @@ describe('bestFlyColumnKeys', () => {
     return `${s.key}/${s.reps[0].key}|${column}`;
   };
 
+  const timeKeys = (sessions: ReturnType<typeof sessionsOf>) =>
+    new Set([...bestFlyColumnKeys(sessions)].filter(k => !k.endsWith('|mph')));
+
   // 20-30: a 1.03, z 1.05   30-40: a 1.00, b 0.99, c 1.01, z 1.02
   const base = [...dec2, ...fly20('z', 2.1, 1.05, 1.02, '2026-11-01')];
 
   it('marks the fastest leg in each segment column; a Flying 20 split and a single fly share a column', () => {
     const sessions = sessionsOf(base);
-    expect(bestFlyColumnKeys(sessions)).toEqual(new Set([cellKey(sessions, 'a', '20-30'), cellKey(sessions, 'b', '30-40')]));
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'a', '20-30'), cellKey(sessions, 'b', '30-40')]));
   });
 
   it('marks every tied leg', () => {
@@ -558,16 +561,17 @@ describe('bestFlyColumnKeys', () => {
       f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'q', date: '2026-11-01' }),
     ];
     const sessions = sessionsOf(rows);
-    expect(bestFlyColumnKeys(sessions)).toEqual(new Set([cellKey(sessions, 'p', '30-40'), cellKey(sessions, 'q', '30-40')]));
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'p', '30-40'), cellKey(sessions, 'q', '30-40')]));
   });
 
-  it('leaves a column with a single leg unmarked and ignores Other run-in legs', () => {
+  it('marks a lone leg and ignores Other run-in legs', () => {
     const rows = [
       f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'p' }),
       f({ metric: 'FLY10_TIME_RI5', value: 1.1, runId: 'q' }),
       f({ metric: 'FLY10_TIME_RI5', value: 1.2, runId: 'r', date: '2026-11-01' }),
     ];
-    expect(bestFlyColumnKeys(sessionsOf(rows))).toEqual(new Set());
+    const sessions = sessionsOf(rows);
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'p', '30-40')]));
   });
 
   it('counts typed-in (manual) flies: they are laser-timed, so they can hold the best and fill a column', () => {
@@ -576,7 +580,7 @@ describe('bestFlyColumnKeys', () => {
       f({ metric: 'FLY10_TIME', value: 1.15, source: 'manual', date: '2026-11-01' }),
       f({ metric: 'FLY10_TIME', value: 1.13, source: 'manual', date: '2026-12-19' }),
     ]);
-    expect(bestFlyColumnKeys(manualOnly).size).toBe(1);
+    expect(timeKeys(manualOnly).size).toBe(1);
 
     const sessions = sessionsOf([...base, f({ metric: 'FLY10_TIME_RI30', value: 0.8, source: 'manual', date: '2026-12-05' })]);
     const keys = bestFlyColumnKeys(sessions);
@@ -590,8 +594,11 @@ describe('bestFlyColumnKeys', () => {
     expect(bestFlyColumnKeys(sessions).has(`${photo.key}/${photo.reps[0].key}|30-40`)).toBe(true);
   });
 
-  it('marks nothing for meters', () => {
+  it('marks the best Top mph in yards and meters', () => {
     const rows = [f({ metric: 'FLY10M_TIME', value: 1.0, runId: 'p' }), f({ metric: 'FLY10M_TIME', value: 0.9, runId: 'q', date: '2026-11-01' })];
-    expect(bestFlyColumnKeys(sessionsOf(rows, 'M'))).toEqual(new Set());
+    const sessions = sessionsOf(rows, 'M');
+    expect(bestFlyColumnKeys(sessions)).toEqual(new Set([cellKey(sessions, 'q', 'mph')]));
+    const yards = sessionsOf(base);
+    expect([...bestFlyColumnKeys(yards)].filter(k => k.endsWith('|mph'))).toEqual([cellKey(yards, 'b', 'mph')]);
   });
 });
