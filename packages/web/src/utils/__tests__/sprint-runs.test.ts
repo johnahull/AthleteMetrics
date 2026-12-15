@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestGateKeys,
   bestIntervalKeys,
+  bestMphCellKeys,
   describeInterval,
   filterRunsByRange,
   groupSprintRuns,
@@ -519,14 +521,35 @@ describe('bestIntervalKeys', () => {
     expect(bestIntervalKeys(runs).has(keyOf(runs, '2026-09-01', '10-20'))).toBe(true);
   });
 
-  it('marks nothing when a column has only one run', () => {
-    expect(bestIntervalKeys(runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49])))).toEqual(new Set());
+  it('marks a lone value as its column best', () => {
+    expect(bestIntervalKeys(runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]))).size).toBe(3);
   });
 
   it('ignores pooled runs, which have no intervals', () => {
     const pooled = [m({ metric: 'DASH_40YD', value: 5.0, date: '2026-10-20' })];
     const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), pooled);
     expect(runs.some(r => r.pooled)).toBe(true);
-    expect(bestIntervalKeys(runs)).toEqual(new Set());
+    expect([...bestIntervalKeys(runs)].some(k => k.startsWith('pool|'))).toBe(false);
+  });
+});
+
+describe('bestGateKeys', () => {
+  it('marks the fastest time of each gate column, counting pooled runs', () => {
+    const pooled = [m({ metric: 'DASH_10YD', value: 1.7, date: '2026-10-20' })];
+    const runs = groupSprintRuns(
+      [...dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), ...dash40('b', '2026-09-01', [1.9, 3.1, 4.6, 5.7]), ...pooled],
+      'YD',
+    );
+    const key = (date: string, d: number) => `${runs.find(r => r.date === date)!.key}|${d}`;
+    expect(bestGateKeys(runs)).toEqual(
+      new Set([key('2026-10-20', 10), key('2026-09-01', 20), key('2026-10-17', 30), key('2026-10-17', 40)]),
+    );
+  });
+});
+
+describe('bestMphCellKeys', () => {
+  it('marks the highest speed at the displayed 1 dp and skips cells without one', () => {
+    const cells = [{ key: 'a', mph: 17.91 }, { key: 'b', mph: 17.94 }, { key: 'c', mph: 16 }, { key: 'd', mph: null }];
+    expect(bestMphCellKeys(cells)).toEqual(new Set(['a', 'b']));
   });
 });
