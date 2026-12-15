@@ -60,7 +60,7 @@ const KEY = 'athletemetrics:card-collapsed:flying-runs';
 
 const tile = (label: string) => screen.getByRole('group', { name: label });
 const historyRows = () => within(screen.getByRole('table', { name: 'Fly drill history' })).getAllByRole('row').slice(1);
-const bestCells = () => Array.from(document.querySelectorAll<HTMLElement>('[data-best="true"]')).map(c => `${c.dataset.column}:${c.textContent}`).sort();
+const bestCells = () => Array.from(document.querySelectorAll<HTMLElement>('[data-best="true"]:not([data-column="top"])')).map(c => `${c.dataset.column}:${c.textContent}`).sort();
 
 describe('FlyingRunsCard', () => {
   // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
@@ -258,20 +258,22 @@ describe('FlyingRunsCard', () => {
       expect(bestCells()).toEqual(['20-30:1.13, best']);
     });
 
-    it('stars nothing in the meters view', () => {
+    it('stars the best Top mph, in meters too', () => {
+      const { unmount } = render(<FlyingRunsCard measurements={ALL} />);
+      expect(document.querySelectorAll('[data-best="true"][data-column="top"]')).toHaveLength(1);
+      unmount();
       render(<FlyingRunsCard measurements={[...METERS, m({ metric: 'FLY10M_TIME', value: 1.1, date: '2026-11-01', runId: 'mn' })]} />);
-      expect(document.querySelector('[data-best]')).toBeNull();
+      expect(document.querySelectorAll('[data-best="true"]')).toHaveLength(1);
     });
 
     it('explains the star in the yards legend', () => {
       render(<FlyingRunsCard measurements={ALL} />);
-      expect(screen.getByText(/★ marks the all-time best run in each segment column/)).toBeInTheDocument();
+      expect(screen.getByText(/★ marks the all-time best in each segment and Top mph column/)).toBeInTheDocument();
     });
 
-    it('leaves the star out of the legend when nothing is starred', () => {
+    it('stars a lone fly', () => {
       render(<FlyingRunsCard measurements={[m({ metric: 'FLY10_TIME_RI30', value: 1.0, date: '2026-12-02', runId: 'p' })]} />);
-      expect(document.querySelector('[data-best]')).toBeNull();
-      expect(screen.queryByText(/★ marks/)).not.toBeInTheDocument();
+      expect(bestCells()).toEqual(['30-40:1.00, best']);
     });
 
     it('keeps the star on the same line as the time', () => {

@@ -14,7 +14,9 @@ import { RunReviewActions } from './RunReviewActions';
 import { BestMark } from './BestMark';
 import { bestTopMph, dashTopMph, formatMph } from '@/utils/fly-runs';
 import {
+  bestGateKeys,
   bestIntervalKeys,
+  bestMphCellKeys,
   describeInterval,
   filterRunsByRange,
   groupSprintRuns,
@@ -134,7 +136,11 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
 
   const prKeys = useMemo(() => personalBestKeys(allRuns), [allRuns]);
   // All runs, not the shown range; a report never stars
-  const bestKeys = useMemo(() => (reportMode ? new Set<string>() : bestIntervalKeys(allRuns)), [reportMode, allRuns]);
+  const bestKeys = useMemo(() => (reportMode ? new Set<string>() : new Set([
+    ...bestGateKeys(allRuns),
+    ...bestIntervalKeys(allRuns),
+    ...bestMphCellKeys(allRuns.map(r => ({ key: `${r.key}|mph`, mph: dashTopMph(r.intervals, r.unit) }))),
+  ])), [reportMode, allRuns]);
   const summary = useMemo(() => summarizeSprintRuns(runs), [runs]);
   const summaryLevel = reportMode && detail === 'summary';
   const topMph = useMemo(() => (summaryLevel ? bestTopMph(runs) : null), [summaryLevel, runs]);
@@ -209,7 +215,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
     : reportMode
       ? ' Green with a ▼ means faster than the same interval in the previous run of this report.'
       : ' Green with a ▼ means faster than the same interval in the previous run.';
-  const bestNote = bestKeys.size > 0 ? ' ★ marks the all-time best in each segment.' : '';
+  const bestNote = bestKeys.size > 0 ? ' ★ marks the all-time best in each column.' : '';
   const hint = (
     <p className="text-sm text-gray-600 mb-3">
       {`Cumulative gate times, then the time between gates.${fasterNote}${bestNote}`}
@@ -241,6 +247,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
       <TableBody>
         {rows.map((run) => {
           const open = !reportMode && expanded.has(run.key);
+          const bestMph = bestKeys.has(`${run.key}|mph`);
           const detailId = `sprint-run-detail-${run.key}`;
           return (
           <Fragment key={run.key}>
@@ -271,9 +278,16 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
             </TableHead>
             {distances.map(d => {
               const gate = run.gates.find(g => g.distance === d);
+              const isBest = bestKeys.has(`${run.key}|${d}`);
               return (
-                <TableCell key={`g${d}`} className="text-right tabular-nums">
+                <TableCell
+                  key={`g${d}`}
+                  className={cn('text-right tabular-nums', isBest && 'font-bold whitespace-nowrap')}
+                  data-best={isBest ? 'true' : undefined}
+                  title={isBest ? 'All-time best' : undefined}
+                >
                   {gate ? gate.time.toFixed(2) : '—'}
+                  {isBest && <BestMark />}
                 </TableCell>
               );
             })}
@@ -296,8 +310,14 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                 </TableCell>
               );
             })}
-            <TableCell className="text-right tabular-nums font-medium" data-column="top-mph">
+            <TableCell
+              className={cn('text-right tabular-nums font-medium', bestMph && 'font-bold whitespace-nowrap')}
+              data-column="top-mph"
+              data-best={bestMph ? 'true' : undefined}
+              title={bestMph ? 'All-time best' : undefined}
+            >
               {formatMph(dashTopMph(run.intervals, run.unit))}
+              {bestMph && <BestMark />}
             </TableCell>
           </TableRow>
           {open && (

@@ -107,7 +107,7 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
 
 function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
   session: FlySession; rep: FlyRep; grouped: boolean; unit: SprintUnit; reviews: PlaceableReview[]; onAdd?: RunReviews['onAdd'];
-  /** Cells (`${session.key}/${rep.key}|${column}`) holding the all-time best of their segment column */
+  /** Cells (`${session.key}/${rep.key}|${column}`) holding the all-time best of their segment or Top mph (`|mph`) column */
   bestKeys: Set<string>;
 }) {
   const source = SOURCE_LABEL[session.source];
@@ -131,9 +131,16 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
     </>
   );
   // Fastest 10 yd split; '–' for a Flying 20 whose splits are missing
+  const bestTop = bestKeys.has(`${session.key}/${rep.key}|mph`);
   const top = (
-    <TableCell data-column={unit === 'YD' ? 'top' : undefined} className="text-right tabular-nums font-medium">
+    <TableCell
+      data-column={unit === 'YD' ? 'top' : undefined}
+      data-best={bestTop ? 'true' : undefined}
+      title={bestTop ? `All-time best · ${flyLabel(rep)} · ${formatDate(session.date)}` : undefined}
+      className={cn('text-right tabular-nums font-medium', bestTop && 'font-bold whitespace-nowrap')}
+    >
       {formatMph(rep.topMph)}
+      {bestTop && <BestMark />}
     </TableCell>
   );
   // A 10 m fly has no run-in, so the yard segment and Other run-in columns do not apply
@@ -228,6 +235,7 @@ function FlyHistory({ sessions, unit, runReviews, bestKeys }: { sessions: FlySes
         <p className="mt-3 text-sm text-gray-600">
           Top 10 m mph is the average speed over the 10 m fly. A session line gives the reps on that date, the best and
           lowest Top 10 m mph, and the lowest as a % of the best.
+          {bestKeys.size > 0 && ' ★ marks the all-time best.'}
         </p>
       ) : (
         <p className="mt-3 text-sm text-gray-600">
@@ -238,7 +246,7 @@ function FlyHistory({ sessions, unit, runReviews, bestKeys }: { sessions: FlySes
           timed 10 yd. Top 10 yd mph is the fastest 10 yd in the rep. A session line gives the reps on that date, the
           best and lowest Top 10 yd mph, and the lowest as a % of the best (a coach can stop a session when reps fall
           below about 97% of best). Reps within a session are not listed in run order.
-          {bestKeys.size > 0 && ' ★ marks the all-time best run in each segment column.'}
+          {bestKeys.size > 0 && ' ★ marks the all-time best in each segment and Top mph column.'}
         </p>
       )}
     </>
@@ -258,10 +266,10 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
   const newestYd = summaries.YD ? newest('YD') : undefined;
   const defaultUnit: SprintUnit = newestM !== undefined && (newestYd === undefined || newestM > newestYd) ? 'M' : 'YD';
   const unit: SprintUnit = picked && summaries[picked] ? picked : defaultUnit;
-  // The range only limits what is shown: the best segment comes from every session
+  // The range only limits what is shown: the best marks come from every session
   const allSessions = useMemo(() => (reportMode ? [] : groupFlyDrills(rows, unit)), [rows, unit, reportMode]);
   const sessions = useMemo(() => filterSessionsByRange(allSessions, range, localDateString()), [allSessions, range]);
-  const bestKeys = useMemo(() => (unit === 'YD' ? bestFlyColumnKeys(allSessions) : new Set<string>()), [allSessions, unit]);
+  const bestKeys = useMemo(() => bestFlyColumnKeys(allSessions), [allSessions]);
 
   if (!summaries.YD && !summaries.M) return null;
   const hasBoth = !!summaries.YD && !!summaries.M;
