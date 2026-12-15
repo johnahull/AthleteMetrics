@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-14
+
+### Added
+- Sprint runs and Flying runs cards on the athlete profile star the all-time best time in each segment column (sprint intervals; yard fly 10-20 / 20-30 / 30-40 yd), counting manual and photo entries (#890).
+
+### Changed
+- Athlete dashboard: the "Last 4 weeks" recap now sits above "Last session" and shows the one-snapshot note (plus the growth-spurt note for confirmed under-14s) when it reports a lower result (#889).
+- Metric cards in each group are ordered newest-tested first, on athlete and coach views (#883).
+- Dependencies: `helmet` 8.3 to 9.0 (requires Node 22+), `@neondatabase/serverless` 1.2.2, `@radix-ui/react-switch` 1.4.4, `sharp` 0.35.6 (#884, #886, #887, #888).
+
+### Deployment notes
+- No migrations and no new environment variables.
+
 ## [0.43.0] - 2026-12-13
 
 ### Changed

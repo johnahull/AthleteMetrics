@@ -10,6 +10,7 @@ import { useCollapsedCard } from '@/hooks/useCollapsedCard';
 import { toCalendarDate } from '@/utils/date-utils';
 import { localDateString, type SprintRange, type SprintUnit } from '@/utils/sprint-runs';
 import {
+  bestFlyColumnKeys,
   filterSessionsByRange,
   formatMph,
   groupFlyDrills,
@@ -24,6 +25,7 @@ import {
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
 import { placeReviews, reviewTarget, type PlaceableReview, type RunReviews } from '@/utils/run-reviews';
 import { RunReviewActions } from './RunReviewActions';
+import { BestMark } from './BestMark';
 
 interface FlyingRunsCardProps {
   /** Live pages: the athlete's raw measurement rows; fly drills are picked out, unverified and derived ones dropped */
@@ -103,8 +105,10 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
   );
 }
 
-function RepRow({ session, rep, grouped, unit, reviews, onAdd }: {
+function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
   session: FlySession; rep: FlyRep; grouped: boolean; unit: SprintUnit; reviews: PlaceableReview[]; onAdd?: RunReviews['onAdd'];
+  /** Cells (`${session.key}/${rep.key}|${column}`) holding the all-time best of their segment column */
+  bestKeys: Set<string>;
 }) {
   const source = SOURCE_LABEL[session.source];
   const segment = (leg: FlyLeg | undefined) => (leg ? leg.time.toFixed(2) : '–');
@@ -138,16 +142,23 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd }: {
     <TableRow>
       {lead}
       <TableCell data-column="0-10" className="text-right text-gray-500">–</TableCell>
-      {SEGMENTS.map(s => (
-        <TableCell
-          key={s}
-          data-column={s}
-          data-fly={rep.columns[s] ? 'true' : undefined}
-          className={cn('text-right tabular-nums', rep.columns[s] && FLY_TINT)}
-        >
-          {segment(rep.columns[s])}
-        </TableCell>
-      ))}
+      {SEGMENTS.map(s => {
+        const isBest = bestKeys.has(`${session.key}/${rep.key}|${s}`);
+        return (
+          <TableCell
+            key={s}
+            data-column={s}
+            data-fly={rep.columns[s] ? 'true' : undefined}
+            data-best={isBest ? 'true' : undefined}
+            title={isBest ? `All-time best · ${flyLabel(rep)} · ${formatDate(session.date)}` : undefined}
+            // nowrap: the star must stay beside the time in the narrow fixed-width column
+            className={cn('text-right tabular-nums', rep.columns[s] && FLY_TINT, isBest && 'font-bold whitespace-nowrap')}
+          >
+            {segment(rep.columns[s])}
+            {isBest && <BestMark />}
+          </TableCell>
+        );
+      })}
       {top}
       <TableCell
         data-column="other"
@@ -160,7 +171,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd }: {
   );
 }
 
-function FlyHistory({ sessions, unit, runReviews }: { sessions: FlySession[]; unit: SprintUnit; runReviews?: RunReviews }) {
+function FlyHistory({ sessions, unit, runReviews, bestKeys }: { sessions: FlySession[]; unit: SprintUnit; runReviews?: RunReviews; bestKeys: Set<string> }) {
   const yards = unit === 'YD';
   // A rep is a row: one list of every shown rep, newest session first, so a session-only review lands on its first rep
   const placed = useMemo(
@@ -168,7 +179,7 @@ function FlyHistory({ sessions, unit, runReviews }: { sessions: FlySession[]; un
     [sessions, runReviews],
   );
   const repRow = (s: FlySession, r: FlyRep, grouped: boolean) => (
-    <RepRow key={r.key} session={s} rep={r} grouped={grouped} unit={unit} reviews={placed?.get(`${s.key}/${r.key}`) ?? []} onAdd={runReviews?.onAdd} />
+    <RepRow key={r.key} session={s} rep={r} grouped={grouped} unit={unit} reviews={placed?.get(`${s.key}/${r.key}`) ?? []} onAdd={runReviews?.onAdd} bestKeys={bestKeys} />
   );
   return (
     <>
@@ -227,6 +238,7 @@ function FlyHistory({ sessions, unit, runReviews }: { sessions: FlySession[]; un
           timed 10 yd. Top 10 yd mph is the fastest 10 yd in the rep. A session line gives the reps on that date, the
           best and lowest Top 10 yd mph, and the lowest as a % of the best (a coach can stop a session when reps fall
           below about 97% of best). Reps within a session are not listed in run order.
+          {bestKeys.size > 0 && ' ★ marks the all-time best run in each segment column.'}
         </p>
       )}
     </>
@@ -246,10 +258,10 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
   const newestYd = summaries.YD ? newest('YD') : undefined;
   const defaultUnit: SprintUnit = newestM !== undefined && (newestYd === undefined || newestM > newestYd) ? 'M' : 'YD';
   const unit: SprintUnit = picked && summaries[picked] ? picked : defaultUnit;
-  const sessions = useMemo(
-    () => (reportMode ? [] : filterSessionsByRange(groupFlyDrills(rows, unit), range, localDateString())),
-    [rows, unit, range, reportMode],
-  );
+  // The range only limits what is shown: the best segment comes from every session
+  const allSessions = useMemo(() => (reportMode ? [] : groupFlyDrills(rows, unit)), [rows, unit, reportMode]);
+  const sessions = useMemo(() => filterSessionsByRange(allSessions, range, localDateString()), [allSessions, range]);
+  const bestKeys = useMemo(() => (unit === 'YD' ? bestFlyColumnKeys(allSessions) : new Set<string>()), [allSessions, unit]);
 
   if (!summaries.YD && !summaries.M) return null;
   const hasBoth = !!summaries.YD && !!summaries.M;
@@ -358,7 +370,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
                 <Button variant="outline" size="sm" onClick={() => setRange('all')}>Show all time</Button>
               </div>
             ) : (
-              <FlyHistory sessions={sessions} unit={unit} runReviews={runReviews} />
+              <FlyHistory sessions={sessions} unit={unit} runReviews={runReviews} bestKeys={bestKeys} />
             )}
           </CardContent>
         </CollapsibleContent>

@@ -167,6 +167,29 @@ export interface SprintSummary {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Keys of the cells holding the fastest time of their column, compared at the displayed 2 dp. Every tied cell is
+ * kept (the PR badge and fly tiles keep one run on a tie; this marker does not), and a column needs 2+ cells.
+ */
+export function bestCellKeys(cells: { key: string; column: string; time: number }[]): Set<string> {
+  const byColumn = new Map<string, { key: string; time: number }[]>();
+  for (const { key, column, time } of cells) byColumn.set(column, [...(byColumn.get(column) ?? []), { key, time: round2(time) }]);
+  const keys = new Set<string>();
+  for (const group of byColumn.values()) {
+    if (group.length < 2) continue;
+    const best = Math.min(...group.map(c => c.time));
+    for (const c of group) if (c.time === best) keys.add(c.key);
+  }
+  return keys;
+}
+
+/** Cells (`${run.key}|${from}-${to}`) holding the best time of their interval column across every run given; pooled runs have no intervals */
+export function bestIntervalKeys(runs: SprintRun[]): Set<string> {
+  return bestCellKeys(
+    runs.flatMap(run => run.intervals.map(i => ({ key: `${run.key}|${i.from}-${i.to}`, column: `${i.from}-${i.to}`, time: i.time }))),
+  );
+}
+
 /** Best of a group of timed runs (newest first), with the change since the oldest one */
 function bestOf<T extends { time: number; date: string }>(group: T[]) {
   const best = group.reduce((a, b) => (b.time < a.time ? b : a));
