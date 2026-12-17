@@ -1455,7 +1455,9 @@ export class MeasurementService {
       // One notification per athlete, not one per row: a coach verifying a whole agent session must not flood them
       const lastRowOfAthlete = new Map<string, string>();
       const agentRows = changed.filter(row => row.importSource === AI_IMPORT_SOURCE);
-      // The row that carries the notice is one the athlete did not submit themselves (those never notify)
+      // The row that carries the notice is one the athlete did not submit themselves (those never notify). The last such
+      // row in the caller's id order wins, so the notice is the same for the same request. Side effects run one row at a
+      // time on purpose (at most 100 rows per request); batch them only if a queue ever needs it.
       for (const row of agentRows) if ((row.submittedBy ?? verifiedByUserId) !== row.userId) lastRowOfAthlete.set(row.userId, row.id);
       for (const row of agentRows) {
         await this.runRecordedSideEffects(row, verifiedByUserId, lastRowOfAthlete.get(row.userId) === row.id);

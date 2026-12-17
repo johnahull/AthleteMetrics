@@ -301,8 +301,10 @@ describe('read tools', () => {
     expect(res.json.athlete).toMatchObject({ id: u.athlete.id });
     expect(res.json.recentWellness).toHaveLength(1);
     expect(res.json.sprintFv).toBeNull(); // sprint_fv_enabled is off for orgOn
+    expect(res.json).toMatchObject({ wellnessEnabled: true, sprintFvEnabled: false });
     const noWellness = await call(await connect(tokens['mixed:read']), 'get_athlete_profile', { athleteId: u.athleteNW.id, organizationId: orgOn2 });
     expect(noWellness.json.recentWellness).toEqual([]);
+    expect(noWellness.json.wellnessEnabled).toBe(false);
   });
 
   it('get_leaderboard ranks the organization for a metric', async () => {

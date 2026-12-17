@@ -831,14 +831,16 @@ export class DatabaseStorage implements IStorage {
       updateData.birthYear = new Date(user.birthDate).getFullYear();
     }
 
-    // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). Revoked first: if the
-    // password write then fails, the tokens are gone and the password is unchanged, never the reverse.
-    if (updateData.password) await revokeAllApiTokensForUser(id, executor);
-    const [updatedUser] = await executor.update(users)
-      .set(updateData)
-      .where(eq(users.id, id))
-      .returning();
-    return updatedUser;
+    // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). The password is written
+    // first and the revoke shares its transaction, so a token being created against the old password waits for the row
+    // lock and is then refused; and tokens are never revoked without the new password.
+    const write = async (ex: any): Promise<User> => {
+      const [updatedUser] = await ex.update(users).set(updateData).where(eq(users.id, id)).returning();
+      if (updateData.password) await revokeAllApiTokensForUser(id, ex);
+      return updatedUser;
+    };
+    if (updateData.password && executor === db) return db.transaction((tx) => write(tx));
+    return write(executor);
   }
 
   /**
