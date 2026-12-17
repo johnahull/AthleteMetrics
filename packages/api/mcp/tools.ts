@@ -209,6 +209,9 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     const { activeGoals, recentWellness, sprintFv: fv, ...others } = rest;
     return {
       ...others,
+      // An empty list could mean "no data" or "switched off": say which
+      wellnessEnabled: wellness.enabled,
+      sprintFvEnabled: sprintFv.enabled,
       activeGoals: activeGoals.map(({ notes, ...g }) => ({ ...g, untrustedNotes: notes })),
       recentWellness: wellness.enabled ? recentWellness.map(({ responses, ...w }) => ({ ...w, untrustedResponses: responses })) : [],
       sprintFv: sprintFv.enabled && fv ? (({ notes, ...f }) => ({ ...f, untrustedNotes: notes }))(fv) : null,
@@ -306,6 +309,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
       notes: z.string().max(500).optional(), auxiliaryValue: z.number().finite().optional(), flyInDistance: z.number().finite().optional(),
     },
   }, async (args, scope) => {
+    // Redundant with the registration gate above on purpose: the write path keeps its own check if that gate moves
     if (token.scope !== "read_write") throw new McpToolError("This token cannot write");
     const org = await resolveAthlete(args.athleteId, scope, args.organizationId);
 
