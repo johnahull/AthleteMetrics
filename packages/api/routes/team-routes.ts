@@ -15,7 +15,7 @@ import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
 import { z, ZodError } from "zod";
 import { db } from "../db";
 import { eq } from "drizzle-orm";
-import { requirePermission, getOrgRole } from "../permissions/index";
+import { hasOrgRole } from "../permissions/index";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Rate limiting for team endpoints
@@ -153,7 +153,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Create team (org admins and coaches)
    */
-  app.post("/api/teams", teamMutationLimiter, requireAuth, requirePermission('CREATE_TEAM'), async (req, res) => {
+  app.post("/api/teams", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -180,6 +180,11 @@ export function registerTeamRoutes(app: Express) {
         }
       }
 
+      // The session role is the role in the caller's FIRST organization; use the role in the new team's organization
+      if (!(await hasOrgRole(user, targetOrgId, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this organization" });
+      }
+
       const team = await teamService.createTeam({ ...validatedData, organizationId: targetOrgId });
       res.status(201).json(team);
     } catch (error) {
@@ -195,7 +200,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Update team (org admins and coaches)
    */
-  app.put("/api/teams/:id", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.put("/api/teams/:id", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -214,6 +219,11 @@ export function registerTeamRoutes(app: Express) {
       const hasUpdateAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasUpdateAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
+      }
+
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
       // Validate request body using partial schema (for updates)
@@ -240,7 +250,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Delete team (org admins only)
    */
-  app.delete("/api/teams/:id", teamMutationLimiter, requireAuth, requirePermission('DELETE_TEAM'), async (req, res) => {
+  app.delete("/api/teams/:id", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -261,6 +271,11 @@ export function registerTeamRoutes(app: Express) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "org_admin"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin of this team's organization" });
+      }
+
       // SECURITY FIX: Measurement validation moved to service layer inside transaction
       // This prevents race condition where measurements could be created between
       // validation and deletion. Service layer now atomically checks and deletes.
@@ -277,7 +292,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Archive team (org admins and coaches)
    */
-  app.post("/api/teams/:id/archive", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.post("/api/teams/:id/archive", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -299,6 +314,11 @@ export function registerTeamRoutes(app: Express) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
+      }
+
       const archiveDate = archivedAt ? new Date(archivedAt) : new Date();
       const archivedTeam = await teamService.archiveTeam(teamId, archiveDate, season);
 
@@ -314,7 +334,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Unarchive team (org admins and coaches)
    */
-  app.post("/api/teams/:id/unarchive", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.post("/api/teams/:id/unarchive", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -335,6 +355,11 @@ export function registerTeamRoutes(app: Express) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
+      }
+
       const unarchivedTeam = await teamService.unarchiveTeam(teamId);
       res.json(unarchivedTeam);
     } catch (error) {
@@ -348,7 +373,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Add user to team (org admins and coaches)
    */
-  app.post("/api/teams/:id/members", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.post("/api/teams/:id/members", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -374,6 +399,11 @@ export function registerTeamRoutes(app: Express) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
+      }
+
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
       // Organization validation now happens INSIDE transaction to prevent race conditions
       // where user/team could be transferred between route check and service execution
@@ -393,7 +423,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Remove user from team (org admins and coaches)
    */
-  app.delete("/api/teams/:id/members/:userId", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.delete("/api/teams/:id/members/:userId", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -413,6 +443,11 @@ export function registerTeamRoutes(app: Express) {
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
+      }
+
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
@@ -463,8 +498,7 @@ export function registerTeamRoutes(app: Express) {
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      const orgRole = await getOrgRole(user, existingTeam.organization.id);
-      if (orgRole !== "site_admin" && orgRole !== "org_admin" && orgRole !== "coach") {
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -516,7 +550,7 @@ export function registerTeamRoutes(app: Express) {
   /**
    * Update team membership (org admins and coaches)
    */
-  app.patch("/api/teams/:id/members/:userId", teamMutationLimiter, requireAuth, requirePermission('MANAGE_TEAM'), async (req, res) => {
+  app.patch("/api/teams/:id/members/:userId", teamMutationLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
@@ -537,6 +571,11 @@ export function registerTeamRoutes(app: Express) {
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
+      }
+
+      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
