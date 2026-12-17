@@ -68,6 +68,9 @@ export {
   canUseBatchEndpoint,
   canQueryCrossOrganization,
   getOrgRole,
+  hasOrgRole,
+  isAthleteReader,
+  readerOrgIds,
   isMeasurementWriterRole,
   writerOrgIds,
 } from './measurement-helpers';

@@ -12,7 +12,8 @@
  */
 
 import { storage } from '../storage';
-import { isSiteAdmin, isValidRole } from './helpers';
+import { isSiteAdmin, isValidRole, hasMinRoleLevel } from './helpers';
+import type { Role } from './types';
 
 /**
  * Permission check result with optional reason for denial
@@ -64,6 +65,16 @@ export async function getOrgRole(
   return memberships.find((m: any) => m.organizationId === organizationId)?.role;
 }
 
+/** The caller's role in organizationId is at least minRole (site admins always). Fails closed like getOrgRole. */
+export async function hasOrgRole(
+  user: Pick<UserForPermission, 'id' | 'isSiteAdmin' | 'role'>,
+  organizationId: string | null | undefined,
+  minRole: Role
+): Promise<boolean> {
+  const role = await getOrgRole(user, organizationId);
+  return isValidRole(role) && hasMinRoleLevel(role, minRole);
+}
+
 /** Roles that may write measurements for other people (coach and org_admin of the row's organization, site admins). */
 export function isMeasurementWriterRole(role: string | undefined | null): boolean {
   return role === 'site_admin' || role === 'org_admin' || role === 'coach';
@@ -101,6 +112,27 @@ export async function readerOrgIds(
       return role === 'org_admin' || role === 'coach';
     })
   );
+}
+
+/**
+ * The user may read another athlete's coach-facing data (stats, goals, achievements, exports): coach or org admin in
+ * an organization the athlete belongs to (membership or team), or site admin. Membership in any role is not enough:
+ * a coach of one organization who is an athlete in the athlete's organization is an athlete there.
+ */
+export async function isAthleteReader(
+  user: Pick<UserForPermission, 'id' | 'isSiteAdmin' | 'role'>,
+  athleteId: string
+): Promise<boolean> {
+  if (isSiteAdmin(user)) return true;
+  const [memberships, athleteTeams] = await Promise.all([
+    storage.getUserOrganizations(athleteId),
+    storage.getUserTeams(athleteId),
+  ]);
+  const athleteOrgIds = [
+    ...(memberships ?? []).map((m: any) => m.organizationId),
+    ...(athleteTeams ?? []).map((t: any) => t.team.organizationId),
+  ];
+  return (await readerOrgIds(user, athleteOrgIds)).size > 0;
 }
 
 /**
