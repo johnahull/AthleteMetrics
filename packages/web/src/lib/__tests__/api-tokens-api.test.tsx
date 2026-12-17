@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useBulkVerify, BULK_VERIFY_MAX } from "../api-tokens-api";
+import { useBulkVerify, BULK_VERIFY_MAX, useApiTokens, errorMessage } from "../api-tokens-api";
 
 const apiRequest = vi.fn();
 vi.mock("@/lib/queryClient", () => ({ apiRequest: (...a: unknown[]) => apiRequest(...a) }));
@@ -54,5 +54,20 @@ describe("usePendingAiEntries", () => {
   it("asks for the server's largest page", async () => {
     const { PENDING_PAGE_LIMIT } = await import("../api-tokens-api");
     expect(PENDING_PAGE_LIMIT).toBe(1000);
+  });
+});
+
+describe("read errors", () => {
+  it("surface the server's message, like mutations do", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403, text: async () => JSON.stringify({ message: "Coach access required" }) }) as any;
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { result } = renderHook(() => useApiTokens(true), { wrapper: wrapper(client) });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(errorMessage(result.current.error, "fallback")).toBe("Coach access required");
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

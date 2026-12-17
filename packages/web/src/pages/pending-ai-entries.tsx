@@ -98,7 +98,7 @@ export default function PendingAiEntriesPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle>Waiting for review</CardTitle>
-              <CardDescription>{isSuccess ? `${pending.length} ${pending.length === 1 ? "entry" : "entries"}` : isError ? "Could not load" : "Loading..."}</CardDescription>
+              <CardDescription>{isSuccess ? `${pending.length} ${pending.length === 1 ? "entry" : "entries"}` : null}</CardDescription>
             </div>
             <Button onClick={verify} disabled={chosenIds.length === 0 || bulkVerify.isPending} data-testid="verify-selected">
               {bulkVerify.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

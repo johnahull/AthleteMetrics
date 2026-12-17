@@ -52,7 +52,8 @@ export function errorMessage(error: unknown, fallback: string): string {
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { credentials: "include" });
-  if (!response.ok) throw new Error("Request failed");
+  // Same shape apiRequest throws, so errorMessage() shows the server's message for reads too
+  if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
   return response.json();
 }
 
@@ -84,7 +85,8 @@ function useInvalidateTokenLists() {
   return () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: tokensKey }),
-      queryClient.invalidateQueries({ queryKey: ["/api/organizations"] }),
+      // Only the token lists of organizations, not every query rooted at /api/organizations
+      queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "/api/organizations" && q.queryKey[2] === "api-tokens" }),
     ]);
 }
 
