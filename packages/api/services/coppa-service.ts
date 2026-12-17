@@ -648,7 +648,8 @@ export class CoppaService extends BaseService {
       const confirmed = await db.select({ athleteUserId: parentalConsents.athleteUserId, aiConsentGranted: parentalConsents.aiConsentGranted })
         .from(parentalConsents)
         .where(and(inArray(parentalConsents.athleteUserId, consentedIds), eq(parentalConsents.status, 'confirmed')))
-        .orderBy(sql`${parentalConsents.confirmedAt} DESC NULLS LAST, ${parentalConsents.createdAt} DESC`);
+        // On a full tie a refusal (false) sorts before a grant, so the stricter answer wins
+        .orderBy(sql`${parentalConsents.confirmedAt} DESC NULLS LAST, ${parentalConsents.createdAt} DESC, ${parentalConsents.aiConsentGranted} ASC NULLS FIRST`);
       const seen = new Set<string>();
       for (const c of confirmed) {
         if (seen.has(c.athleteUserId)) continue;
