@@ -399,7 +399,9 @@ export class ReportService extends BaseService {
    */
   async generateTeamReport(
     reportId: string,
-    userId: string
+    userId: string,
+    /** The route already authorized this caller (resolveReportAccess): skip the organization-membership check */
+    accessResolved = false
   ): Promise<TeamReportData> {
     this.metricInfoCache.clear();
     // Get report configuration
@@ -415,7 +417,7 @@ export class ReportService extends BaseService {
     }
 
     // Validate organization access
-    const hasAccess = await this.validateOrganizationAccess(
+    const hasAccess = accessResolved || await this.validateOrganizationAccess(
       userId,
       report.organizationId
     );
@@ -617,7 +619,9 @@ export class ReportService extends BaseService {
   async generateIndividualReport(
     reportId: string,
     userId: string,
-    athleteId: string
+    athleteId: string,
+    /** The route already authorized this caller and pinned athleteId (resolveReportAccess): skip the membership check */
+    accessResolved = false
   ): Promise<IndividualReportData> {
     this.metricInfoCache.clear();
     // Get report configuration
@@ -633,7 +637,7 @@ export class ReportService extends BaseService {
     }
 
     // Validate organization access
-    const hasAccess = await this.validateOrganizationAccess(
+    const hasAccess = accessResolved || await this.validateOrganizationAccess(
       userId,
       report.organizationId
     );

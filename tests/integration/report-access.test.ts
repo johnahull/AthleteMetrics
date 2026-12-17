@@ -1,0 +1,247 @@
+/**
+ * Reading a team or individual report (GET list, GET /:id, generate, GET/POST pdf) needs more than membership of
+ * the report's organization: a writer (coach / org_admin / site admin) of the report's OWN organization, the
+ * report's creator, an athlete the report was shared with, or the linked parent of such an athlete. Anyone else
+ * gets 404. A non-writer always gets the data of the athlete the access comes from (self or linked child): the
+ * athleteId in the request is ignored, so a shared report cannot be turned into a teammate's report.
+ *
+ * Org names start with "Aaa" and "Bbb" so organization A is always the session (primary) organization.
+ */
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
+process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import bcrypt from 'bcrypt';
+import { inArray } from 'drizzle-orm';
+import { db } from '../../packages/api/db';
+import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks } from '@shared/schema';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { purgeTestRows } from '../helpers/purge-test-rows';
+
+vi.mock('../../packages/api/vite.js', () => ({
+  setupVite: vi.fn().mockResolvedValue(undefined),
+  serveStatic: vi.fn(),
+}));
+
+import { registerRoutes } from '../../packages/api/routes';
+
+const stamp = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+const PASSWORD = 'TestAccess123!';
+const TIMEFRAME = { type: 'preset', preset: 'all_time' };
+const NOT_FOUND = { message: 'Report not found' };
+
+let app: Express;
+let orgA: string;
+let orgB: string; // every report lives here
+const u: Record<string, any> = {};
+const cookies: Record<string, string> = {};
+const r: Record<string, any> = {};
+
+const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
+  const [row] = await db.insert(users).values({
+    username: `rptacc_${tag}_${stamp}`, emails: [`rptacc_${tag}_${stamp}@test.com`],
+    password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS), firstName: 'Acc', lastName: tag, fullName: `Acc ${tag}`,
+    birthDate: '1995-01-01', gender: 'Female', isActive: true, isEmailVerified: true, ...extra,
+  } as any).returning();
+  u[tag] = row;
+};
+const login = async (tag: string) => {
+  const res = await request(app).post('/api/auth/login').send({ username: u[tag].username, password: PASSWORD });
+  if (res.status !== 200) throw new Error(`login ${tag} ${res.status} ${JSON.stringify(res.body)}`);
+  cookies[tag] = res.headers['set-cookie'][0];
+};
+const mkReport = async (key: string, reportType: 'team' | 'individual', createdBy: string, athleteId?: string) => {
+  const config = reportType === 'team'
+    ? { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'] }
+    : { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteId };
+  const [row] = await db.insert(reports).values({
+    name: `rptacc_${stamp}_${key}`, organizationId: orgB, createdBy, reportType, config,
+  } as any).returning();
+  r[key] = row;
+};
+const share = (reportKey: string, athleteTag: string) =>
+  db.insert(reportShares).values({ reportId: r[reportKey].id, athleteId: u[athleteTag].id, sharedBy: u.coachB.id, organizationId: orgB });
+
+const get = (who: string, path: string) => request(app).get(path).set('Cookie', cookies[who]);
+const post = (who: string, path: string, body: object = {}) => request(app).post(path).set('Cookie', cookies[who]).send(body);
+const generate = (who: string, key: string, athleteId?: string) => post(who, `/api/reports/${r[key].id}/generate`, athleteId ? { athleteId } : {});
+const postPdf = (who: string, key: string, athleteId?: string) => post(who, `/api/reports/${r[key].id}/pdf`, athleteId ? { athleteId } : {});
+const getPdf = (who: string, key: string, athleteId?: string) =>
+  get(who, `/api/reports/${r[key].id}/pdf${athleteId ? `?athleteId=${athleteId}` : ''}`);
+const listIds = async (who: string, query = '') => {
+  const res = await get(who, `/api/reports?limit=100${query}`);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return (res.body.reports as Array<{ id: string }>).map((x) => x.id);
+};
+
+beforeAll(async () => {
+  app = express();
+  app.use(express.json());
+  // A fresh client IP per request: the report generation limiter (20 per window) has no test bypass
+  let ipCounter = 0;
+  app.use((req, _res, next) => {
+    ipCounter += 1;
+    Object.defineProperty(req, 'ip', { value: `10.7.${Math.floor(ipCounter / 250)}.${ipCounter % 250}` });
+    next();
+  });
+  await registerRoutes(app);
+
+  [{ id: orgA }] = await db.insert(organizations).values({ name: `Aaa Org rptacc ${stamp}`, isActive: true } as any).returning();
+  [{ id: orgB }] = await db.insert(organizations).values({ name: `Bbb Org rptacc ${stamp}`, isActive: true } as any).returning();
+
+  for (const tag of ['coachB', 'athlete', 'teammate', 'otherKid', 'coachAathleteB', 'athleteAcoachB']) await mkUser(tag);
+  await mkUser('parent');
+  await mkUser('otherParent');
+
+  await db.insert(userOrganizations).values([
+    { userId: u.coachB.id, organizationId: orgB, role: 'coach' },
+    { userId: u.athlete.id, organizationId: orgB, role: 'athlete' },
+    { userId: u.teammate.id, organizationId: orgB, role: 'athlete' },
+    { userId: u.otherKid.id, organizationId: orgB, role: 'athlete' },
+    { userId: u.coachAathleteB.id, organizationId: orgA, role: 'coach' },
+    { userId: u.coachAathleteB.id, organizationId: orgB, role: 'athlete' },
+    { userId: u.athleteAcoachB.id, organizationId: orgA, role: 'athlete' },
+    { userId: u.athleteAcoachB.id, organizationId: orgB, role: 'coach' },
+  ] as any);
+  await db.insert(parentAthleteLinks).values([
+    { parentEmail: `rptacc_p1_${stamp}@test.com`, parentUserId: u.parent.id, athleteUserId: u.athlete.id, organizationId: orgB, isActive: true },
+    { parentEmail: `rptacc_p2_${stamp}@test.com`, parentUserId: u.otherParent.id, athleteUserId: u.otherKid.id, organizationId: orgB, isActive: true },
+  ] as any);
+
+  await mkReport('team', 'team', u.coachB.id);
+  await mkReport('teamShared', 'team', u.coachB.id);
+  await mkReport('teammateReport', 'individual', u.coachB.id, u.teammate.id);
+  await mkReport('athleteReport', 'individual', u.coachB.id, u.athlete.id);
+  await mkReport('ownReport', 'individual', u.athlete.id, u.athlete.id);
+  await share('teamShared', 'athlete');
+  await share('athleteReport', 'athlete');
+
+  for (const tag of Object.keys(u)) await login(tag);
+});
+
+afterAll(async () => {
+  const ids = Object.values(r).map((x) => x.id);
+  await db.delete(reports).where(inArray(reports.createdBy, Object.values(u).map((x) => x.id)));
+  if (ids.length) await db.delete(reports).where(inArray(reports.id, ids));
+  await purgeTestRows({ usernameLike: [`rptacc_%_${stamp}`], orgIds: [orgA, orgB] });
+});
+
+describe('an athlete of the report organization', () => {
+  it('lists only the reports they created, not the organization\'s', async () => {
+    const ids = await listIds('athlete');
+    expect(ids).toContain(r.ownReport.id);
+    for (const key of ['team', 'teamShared', 'teammateReport', 'athleteReport']) expect(ids).not.toContain(r[key].id);
+    expect(await listIds('athlete', `&organizationId=${orgB}`)).toEqual([r.ownReport.id]);
+  });
+
+  it('gets 404 on a teammate\'s report and an unshared team report (read, generate, pdf)', async () => {
+    for (const key of ['teammateReport', 'team']) {
+      const res = await get('athlete', `/api/reports/${r[key].id}`);
+      expect(res.status, key).toBe(404);
+      expect(res.body).toEqual(NOT_FOUND);
+      expect((await generate('athlete', key, u.teammate.id)).status, key).toBe(404);
+      expect((await postPdf('athlete', key, u.teammate.id)).status, key).toBe(404);
+      expect((await getPdf('athlete', key, u.teammate.id)).status, key).toBe(404);
+    }
+  });
+
+  it('a shared individual report always generates their own data, whatever athleteId is sent', async () => {
+    expect((await get('athlete', `/api/reports/${r.athleteReport.id}`)).status).toBe(200);
+    for (const body of [u.teammate.id, undefined]) {
+      const res = await generate('athlete', 'athleteReport', body);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.athlete.userId).toBe(u.athlete.id);
+    }
+    const pdf = await postPdf('athlete', 'athleteReport', u.teammate.id);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect((await getPdf('athlete', 'athleteReport', u.teammate.id)).status).toBe(200);
+  });
+
+  it('a shared team report generates and downloads', async () => {
+    expect((await get('athlete', `/api/reports/${r.teamShared.id}`)).status).toBe(200);
+    const res = await generate('athlete', 'teamShared');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.reportType).toBe('team');
+    expect((await postPdf('athlete', 'teamShared')).status).toBe(200);
+    expect((await getPdf('athlete', 'teamShared')).status).toBe(200);
+  });
+
+  it('their own report works and is pinned to themselves', async () => {
+    expect((await get('athlete', `/api/reports/${r.ownReport.id}`)).status).toBe(200);
+    const res = await generate('athlete', 'ownReport', u.teammate.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.userId).toBe(u.athlete.id);
+  });
+});
+
+describe('creating a report', () => {
+  const body = (reportType: 'team' | 'individual', athleteIds?: string[]) => ({
+    name: `rptacc_${stamp}_created`, organizationId: orgB, reportType,
+    config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], ...(athleteIds ? { athleteIds } : {}) },
+  });
+
+  it('a non-writer may create only an individual report about themselves', async () => {
+    expect((await post('athlete', '/api/reports', body('team'))).status).toBe(403);
+    expect((await post('athlete', '/api/reports', body('individual', [u.teammate.id]))).status).toBe(403);
+    expect((await post('athlete', '/api/reports', body('individual', [u.athlete.id, u.teammate.id]))).status).toBe(403);
+    expect((await post('coachAathleteB', '/api/reports', body('team'))).status).toBe(403);
+    const own = await post('athlete', '/api/reports', body('individual', [u.athlete.id]));
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+  });
+
+  it('a writer of the organization can create any kind', async () => {
+    expect((await post('coachB', '/api/reports', body('team'))).status).toBe(201);
+    expect((await post('athleteAcoachB', '/api/reports', body('individual', [u.teammate.id]))).status).toBe(201);
+  });
+});
+
+describe('a parent', () => {
+  it('a linked parent of the shared athlete opens the report and gets the child\'s data', async () => {
+    expect((await get('parent', `/api/reports/${r.athleteReport.id}`)).status).toBe(200);
+    const res = await generate('parent', 'athleteReport', u.teammate.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.userId).toBe(u.athlete.id);
+    expect((await postPdf('parent', 'athleteReport', u.teammate.id)).status).toBe(200);
+    expect((await generate('parent', 'teamShared')).status).toBe(200);
+  });
+
+  it('a linked parent cannot open a report that was not shared with the child', async () => {
+    expect((await get('parent', `/api/reports/${r.teammateReport.id}`)).status).toBe(404);
+    expect((await generate('parent', 'team')).status).toBe(404);
+  });
+
+  it('an unlinked parent gets 404', async () => {
+    expect((await get('otherParent', `/api/reports/${r.athleteReport.id}`)).status).toBe(404);
+    expect((await generate('otherParent', 'athleteReport', u.otherKid.id)).status).toBe(404);
+    expect((await postPdf('otherParent', 'athleteReport', u.otherKid.id)).status).toBe(404);
+  });
+});
+
+describe('users with a different role in each organization', () => {
+  it('coach in A, athlete in B: 404 on B\'s reports unless shared', async () => {
+    for (const key of ['team', 'teammateReport']) {
+      expect((await get('coachAathleteB', `/api/reports/${r[key].id}`)).status, key).toBe(404);
+      expect((await generate('coachAathleteB', key, u.teammate.id)).status, key).toBe(404);
+      expect((await postPdf('coachAathleteB', key, u.teammate.id)).status, key).toBe(404);
+    }
+    expect(await listIds('coachAathleteB', `&organizationId=${orgB}`)).toEqual([]);
+  });
+
+  it('athlete in A, coach in B: full access to B\'s reports, athleteId honored', async () => {
+    expect((await get('athleteAcoachB', `/api/reports/${r.team.id}`)).status).toBe(200);
+    const res = await generate('athleteAcoachB', 'teammateReport', u.teammate.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.userId).toBe(u.teammate.id);
+    expect((await generate('athleteAcoachB', 'team')).status).toBe(200);
+    expect((await postPdf('athleteAcoachB', 'team')).status).toBe(200);
+    const ids = await listIds('athleteAcoachB', `&organizationId=${orgB}`);
+    for (const key of ['team', 'teamShared', 'teammateReport', 'athleteReport', 'ownReport']) expect(ids).toContain(r[key].id);
+  });
+});

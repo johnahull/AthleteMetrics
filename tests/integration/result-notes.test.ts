@@ -23,7 +23,7 @@ import { eq, like } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { reports, reportBenchmarks, measurements, siteMetrics } from '@shared/schema';
+import { reports, reportBenchmarks, reportShares, measurements, siteMetrics } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -178,6 +178,8 @@ describe('result note resolution', () => {
 
   it('the athlete reads the coach text; hidden gives the athlete the marker', async () => {
     const r = await mkReport(orgB);
+    // An athlete reads a report only once it is shared with them
+    await db.insert(reportShares).values({ reportId: r.id, athleteId: u.athlete.id, sharedBy: u.coach.id, organizationId: orgB });
     await patch(u.coach, r.id, { FLY10_TIME: { text: 'Coach words' } });
     const read = await dataFor(u.athlete, r.id);
     expect(read.status, JSON.stringify(read.body)).toBe(200);
