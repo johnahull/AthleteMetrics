@@ -16,7 +16,7 @@ export async function isOrgWriter(user: Viewer, organizationId: string): Promise
   return isMeasurementWriterRole(await getOrgRole(user, organizationId));
 }
 
-type ReportRow = { id: string; reportType: string; organizationId: string; createdBy: string | null };
+type ReportRow = { id: string; reportType: string; organizationId: string; createdBy: string | null; config: unknown };
 
 /**
  * Who may read a report (GET /:id, generate, PDF) and whose data they get. Null means the 404 REPORT_NOT_FOUND.
@@ -29,7 +29,9 @@ type ReportRow = { id: string; reportType: string; organizationId: string; creat
  * organization: shares are not deleted when a membership ends.
  * A dismissed share still counts (dismissing hides a report from the athlete's list, it does not revoke it), and an
  * archived report stays readable for its recipients.
- * A writer naming an athlete outside the report's organization gets { error } (400), never that user's data.
+ * A writer naming an athlete outside the report's organization gets { error } (400), never that user's data, unless
+ * it is the individual report's own configured athlete (an old report about an athlete who has since left).
+ * Team reports ignore the athleteId.
  */
 export async function resolveReportAccess(
   user: Viewer & { emailVerified?: boolean },
@@ -38,7 +40,12 @@ export async function resolveReportAccess(
 ): Promise<{ athleteId?: string } | { error: string } | null> {
   if (!(await canAccessEvalRow(user, report))) return null;
   if (await isOrgWriter(user, report.organizationId)) {
-    if (requestedAthleteId && (await membersOf(report.organizationId, [requestedAthleteId])).length === 0) {
+    if (
+      report.reportType === "individual" &&
+      requestedAthleteId &&
+      requestedAthleteId !== configuredAthlete(report.config) &&
+      (await membersOf(report.organizationId, [requestedAthleteId])).length === 0
+    ) {
       return { error: "Athlete is not in this organization" };
     }
     return { athleteId: requestedAthleteId };
@@ -57,6 +64,12 @@ export async function resolveReportAccess(
   if (currentMembers.includes(user.id)) return pinnedTo(user.id);
   const child = await linkedChildAmong(user, currentMembers);
   return child ? pinnedTo(child) : null;
+}
+
+/** The athlete an individual report was created for: config.athleteId, or the only entry of config.athleteIds. */
+function configuredAthlete(config: unknown): string | undefined {
+  const { athleteId, athleteIds } = (config ?? {}) as { athleteId?: string; athleteIds?: string[] };
+  return athleteId ?? (athleteIds?.length === 1 ? athleteIds[0] : undefined);
 }
 
 /** Those of userIds who are members of the organization (any role). */

@@ -318,4 +318,18 @@ describe('a writer naming an athlete', () => {
       expect(res.body).toEqual({ message: 'Athlete is not in this organization' });
     }
   });
+
+  it('can still open an old report about its own athlete who has since left the organization', async () => {
+    const res = await generate('coachB', 'leftKidReport', u.leftKid.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.userId).toBe(u.leftKid.id);
+    expect((await postPdf('coachB', 'leftKidReport', u.leftKid.id)).status).toBe(200);
+    // ... but not another athlete outside the organization through that report
+    expect((await generate('coachB', 'leftKidReport', u.cAthlete.id)).status).toBe(400);
+  });
+
+  it('a team report ignores the athleteId', async () => {
+    expect((await generate('coachB', 'team', u.cAthlete.id)).status).toBe(200);
+    expect((await postPdf('coachB', 'team', u.cAthlete.id)).status).toBe(200);
+  });
 });
