@@ -112,6 +112,9 @@ beforeAll(async () => {
   // Not flagged a minor, but consent is unresolved: canAccessAI is false and the route must still refuse
   u.pending = await mkUser('pending', { isMinor: false, coppaStatus: 'pending_consent' });
   await join(u.pending.id, orgB, 'athlete');
+  // Default coppaStatus (not_applicable), no birth date or year: age unknown, so AI stays off
+  u.noDob = await mkUser('nodob', { birthDate: null });
+  await join(u.noDob.id, orgB, 'athlete');
   adminOnly = await mkUser('siteadmin', { isSiteAdmin: true });
   await join(u.coach.id, orgB, 'coach');
   await join(u.orgadmin.id, orgB, 'org_admin');
@@ -194,6 +197,15 @@ describe('POST /api/reports/:id/result-notes/generate', () => {
   it('403 ai_consent_required when canAccessAI is false even if the athlete is not flagged a minor', async () => {
     generateResultNotes.mockReset();
     const r = await mkReport(orgB, 'individual', u.pending.id);
+    const res = await gen(u.coach, r.id);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ai_consent_required');
+    expect(generateResultNotes).not.toHaveBeenCalled();
+  });
+
+  it('403 ai_consent_required for an athlete with no birth date and the default coppaStatus', async () => {
+    generateResultNotes.mockReset();
+    const r = await mkReport(orgB, 'individual', u.noDob.id);
     const res = await gen(u.coach, r.id);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ai_consent_required');

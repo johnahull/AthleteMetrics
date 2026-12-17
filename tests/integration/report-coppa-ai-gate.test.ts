@@ -3,7 +3,7 @@
  *
  * Source: packages/api/routes/report-routes.ts
  *   POST /api/reports/:id/generate-insights
- *   Lines around the COPPA canAccessAI / getMinorsWithoutAIConsent check.
+ *   Lines around the COPPA canAccessAI / getAthletesBlockedFromAI check.
  *
  * Covers:
  *  1. Individual report — minor athlete WITHOUT AI consent → 403 ai_consent_required
@@ -70,6 +70,12 @@ vi.mock('../../packages/api/services/email-service', () => ({
   })),
 }));
 
+// This file calls the 10-per-window AI generation limiter more often than that
+vi.mock('express-rate-limit', async (importOriginal) => {
+  const passthrough = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return { ...(await importOriginal<Record<string, unknown>>()), default: passthrough, rateLimit: passthrough };
+});
+
 import { registerRoutes } from '../../packages/api/routes';
 
 // ============================================================================
@@ -107,6 +113,9 @@ async function createUser(suffix: string, opts: {
   coppaStatus?: string;
   isMinor?: boolean;
   parentEmail?: string;
+  /** Defaults to an adult DOB so the age rule lets the athlete through; pass null for "unknown" */
+  birthDate?: string | null;
+  birthYear?: number | null;
 } = {}) {
   const id = uid();
   const [user] = await db.insert(users).values({
@@ -121,6 +130,8 @@ async function createUser(suffix: string, opts: {
     coppaStatus: (opts.coppaStatus ?? 'not_applicable') as any,
     isMinor: opts.isMinor ?? false,
     parentEmail: opts.parentEmail,
+    birthDate: opts.birthDate === undefined ? '2000-01-01' : opts.birthDate,
+    birthYear: opts.birthYear ?? null,
   }).returning();
   return user;
 }
@@ -415,7 +426,8 @@ describe('POST /api/reports/:id/generate-insights — team report, minor WITHOUT
     expect(res.body.featureDisabled).toBe(true);
     // Only report athletes (those with measurements in it) are counted, so both minors are in scope;
     // we assert the pattern here and the exact count in the scoping tests below.
-    expect(res.body.message).toMatch(/\d+\s+minor/i);
+    expect(res.body.message).toMatch(/Parental AI consent needed for: Test User/);
+    expect(res.body.blocked).toEqual([{ id: minor2.id, name: 'Test User', reason: 'consent_required' }]);
   });
 });
 
@@ -517,7 +529,7 @@ describe('POST /api/reports/:id/generate-insights — team report, minor without
     const org = await createOrgWithAI(Date.now() + 3);
     createdOrgIds.push(org.id);
 
-    // No parentEmail: getMinorsWithoutAIConsent keys on coppaStatus, and these minors never reach a consent row
+    // No parentEmail: the gate keys on coppaStatus, and these minors never reach a consent row
     const tested = await createUser('count_tested', { coppaStatus: 'pending', isMinor: true });
     const bystander = await createUser('count_bystander', { coppaStatus: 'pending', isMinor: true });
     createdUserIds.push(tested.id, bystander.id);
@@ -534,6 +546,113 @@ describe('POST /api/reports/:id/generate-insights — team report, minor without
       .send({});
 
     expect(res.status).toBe(403);
-    expect(res.body.message).toMatch(/^AI coaching insights blocked: 1 minor/);
+    expect(res.body.blocked.map((b: any) => b.id)).toEqual([tested.id]);
+  });
+});
+
+// ============================================================================
+// Unknown / default-status athletes (coppaStatus 'not_applicable' is the default for coach-created athletes)
+// ============================================================================
+
+const generate = (reportId: string) =>
+  request(app).post(`/api/reports/${reportId}/generate-insights`).set('Cookie', adminCookie).send({});
+
+async function individualFor(athlete: { id: string }) {
+  await addToOrg(athlete.id, testOrg.id, 'athlete');
+  const report = await insertReport({ orgId: testOrg.id, createdBy: adminUserId, reportType: 'individual', athleteId: athlete.id });
+  createdReportIds.push(report.id);
+  return report;
+}
+
+describe('generate-insights — default coppaStatus, age decides', () => {
+  const thisYear = new Date().getFullYear();
+
+  it('403 for a coach-created 10-year-old (isMinor=false, not_applicable)', async () => {
+    const kid = await createUser('kid10', { birthDate: `${thisYear - 10}-01-01`, birthYear: thisYear - 10 });
+    createdUserIds.push(kid.id);
+    const res = await generate((await individualFor(kid)).id);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ai_consent_required');
+    expect(res.body.featureDisabled).toBe(true);
+    expect(res.body.blocked).toEqual([{ id: kid.id, name: 'Test User', reason: 'age_unknown' }]);
+    expect(res.body.message).toMatch(/Add birth dates for: Test User/);
+  });
+
+  it('403 age_unknown with no birth date and no birth year', async () => {
+    const a = await createUser('nodob', { birthDate: null });
+    createdUserIds.push(a.id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.status).toBe(403);
+    expect(res.body.blocked[0].reason).toBe('age_unknown');
+  });
+
+  it('403 when the birth year alone does not prove 13+ (borderline year)', async () => {
+    const a = await createUser('borderyear', { birthDate: null, birthYear: thisYear - 13 });
+    createdUserIds.push(a.id);
+    expect((await generate((await individualFor(a)).id)).status).toBe(403);
+  });
+
+  it('allowed when the birth year alone proves 13+', async () => {
+    const a = await createUser('year14', { birthDate: null, birthYear: thisYear - 14 });
+    createdUserIds.push(a.id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.body.code).not.toBe('ai_consent_required');
+  });
+
+  it('allowed for an adult DOB', async () => {
+    const a = await createUser('adult');
+    createdUserIds.push(a.id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.body.code).not.toBe('ai_consent_required');
+  });
+
+  it('allowed for a 15-year-old flagged minor with no consent record (individual)', async () => {
+    const a = await createUser('teen', { isMinor: true, birthDate: `${thisYear - 15}-01-01` });
+    createdUserIds.push(a.id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.body.code).not.toBe('ai_consent_required');
+  });
+
+  it('403 for a teen whose parent consented but refused AI', async () => {
+    const a = await createUser('teenrefused', {
+      coppaStatus: 'consented', isMinor: true, birthDate: `${thisYear - 15}-01-01`,
+      parentEmail: `${TEST_PREFIX}par_ref_${uid()}@example.com`,
+    });
+    createdUserIds.push(a.id);
+    createdConsentIds.push((await insertConfirmedConsent(a.id, a.parentEmail!, false)).id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.status).toBe(403);
+    expect(res.body.blocked[0].reason).toBe('consent_required');
+  });
+
+  it('allowed for an under-13 with parental AI consent', async () => {
+    const a = await createUser('kidconsent', {
+      coppaStatus: 'consented', isMinor: true, birthDate: `${thisYear - 10}-01-01`,
+      parentEmail: `${TEST_PREFIX}par_kc_${uid()}@example.com`,
+    });
+    createdUserIds.push(a.id);
+    createdConsentIds.push((await insertConfirmedConsent(a.id, a.parentEmail!, true)).id);
+    const res = await generate((await individualFor(a)).id);
+    expect(res.body.code).not.toBe('ai_consent_required');
+  });
+
+  it('team report: teen with no consent row passes; an unknown-age athlete is named in the 403', async () => {
+    const org = await createOrgWithAI(Date.now() + 10);
+    createdOrgIds.push(org.id);
+    const teen = await createUser('team_teen', { isMinor: true, birthDate: `${thisYear - 15}-01-01` });
+    const unknown = await createUser('team_unknown', { birthDate: null });
+    createdUserIds.push(teen.id, unknown.id);
+    await addToOrg(teen.id, org.id, 'athlete');
+    await addMeasurement(teen.id, org.id, adminUserId);
+    const report = await insertReport({ orgId: org.id, createdBy: adminUserId, reportType: 'team' });
+    createdReportIds.push(report.id);
+    expect((await generate(report.id)).body.code).not.toBe('ai_consent_required');
+
+    await addToOrg(unknown.id, org.id, 'athlete');
+    await addMeasurement(unknown.id, org.id, adminUserId);
+    const res = await generate(report.id);
+    expect(res.status).toBe(403);
+    expect(res.body.blocked).toEqual([{ id: unknown.id, name: 'Test User', reason: 'age_unknown' }]);
+    expect(res.body.message).toMatch(/Add birth dates for: Test User/);
   });
 });

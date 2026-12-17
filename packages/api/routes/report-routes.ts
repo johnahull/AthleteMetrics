@@ -1640,30 +1640,13 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "Only coaches and administrators can generate insights" });
       }
 
-      // COPPA: check AI consent for any minor athletes in this report.
-      // canAccessAI fails closed: null/undefined/false → blocked.
+      // COPPA: one rule for every athlete the report covers (CoppaService.getAthletesBlockedFromAI, fail closed).
+      let coveredAthleteIds: string[];
       if (report.reportType === 'individual') {
-        // For individual reports, check the specific athlete.
         const config = report.config as any;
         const athleteId = config?.filters?.athleteId || config?.athleteId;
-        if (athleteId) {
-          const canAccess = await coppaService.canAccessAI(athleteId);
-          if (!canAccess) {
-            const athlete = await storage.getUser(athleteId);
-            // Block if minor, or if athlete can't be found (fail closed)
-            if (!athlete || athlete.isMinor) {
-              return res.status(403).json({
-                code: 'ai_consent_required',
-                message: "AI coaching insights require parental consent for AI features for this athlete.",
-                featureDisabled: true,
-                reason: !athlete ? 'athlete_not_found' : 'minor_without_ai_consent',
-              });
-            }
-          }
-        } else {
-          // Cannot resolve athleteId from individual report config — fail closed to
-          // maintain the COPPA invariant. A missing athleteId could mean the report
-          // covers a minor whose consent status cannot be verified.
+        if (!athleteId) {
+          // A missing athleteId could mean the report covers a child whose consent cannot be verified.
           console.warn(`[COPPA] Individual report ${report.id} has no athleteId in config — blocking AI access (fail closed)`);
           return res.status(403).json({
             code: 'ai_consent_required',
@@ -1672,21 +1655,27 @@ export function registerReportRoutes(app: Express) {
             reason: 'individual_report_missing_athlete',
           });
         }
+        coveredAthleteIds = [athleteId];
       } else if (report.reportType === 'team') {
-        // For team reports, check the minor athletes the report covers (not the whole organization).
-        // If any lacks AI consent, block the report generation.
-        // Uses batch queries instead of per-user queries (2*N).
-        const athleteIds = await reportService.getTeamReportAthleteIds(report);
-        const minorIds = await coppaService.filterMinorIds(athleteIds);
-        const minorsWithoutConsent = await coppaService.getMinorsWithoutAIConsent(minorIds);
-        if (minorsWithoutConsent.length > 0) {
-          return res.status(403).json({
-            code: 'ai_consent_required',
-            message: `AI coaching insights blocked: ${minorsWithoutConsent.length} minor athlete(s) in this report lack parental consent for AI features.`,
-            featureDisabled: true,
-            reason: 'minor_without_ai_consent',
-          });
-        }
+        coveredAthleteIds = await reportService.getTeamReportAthleteIds(report);
+      } else {
+        coveredAthleteIds = [];
+      }
+      const blocked = await coppaService.getAthletesBlockedFromAI(coveredAthleteIds);
+      if (blocked.length > 0) {
+        const names = (reason: string) => blocked.filter(b => b.reason === reason).map(b => b.name).join(", ");
+        const parts = [
+          blocked.some(b => b.reason === 'age_unknown') && `Add birth dates for: ${names('age_unknown')}`,
+          blocked.some(b => b.reason === 'consent_required') && `Parental AI consent needed for: ${names('consent_required')}`,
+          blocked.some(b => b.reason === 'not_found') && `Athlete not found: ${blocked.filter(b => b.reason === 'not_found').length}`,
+        ].filter(Boolean);
+        return res.status(403).json({
+          code: 'ai_consent_required',
+          message: `AI coaching insights blocked. ${parts.join(". ")}.`,
+          featureDisabled: true,
+          reason: blocked[0].reason === 'consent_required' ? 'minor_without_ai_consent' : blocked[0].reason,
+          blocked,
+        });
       }
 
       // Get organization to check AI flags

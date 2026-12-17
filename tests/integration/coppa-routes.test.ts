@@ -40,6 +40,7 @@ import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import { eq, like, and, lt, inArray, sql } from 'drizzle-orm';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
+import { coppaService } from '../../packages/api/services/coppa-service';
 import { generateParentEmailToken } from '../../packages/api/services/coppa-email-token-store';
 
 // ============================================================================
@@ -747,6 +748,39 @@ describe('POST /api/admin/coppa/retroactive', () => {
 // ============================================================================
 // AI access gate — aiConsentGranted invariants
 // ============================================================================
+
+describe('getAthletesBlockedFromAI (age rule)', () => {
+  const year = new Date().getFullYear();
+  const made: string[] = [];
+  const mk = async (tag: string, extra: Record<string, unknown>) => {
+    const [u] = await db.insert(users).values({
+      username: `coppa_ai_rule_${tag}_${crypto.randomBytes(4).toString('hex')}`, firstName: 'Rule', lastName: tag,
+      fullName: `Rule ${tag}`, emails: [`coppa_ai_rule_${tag}_${crypto.randomBytes(4).toString('hex')}@example.com`],
+      password: 'x', isEmailVerified: true, isSiteAdmin: false, ...extra,
+    } as any).returning();
+    made.push(u.id);
+    return u;
+  };
+  afterAll(async () => {
+    for (const id of made) await db.delete(users).where(eq(users.id, id)).catch(() => {});
+  });
+
+  it('reports each reason, and missing ids as not_found', async () => {
+    const svc = coppaService;
+    const adult = await mk('adult', { birthDate: '1990-01-01' });
+    const kid = await mk('kid', { birthDate: `${year - 10}-01-01` });
+    const noDob = await mk('nodob', { birthDate: null, birthYear: null });
+    const yearOnly = await mk('yearonly', { birthDate: null, birthYear: year - 20 });
+    const pending = await mk('pending', { coppaStatus: 'pending_consent', birthDate: '1990-01-01' });
+    const missing = crypto.randomUUID();
+    const blocked = await svc.getAthletesBlockedFromAI([adult.id, kid.id, noDob.id, yearOnly.id, pending.id, missing]);
+    expect(Object.fromEntries(blocked.map(b => [b.id, b.reason]))).toEqual({
+      [kid.id]: 'age_unknown', [noDob.id]: 'age_unknown', [pending.id]: 'consent_required', [missing]: 'not_found',
+    });
+    expect(await svc.canAccessAI(adult.id)).toBe(true);
+    expect(await svc.canAccessAI(kid.id)).toBe(false);
+  });
+});
 
 describe('AI access invariants (canAccessAI)', () => {
   /**

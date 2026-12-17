@@ -8,7 +8,8 @@
  * - Raw tokens NEVER stored in DB — only SHA-256 hashes
  * - Token verification is timing-safe (constant-time hash comparison)
  * - aiConsentGranted === null/undefined → canAccessAI = false (fail closed)
- * - coppaStatus must be 'consented' AND aiConsentGranted === true for AI access
+ * - coppaStatus must be 'consented' AND aiConsentGranted === true for AI access, unless coppaStatus is
+ *   'not_applicable' AND the birth date (or year) proves 13+
  */
 
 import crypto from 'crypto';
@@ -26,6 +27,8 @@ import { users } from '@shared/schema/tables/core';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
+  isUnderAgeOrUnknownDob,
+  COPPA_AGE_THRESHOLD,
   getConsentTokenExpiry,
   getAuditRetentionDate,
   COPPA_ACTIONS,
@@ -35,6 +38,12 @@ import {
 // ============================================================================
 // Types
 // ============================================================================
+
+export interface BlockedFromAI {
+  id: string;
+  name: string;
+  reason: 'not_found' | 'age_unknown' | 'consent_required';
+}
 
 export interface InitiateConsentParams {
   athleteUserId: string;
@@ -614,81 +623,56 @@ export class CoppaService extends BaseService {
   }
 
   /**
-   * Check whether a user can access AI coaching insights.
-   *
-   * Fail-closed: any null/undefined/false value → canAccessAI = false.
-   * Both conditions must be true:
-   * 1. coppaStatus === 'consented' (or 'not_applicable' for adults)
-   * 2. aiConsentGranted === true (not null, not false, not undefined)
+   * The AI access rule, written once. Returns the athletes that CANNOT use AI insights (fail closed):
+   * - missing id → 'not_found'
+   * - coppaStatus 'not_applicable' (the default for coach-created athletes): allowed only if the birth date proves
+   *   13+, or, with no birth date, the birth year does even in the worst case; otherwise 'age_unknown'
+   * - any other status: needs 'consented' plus a confirmed consent row with aiConsentGranted === true,
+   *   else 'consent_required' (a parent's explicit refusal wins, teens included)
+   * Two queries total, however many athletes.
    */
+  async getAthletesBlockedFromAI(athleteIds: string[]): Promise<BlockedFromAI[]> {
+    const ids = [...new Set(athleteIds)];
+    if (ids.length === 0) return [];
+
+    const rows = await db.select({
+      id: users.id, name: users.fullName, birthDate: users.birthDate, birthYear: users.birthYear, coppaStatus: users.coppaStatus,
+    }).from(users).where(inArray(users.id, ids));
+    const byId = new Map(rows.map(r => [r.id, r]));
+
+    const consentedIds = rows.filter(r => r.coppaStatus === 'consented').map(r => r.id);
+    const aiGranted = new Set<string>();
+    if (consentedIds.length > 0) {
+      const granted = await db.select({ athleteUserId: parentalConsents.athleteUserId })
+        .from(parentalConsents)
+        .where(and(
+          inArray(parentalConsents.athleteUserId, consentedIds),
+          eq(parentalConsents.status, 'confirmed'),
+          eq(parentalConsents.aiConsentGranted, true),
+        ));
+      granted.forEach(g => aiGranted.add(g.athleteUserId));
+    }
+
+    const blocked: BlockedFromAI[] = [];
+    for (const id of ids) {
+      const u = byId.get(id);
+      if (!u) {
+        blocked.push({ id, name: 'Unknown athlete', reason: 'not_found' });
+      } else if (u.coppaStatus === 'not_applicable') {
+        const ageProven = u.birthDate != null
+          ? !isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)
+          : u.birthYear != null && new Date().getFullYear() - u.birthYear - 1 >= COPPA_AGE_THRESHOLD;
+        if (!ageProven) blocked.push({ id, name: u.name, reason: 'age_unknown' });
+      } else if (!aiGranted.has(id)) {
+        blocked.push({ id, name: u.name, reason: 'consent_required' });
+      }
+    }
+    return blocked;
+  }
+
+  /** Whether one athlete can use AI coaching insights (see getAthletesBlockedFromAI). */
   async canAccessAI(athleteUserId: string): Promise<boolean> {
-    const user = await this.storage.getUser(athleteUserId);
-    if (!user) return false;
-
-    // Adults have no COPPA restriction
-    if (user.coppaStatus === 'not_applicable') return true;
-
-    // Must have active consent AND explicit AI opt-in
-    if (user.coppaStatus !== 'consented') return false;
-
-    // Find the active consent record
-    const [consent] = await db.select({ aiConsentGranted: parentalConsents.aiConsentGranted })
-      .from(parentalConsents)
-      .where(and(
-        eq(parentalConsents.athleteUserId, athleteUserId),
-        eq(parentalConsents.status, 'confirmed'),
-      ))
-      .limit(1);
-
-    // Fail closed: null/undefined/false → cannot access AI
-    return consent?.aiConsentGranted === true;
-  }
-
-  /** Subset of the given user IDs that are minors. */
-  async filterMinorIds(userIds: string[]): Promise<string[]> {
-    if (userIds.length === 0) return [];
-    const rows = await db.select({ id: users.id })
-      .from(users)
-      .where(and(inArray(users.id, userIds), eq(users.isMinor, true)));
-    return rows.map(r => r.id);
-  }
-
-  /**
-   * Batch-check AI access for multiple minor athlete IDs.
-   * Returns the set of IDs that CANNOT access AI (fail-closed).
-   * Uses 2 queries total instead of 2*N for N athletes.
-   */
-  async getMinorsWithoutAIConsent(minorUserIds: string[]): Promise<string[]> {
-    if (minorUserIds.length === 0) return [];
-
-    // 1. Find which of these minors have coppaStatus === 'consented'
-    const consentedUsers = await db.select({ id: users.id })
-      .from(users)
-      .where(and(
-        inArray(users.id, minorUserIds),
-        eq(users.coppaStatus, 'consented'),
-      ));
-    const consentedIds = new Set(consentedUsers.map(u => u.id));
-
-    // Anyone not consented is already blocked
-    const blockedNonConsented = minorUserIds.filter(id => !consentedIds.has(id));
-
-    if (consentedIds.size === 0) return blockedNonConsented;
-
-    // 2. Of the consented users, find who has aiConsentGranted = true
-    const aiGranted = await db.select({ athleteUserId: parentalConsents.athleteUserId })
-      .from(parentalConsents)
-      .where(and(
-        inArray(parentalConsents.athleteUserId, [...consentedIds]),
-        eq(parentalConsents.status, 'confirmed'),
-        eq(parentalConsents.aiConsentGranted, true),
-      ));
-    const aiGrantedIds = new Set(aiGranted.map(r => r.athleteUserId));
-
-    // Consented but no AI grant → also blocked
-    const blockedNoAI = [...consentedIds].filter(id => !aiGrantedIds.has(id));
-
-    return [...blockedNonConsented, ...blockedNoAI];
+    return (await this.getAthletesBlockedFromAI([athleteUserId])).length === 0;
   }
 
   /**
