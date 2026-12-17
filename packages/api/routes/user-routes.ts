@@ -284,8 +284,10 @@ export function registerUserRoutes(app: Express) {
       const { currentPassword, newPassword } = req.body;
       const userId = req.session.user!.id;
       
-      await userService.changePassword(userId, currentPassword, newPassword);
-      
+      await userService.changePassword(userId, currentPassword, newPassword, req.sessionID);
+      // This session stays signed in: it is newer than the password change (see verifyLiveSession)
+      req.session.authenticatedAt = Date.now();
+
       res.json({ message: "Password updated successfully" });
     } catch (error) {
       console.error("Change password error:", error);

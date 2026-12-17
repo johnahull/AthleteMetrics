@@ -18,6 +18,7 @@ vi.mock('../storage', () => ({
     getUserOrganizations: vi.fn(),
     getUser: vi.fn(),
     updateUserRole: vi.fn(),
+    revokeAllUserSessions: vi.fn().mockResolvedValue(0),
     getUserActivityStats: vi.fn(),
     getUsersByOrganization: vi.fn(),
   },

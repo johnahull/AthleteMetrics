@@ -37,6 +37,9 @@ export class RoleManager {
       const success = await storage.updateUserRole(targetUserId, organizationId, newRole);
 
       if (success) {
+        // Their sessions hold the old role: sign them out
+        await storage.revokeAllUserSessions(targetUserId);
+
         // Determine if this is a permission escalation (promotion to higher role)
         const isEscalation = currentRole &&
           getRoleLevel(newRole) > getRoleLevel(currentRole as Role);

@@ -119,6 +119,7 @@ export function registerOAuthRoutes(app: Express) {
             }
 
             // Set session
+            req.session.authenticatedAt = Date.now();
             req.session.user = {
               id: user.id,
               username: user.username,
@@ -242,6 +243,7 @@ export function registerOAuthRoutes(app: Express) {
             }
 
             // Set session
+            req.session.authenticatedAt = Date.now();
             req.session.user = {
               id: user.id,
               username: user.username,

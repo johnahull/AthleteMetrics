@@ -345,9 +345,12 @@ router.post('/change-password', changePasswordLimiter, async (req: Request, res:
       currentPassword,
       newPassword,
       ipAddress,
-      userAgent
+      userAgent,
+      req.sessionID
     );
-    
+    // This session stays signed in: it is newer than the password change (see verifyLiveSession)
+    if (result.success) req.session.authenticatedAt = Date.now();
+
     return res.status(200).json(result);
   } catch (error) {
     console.error('Password change error:', error);

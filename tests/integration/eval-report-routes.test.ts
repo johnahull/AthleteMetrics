@@ -6,7 +6,7 @@
 process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import express, { type Express } from 'express';
@@ -18,6 +18,9 @@ import { eventRegistrations, events, measurements, organizations, reports, siteB
 import { evalReportConfigSchema } from '@shared/eval-report-config';
 import { buildEvalReportPdf } from '../../packages/api/utils/eval-report-pdf';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+
+// The site admin here is a session with no users row (u.siteAdmin): skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../packages/api/auth/live-session', () => ({ verifyLiveSession: async () => true }));
 
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 // A sport of our own so the seeded benchmark rows are the only ones in play, whatever the migrations seeded

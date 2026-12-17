@@ -1,6 +1,5 @@
-import { eq, or, sql } from 'drizzle-orm';
 import { db } from '../db';
-import { sessions } from '@shared/schema';
+import { storage } from '../storage';
 import type { Request } from 'express';
 
 /**
@@ -19,6 +18,8 @@ export async function regenerateSession(req: Request): Promise<void> {
   if (csrfSecret) {
     (req.session as any).csrfSecret = csrfSecret;
   }
+  // Every caller signs a user in right after regenerating
+  req.session.authenticatedAt = Date.now();
 }
 
 /**
@@ -34,9 +35,9 @@ export async function saveSession(req: Request): Promise<void> {
 }
 
 /**
- * Delete every stored session of a user. sessions.user_id is only synced on a session's first request
- * after login, so this also matches on the stored session payload. `executor` may be a transaction.
+ * Delete every stored session of a user (storage.revokeAllUserSessions, which also matches sessions whose user_id
+ * column is not synced yet). `executor` may be a transaction. Returns the number of sessions deleted.
  */
-export async function deleteUserSessions(userId: string, executor: Pick<typeof db, 'delete'> = db): Promise<void> {
-  await executor.delete(sessions).where(or(eq(sessions.userId, userId), sql`${sessions.sess}->'user'->>'id' = ${userId}`));
+export async function deleteUserSessions(userId: string, executor: Pick<typeof db, 'delete'> = db): Promise<number> {
+  return storage.revokeAllUserSessions(userId, { tx: executor });
 }

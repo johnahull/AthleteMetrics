@@ -127,7 +127,8 @@ export class UserService extends BaseService {
   async changePassword(
     userId: string, 
     currentPassword: string, 
-    newPassword: string
+    newPassword: string,
+    exceptSid?: string
   ): Promise<void> {
     try {
       // Validate new password
@@ -151,6 +152,9 @@ export class UserService extends BaseService {
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
       
       await this.storage.updateUserPassword(userId, hashedPassword);
+      await this.storage.updatePasswordChangedAt(userId);
+      // Sign out every other session; the one that changed the password (exceptSid) stays
+      await this.storage.revokeAllUserSessions(userId, { exceptSid });
     } catch (error) {
       console.error("UserService.changePassword:", error);
       throw error;
@@ -201,7 +205,9 @@ export class UserService extends BaseService {
         throw new Error("Cannot deactivate your own account");
       }
 
-      return await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      const updated = await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      if (!isActive) await this.storage.revokeAllUserSessions(userId);
+      return updated;
     } catch (error) {
       console.error("UserService.updateUserStatus:", error);
       throw error;

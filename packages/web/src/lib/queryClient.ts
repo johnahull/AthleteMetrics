@@ -1,4 +1,4 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryFunction } from "@tanstack/react-query";
 
 /**
  * Standard staleTime values for different data types
@@ -35,6 +35,22 @@ export const STALE_TIME = {
   /** Never expires - For immutable data: user preferences, feature flags (until explicit invalidation) */
   INFINITE: Infinity,
 } as const;
+
+let sessionExpiredHandler: (() => void) | null = null;
+
+/**
+ * AuthProvider registers this while a user is signed in. The server ends a session when the account is
+ * deactivated, its access changes or its password changes elsewhere; a query that then answers 401 calls it.
+ */
+export function setSessionExpiredHandler(handler: (() => void) | null) {
+  sessionExpiredHandler = handler;
+}
+
+/** 401 from the default query function ("401: ...") or from apiClient (ApiError.status) */
+function isUnauthorizedError(error: unknown): boolean {
+  const e = error as { status?: unknown; message?: unknown } | null;
+  return e?.status === 401 || (typeof e?.message === "string" && e.message.startsWith("401:"));
+}
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -97,6 +113,11 @@ export const getQueryFn: <T>(options: {
   };
 
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (error) => {
+      if (isUnauthorizedError(error)) sessionExpiredHandler?.();
+    },
+  }),
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),

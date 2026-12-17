@@ -933,6 +933,8 @@ export function registerOrganizationRoutes(app: Express) {
 
       // Update the user's role in the organization
       await storage.updateUserOrganizationRole(userId, organizationId, role);
+      // Their sessions hold the old role: sign them out
+      await storage.revokeAllUserSessions(userId);
 
       // Create audit log
       await storage.createAuditLog({
@@ -1048,7 +1050,7 @@ export function registerOrganizationRoutes(app: Express) {
         await organizationService.reactivateOrganization(organizationId, req.session.user!.id, context);
         res.json({ message: "Organization reactivated successfully" });
       } else {
-        await organizationService.deactivateOrganization(organizationId, req.session.user!.id, context);
+        await organizationService.deactivateOrganization(organizationId, req.session.user!.id, context, req.sessionID);
         res.json({ message: "Organization deactivated successfully" });
       }
     } catch (error) {

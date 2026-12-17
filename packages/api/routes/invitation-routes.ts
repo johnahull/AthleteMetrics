@@ -1280,6 +1280,7 @@ export function registerInvitationRoutes(app: Express) {
           return res.status(500).json({ message: "Account creation successful but login failed" });
         }
 
+        req.session.authenticatedAt = Date.now();
         req.session.user = {
           id: result.user.id,
           username: result.user.username,

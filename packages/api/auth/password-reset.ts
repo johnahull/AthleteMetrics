@@ -313,7 +313,8 @@ export class PasswordResetService {
     currentPassword: string,
     newPassword: string,
     ipAddress: string,
-    userAgent?: string
+    userAgent?: string,
+    exceptSid?: string
   ): Promise<{ success: boolean; message: string }> {
     try {
       // Get user
@@ -375,8 +376,8 @@ export class PasswordResetService {
         severity: 'info',
       });
 
-      // Optionally revoke all other sessions except current
-      // await AuthSecurity.revokeAllSessions(userId);
+      // Sign out every other session; the one that changed the password (exceptSid) stays
+      await AuthSecurity.revokeAllSessions(userId, { exceptSid });
 
       return { success: true, message: 'Password changed successfully' };
     } catch (error) {

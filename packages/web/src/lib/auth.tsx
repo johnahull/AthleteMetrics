@@ -3,7 +3,7 @@ import { useLocation } from 'wouter';
 import { EnhancedUser, ImpersonationStatus, UserOrganization } from './types/user';
 import { apiClient } from './api';
 import { clearFormStorageForUser } from './form-storage';
-import { queryClient } from './queryClient';
+import { queryClient, setSessionExpiredHandler } from './queryClient';
 
 interface AuthContextType {
   user: EnhancedUser | null;
@@ -39,6 +39,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     checkAuth();
   }, []);
+
+  // While signed in, a 401 from a query means the server ended the session: drop local state and go to /login
+  useEffect(() => {
+    if (!user) return;
+    setSessionExpiredHandler(() => {
+      setUser(null);
+      setUserOrganizations(null);
+      setOrganizationContext(null);
+      setImpersonationStatus(null);
+      apiClient.clearCsrfTokenCache();
+      queryClient.clear();
+      setLocation('/login');
+    });
+    return () => setSessionExpiredHandler(null);
+  }, [user]);
 
   useEffect(() => {
     if (user && user.isSiteAdmin) {

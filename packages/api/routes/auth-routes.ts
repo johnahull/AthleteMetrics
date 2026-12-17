@@ -7,6 +7,7 @@ import type { Express, Request } from "express";
 import { AuthService } from "../services/auth-service";
 import { coppaService } from "../services/coppa-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
+import { verifyLiveSession } from "../auth/live-session";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { createAuthRateLimiters } from "../middleware/auth-rate-limiters";
 import { COPPA_ACTIONS, COPPA_LOGIN_BLOCKED_STATUSES } from "@shared/coppa-utils";
@@ -153,8 +154,14 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
   /**
    * Get current user
    */
-  app.get("/api/auth/me", async (req, res) => {
-    if (req.session.user) {
+  app.get("/api/auth/me", async (req, res, next) => {
+    let live: boolean;
+    try {
+      live = await verifyLiveSession(req);
+    } catch (error) {
+      return next(error);
+    }
+    if (req.session?.user && live) {
       // The gate skips this path, so resolve the profile state here.
       let decision: Awaited<ReturnType<typeof resolveGateDecision>>;
       try {
@@ -189,7 +196,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
    */
   app.get("/api/auth/me/organizations", async (req, res) => {
     try {
-      if (!req.session.user) {
+      if (!req.session.user || !(await verifyLiveSession(req))) {
         return res.status(401).json({ message: "Not authenticated" });
       }
 

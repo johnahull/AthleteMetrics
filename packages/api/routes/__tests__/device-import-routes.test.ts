@@ -11,6 +11,9 @@ import express from 'express';
 import request from 'supertest';
 import session from 'express-session';
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Mock vite module
 vi.mock('../../vite.js', () => ({
   setupVite: vi.fn().mockResolvedValue(undefined),

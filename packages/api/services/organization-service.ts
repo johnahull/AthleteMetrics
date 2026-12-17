@@ -420,6 +420,8 @@ export class OrganizationService extends BaseService {
       // The storage layer will atomically check admin count and perform deletion
       const isAdminRemoval = targetUserRole === "org_admin";
       await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
+      // Their sessions still carry this organization: sign them out
+      await this.storage.revokeAllUserSessions(userId);
     } catch (error) {
       console.error("OrganizationService.removeUserFromOrganization:", error);
       throw error;
@@ -546,7 +548,8 @@ export class OrganizationService extends BaseService {
   async deactivateOrganization(
     organizationId: string,
     requestingUserId: string,
-    context: { ipAddress?: string; userAgent?: string } = {}
+    context: { ipAddress?: string; userAgent?: string } = {},
+    exceptSid?: string
   ): Promise<void> {
     try {
       // Verify permissions
@@ -567,6 +570,10 @@ export class OrganizationService extends BaseService {
 
       // Deactivate organization
       await this.storage.deactivateOrganization(organizationId);
+
+      // Sign out every member; the acting admin's own session (exceptSid) stays
+      const members = await this.storage.getOrganizationUsers(organizationId);
+      await this.storage.revokeSessionsForUsers(members.map((m) => m.userId), { exceptSid });
 
       // Sanitize organization name for audit log (prevent log injection)
       const sanitizedOrgName = sanitizeForAuditLog(org.name);
