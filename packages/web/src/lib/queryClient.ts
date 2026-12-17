@@ -46,6 +46,11 @@ export function setSessionExpiredHandler(handler: (() => void) | null) {
   sessionExpiredHandler = handler;
 }
 
+/** A same-origin /api request answered 401 (csrf-fetch.ts reports every raw fetch) */
+export function reportUnauthorized(): void {
+  sessionExpiredHandler?.();
+}
+
 /** 401 from the default query function ("401: ...") or from apiClient (ApiError.status) */
 function isUnauthorizedError(error: unknown): boolean {
   const e = error as { status?: unknown; message?: unknown } | null;
@@ -115,7 +120,7 @@ export const getQueryFn: <T>(options: {
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error) => {
-      if (isUnauthorizedError(error)) sessionExpiredHandler?.();
+      if (isUnauthorizedError(error)) reportUnauthorized();
     },
   }),
   defaultOptions: {
