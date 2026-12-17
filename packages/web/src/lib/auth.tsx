@@ -45,6 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     let checking = false;
+    let active = true; // false once this user's handler is gone (logout, user change, unmount)
     setSessionExpiredHandler(async () => {
       if (checking) return;
       checking = true;
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } finally {
         checking = false;
       }
+      if (!active) return;
       // Same clean-up as logout (shared devices)
       clearFormStorageForUser(user.id);
       setUser(null);
@@ -66,7 +68,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       queryClient.clear();
       setLocation('/login');
     });
-    return () => setSessionExpiredHandler(null);
+    return () => {
+      active = false;
+      setSessionExpiredHandler(null);
+    };
   }, [user]);
 
   useEffect(() => {

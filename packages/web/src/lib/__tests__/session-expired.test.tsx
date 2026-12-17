@@ -60,22 +60,24 @@ describe('queryClient 401 handling', () => {
 });
 
 describe('AuthProvider', () => {
-  /** Signed in at mount; later /api/auth/me calls answer `recheckStatus` */
-  const signIn = async (recheckStatus: number) => {
+  /** Signed in at mount; later /api/auth/me calls answer `recheckStatus`, or reject ('reject'), or wait for `gate` */
+  const signIn = async (recheckStatus: number | 'reject', gate?: Promise<void>) => {
     let meCalls = 0;
     const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/auth/me') {
         meCalls += 1;
+        if (meCalls > 1 && gate) await gate;
+        if (meCalls > 1 && recheckStatus === 'reject') throw new TypeError('Failed to fetch');
         if (meCalls > 1 && recheckStatus === 401) return new Response('{"message":"Not authenticated"}', { status: 401 });
         return new Response(JSON.stringify({ user: { id: 'u1', isSiteAdmin: false } }), { status: 200 });
       }
       return new Response('[]', { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<AuthProvider><div /></AuthProvider>);
+    const view = render(<AuthProvider><div /></AuthProvider>);
     // signed in once the provider has fetched /api/auth/me and registered its handler
     await waitFor(() => expect(fetchMock.mock.calls.map((c) => c[0])).toContain('/api/auth/me/organizations'));
-    return { meCalls: () => meCalls };
+    return { meCalls: () => meCalls, unmount: view.unmount };
   };
 
   it('a 401 from a query, confirmed by /api/auth/me, clears the user and goes to /login', async () => {
@@ -90,6 +92,28 @@ describe('AuthProvider', () => {
     const { meCalls } = await signIn(200);
     await run(async () => { throw unauthorized(); });
     await waitFor(() => expect(meCalls()).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setLocation).not.toHaveBeenCalled();
+    expect(clearFormStorageForUser).not.toHaveBeenCalled();
+  });
+
+  it('a re-check that fails to fetch is not proof: the user stays signed in', async () => {
+    const { meCalls } = await signIn('reject');
+    await run(async () => { throw unauthorized(); });
+    await waitFor(() => expect(meCalls()).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setLocation).not.toHaveBeenCalled();
+    expect(clearFormStorageForUser).not.toHaveBeenCalled();
+  });
+
+  it('an unmount (or logout) during the re-check does not sign out afterwards', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const { meCalls, unmount } = await signIn(401, gate);
+    await run(async () => { throw unauthorized(); });
+    await waitFor(() => expect(meCalls()).toBe(2));
+    unmount();
+    release();
     await new Promise((r) => setTimeout(r, 20));
     expect(setLocation).not.toHaveBeenCalled();
     expect(clearFormStorageForUser).not.toHaveBeenCalled();
