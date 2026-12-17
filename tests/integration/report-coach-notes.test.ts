@@ -283,8 +283,13 @@ describe('coachNotes read strip', () => {
     const find = (body: any) => body.reports.find((x: any) => x.id === r.id);
     const coach = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.coach.username));
     expect(find(coach.body)?.coachNotes).toEqual(NOTES);
+    // The athlete's own report (still a member of B): a real row in their list, stripped of the notes
+    const own = await mkReport(orgB, 'individual', u.athlete.id);
+    await db.update(reports).set({ createdBy: u.athlete.id }).where(eq(reports.id, own.id));
     const ath = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.athlete.username));
     expect(ath.status).toBe(200);
+    expect(ath.body.reports.find((x: any) => x.id === own.id)).toBeTruthy();
+    expect(ath.body.reports.find((x: any) => x.id === own.id)).not.toHaveProperty('coachNotes');
     expect(JSON.stringify(ath.body)).not.toContain(SECRET);
     const mixed = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.mixed.username));
     expect(mixed.status).toBe(200);

@@ -1073,6 +1073,7 @@ export function registerReportRoutes(app: Express) {
         // Writers of the report's org, its creator, or a share recipient (or their parent); eval rows writer-only
         const access = await resolveReportAccess(user, report, req.body.athleteId);
         if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
         const { athleteId } = access; // For individual reports; pinned to self or child for non-writers
 
         // Generate report based on type
@@ -1347,6 +1348,7 @@ export function registerReportRoutes(app: Express) {
         // Same access and athlete pinning as /generate
         const access = await resolveReportAccess(user, report, athleteId);
         if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
 
         // Generate report data
         let reportData: unknown;
@@ -1499,6 +1501,7 @@ export function registerReportRoutes(app: Express) {
         // Same access and athlete pinning as /generate
         const access = await resolveReportAccess(user, report, athleteId);
         if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
 
         // Generate report data
         let reportData: unknown;

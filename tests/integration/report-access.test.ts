@@ -39,6 +39,7 @@ const NOT_FOUND = { message: 'Report not found' };
 let app: Express;
 let orgA: string;
 let orgB: string; // every report lives here
+let orgC: string; // another organization, for an athlete outside B
 const u: Record<string, any> = {};
 const cookies: Record<string, string> = {};
 const r: Record<string, any> = {};
@@ -65,8 +66,8 @@ const mkReport = async (key: string, reportType: 'team' | 'individual', createdB
   } as any).returning();
   r[key] = row;
 };
-const share = (reportKey: string, athleteTag: string) =>
-  db.insert(reportShares).values({ reportId: r[reportKey].id, athleteId: u[athleteTag].id, sharedBy: u.coachB.id, organizationId: orgB });
+const share = (reportKey: string, athleteTag: string, extra: Record<string, unknown> = {}) =>
+  db.insert(reportShares).values({ reportId: r[reportKey].id, athleteId: u[athleteTag].id, sharedBy: u.coachB.id, organizationId: orgB, ...extra });
 
 const get = (who: string, path: string) => request(app).get(path).set('Cookie', cookies[who]);
 const post = (who: string, path: string, body: object = {}) => request(app).post(path).set('Cookie', cookies[who]).send(body);
@@ -94,10 +95,16 @@ beforeAll(async () => {
 
   [{ id: orgA }] = await db.insert(organizations).values({ name: `Aaa Org rptacc ${stamp}`, isActive: true } as any).returning();
   [{ id: orgB }] = await db.insert(organizations).values({ name: `Bbb Org rptacc ${stamp}`, isActive: true } as any).returning();
+  [{ id: orgC }] = await db.insert(organizations).values({ name: `Ccc Org rptacc ${stamp}`, isActive: true } as any).returning();
 
   for (const tag of ['coachB', 'athlete', 'teammate', 'otherKid', 'coachAathleteB', 'athleteAcoachB']) await mkUser(tag);
   await mkUser('parent');
   await mkUser('otherParent');
+  // No longer members of B: a former coach and a former athlete who created reports there, and a shared athlete
+  for (const tag of ['formerCoach', 'formerAthlete', 'leftKid', 'cAthlete']) await mkUser(tag);
+  await mkUser('leftKidParent');
+  await mkUser('unverifiedParent', { isEmailVerified: false });
+  await mkUser('inactiveParent');
 
   await db.insert(userOrganizations).values([
     { userId: u.coachB.id, organizationId: orgB, role: 'coach' },
@@ -108,10 +115,16 @@ beforeAll(async () => {
     { userId: u.coachAathleteB.id, organizationId: orgB, role: 'athlete' },
     { userId: u.athleteAcoachB.id, organizationId: orgA, role: 'athlete' },
     { userId: u.athleteAcoachB.id, organizationId: orgB, role: 'coach' },
+    { userId: u.cAthlete.id, organizationId: orgC, role: 'athlete' },
   ] as any);
   await db.insert(parentAthleteLinks).values([
     { parentEmail: `rptacc_p1_${stamp}@test.com`, parentUserId: u.parent.id, athleteUserId: u.athlete.id, organizationId: orgB, isActive: true },
     { parentEmail: `rptacc_p2_${stamp}@test.com`, parentUserId: u.otherParent.id, athleteUserId: u.otherKid.id, organizationId: orgB, isActive: true },
+    { parentEmail: `rptacc_p3_${stamp}@test.com`, parentUserId: u.leftKidParent.id, athleteUserId: u.leftKid.id, organizationId: orgB, isActive: true },
+    { parentEmail: `rptacc_p4_${stamp}@test.com`, parentUserId: u.unverifiedParent.id, athleteUserId: u.athlete.id, organizationId: orgB, isActive: true },
+    // Inactive link to the shared athlete; the active one to otherKid keeps the parent role
+    { parentEmail: `rptacc_p5_${stamp}@test.com`, parentUserId: u.inactiveParent.id, athleteUserId: u.athlete.id, organizationId: orgB, isActive: false },
+    { parentEmail: `rptacc_p6_${stamp}@test.com`, parentUserId: u.inactiveParent.id, athleteUserId: u.otherKid.id, organizationId: orgB, isActive: true },
   ] as any);
 
   await mkReport('team', 'team', u.coachB.id);
@@ -121,6 +134,14 @@ beforeAll(async () => {
   await mkReport('ownReport', 'individual', u.athlete.id, u.athlete.id);
   await share('teamShared', 'athlete');
   await share('athleteReport', 'athlete');
+  await mkReport('teamDismissed', 'team', u.coachB.id);
+  await share('teamDismissed', 'athlete', { dismissedAt: new Date() });
+  await mkReport('formerCoachTeam', 'team', u.formerCoach.id);
+  await mkReport('formerAthleteOwn', 'individual', u.formerAthlete.id, u.formerAthlete.id);
+  await mkReport('leftKidReport', 'individual', u.coachB.id, u.leftKid.id);
+  await mkReport('leftKidTeam', 'team', u.coachB.id);
+  await share('leftKidReport', 'leftKid');
+  await share('leftKidTeam', 'leftKid');
 
   for (const tag of Object.keys(u)) await login(tag);
 });
@@ -129,7 +150,7 @@ afterAll(async () => {
   const ids = Object.values(r).map((x) => x.id);
   await db.delete(reports).where(inArray(reports.createdBy, Object.values(u).map((x) => x.id)));
   if (ids.length) await db.delete(reports).where(inArray(reports.id, ids));
-  await purgeTestRows({ usernameLike: [`rptacc_%_${stamp}`], orgIds: [orgA, orgB] });
+  await purgeTestRows({ usernameLike: [`rptacc_%_${stamp}`], orgIds: [orgA, orgB, orgC] });
 });
 
 describe('an athlete of the report organization', () => {
@@ -243,5 +264,58 @@ describe('users with a different role in each organization', () => {
     expect((await postPdf('athleteAcoachB', 'team')).status).toBe(200);
     const ids = await listIds('athleteAcoachB', `&organizationId=${orgB}`);
     for (const key of ['team', 'teamShared', 'teammateReport', 'athleteReport', 'ownReport']) expect(ids).toContain(r[key].id);
+  });
+});
+
+describe('access ends with membership of the report organization', () => {
+  it('a creator who left the organization gets 404 (individual and team)', async () => {
+    for (const [who, key] of [['formerAthlete', 'formerAthleteOwn'], ['formerCoach', 'formerCoachTeam']]) {
+      expect((await get(who, `/api/reports/${r[key].id}`)).status, key).toBe(404);
+      expect((await generate(who, key, u[who].id)).status, key).toBe(404);
+      expect((await postPdf(who, key, u[who].id)).status, key).toBe(404);
+      expect(await listIds(who), key).not.toContain(r[key].id);
+    }
+  });
+
+  it('a shared athlete who left the organization gets 404, and so does their parent', async () => {
+    for (const who of ['leftKid', 'leftKidParent']) {
+      for (const key of ['leftKidReport', 'leftKidTeam']) {
+        expect((await get(who, `/api/reports/${r[key].id}`)).status, `${who} ${key}`).toBe(404);
+        expect((await generate(who, key)).status, `${who} ${key}`).toBe(404);
+      }
+    }
+  });
+});
+
+describe('edge cases of shares and parent links', () => {
+  it('a dismissed share still gives access (dismiss only hides it from the list)', async () => {
+    expect((await get('athlete', `/api/reports/${r.teamDismissed.id}`)).status).toBe(200);
+    expect((await generate('athlete', 'teamDismissed')).status).toBe(200);
+  });
+
+  it('a share of one report gives nothing on another report', async () => {
+    // athlete holds shares of athleteReport and teamShared only
+    expect((await get('athlete', `/api/reports/${r.teammateReport.id}`)).status).toBe(404);
+    expect((await generate('parent', 'teammateReport', u.athlete.id)).status).toBe(404);
+  });
+
+  it('a parent with an unverified email gets 404', async () => {
+    expect((await get('unverifiedParent', `/api/reports/${r.athleteReport.id}`)).status).toBe(404);
+    expect((await generate('unverifiedParent', 'athleteReport')).status).toBe(404);
+  });
+
+  it('a parent whose link to the shared athlete is inactive gets 404', async () => {
+    expect((await get('inactiveParent', `/api/reports/${r.athleteReport.id}`)).status).toBe(404);
+    expect((await generate('inactiveParent', 'teamShared')).status).toBe(404);
+  });
+});
+
+describe('a writer naming an athlete', () => {
+  it('gets 400 for an athlete who is not in the report organization, and no data', async () => {
+    for (const call of [generate, postPdf, getPdf]) {
+      const res = await call('coachB', 'teammateReport', u.cAthlete.id);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ message: 'Athlete is not in this organization' });
+    }
   });
 });

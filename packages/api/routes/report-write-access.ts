@@ -3,8 +3,8 @@
  * organization. requireRole('coach') only sees the session's primary organization, and validateOrganizationAccess
  * only checks membership, so neither alone stops an athlete (or a coach of some other organization).
  */
-import { eq } from "drizzle-orm";
-import { reportShares } from "@shared/schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { reportShares, userOrganizations } from "@shared/schema";
 import { db } from "../db";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
@@ -25,23 +25,46 @@ type ReportRow = { id: string; reportType: string; organizationId: string; creat
  * - otherwise only the report's creator, an athlete it was shared with, or the linked parent of such an athlete.
  *   An individual report is then pinned to that athlete (self or child): the requested athleteId is ignored, so a
  *   shared report never yields a teammate's data. Membership of the organization alone gives nothing.
- * A dismissed share still counts: dismissing hides a report from the athlete's list, it does not revoke it.
+ * Creator and share access last only while that athlete (self or child) is still a member of the report's
+ * organization: shares are not deleted when a membership ends.
+ * A dismissed share still counts (dismissing hides a report from the athlete's list, it does not revoke it), and an
+ * archived report stays readable for its recipients.
+ * A writer naming an athlete outside the report's organization gets { error } (400), never that user's data.
  */
 export async function resolveReportAccess(
   user: Viewer & { emailVerified?: boolean },
   report: ReportRow,
   requestedAthleteId?: string,
-): Promise<{ athleteId?: string } | null> {
+): Promise<{ athleteId?: string } | { error: string } | null> {
   if (!(await canAccessEvalRow(user, report))) return null;
-  if (await isOrgWriter(user, report.organizationId)) return { athleteId: requestedAthleteId };
+  if (await isOrgWriter(user, report.organizationId)) {
+    if (requestedAthleteId && (await membersOf(report.organizationId, [requestedAthleteId])).length === 0) {
+      return { error: "Athlete is not in this organization" };
+    }
+    return { athleteId: requestedAthleteId };
+  }
 
   const pinnedTo = (athleteId: string) => (report.reportType === "team" ? {} : { athleteId });
-  if (report.createdBy === user.id) return pinnedTo(user.id);
+  const userIsMember = async () => (await membersOf(report.organizationId, [user.id])).length > 0;
+  if (report.createdBy === user.id && report.reportType === "individual" && (await userIsMember())) {
+    return pinnedTo(user.id);
+  }
 
   const sharedWith = (
     await db.select({ athleteId: reportShares.athleteId }).from(reportShares).where(eq(reportShares.reportId, report.id))
   ).map((s) => s.athleteId);
-  if (sharedWith.includes(user.id)) return pinnedTo(user.id);
-  const child = await linkedChildAmong(user, sharedWith);
+  const currentMembers = await membersOf(report.organizationId, sharedWith);
+  if (currentMembers.includes(user.id)) return pinnedTo(user.id);
+  const child = await linkedChildAmong(user, currentMembers);
   return child ? pinnedTo(child) : null;
+}
+
+/** Those of userIds who are members of the organization (any role). */
+async function membersOf(organizationId: string, userIds: string[]): Promise<string[]> {
+  if (userIds.length === 0) return [];
+  const rows = await db
+    .select({ userId: userOrganizations.userId })
+    .from(userOrganizations)
+    .where(and(eq(userOrganizations.organizationId, organizationId), inArray(userOrganizations.userId, userIds)));
+  return rows.map((row) => row.userId);
 }
