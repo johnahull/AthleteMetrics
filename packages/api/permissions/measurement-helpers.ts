@@ -124,15 +124,22 @@ export async function isAthleteReader(
   athleteId: string
 ): Promise<boolean> {
   if (isSiteAdmin(user)) return true;
+  return (await readerOrgIds(user, await athleteOrgIds(athleteId))).size > 0;
+}
+
+/** The organizations an athlete belongs to: those of their active teams first (in team order), then memberships. */
+export async function athleteOrgIds(athleteId: string): Promise<string[]> {
   const [memberships, athleteTeams] = await Promise.all([
     storage.getUserOrganizations(athleteId),
     storage.getUserTeams(athleteId),
   ]);
-  const athleteOrgIds = [
-    ...(memberships ?? []).map((m: any) => m.organizationId),
-    ...(athleteTeams ?? []).map((t: any) => t.team.organizationId),
+  return [
+    ...new Set([
+      // A team the athlete has left does not tie them to its organization
+      ...(athleteTeams ?? []).filter((t: any) => t.isActive !== false).map((t: any) => t.team.organizationId),
+      ...(memberships ?? []).map((m: any) => m.organizationId),
+    ]),
   ];
-  return (await readerOrgIds(user, athleteOrgIds)).size > 0;
 }
 
 /**

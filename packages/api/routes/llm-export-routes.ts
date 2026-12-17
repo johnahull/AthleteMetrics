@@ -120,11 +120,6 @@ export function registerLlmExportRoutes(app: Express) {
           });
         }
 
-        const athlete = await storage.getAthlete(athleteId);
-        if (!athlete) {
-          return res.status(404).json({ message: 'Athlete not found' });
-        }
-
         if (!userIsSiteAdmin) {
           // Two independent lookups — fetch in parallel to halve the
           // authorization round-trip cost.
@@ -157,9 +152,10 @@ export function registerLlmExportRoutes(app: Express) {
 
           const userOrgIds = userOrgs.map((o) => o.organizationId);
           const athleteOrgIds = athleteOrgs.map((o) => o.organizationId);
-          const athleteTeamOrgIds = athleteTeams.map(
-            (t) => t.team.organizationId,
-          );
+          // A team the athlete has left does not tie them to its organization
+          const athleteTeamOrgIds = athleteTeams
+            .filter((t) => t.isActive !== false)
+            .map((t) => t.team.organizationId);
           const allAthleteOrgIds = Array.from(
             new Set([...athleteOrgIds, ...athleteTeamOrgIds]),
           );
@@ -189,6 +185,12 @@ export function registerLlmExportRoutes(app: Express) {
           // Site admin: use athlete's first org if present, else null.
           const athleteOrgs = await getCachedUserOrganizations(req, athleteId);
           targetOrganizationId = athleteOrgs[0]?.organizationId ?? null;
+        }
+
+        // Only after the access check: an unauthorised caller gets the same 403 whether or not the athlete exists
+        const athlete = await storage.getAthlete(athleteId);
+        if (!athlete) {
+          return res.status(404).json({ message: 'Athlete not found' });
         }
 
         const format = rawFormat as 'markdown' | 'json';

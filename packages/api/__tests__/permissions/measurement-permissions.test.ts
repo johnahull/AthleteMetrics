@@ -292,6 +292,14 @@ describe('Measurement Permission Helpers', () => {
       expect(await isAthleteReader({ id: 'u' }, 'athlete')).toBe(false);
     });
 
+    it('ignores a team the athlete has left (inactive)', async () => {
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === 'coach' ? [{ organizationId: 'org-a', role: 'coach' }] : []) as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([{ isActive: false, team: { organizationId: 'org-a' } }] as any);
+      expect(await isAthleteReader({ id: 'coach' }, 'athlete')).toBe(false);
+    });
+
     it('is always true for a site admin', async () => {
       expect(await isAthleteReader({ id: 'u', isSiteAdmin: true }, 'athlete')).toBe(true);
     });

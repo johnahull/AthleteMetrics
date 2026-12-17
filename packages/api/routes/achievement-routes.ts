@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { storage } from '../storage';
 import { requireAuth } from '../middleware';
 import { isSiteAdmin } from '../utils/auth-helpers';
-import { readerOrgIds } from '../permissions/measurement-helpers';
+import { athleteOrgIds, readerOrgIds } from '../permissions/measurement-helpers';
 import { differenceInDays } from 'date-fns';
 
 // UUID validation schema
@@ -84,10 +84,10 @@ export function registerAchievementRoutes(app: Express) {
           }
           organizationId = userOrgs[0].organizationId;
         } else {
-          const athleteTeams = await storage.getUserTeams(userId);
-          const athleteOrgIds = athleteTeams.map(team => team.team.organizationId);
-          const readable = await readerOrgIds(currentUser, athleteOrgIds);
-          const sharedOrgId = athleteOrgIds.find(orgId => readable.has(orgId));
+          // Team organizations first (the order used before), then memberships, so a member on no team is covered
+          const orgIds = await athleteOrgIds(userId);
+          const readable = await readerOrgIds(currentUser, orgIds);
+          const sharedOrgId = orgIds.find(orgId => readable.has(orgId));
           if (!sharedOrgId) {
             return res.status(403).json({
               message: 'Access denied',

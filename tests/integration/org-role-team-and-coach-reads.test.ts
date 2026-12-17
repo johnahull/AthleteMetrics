@@ -49,6 +49,11 @@ describe('team writes and coach reads use the role in the data\'s organization',
   let teamB: string;
   const extraTeams: string[] = [];
   let aB: any, coachB: any, adminB: any, siteAdmin: any, coachAathleteB: any, athleteAcoachB: any;
+  // parentB: a parent member of B; aNoTeamB: an athlete of B on no team; aAB: an athlete of both A and B;
+  // coachC: a coach of C, where aB is only on an INACTIVE team
+  let parentB: any, aNoTeamB: any, aAB: any, coachC: any;
+  let orgC: string;
+  let teamC: string;
   let goalB: string;
   let sprintSettings: { id: string; sprintFvEnabled: boolean | null } | null = null;
   let sprintSettingsInserted: string | null = null;
@@ -99,12 +104,17 @@ describe('team writes and coach reads use the role in the data\'s organization',
     orgB = b.id;
     const [tb] = await db.insert(teams).values({ name: `BBB Team ${suffix}`, organizationId: orgB, level: 'College' } as any).returning();
     teamB = tb.id;
+    const [c] = await db.insert(organizations).values({ name: `Ccc Org ${suffix}` } as any).returning();
+    orgC = c.id;
+    const [tc] = await db.insert(teams).values({ name: `CCC Team ${suffix}`, organizationId: orgC, level: 'Club' } as any).returning();
+    teamC = tc.id;
 
     const hashed = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
     [aB, coachB, adminB, coachAathleteB, athleteAcoachB] = await Promise.all(
       ['aB', 'coachB', 'adminB', 'coachAathleteB', 'athleteAcoachB'].map((n) => mk(n, hashed)),
     );
     siteAdmin = await mk('siteAdmin', hashed, { isSiteAdmin: true });
+    [parentB, aNoTeamB, aAB, coachC] = await Promise.all(['parentB', 'aNoTeamB', 'aAB', 'coachC'].map((n) => mk(n, hashed)));
     await db.insert(userOrganizations).values([
       { userId: aB.id, organizationId: orgB, role: 'athlete' },
       { userId: coachB.id, organizationId: orgB, role: 'coach' },
@@ -113,11 +123,18 @@ describe('team writes and coach reads use the role in the data\'s organization',
       { userId: coachAathleteB.id, organizationId: orgB, role: 'athlete' },
       { userId: athleteAcoachB.id, organizationId: orgA, role: 'athlete' },
       { userId: athleteAcoachB.id, organizationId: orgB, role: 'coach' },
+      { userId: parentB.id, organizationId: orgB, role: 'parent' },
+      { userId: aNoTeamB.id, organizationId: orgB, role: 'athlete' },
+      { userId: aAB.id, organizationId: orgA, role: 'athlete' },
+      { userId: aAB.id, organizationId: orgB, role: 'athlete' },
+      { userId: coachC.id, organizationId: orgC, role: 'coach' },
     ] as any);
     const joinedAt = new Date('2020-01-01');
     await db.insert(userTeams).values([
       { userId: aB.id, teamId: teamB, joinedAt, isActive: true },
       { userId: coachAathleteB.id, teamId: teamB, joinedAt, isActive: true },
+      { userId: aAB.id, teamId: teamB, joinedAt, isActive: true },
+      { userId: aB.id, teamId: teamC, joinedAt, isActive: false, leftAt: new Date('2021-01-01') },
     ] as any);
     const [g] = await db
       .insert(goals)
@@ -143,7 +160,7 @@ describe('team writes and coach reads use the role in the data\'s organization',
       sprintSettingsInserted = row.id;
     }
 
-    for (const [name, u] of Object.entries({ aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB })) {
+    for (const [name, u] of Object.entries({ aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB, parentB, coachC })) {
       const login = await request(app).post('/api/auth/login').send({ username: u.username, password: PASSWORD });
       expect(login.status, `${name} login`).toBe(200);
       cookies[name] = login.headers['set-cookie'][0];
@@ -156,16 +173,16 @@ describe('team writes and coach reads use the role in the data\'s organization',
     } else if (sprintSettingsInserted) {
       await db.delete(siteSettings).where(eq(siteSettings.id, sprintSettingsInserted));
     }
-    const userIds = [aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB].filter(Boolean).map((u) => u.id);
+    const userIds = [aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB, parentB, aNoTeamB, aAB, coachC].filter(Boolean).map((u) => u.id);
     await db.delete(goals).where(inArray(goals.userId, userIds));
     // Teams created through the API by these tests
-    const apiTeams = await db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, [orgA, orgB]));
+    const apiTeams = await db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, [orgA, orgB, orgC]));
     const teamIds = apiTeams.map((t) => t.id);
     if (teamIds.length) await db.delete(userTeams).where(inArray(userTeams.teamId, teamIds));
-    await db.delete(userOrganizations).where(inArray(userOrganizations.organizationId, [orgA, orgB]));
+    await db.delete(userOrganizations).where(inArray(userOrganizations.organizationId, [orgA, orgB, orgC]));
     if (teamIds.length) await db.delete(teams).where(inArray(teams.id, teamIds));
     await db.delete(users).where(inArray(users.id, userIds));
-    await db.delete(organizations).where(inArray(organizations.id, [orgA, orgB]));
+    await db.delete(organizations).where(inArray(organizations.id, [orgA, orgB, orgC]));
     if (metricCreated) await db.delete(siteMetrics).where(eq(siteMetrics.code, METRIC));
   });
 
@@ -282,13 +299,51 @@ describe('team writes and coach reads use the role in the data\'s organization',
       expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
     });
 
-    it.each(reads.filter(([name]) => name !== 'benchmark status' && name !== 'sprint F-V eligible sessions'))(
+    it.each(reads)(
       'a site admin can still read %s',
       async (_name, url) => {
         const res = await request(app).get(url()).set('Cookie', cookies.siteAdmin);
         expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
       },
     );
+
+    it.each(reads)('an org admin of B can read %s of an athlete of B', async (_name, url) => {
+      const res = await request(app).get(url()).set('Cookie', cookies.adminB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    });
+
+    it.each(reads)('a parent member of B cannot read %s of an athlete of B', async (_name, url) => {
+      const res = await request(app).get(url()).set('Cookie', cookies.parentB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(403);
+    });
+
+    it('a coach of B reads the achievements of a B member who is on no team', async () => {
+      const res = await request(app).get(`/api/achievements/user?userId=${aNoTeamB.id}`).set('Cookie', cookies.coachB);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    });
+
+    it('an inactive team does not make a coach of its organization a reader of the athlete', async () => {
+      for (const url of [`/api/analytics/athletes/${aB.id}/stats`, `/api/goals?userId=${aB.id}`, `/api/athletes/${aB.id}/llm-export`]) {
+        const res = await request(app).get(url).set('Cookie', cookies.coachC);
+        expect(res.status, `${url} ${JSON.stringify(res.body).slice(0, 200)}`).toBe(403);
+      }
+    });
+
+    it('benchmark status uses the role in the organization of the route', async () => {
+      const status = (org: string, who: string) =>
+        request(app).get(`/api/organizations/${org}/athletes/${aAB.id}/benchmark-status`).set('Cookie', cookies[who]);
+      // coach in A, athlete in B: may read the athlete's status in A, not in B
+      expect((await status(orgB, 'coachAathleteB')).status).toBe(403);
+      expect((await status(orgA, 'coachAathleteB')).status).toBe(200);
+      // a coach of B cannot read B-scoped status of a user who is not in B
+      expect((await request(app).get(`/api/organizations/${orgB}/athletes/${coachC.id}/benchmark-status`).set('Cookie', cookies.coachB)).status).toBe(403);
+    });
+
+    it('LLM export: an unknown athlete is a 403 for a coach (only site admins can tell it is missing)', async () => {
+      const unknown = '00000000-0000-4000-8000-000000000001';
+      expect((await request(app).get(`/api/athletes/${unknown}/llm-export`).set('Cookie', cookies.coachB)).status).toBe(403);
+      expect((await request(app).get(`/api/athletes/${unknown}/llm-export`).set('Cookie', cookies.siteAdmin)).status).toBe(404);
+    });
 
     it('LLM export still refuses the athlete themselves, and a non-coach gets 403 (not 404) for an unknown athlete', async () => {
       expect((await request(app).get(`/api/athletes/${aB.id}/llm-export`).set('Cookie', cookies.aB)).status).toBe(403);
@@ -354,6 +409,10 @@ describe('team writes and coach reads use the role in the data\'s organization',
         const res = await request(app).get(url(orgB)).set('Cookie', cookies[who]);
         expect(res.status, `${who} ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
       }
+    });
+
+    it.each(reads)('a parent member of B cannot read the %s of B', async (_name, url) => {
+      expect((await request(app).get(url(orgB)).set('Cookie', cookies.parentB)).status).toBe(403);
     });
 
     it.each(reads)('an athlete of B still cannot read the %s of B', async (_name, url) => {

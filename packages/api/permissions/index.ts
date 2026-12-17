@@ -70,6 +70,7 @@ export {
   getOrgRole,
   hasOrgRole,
   isAthleteReader,
+  athleteOrgIds,
   readerOrgIds,
   isMeasurementWriterRole,
   writerOrgIds,

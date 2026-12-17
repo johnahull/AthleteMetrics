@@ -3,7 +3,7 @@ import { isSiteAdmin } from "@shared/auth-utils";
 import type { Request, Response, NextFunction } from "express";
 import { getCachedUserOrganizations } from "./helpers/cached-org-access";
 import { logAuthorizationFailure } from "./helpers/audit-logging";
-import { isAthleteReader } from "./permissions/measurement-helpers";
+import { athleteOrgIds, hasOrgRole, isAthleteReader } from "./permissions/measurement-helpers";
 
 // Re-export for backwards compatibility - AuthenticatedRequest is now just Request
 // since we've augmented the Express.Request interface globally in types/session.d.ts
@@ -234,9 +234,14 @@ export const requireAthleteAccess = (actionRequired?: 'read' | 'write') => {
     }
 
     // Anyone else needs coach / org admin in an organization the athlete belongs to: the role there, never the session
-    // role (the role in the caller's FIRST organization). An unknown athlete belongs to none, so it is a 403 too (no
+    // role (the role in the caller's FIRST organization). On an organization-scoped route that is the route's
+    // organization, and the athlete must belong to it. An unknown athlete belongs to none, so it is a 403 too (no
     // existence oracle).
-    if (!(await isAthleteReader(user, athleteId))) {
+    const routeOrgId = req.params.organizationId;
+    const allowed = routeOrgId
+      ? (await hasOrgRole(user, routeOrgId, 'coach')) && (await athleteOrgIds(athleteId)).includes(routeOrgId)
+      : await isAthleteReader(user, athleteId);
+    if (!allowed) {
       logAuthorizationFailure(user.id, 'access', 'athlete', {
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
