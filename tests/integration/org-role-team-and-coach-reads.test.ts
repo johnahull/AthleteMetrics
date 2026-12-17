@@ -1,0 +1,363 @@
+/**
+ * Team writes and coach-only reads use the caller's role in the organization the data belongs to, never the session
+ * role (the role in the caller's FIRST organization, alphabetically by name).
+ *
+ *   - coachAathleteB (coach in A, athlete in B): must NOT act as a coach in B (team writes, athlete stats, goals,
+ *     achievements, LLM export, leaderboard, most-improved, at-risk, dashboard trends, benchmark status, sprint F-V);
+ *   - athleteAcoachB (athlete in A, coach in B): must be allowed to do coach work in B;
+ *   - a plain coach / org admin of B and a site admin: unchanged.
+ *
+ * The org names start with "Aaa" and "Bbb" so organization A is always the "first" one.
+ */
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+process.env.BYPASS_ANALYTICS_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { eq, inArray } from 'drizzle-orm';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import bcrypt from 'bcrypt';
+import { db } from '../../packages/api/db';
+import { goals, organizations, siteMetrics, siteSettings, teams, userOrganizations, users, userTeams } from '@shared/schema';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+
+vi.mock('../../packages/api/vite.js', () => ({
+  setupVite: vi.fn().mockResolvedValue(undefined),
+  serveStatic: vi.fn(),
+}));
+
+// Lift the team mutation and analytics limiters so the whole file fits in one window
+vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return { ...actual, RATE_LIMITS: { ...actual.RATE_LIMITS, MUTATION: 1000 } };
+});
+
+import { registerRoutes } from '../../packages/api/routes';
+
+const PASSWORD = 'OrgRole3a123!';
+
+describe('team writes and coach reads use the role in the data\'s organization', () => {
+  let app: Express;
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tag = suffix.replace(/[^a-z0-9]/gi, '');
+  const METRIC = `ORGROLE3A_${tag}`.toUpperCase();
+  let metricCreated = false;
+  let orgA: string;
+  let orgB: string;
+  let teamB: string;
+  const extraTeams: string[] = [];
+  let aB: any, coachB: any, adminB: any, siteAdmin: any, coachAathleteB: any, athleteAcoachB: any;
+  let goalB: string;
+  let sprintSettings: { id: string; sprintFvEnabled: boolean | null } | null = null;
+  let sprintSettingsInserted: string | null = null;
+  const cookies: Record<string, string> = {};
+
+  const mk = async (name: string, hashed: string, extra: Record<string, unknown> = {}) =>
+    (
+      await db
+        .insert(users)
+        .values({
+          username: `orgrole3a-${name}-${suffix}`,
+          emails: [`orgrole3a-${name}-${suffix}@test.com`],
+          password: hashed,
+          firstName: 'Orgrole',
+          lastName: `${name}${tag}`,
+          fullName: `Orgrole ${name}`,
+          birthDate: '2008-01-01',
+          birthYear: 2008,
+          ...extra,
+        } as any)
+        .returning()
+    )[0];
+
+  const newTeamB = async () => {
+    const [t] = await db
+      .insert(teams)
+      .values({ name: `BBB Extra ${extraTeams.length} ${suffix}`, organizationId: orgB, level: 'Club' } as any)
+      .returning();
+    extraTeams.push(t.id);
+    return t.id as string;
+  };
+
+  beforeAll(async () => {
+    app = express();
+    app.use(express.json());
+    await registerRoutes(app);
+
+    const inserted = await db
+      .insert(siteMetrics)
+      .values({ code: METRIC, label: METRIC, unit: 'in', metricType: 'higher_is_better', displayOrder: 990 } as any)
+      .onConflictDoNothing()
+      .returning({ code: siteMetrics.code });
+    metricCreated = inserted.length > 0;
+
+    const [a] = await db.insert(organizations).values({ name: `Aaa Org ${suffix}`, sprintFvEnabled: true } as any).returning();
+    const [b] = await db.insert(organizations).values({ name: `Bbb Org ${suffix}`, sprintFvEnabled: true } as any).returning();
+    orgA = a.id;
+    orgB = b.id;
+    const [tb] = await db.insert(teams).values({ name: `BBB Team ${suffix}`, organizationId: orgB, level: 'College' } as any).returning();
+    teamB = tb.id;
+
+    const hashed = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
+    [aB, coachB, adminB, coachAathleteB, athleteAcoachB] = await Promise.all(
+      ['aB', 'coachB', 'adminB', 'coachAathleteB', 'athleteAcoachB'].map((n) => mk(n, hashed)),
+    );
+    siteAdmin = await mk('siteAdmin', hashed, { isSiteAdmin: true });
+    await db.insert(userOrganizations).values([
+      { userId: aB.id, organizationId: orgB, role: 'athlete' },
+      { userId: coachB.id, organizationId: orgB, role: 'coach' },
+      { userId: adminB.id, organizationId: orgB, role: 'org_admin' },
+      { userId: coachAathleteB.id, organizationId: orgA, role: 'coach' },
+      { userId: coachAathleteB.id, organizationId: orgB, role: 'athlete' },
+      { userId: athleteAcoachB.id, organizationId: orgA, role: 'athlete' },
+      { userId: athleteAcoachB.id, organizationId: orgB, role: 'coach' },
+    ] as any);
+    const joinedAt = new Date('2020-01-01');
+    await db.insert(userTeams).values([
+      { userId: aB.id, teamId: teamB, joinedAt, isActive: true },
+      { userId: coachAathleteB.id, teamId: teamB, joinedAt, isActive: true },
+    ] as any);
+    const [g] = await db
+      .insert(goals)
+      .values({
+        userId: aB.id,
+        metric: METRIC,
+        goalType: 'target_value',
+        targetValue: '35',
+        baselineValue: '30',
+        currentValue: '30',
+        targetDate: '2099-01-01',
+      } as any)
+      .returning();
+    goalB = g.id;
+
+    // Sprint F-V is gated by a site setting; turn it on for this file and restore it afterwards
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    if (existing) {
+      sprintSettings = { id: existing.id, sprintFvEnabled: existing.sprintFvEnabled };
+      await db.update(siteSettings).set({ sprintFvEnabled: true }).where(eq(siteSettings.id, existing.id));
+    } else {
+      const [row] = await db.insert(siteSettings).values({ sprintFvEnabled: true } as any).returning();
+      sprintSettingsInserted = row.id;
+    }
+
+    for (const [name, u] of Object.entries({ aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB })) {
+      const login = await request(app).post('/api/auth/login').send({ username: u.username, password: PASSWORD });
+      expect(login.status, `${name} login`).toBe(200);
+      cookies[name] = login.headers['set-cookie'][0];
+    }
+  });
+
+  afterAll(async () => {
+    if (sprintSettings) {
+      await db.update(siteSettings).set({ sprintFvEnabled: sprintSettings.sprintFvEnabled ?? false }).where(eq(siteSettings.id, sprintSettings.id));
+    } else if (sprintSettingsInserted) {
+      await db.delete(siteSettings).where(eq(siteSettings.id, sprintSettingsInserted));
+    }
+    const userIds = [aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB].filter(Boolean).map((u) => u.id);
+    await db.delete(goals).where(inArray(goals.userId, userIds));
+    // Teams created through the API by these tests
+    const apiTeams = await db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, [orgA, orgB]));
+    const teamIds = apiTeams.map((t) => t.id);
+    if (teamIds.length) await db.delete(userTeams).where(inArray(userTeams.teamId, teamIds));
+    await db.delete(userOrganizations).where(inArray(userOrganizations.organizationId, [orgA, orgB]));
+    if (teamIds.length) await db.delete(teams).where(inArray(teams.id, teamIds));
+    await db.delete(users).where(inArray(users.id, userIds));
+    await db.delete(organizations).where(inArray(organizations.id, [orgA, orgB]));
+    if (metricCreated) await db.delete(siteMetrics).where(eq(siteMetrics.code, METRIC));
+  });
+
+  describe('the fixture matches the bug report', () => {
+    it('gives each mixed user the role of their alphabetically first organization in the session', async () => {
+      const roleOf = (r: any) => r.body?.user?.role ?? r.body?.role;
+      expect(roleOf(await request(app).get('/api/auth/me').set('Cookie', cookies.coachAathleteB))).toBe('coach');
+      expect(roleOf(await request(app).get('/api/auth/me').set('Cookie', cookies.athleteAcoachB))).toBe('athlete');
+    });
+  });
+
+  describe('team writes (routes/team-routes.ts)', () => {
+    const create = (who: string) =>
+      request(app).post('/api/teams').set('Cookie', cookies[who]).send({ name: `Created by ${who} ${suffix}`, organizationId: orgB, level: 'Club' });
+    const update = (who: string, id: string) => request(app).put(`/api/teams/${id}`).set('Cookie', cookies[who]).send({ name: `Renamed by ${who} ${suffix}` });
+    const remove = (who: string, id: string) => request(app).delete(`/api/teams/${id}`).set('Cookie', cookies[who]);
+    const archive = (who: string, id: string) => request(app).post(`/api/teams/${id}/archive`).set('Cookie', cookies[who]).send({});
+    const unarchive = (who: string, id: string) => request(app).post(`/api/teams/${id}/unarchive`).set('Cookie', cookies[who]).send({});
+    const addMember = (who: string, id: string) => request(app).post(`/api/teams/${id}/members`).set('Cookie', cookies[who]).send({ userId: aB.id });
+    const patchMember = (who: string, id: string) =>
+      request(app).patch(`/api/teams/${id}/members/${aB.id}`).set('Cookie', cookies[who]).send({ season: '2026' });
+    const removeMember = (who: string, id: string) => request(app).delete(`/api/teams/${id}/members/${aB.id}`).set('Cookie', cookies[who]);
+
+    const teamExists = async (id: string) => (await db.select({ id: teams.id }).from(teams).where(eq(teams.id, id))).length === 1;
+    const activeOn = async (id: string) =>
+      (await db.select().from(userTeams).where(eq(userTeams.teamId, id))).some((m) => m.userId === aB.id && m.isActive);
+    const putOnTeam = async (id: string) =>
+      db.insert(userTeams).values({ userId: aB.id, teamId: id, joinedAt: new Date('2020-01-01'), isActive: true } as any);
+
+    it('coach in A / athlete in B cannot create, update, archive, unarchive or delete a team of B', async () => {
+      const created = await create('coachAathleteB');
+      expect(created.status, JSON.stringify(created.body)).toBe(403);
+
+      const id = await newTeamB();
+      expect((await update('coachAathleteB', id)).status).toBe(403);
+      expect((await archive('coachAathleteB', id)).status).toBe(403);
+      await db.update(teams).set({ isArchived: true, archivedAt: new Date() } as any).where(eq(teams.id, id));
+      expect((await unarchive('coachAathleteB', id)).status).toBe(403);
+      expect((await remove('coachAathleteB', id)).status).toBe(403);
+      expect(await teamExists(id)).toBe(true);
+    });
+
+    it('coach in A / athlete in B cannot add, update or remove members of a team of B', async () => {
+      const id = await newTeamB();
+      expect((await addMember('coachAathleteB', id)).status).toBe(403);
+      expect(await activeOn(id)).toBe(false);
+      await putOnTeam(id);
+      expect((await patchMember('coachAathleteB', id)).status).toBe(403);
+      expect((await removeMember('coachAathleteB', id)).status).toBe(403);
+      expect(await activeOn(id)).toBe(true);
+    });
+
+    it.each(['athleteAcoachB', 'coachB', 'siteAdmin'])('%s can create, update, archive and unarchive a team of B', async (who) => {
+      const created = await create(who);
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      expect(created.body.organizationId ?? created.body.organization?.id).toBe(orgB);
+
+      const id = await newTeamB();
+      expect((await update(who, id)).status).toBe(200);
+      expect((await archive(who, id)).status).toBe(200);
+      expect((await unarchive(who, id)).status).toBe(200);
+    });
+
+    it.each(['athleteAcoachB', 'coachB', 'siteAdmin'])('%s can add, update and remove members of a team of B', async (who) => {
+      const id = await newTeamB();
+      const added = await addMember(who, id);
+      expect(added.status, JSON.stringify(added.body)).toBe(201);
+      expect((await patchMember(who, id)).status).toBe(200);
+      expect((await removeMember(who, id)).status).toBe(200);
+      expect(await activeOn(id)).toBe(false);
+    });
+
+    it('delete needs org admin of the team\'s organization: a coach of B cannot, an org admin of B and a site admin can', async () => {
+      const id = await newTeamB();
+      expect((await remove('athleteAcoachB', id)).status).toBe(403);
+      expect((await remove('coachB', id)).status).toBe(403);
+      expect((await remove('adminB', id)).status).toBe(200);
+      expect(await teamExists(id)).toBe(false);
+      const id2 = await newTeamB();
+      expect((await remove('siteAdmin', id2)).status).toBe(200);
+    });
+
+    it('a team created without organizationId goes to the first organization and needs a coach role there', async () => {
+      // athleteAcoachB's first organization is A, where they are an athlete
+      const res = await request(app).post('/api/teams').set('Cookie', cookies.athleteAcoachB).send({ name: `No org ${suffix}`, level: 'Club' });
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+    });
+  });
+
+  describe('athlete-scoped coach reads', () => {
+    const reads: Array<[string, () => string]> = [
+      ['athlete stats', () => `/api/analytics/athletes/${aB.id}/stats`],
+      ['user stats', () => `/api/analytics/users/${aB.id}/stats`],
+      ['goal list', () => `/api/goals?userId=${aB.id}`],
+      ['one goal', () => `/api/goals/${goalB}`],
+      ['achievements', () => `/api/achievements/user?userId=${aB.id}`],
+      ['LLM export', () => `/api/athletes/${aB.id}/llm-export`],
+      ['benchmark status', () => `/api/organizations/${orgB}/athletes/${aB.id}/benchmark-status`],
+      ['sprint F-V eligible sessions', () => `/api/sprint-fv-profiles/eligible/${aB.id}`],
+    ];
+
+    it.each(reads)('coach in A / athlete in B cannot read %s of an athlete of B', async (_name, url) => {
+      const res = await request(app).get(url()).set('Cookie', cookies.coachAathleteB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(403);
+    });
+
+    it.each(reads)('athlete in A / coach in B can read %s of an athlete of B', async (_name, url) => {
+      const res = await request(app).get(url()).set('Cookie', cookies.athleteAcoachB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    });
+
+    it.each(reads)('a plain coach of B can still read %s of an athlete of B', async (_name, url) => {
+      const res = await request(app).get(url()).set('Cookie', cookies.coachB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    });
+
+    it.each(reads.filter(([name]) => name !== 'benchmark status' && name !== 'sprint F-V eligible sessions'))(
+      'a site admin can still read %s',
+      async (_name, url) => {
+        const res = await request(app).get(url()).set('Cookie', cookies.siteAdmin);
+        expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      },
+    );
+
+    it('LLM export still refuses the athlete themselves, and a non-coach gets 403 (not 404) for an unknown athlete', async () => {
+      expect((await request(app).get(`/api/athletes/${aB.id}/llm-export`).set('Cookie', cookies.aB)).status).toBe(403);
+      const unknown = '00000000-0000-4000-8000-000000000000';
+      expect((await request(app).get(`/api/athletes/${unknown}/llm-export`).set('Cookie', cookies.aB)).status).toBe(403);
+    });
+
+    it('an athlete still reads their own stats, goals and achievements; the mixed user reads their own', async () => {
+      for (const who of ['aB', 'coachAathleteB']) {
+        const self = who === 'aB' ? aB.id : coachAathleteB.id;
+        for (const url of [`/api/analytics/athletes/${self}/stats`, `/api/goals?userId=${self}`, `/api/achievements/user?userId=${self}`]) {
+          const res = await request(app).get(url).set('Cookie', cookies[who]);
+          expect(res.status, `${who} ${url} ${JSON.stringify(res.body).slice(0, 200)}`).toBe(200);
+        }
+      }
+    });
+
+    it('an athlete still cannot read a teammate\'s stats or goals', async () => {
+      expect((await request(app).get(`/api/analytics/athletes/${coachAathleteB.id}/stats`).set('Cookie', cookies.aB)).status).toBe(403);
+      expect((await request(app).get(`/api/goals?userId=${coachAathleteB.id}`).set('Cookie', cookies.aB)).status).toBe(403);
+    });
+
+    it('a user who is an athlete in some organization can create their own goal; a coach-only user still cannot', async () => {
+      const body = { metric: METRIC, goalType: 'target_value', targetValue: 40, baselineValue: 30, targetDate: '2099-06-01' };
+      const mixed = await request(app).post('/api/goals').set('Cookie', cookies.coachAathleteB).send(body);
+      expect(mixed.status, JSON.stringify(mixed.body)).toBe(201);
+      expect(mixed.body.userId ?? mixed.body.goal?.userId).toBe(coachAathleteB.id);
+      expect((await request(app).post('/api/goals').set('Cookie', cookies.coachB).send(body)).status).toBe(403);
+      expect((await request(app).post('/api/goals').set('Cookie', cookies.aB).send(body)).status).toBe(201);
+    });
+  });
+
+  describe('organization-scoped coach reads', () => {
+    const reads: Array<[string, (org: string) => string]> = [
+      ['leaderboard', (org) => `/api/analytics/leaderboard?organizationId=${org}&metric=${METRIC}`],
+      ['most improved', (org) => `/api/analytics/most-improved?organizationId=${org}&metric=${METRIC}`],
+      ['at risk', (org) => `/api/analytics/at-risk?organizationId=${org}`],
+      ['dashboard trends', (org) => `/api/dashboard/trends?organizationId=${org}`],
+    ];
+
+    it.each(reads)('coach in A / athlete in B cannot read the %s of B', async (_name, url) => {
+      const res = await request(app).get(url(orgB)).set('Cookie', cookies.coachAathleteB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(403);
+    });
+
+    it.each(reads)('athlete in A / coach in B can read the %s of B', async (_name, url) => {
+      const res = await request(app).get(url(orgB)).set('Cookie', cookies.athleteAcoachB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    });
+
+    it.each(reads)('athlete in A / coach in B still cannot read the %s of A', async (_name, url) => {
+      const res = await request(app).get(url(orgA)).set('Cookie', cookies.athleteAcoachB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(403);
+    });
+
+    it.each(reads)('coach in A / athlete in B can still read the %s of A', async (_name, url) => {
+      const res = await request(app).get(url(orgA)).set('Cookie', cookies.coachAathleteB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    });
+
+    it.each(reads)('plain coach and org admin of B and a site admin can still read the %s of B', async (_name, url) => {
+      for (const who of ['coachB', 'adminB', 'siteAdmin']) {
+        const res = await request(app).get(url(orgB)).set('Cookie', cookies[who]);
+        expect(res.status, `${who} ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
+      }
+    });
+
+    it.each(reads)('an athlete of B still cannot read the %s of B', async (_name, url) => {
+      expect((await request(app).get(url(orgB)).set('Cookie', cookies.aB)).status).toBe(403);
+    });
+  });
+});

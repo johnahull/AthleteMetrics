@@ -12,7 +12,6 @@ import { validateAnalyticsRequest } from "../validation/analytics-validation";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import {
-  canViewUserStats,
   canAccessLeaderboard,
   canAccessMostImproved,
   canAccessAtRiskData,
@@ -28,7 +27,7 @@ import {
 } from "@shared/schema";
 import { eq, and, asc, inArray } from "drizzle-orm";
 import { getAthleteTierStandings } from "../services/athlete-tier-standing";
-import { readerOrgIds } from "../permissions/measurement-helpers";
+import { isAthleteReader, readerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import {
   getPresetDateRange,
@@ -80,38 +79,10 @@ export function registerAnalyticsRoutes(app: Express) {
 
       const userId = req.params.userId;
 
-      // Permission check: athletes can only view their own stats
-      const statsPermission = canViewUserStats(user, userId);
-      if (!statsPermission.allowed) {
-        return res.status(403).json({ message: statsPermission.reason });
-      }
-
-      // Permission check: org admins/coaches can only view athletes in their organization
-      // SECURITY: Validate using database-verified org memberships, not session data
-      if (!isSiteAdmin(user) && user.role !== 'athlete') {
-        // Get user's org memberships from database
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.NO_ORG_MEMBERSHIP) });
-        }
-        const userOrgIds = new Set(userOrgs.map(o => o.organizationId));
-
-        // Check if athlete belongs to a team in any of the user's organizations
-        const athleteTeams = await db
-          .select({ organizationId: teams.organizationId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              eq(userTeams.userId, userId),
-              eq(userTeams.isActive, true)
-            )
-          );
-
-        const isInOrganization = athleteTeams.some(t => userOrgIds.has(t.organizationId));
-        if (!isInOrganization) {
-          return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
-        }
+      // The athlete reads their own stats; anyone else needs coach / org admin in an organization the athlete
+      // belongs to (the role there, never the session role), or site admin
+      if (user.id !== userId && !(await isAthleteReader(user, userId))) {
+        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
       const stats = await analyticsService.getAthleteStats(userId);
@@ -351,38 +322,10 @@ export function registerAnalyticsRoutes(app: Express) {
 
       const userId = req.params.userId;
 
-      // Permission check: athletes can only view their own stats
-      const statsPermission = canViewUserStats(user, userId);
-      if (!statsPermission.allowed) {
-        return res.status(403).json({ message: statsPermission.reason });
-      }
-
-      // Permission check: org admins/coaches can only view athletes in their organization
-      // SECURITY: Validate using database-verified org memberships, not session data
-      if (!isSiteAdmin(user) && user.role !== 'athlete') {
-        // Get user's org memberships from database
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.NO_ORG_MEMBERSHIP) });
-        }
-        const userOrgIds = new Set(userOrgs.map(o => o.organizationId));
-
-        // Check if athlete belongs to a team in any of the user's organizations
-        const athleteTeams = await db
-          .select({ organizationId: teams.organizationId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              eq(userTeams.userId, userId),
-              eq(userTeams.isActive, true)
-            )
-          );
-
-        const isInOrganization = athleteTeams.some(t => userOrgIds.has(t.organizationId));
-        if (!isInOrganization) {
-          return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
-        }
+      // The athlete reads their own stats; anyone else needs coach / org admin in an organization the athlete
+      // belongs to (the role there, never the session role), or site admin
+      if (user.id !== userId && !(await isAthleteReader(user, userId))) {
+        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
       const stats = await analyticsService.getUserStats(userId);
@@ -510,12 +453,6 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can access leaderboard
-      const leaderboardPermission = canAccessLeaderboard(user);
-      if (!leaderboardPermission.allowed) {
-        return res.status(403).json({ message: leaderboardPermission.reason });
-      }
-
       // SECURITY: Get organizationId from query or user's database-validated membership
       let organizationId = req.query.organizationId as string | undefined;
 
@@ -536,6 +473,12 @@ export function registerAnalyticsRoutes(app: Express) {
       const hasAccess = await hasOrganizationAccess(user, organizationId);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
+      }
+
+      // Permission check (after the organization is resolved): only coaches and admins of that organization can access leaderboard
+      const leaderboardPermission = await canAccessLeaderboard(user, organizationId);
+      if (!leaderboardPermission.allowed) {
+        return res.status(403).json({ message: leaderboardPermission.reason });
       }
 
       // Validate required metric parameter (a repeated ?metric= arrives as an array)
@@ -617,12 +560,6 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can access most-improved
-      const mostImprovedPermission = canAccessMostImproved(user);
-      if (!mostImprovedPermission.allowed) {
-        return res.status(403).json({ message: mostImprovedPermission.reason });
-      }
-
       // SECURITY: Get organizationId from query or user's database-validated membership
       let organizationId = req.query.organizationId as string | undefined;
 
@@ -643,6 +580,12 @@ export function registerAnalyticsRoutes(app: Express) {
       const hasAccess = await hasOrganizationAccess(user, organizationId);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
+      }
+
+      // Permission check (after the organization is resolved): only coaches and admins of that organization can access most-improved
+      const mostImprovedPermission = await canAccessMostImproved(user, organizationId);
+      if (!mostImprovedPermission.allowed) {
+        return res.status(403).json({ message: mostImprovedPermission.reason });
       }
 
       // Validate required metric parameter (a repeated ?metric= arrives as an array)
@@ -724,12 +667,6 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can access at-risk data
-      const atRiskPermission = canAccessAtRiskData(user);
-      if (!atRiskPermission.allowed) {
-        return res.status(403).json({ message: atRiskPermission.reason });
-      }
-
       // SECURITY: Get organizationId from query or user's database-validated membership
       let organizationId = req.query.organizationId as string | undefined;
 
@@ -750,6 +687,12 @@ export function registerAnalyticsRoutes(app: Express) {
       const hasAccess = await hasOrganizationAccess(user, organizationId);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
+      }
+
+      // Permission check (after the organization is resolved): only coaches and admins of that organization can access at-risk data
+      const atRiskPermission = await canAccessAtRiskData(user, organizationId);
+      if (!atRiskPermission.allowed) {
+        return res.status(403).json({ message: atRiskPermission.reason });
       }
 
       // Validate optional parameters

@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { storage } from '../storage';
 import { requireAuth } from '../middleware';
 import { isSiteAdmin } from '../utils/auth-helpers';
+import { readerOrgIds } from '../permissions/measurement-helpers';
 import { differenceInDays } from 'date-fns';
 
 // UUID validation schema
@@ -71,61 +72,31 @@ export function registerAchievementRoutes(app: Express) {
       let targetUserId: string;
       let organizationId: string;
 
-      if (userId && typeof userId === 'string') {
-        // Requesting another user's achievements - check permissions
-        if (currentUser.role === 'athlete') {
-          // Athletes can only view their own achievements
-          if (currentUser.id !== userId) {
-            return res.status(403).json({
-              message: 'Access denied',
-            });
-          }
-          targetUserId = currentUser.id;
-          // Get athlete's organization
-          const athleteOrgs = await storage.getUserOrganizations(currentUser.id);
-          if (athleteOrgs.length === 0) {
-            return res.status(403).json({ message: 'Access denied' });
-          }
-          organizationId = athleteOrgs[0].organizationId;
-        } else if (currentUser.role === 'coach' || currentUser.role === 'org_admin') {
-          // Coaches and org admins can view achievements for athletes in their organization
-          const targetAthlete = await storage.getUser(userId);
-          if (!targetAthlete) {
-            return res.status(403).json({ message: 'Access denied' });
-          }
-
-          // Check if target athlete is in coach's organization
-          const coachOrgs = await storage.getUserOrganizations(currentUser.id);
-          const athleteTeams = await storage.getUserTeams(userId);
-          const athleteOrgIds = athleteTeams.map(team => team.team.organizationId);
-          const coachOrgIds = coachOrgs.map(org => org.organizationId);
-
-          const sharedOrgIds = athleteOrgIds.filter(orgId => coachOrgIds.includes(orgId));
-          if (sharedOrgIds.length === 0) {
-            return res.status(403).json({
-              message: 'Access denied',
-            });
-          }
-
-          targetUserId = userId;
-          organizationId = sharedOrgIds[0]; // Use first shared org
-        } else if (userIsSiteAdmin) {
-          // Site admin can view any user's achievements
-          targetUserId = userId;
-          // Get user's first organization
+      if (userId && typeof userId === 'string' && userId !== currentUser.id) {
+        // Another user's achievements: coach / org admin in an organization the athlete belongs to (the role there,
+        // never the session role), or site admin
+        targetUserId = userId;
+        if (userIsSiteAdmin) {
+          // Site admin can view any user's achievements, in the user's first organization
           const userOrgs = await storage.getUserOrganizations(userId);
           if (userOrgs.length === 0) {
             return res.status(403).json({ message: 'Access denied' });
           }
           organizationId = userOrgs[0].organizationId;
         } else {
-          // Unknown role - deny access
-          return res.status(403).json({
-            message: 'Access denied',
-          });
+          const athleteTeams = await storage.getUserTeams(userId);
+          const athleteOrgIds = athleteTeams.map(team => team.team.organizationId);
+          const readable = await readerOrgIds(currentUser, athleteOrgIds);
+          const sharedOrgId = athleteOrgIds.find(orgId => readable.has(orgId));
+          if (!sharedOrgId) {
+            return res.status(403).json({
+              message: 'Access denied',
+            });
+          }
+          organizationId = sharedOrgId;
         }
       } else {
-        // No userId specified - return current user's achievements
+        // No userId specified, or your own - return current user's achievements
         targetUserId = currentUser.id;
         // Get current user's first organization
         const userOrgs = await storage.getUserOrganizations(currentUser.id);

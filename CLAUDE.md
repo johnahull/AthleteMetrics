@@ -545,8 +545,10 @@ router.put('/athletes/:id', requireAuth, requireResourceAccess('athlete', 'updat
 - `canCreateMeasurementFor()` - Measurement creation authorization
 - `canModifyMeasurement()` - Update authorization with verified check
 - `canVerifyMeasurement()` - Verification authorization
-- `canAccessLeaderboard()` - Coach-only analytics features
+- `canAccessLeaderboard(user, orgId)` - Coach-only analytics features, by the role in that organization
 - `getOrgRole(user, orgId)` / `isMeasurementWriterRole(role)` - The caller's role in ONE organization
+- `hasOrgRole(user, orgId, minRole)` - The caller's role in that organization is at least `minRole` (site admins always); team writes use it
+- `isAthleteReader(user, athleteId)` - Coach / org admin in an organization the athlete belongs to (membership or team), or site admin; for coach reads of one athlete's data
 
 **Measurement writes use the role in the row's organization, never `session.user.role`.** The session role is the
 caller's role in their *first* organization (alphabetically by name), so for a user who is a coach in one organization

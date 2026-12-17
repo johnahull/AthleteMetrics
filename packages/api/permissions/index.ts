@@ -83,9 +83,7 @@ export type {
 
 // Analytics-specific permission helpers
 export {
-  canViewUserStats,
   canAccessLeaderboard,
   canAccessMostImproved,
   canAccessAtRiskData,
-  canAccessCoachAnalytics,
 } from './analytics-helpers';

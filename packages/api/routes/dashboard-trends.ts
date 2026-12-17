@@ -10,6 +10,7 @@ import rateLimit from "express-rate-limit";
 import { requireAuth } from "../middleware";
 import { isSiteAdmin } from "../utils/auth-helpers";
 import { hasOrganizationAccess } from "../helpers/org-access";
+import { getOrgRole } from "../permissions/measurement-helpers";
 import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
 import { db } from "../db";
 import { users, userTeams, teams, measurements } from "@shared/schema";
@@ -140,15 +141,16 @@ export function registerDashboardTrendsRoutes(app: Express) {
         return res.status(400).json({ message: "Invalid organizationId format" });
       }
 
-      // Authorization: Athletes cannot access trends
-      if (user.role === 'athlete') {
-        return res.status(403).json({ message: "Access denied - athletes cannot view dashboard trends" });
-      }
-
       // SECURITY: Validate user has access to requested organization via database membership
       const hasAccess = await hasOrganizationAccess(user, organizationId);
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
+      }
+
+      // Authorization: athletes cannot access trends. The role in the requested organization, never the session
+      // role (the role in the caller's FIRST organization).
+      if ((await getOrgRole(user, organizationId)) === 'athlete') {
+        return res.status(403).json({ message: "Access denied - athletes cannot view dashboard trends" });
       }
 
       // Parse optional filter parameters

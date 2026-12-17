@@ -14,6 +14,7 @@ import { SprintFvService, SprintFvValidationError } from "../services/sprint-fv-
 import { generateSprintFvProfileSchema, sprintFvProfileQuerySchema } from "../validation/sprint-fv-validation";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import { storage } from "../storage";
+import { isAthleteReader } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 const sprintFvService = new SprintFvService();
@@ -36,25 +37,11 @@ const mutationLimiter = rateLimit({
 
 /**
  * Check if the requesting user can view profiles for a given athlete.
- * Athletes can view their own; coaches/admins can view athletes in their org.
- *
- * Known limitation: only checks user.primaryOrganizationId, so a coach whose
- * primary org differs from the athlete's org will get a 403 even with legitimate
- * secondary-org access. Matches the existing measurement/analytics access pattern.
+ * Athletes can view their own; coaches/admins can view athletes of an organization where they are coach / org admin
+ * (the role there, never the session role or the primary organization).
  */
 async function canViewAthleteProfiles(user: SessionUser, athleteUserId: string): Promise<boolean> {
-  if (isSiteAdmin(user)) return true;
-  if (user.id === athleteUserId) return true;
-
-  // Check if user is a coach/admin in their primary org and the athlete is in that org
-  if (user.primaryOrganizationId) {
-    const athleteRoles = await storage.getUserRoles(athleteUserId, user.primaryOrganizationId);
-    if (athleteRoles.length > 0) {
-      const userRoles = await storage.getUserRoles(user.id, user.primaryOrganizationId);
-      return userRoles.includes('coach') || userRoles.includes('org_admin');
-    }
-  }
-  return false;
+  return user.id === athleteUserId || isAthleteReader(user, athleteUserId);
 }
 
 export function registerSprintFvRoutes(app: Express) {

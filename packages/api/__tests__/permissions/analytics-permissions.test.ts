@@ -1,214 +1,83 @@
 /**
  * Unit tests for analytics-specific permission helpers
  *
- * Tests authorization rules for analytics endpoints:
- * - Self-access patterns (athletes can only view own data)
- * - Coach-only features (leaderboards, rankings)
- * - Cross-organization query permissions
+ * Coach-only features (leaderboards, rankings, at-risk data) are decided by the caller's role in the
+ * REQUESTED organization, never by the session role (the role in the caller's first organization).
  *
  * @see packages/api/permissions/analytics-helpers.ts
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// Import analytics permission helpers (will fail initially - TDD red phase)
+vi.mock('../../storage', () => ({
+  storage: {
+    getUserOrganizations: vi.fn(),
+  },
+}));
+
+import { storage } from '../../storage';
 import {
-  canViewUserStats,
   canAccessLeaderboard,
   canAccessMostImproved,
   canAccessAtRiskData,
-  canAccessCoachAnalytics,
 } from '../../permissions/analytics-helpers';
 
+// Coach in org-a (the "first" organization, so the session role says coach), athlete in org-b
+const coachAathleteB = { id: 'mixed-1', isSiteAdmin: false, role: 'coach' };
+// Athlete in org-a (session role athlete), coach in org-b
+const athleteAcoachB = { id: 'mixed-2', isSiteAdmin: false, role: 'athlete' };
+
+const memberships: Record<string, Array<{ organizationId: string; role: string }>> = {
+  'mixed-1': [
+    { organizationId: 'org-a', role: 'coach' },
+    { organizationId: 'org-b', role: 'athlete' },
+  ],
+  'mixed-2': [
+    { organizationId: 'org-a', role: 'athlete' },
+    { organizationId: 'org-b', role: 'coach' },
+  ],
+  'admin-b': [{ organizationId: 'org-b', role: 'org_admin' }],
+  'guest-b': [{ organizationId: 'org-b', role: 'guest' }],
+};
+
+const cases = [
+  { name: 'canAccessLeaderboard', fn: canAccessLeaderboard, reason: 'cannot view leaderboards' },
+  { name: 'canAccessMostImproved', fn: canAccessMostImproved, reason: 'cannot view improvement rankings' },
+  { name: 'canAccessAtRiskData', fn: canAccessAtRiskData, reason: 'cannot view at-risk data' },
+];
+
 describe('Analytics Permission Helpers', () => {
-  describe('canViewUserStats', () => {
-    it('should allow site admin to view any user stats', () => {
-      const user = { id: 'admin-1', isSiteAdmin: true, role: 'site_admin' };
-      const result = canViewUserStats(user as any, 'any-user-id');
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow athlete to view their own stats', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canViewUserStats(user as any, 'athlete-1');
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should deny athlete from viewing another users stats', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canViewUserStats(user as any, 'athlete-2');
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('own statistics');
-    });
-
-    it('should allow coach to view any user stats in their org', () => {
-      const user = { id: 'coach-1', isSiteAdmin: false, role: 'coach' };
-      const result = canViewUserStats(user as any, 'athlete-1');
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow org_admin to view any user stats', () => {
-      const user = { id: 'admin-1', isSiteAdmin: false, role: 'org_admin' };
-      const result = canViewUserStats(user as any, 'athlete-1');
-      expect(result.allowed).toBe(true);
-    });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) => (memberships[id] ?? []) as any);
   });
 
-  describe('canAccessLeaderboard', () => {
-    it('should allow site admin to access leaderboard', () => {
-      const user = { id: 'admin-1', isSiteAdmin: true, role: 'site_admin' };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(true);
+  describe.each(cases)('$name', ({ fn, reason }) => {
+    it('allows a site admin in any organization', async () => {
+      expect((await fn({ id: 'admin-1', isSiteAdmin: true, role: 'site_admin' } as any, 'org-z')).allowed).toBe(true);
     });
 
-    it('should allow coach to access leaderboard', () => {
-      const user = { id: 'coach-1', isSiteAdmin: false, role: 'coach' };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(true);
+    it('allows a coach of the requested organization', async () => {
+      expect((await fn(coachAathleteB as any, 'org-a')).allowed).toBe(true);
     });
 
-    it('should allow org_admin to access leaderboard', () => {
-      const user = { id: 'admin-1', isSiteAdmin: false, role: 'org_admin' };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(true);
+    it('allows a coach of the requested organization whose session role is athlete', async () => {
+      expect((await fn(athleteAcoachB as any, 'org-b')).allowed).toBe(true);
     });
 
-    it('should deny athlete from accessing leaderboard', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canAccessLeaderboard(user as any);
+    it('allows an org admin of the requested organization', async () => {
+      expect((await fn({ id: 'admin-b', role: 'org_admin' } as any, 'org-b')).allowed).toBe(true);
+    });
+
+    it('denies an athlete of the requested organization whose session role is coach', async () => {
+      const result = await fn(coachAathleteB as any, 'org-b');
       expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('cannot view leaderboards');
+      expect(result.reason).toContain(reason);
     });
 
-    it('should deny guest from accessing leaderboard', () => {
-      const user = { id: 'guest-1', isSiteAdmin: false, role: 'guest' };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(false);
-    });
-  });
-
-  describe('canAccessMostImproved', () => {
-    it('should allow site admin to access most-improved', () => {
-      const user = { id: 'admin-1', isSiteAdmin: true, role: 'site_admin' };
-      const result = canAccessMostImproved(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow coach to access most-improved', () => {
-      const user = { id: 'coach-1', isSiteAdmin: false, role: 'coach' };
-      const result = canAccessMostImproved(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should deny athlete from accessing most-improved', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canAccessMostImproved(user as any);
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('cannot view improvement rankings');
-    });
-  });
-
-  describe('canAccessAtRiskData', () => {
-    it('should allow site admin to access at-risk data', () => {
-      const user = { id: 'admin-1', isSiteAdmin: true, role: 'site_admin' };
-      const result = canAccessAtRiskData(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow coach to access at-risk data', () => {
-      const user = { id: 'coach-1', isSiteAdmin: false, role: 'coach' };
-      const result = canAccessAtRiskData(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should deny athlete from accessing at-risk data', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canAccessAtRiskData(user as any);
-      expect(result.allowed).toBe(false);
-      expect(result.reason).toContain('cannot view at-risk data');
-    });
-  });
-
-  describe('canAccessCoachAnalytics', () => {
-    it('should allow site admin to access coach analytics', () => {
-      const user = { id: 'admin-1', isSiteAdmin: true, role: 'site_admin' };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow coach to access coach analytics', () => {
-      const user = { id: 'coach-1', isSiteAdmin: false, role: 'coach' };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should allow org_admin to access coach analytics', () => {
-      const user = { id: 'admin-1', isSiteAdmin: false, role: 'org_admin' };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(true);
-    });
-
-    it('should deny athlete from accessing coach analytics', () => {
-      const user = { id: 'athlete-1', isSiteAdmin: false, role: 'athlete' };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny guest from accessing coach analytics', () => {
-      const user = { id: 'guest-1', isSiteAdmin: false, role: 'guest' };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(false);
-    });
-  });
-
-  describe('Edge Cases: Null/Undefined Role', () => {
-    it('should deny access to user stats with null role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canViewUserStats(user as any, 'another-user');
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny access to user stats with undefined role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false };
-      const result = canViewUserStats(user as any, 'another-user');
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny leaderboard access with null role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny leaderboard access with undefined role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false };
-      const result = canAccessLeaderboard(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny most-improved access with null role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canAccessMostImproved(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny at-risk data access with null role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canAccessAtRiskData(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny coach analytics access with null role', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canAccessCoachAnalytics(user as any);
-      expect(result.allowed).toBe(false);
-    });
-
-    it('should deny self-access for user stats with null role (no valid role)', () => {
-      const user = { id: 'user-1', isSiteAdmin: false, role: null };
-      const result = canViewUserStats(user as any, 'user-1');
-      // Users with no role cannot access anything (security-conscious default)
-      expect(result.allowed).toBe(false);
+    it('denies a guest and a non-member', async () => {
+      expect((await fn({ id: 'guest-b', role: 'guest' } as any, 'org-b')).allowed).toBe(false);
+      expect((await fn(coachAathleteB as any, 'org-z')).allowed).toBe(false);
     });
   });
 });

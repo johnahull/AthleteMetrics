@@ -3,6 +3,7 @@ import { isSiteAdmin } from "@shared/auth-utils";
 import type { Request, Response, NextFunction } from "express";
 import { getCachedUserOrganizations } from "./helpers/cached-org-access";
 import { logAuthorizationFailure } from "./helpers/audit-logging";
+import { isAthleteReader } from "./permissions/measurement-helpers";
 
 // Re-export for backwards compatibility - AuthenticatedRequest is now just Request
 // since we've augmented the Express.Request interface globally in types/session.d.ts
@@ -226,40 +227,17 @@ export const requireAthleteAccess = (actionRequired?: 'read' | 'write') => {
       return next();
     }
 
-    // Athletes can only access their own data
-    if (user.role === "athlete") {
-      if (user.id !== athleteId) {
-        logAuthorizationFailure(user.id, 'access', 'athlete', {
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
-        return res.status(403).json({ message: "Athletes can only access their own data" });
-      }
+    // Your own data
+    if (user.id === athleteId) {
       req.user = user;
       return next();
     }
 
-    // For coaches and org admins, check if athlete is in their organization
-    const athlete = await storage.getUser(athleteId);
-    if (!athlete) {
-      return res.status(404).json({ message: "Athlete not found" });
-    }
-
-    const athleteTeams = await storage.getUserTeams(athleteId);
-    const athleteOrganizations = athleteTeams.map(team => team.team.organization.id);
-
-    const userOrgs = await getCachedUserOrganizations(req, user.id);
-    const userOrganizationIds = userOrgs.map(userOrg => userOrg.organizationId);
-
-    const hasSharedOrg = athleteOrganizations.some(orgId =>
-      userOrganizationIds.includes(orgId)
-    );
-
-    if (!hasSharedOrg) {
+    // Anyone else needs coach / org admin in an organization the athlete belongs to: the role there, never the session
+    // role (the role in the caller's FIRST organization). An unknown athlete belongs to none, so it is a 403 too (no
+    // existence oracle).
+    if (!(await isAthleteReader(user, athleteId))) {
       logAuthorizationFailure(user.id, 'access', 'athlete', {
-        userOrgIds: userOrganizationIds,
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
         route: req.path,
