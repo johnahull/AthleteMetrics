@@ -60,19 +60,38 @@ describe('queryClient 401 handling', () => {
 });
 
 describe('AuthProvider', () => {
-  it('a 401 from a query while signed in clears the user and goes to /login', async () => {
+  /** Signed in at mount; later /api/auth/me calls answer `recheckStatus` */
+  const signIn = async (recheckStatus: number) => {
+    let meCalls = 0;
     const fetchMock = vi.fn(async (url: string) => {
-      if (url === '/api/auth/me') return new Response(JSON.stringify({ user: { id: 'u1', isSiteAdmin: false } }), { status: 200 });
+      if (url === '/api/auth/me') {
+        meCalls += 1;
+        if (meCalls > 1 && recheckStatus === 401) return new Response('{"message":"Not authenticated"}', { status: 401 });
+        return new Response(JSON.stringify({ user: { id: 'u1', isSiteAdmin: false } }), { status: 200 });
+      }
       return new Response('[]', { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<AuthProvider><div /></AuthProvider>);
     // signed in once the provider has fetched /api/auth/me and registered its handler
     await waitFor(() => expect(fetchMock.mock.calls.map((c) => c[0])).toContain('/api/auth/me/organizations'));
+    return { meCalls: () => meCalls };
+  };
 
+  it('a 401 from a query, confirmed by /api/auth/me, clears the user and goes to /login', async () => {
+    await signIn(401);
     await run(async () => { throw unauthorized(); });
     await waitFor(() => expect(setLocation).toHaveBeenCalledWith('/login'));
     // drafts saved on this device are cleared as on logout (shared devices)
     expect(clearFormStorageForUser).toHaveBeenCalledWith('u1');
+  });
+
+  it('a 401 from a query while /api/auth/me still answers 200 is not treated as session expiry', async () => {
+    const { meCalls } = await signIn(200);
+    await run(async () => { throw unauthorized(); });
+    await waitFor(() => expect(meCalls()).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setLocation).not.toHaveBeenCalled();
+    expect(clearFormStorageForUser).not.toHaveBeenCalled();
   });
 });

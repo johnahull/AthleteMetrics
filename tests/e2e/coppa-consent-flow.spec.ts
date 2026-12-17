@@ -1287,7 +1287,9 @@ test.describe('COPPA: Consent Confirmation Grant and Deny Happy Paths', () => {
 // ────────────────────────────────────────────────────────────────────────────────
 
 test.describe('COPPA: Parent Child Detail Page', () => {
-  test.use({ storageState: { cookies: [], origins: [] } });
+  // The mocks below use page.route, which does not see requests the app's service worker makes. Without this
+  // the app's /api/auth/me re-check (after a 401) reaches the real server and signs the mocked parent out.
+  test.use({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
 
   /**
    * Helper: log in as the parent test user.

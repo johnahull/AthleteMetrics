@@ -40,10 +40,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     checkAuth();
   }, []);
 
-  // While signed in, a 401 from a query means the server ended the session: drop local state and go to /login
+  // While signed in, a 401 from a query may mean the server ended the session. Some endpoints answer 401 for
+  // other reasons, so ask /api/auth/me first; only a 401 there drops local state and goes to /login.
   useEffect(() => {
     if (!user) return;
-    setSessionExpiredHandler(() => {
+    let checking = false;
+    setSessionExpiredHandler(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        if (res.status !== 401) return;
+      } catch {
+        return; // network error: not proof the session ended
+      } finally {
+        checking = false;
+      }
       // Same clean-up as logout (shared devices)
       clearFormStorageForUser(user.id);
       setUser(null);
