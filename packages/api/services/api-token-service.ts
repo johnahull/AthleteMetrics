@@ -44,7 +44,7 @@ export function parseBearerToken(header: string | undefined): string | null {
 /** True when the user is a coach or org admin of at least one active organization (site-admin status does not count) */
 export async function hasWriterMembership(userId: string): Promise<boolean> {
   const memberships = (await storage.getUserOrganizations(userId)) ?? [];
-  return memberships.some((m: any) => (m.role === "coach" || m.role === "org_admin") && m.organization?.isActive === true);
+  return memberships.some((m) => (m.role === "coach" || m.role === "org_admin") && m.organization?.isActive === true);
 }
 
 /** The password changed between the check and the insert: the caller must start over */

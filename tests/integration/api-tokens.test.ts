@@ -452,4 +452,16 @@ describe('review hardening', () => {
     await probe(raw);
     expect((await stored(row.id)).lastUsedAt?.getTime()).toBe(stamp!.getTime());
   });
+
+  it('updateUser with a password and a token being created at the same moment leaves no active token', async () => {
+    const who = await mkUser('racer3');
+    await join(who.id, orgB, 'coach');
+    const hash = (await storage.getUser(who.id))!.password!;
+    await Promise.allSettled([
+      createApiToken(who.id, { name: 'race', scope: 'read', expiresInDays: 30 }, hash),
+      storage.updateUser(who.id, { password: 'NewerPass123!' } as any),
+    ]);
+    const active = (await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).filter((t) => t.revokedAt === null);
+    expect(active).toHaveLength(0);
+  });
 });
