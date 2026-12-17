@@ -329,7 +329,11 @@ describe('every access change revokes the user\'s sessions', () => {
     const b = await mkUser('pwdrules');
     const mine = await login(b);
     const put = (body: object) => request(app).put('/api/profile/password').set('Cookie', mine).send(body);
-    expect((await put({ currentPassword: PASSWORD, newPassword: 'weak', confirmPassword: 'weak' })).status).toBe(400);
+    const weak = await put({ currentPassword: PASSWORD, newPassword: 'weak', confirmPassword: 'weak' });
+    expect(weak.status).toBe(400);
+    // a readable message, not the serialized list of validation issues
+    expect(weak.body.message).toMatch(/password/i);
+    expect(weak.body.message).not.toMatch(/^\s*\[/);
     expect((await put({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: 'Other1!pass' })).status).toBe(400);
     expect((await put({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD })).status).toBe(400);
     await login(b); // unchanged
@@ -359,6 +363,8 @@ describe('every access change revokes the user\'s sessions', () => {
     try {
       const res = await request(app).post('/api/enhanced-auth/change-password').set('Cookie', mine)
         .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+      // this route reports failures as 200 with success: false (PasswordResetService catches them)
+      expect(res.status).toBe(200);
       expect(res.body.success).toBe(false);
     } finally {
       revoke.mockRestore();
@@ -540,6 +546,15 @@ describe('enhanced-auth routes run the per-request check', () => {
     const b = await mkUser('eaok');
     const cookie = await login(b);
     expect((await request(app).get('/api/enhanced-auth/security-events').set('Cookie', cookie)).status).toBe(200);
+  });
+
+  it('recalculate-derived-metrics (requireOrganizationAccess) answers 401 to a deactivated org admin', async () => {
+    const org = await mkOrg('recalc');
+    const b = await mkUser('recalcadmin');
+    await join(b.id, org, 'org_admin');
+    const cookie = await login(b);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, b.id));
+    expect((await request(app).post(`/api/organizations/${org}/recalculate-derived-metrics`).set('Cookie', cookie)).status).toBe(401);
   });
 
   it('a deactivated user gets 401 on every session-reading enhanced-auth route', async () => {

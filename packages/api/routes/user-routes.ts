@@ -2,6 +2,7 @@
  * User management routes
  */
 
+import { ZodError } from "zod";
 import type { Express } from "express";
 import rateLimit from "express-rate-limit";
 import { body } from "express-validator";
@@ -291,7 +292,9 @@ export function registerUserRoutes(app: Express) {
       res.json({ message: "Password updated successfully" });
     } catch (error) {
       console.error("Change password error:", error);
-      const message = error instanceof Error ? error.message : "Failed to change password";
+      const message = error instanceof ZodError
+        ? error.issues[0]?.message ?? "Invalid password"
+        : error instanceof Error ? error.message : "Failed to change password";
       res.status(400).json({ message });
     }
   });
