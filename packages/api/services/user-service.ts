@@ -128,11 +128,12 @@ export class UserService extends BaseService {
     userId: string, 
     currentPassword: string, 
     newPassword: string,
-    exceptSid?: string
+    options: { confirmPassword?: string; exceptSid?: string } = {}
   ): Promise<void> {
+    const { confirmPassword, exceptSid } = options;
     try {
-      // Validate new password
-      changePasswordSchema.parse({ currentPassword, newPassword });
+      // Validate new password (the profile form sends the confirmation too)
+      changePasswordSchema.parse({ currentPassword, newPassword, confirmPassword });
 
       // Get current user
       const user = await this.storage.getUser(userId);
@@ -151,10 +152,8 @@ export class UserService extends BaseService {
       // Hash new password
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
       
-      await this.storage.updateUserPassword(userId, hashedPassword);
-      await this.storage.updatePasswordChangedAt(userId);
-      // Sign out every other session; the one that changed the password (exceptSid) stays
-      await this.storage.revokeAllUserSessions(userId, { exceptSid });
+      // Also signs out every other session; the one that changed the password (exceptSid) stays
+      await this.storage.changeUserPassword(userId, hashedPassword, { exceptSid });
     } catch (error) {
       console.error("UserService.changePassword:", error);
       throw error;

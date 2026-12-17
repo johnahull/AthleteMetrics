@@ -39,9 +39,12 @@ const user = (isActive: boolean) => ({
   id: 'user-1', username: 'u1', firstName: 'U', lastName: 'One', emails: ['u1@example.com'], isSiteAdmin: false, isActive,
 });
 
+let store: session.MemoryStore;
+
 function makeApp() {
   const app = express();
-  app.use(session({ secret: 'test-secret-for-oauth-callback-tests-only', resave: false, saveUninitialized: false }));
+  store = new session.MemoryStore();
+  app.use(session({ secret: 'test-secret-for-oauth-callback-tests-only', resave: false, saveUninitialized: false, store }));
   registerOAuthRoutes(app);
   return app;
 }
@@ -65,12 +68,17 @@ describe('OAuth callbacks and deactivated accounts', () => {
       expect(res.headers['set-cookie']).toBeUndefined();
     });
 
-    it(`${name}: an active user is logged in`, async () => {
+    it(`${name}: an active user is logged in, with authenticatedAt in the stored session`, async () => {
       mocks.getUserById.mockResolvedValue(user(true));
+      const before = Date.now();
       const res = await call(makeApp());
       expect(res.status).toBe(302);
       expect(res.headers.location).toBe('/my-dashboard');
       expect(String(res.headers['set-cookie'])).toContain('connect.sid=');
+      const stored = Object.values((store as any).sessions as Record<string, string>).map((s) => JSON.parse(s));
+      expect(stored).toHaveLength(1);
+      expect(stored[0].user.id).toBe('user-1');
+      expect(stored[0].authenticatedAt).toBeGreaterThanOrEqual(before);
     });
   }
 });

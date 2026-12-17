@@ -6,6 +6,7 @@ import { AuthSecurity } from '../auth/security';
 import { PasswordResetService } from '../auth/password-reset';
 import { RoleManager } from '../auth/role-manager';
 import { requirePermission } from '../permissions/index';
+import { requireAuth } from '../middleware';
 import { regenerateSession, saveSession } from '../lib/session-helpers';
 import rateLimit from 'express-rate-limit';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
@@ -319,7 +320,7 @@ router.post('/reset-password', enhancedAuthLimiter, async (req: Request, res: Re
 });
 
 // Change password (authenticated users)
-router.post('/change-password', changePasswordLimiter, async (req: Request, res: Response) => {
+router.post('/change-password', changePasswordLimiter, requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -362,7 +363,7 @@ router.post('/change-password', changePasswordLimiter, async (req: Request, res:
 });
 
 // Email verification request
-router.post('/request-email-verification', async (req: Request, res: Response) => {
+router.post('/request-email-verification', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -435,7 +436,7 @@ router.post('/verify-email', async (req: Request, res: Response) => {
 });
 
 // Get user's security events
-router.get('/security-events', async (req: Request, res: Response) => {
+router.get('/security-events', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -462,7 +463,7 @@ router.get('/security-events', async (req: Request, res: Response) => {
 });
 
 // Role management endpoints
-router.post('/assign-role', requirePermission('MANAGE_USERS'), async (req: Request, res: Response) => {
+router.post('/assign-role', requireAuth, requirePermission('MANAGE_USERS'), async (req: Request, res: Response) => {
   try {
     const { targetUserId, newRole, organizationId } = req.body;
     const assignerId = req.session?.user?.id;
@@ -500,7 +501,7 @@ router.post('/assign-role', requirePermission('MANAGE_USERS'), async (req: Reque
   }
 });
 
-router.get('/user-permissions/:organizationId', async (req: Request, res: Response) => {
+router.get('/user-permissions/:organizationId', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {

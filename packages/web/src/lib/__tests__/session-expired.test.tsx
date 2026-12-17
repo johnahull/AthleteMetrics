@@ -11,6 +11,8 @@ const setLocation = vi.fn();
 vi.mock('wouter', () => ({ useLocation: () => ['/dashboard', setLocation] }));
 // vitest.setup.ts mocks the auth module for every test; this one needs the real provider
 vi.unmock('@/lib/auth');
+const clearFormStorageForUser = vi.fn();
+vi.mock('../form-storage', () => ({ clearFormStorageForUser: (id: string) => clearFormStorageForUser(id) }));
 
 import { queryClient, getQueryFn, setSessionExpiredHandler } from '../queryClient';
 import { AuthProvider } from '../auth';
@@ -70,5 +72,7 @@ describe('AuthProvider', () => {
 
     await run(async () => { throw unauthorized(); });
     await waitFor(() => expect(setLocation).toHaveBeenCalledWith('/login'));
+    // drafts saved on this device are cleared as on logout (shared devices)
+    expect(clearFormStorageForUser).toHaveBeenCalledWith('u1');
   });
 });

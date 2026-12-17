@@ -418,6 +418,7 @@ export interface IStorage {
   markPasswordResetTokenUsed(token: string): Promise<void>;
   updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
   updatePasswordChangedAt(userId: string): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
@@ -4702,12 +4703,17 @@ export class DatabaseStorage implements IStorage {
 
   /**
    * sessions.user_id is only synced on a session's second request (routes.ts), so a session that made one
-   * request has it NULL: match the stored session payload too.
+   * request has it NULL: match the stored session payload too. An admin who is impersonating is in
+   * sess.originalUser (sess.user is the target), so match that as well.
    */
   private async deleteSessionsOfUsers(dbConnection: any, userIds: string[], exceptSid?: string): Promise<number> {
     const { sessions } = await import('@shared/schema');
     const result = await dbConnection.delete(sessions).where(and(
-      or(inArray(sessions.userId, userIds), inArray(sql`${sessions.sess}->'user'->>'id'`, userIds)),
+      or(
+        inArray(sessions.userId, userIds),
+        inArray(sql`${sessions.sess}->'user'->>'id'`, userIds),
+        inArray(sql`${sessions.sess}->'originalUser'->>'id'`, userIds),
+      ),
       exceptSid ? ne(sessions.sid, exceptSid) : undefined,
     )).returning({ sid: sessions.sid });
     return result.length;
@@ -4784,6 +4790,17 @@ export class DatabaseStorage implements IStorage {
     await db.update(users)
       .set({ password: hashedPassword })
       .where(eq(users.id, userId));
+  }
+
+  /**
+   * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
+   * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   */
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
+    await db.transaction(async (tx: any) => {
+      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+      await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
+    });
   }
 
   async updatePasswordChangedAt(userId: string): Promise<void> {

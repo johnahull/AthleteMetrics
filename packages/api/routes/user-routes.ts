@@ -281,10 +281,10 @@ export function registerUserRoutes(app: Express) {
    */
   app.put("/api/profile/password", requireAuth, async (req, res) => {
     try {
-      const { currentPassword, newPassword } = req.body;
+      const { currentPassword, newPassword, confirmPassword } = req.body;
       const userId = req.session.user!.id;
       
-      await userService.changePassword(userId, currentPassword, newPassword, req.sessionID);
+      await userService.changePassword(userId, currentPassword, newPassword, { confirmPassword, exceptSid: req.sessionID });
       // This session stays signed in: it is newer than the password change (see verifyLiveSession)
       req.session.authenticatedAt = Date.now();
 
@@ -369,7 +369,7 @@ export function registerUserRoutes(app: Express) {
     } catch (error) {
       console.error("Update user status error:", error);
       const message = error instanceof Error ? error.message : "Failed to update user status";
-      const statusCode = message.includes("Unauthorized") ? 403 : 500;
+      const statusCode = message.includes("Unauthorized") ? 403 : message.includes("Cannot deactivate") ? 400 : 500;
       res.status(statusCode).json({ message });
     }
   });

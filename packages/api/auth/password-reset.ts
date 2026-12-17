@@ -363,8 +363,8 @@ export class PasswordResetService {
 
       // Hash and update password
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-      await storage.updateUserPassword(userId, hashedPassword);
-      await storage.updatePasswordChangedAt(userId);
+      // Also signs out every other session; the one that changed the password (exceptSid) stays
+      await storage.changeUserPassword(userId, hashedPassword, { exceptSid });
 
       // Log successful password change
       await AuthSecurity.logSecurityEvent({
@@ -376,8 +376,6 @@ export class PasswordResetService {
         severity: 'info',
       });
 
-      // Sign out every other session; the one that changed the password (exceptSid) stays
-      await AuthSecurity.revokeAllSessions(userId, { exceptSid });
 
       return { success: true, message: 'Password changed successfully' };
     } catch (error) {

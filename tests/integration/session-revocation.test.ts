@@ -163,6 +163,18 @@ describe('storage revoke queries', () => {
     expect(await storage.revokeSessionsForUsers([])).toBe(0);
   });
 
+  it('revoking an admin also removes the session in which they impersonate someone (sess.originalUser.id)', async () => {
+    const admin = await mkUser('revImpAdmin');
+    const target = await mkUser('revImpTarget');
+    const sid = `${PREFIX}imp_${uid()}`;
+    // while impersonating, the session holds the target as user (and the sync middleware sets user_id to it)
+    await db.insert(sessions).values({
+      sid, sess: { cookie: {}, user: { id: target.id }, originalUser: { id: admin.id } }, expire: new Date(Date.now() + 3600_000), userId: target.id,
+    } as any);
+    expect(await storage.revokeAllUserSessions(admin.id)).toBe(1);
+    expect(await db.select().from(sessions).where(eq(sessions.sid, sid))).toEqual([]);
+  });
+
   it('storage.deleteUser revokes a session that only has sess.user.id', async () => {
     const a = await mkUser('del');
     await insertSession(`${PREFIX}del_${uid()}`, null, a.id);
@@ -212,9 +224,22 @@ describe('every access change revokes the user\'s sessions', () => {
     expect((await me(cookie)).status).toBe(401);
   });
 
-  it('PUT /api/users/:id/status is answered by user-routes (its self-deactivation message)', async () => {
+  it('PUT /api/users/:id/status is answered by user-routes, and self-deactivation is a 400', async () => {
     const res = await request(app).put(`/api/users/${siteAdmin.id}/status`).set('Cookie', adminCookie).send({ isActive: false });
     expect(res.body.message).toBe('Cannot deactivate your own account');
+    expect(res.status).toBe(400);
+  });
+
+  it('a password reset (forgot password) revokes every session, including one with user_id still NULL', async () => {
+    const b = await mkUser('reset');
+    const cookie = await login(b);
+    const token = `${PREFIX}rst${uid()}${uid()}`;
+    await storage.createPasswordResetToken({ userId: b.id, token, expiresAt: new Date(Date.now() + 3600_000), ipAddress: '127.0.0.1' });
+    const res = await request(app).post('/api/auth/reset-password').send({ token, newPassword: NEW_PASSWORD });
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(await sessionsOf(b.id)).toEqual([]);
+    expect((await me(cookie)).status).toBe(401);
   });
 
   it('COPPA deletion revokes the athlete\'s sessions', async () => {
@@ -286,8 +311,63 @@ describe('every access change revokes the user\'s sessions', () => {
     expect((await me(adminCookie)).status).toBe(200);
   });
 
-  // PUT /api/profile/password is not covered: on develop it always answers 400 (UserService.changePassword
-  // validates with changePasswordSchema but never passes confirmPassword), a separate bug.
+  it('PUT /api/profile/password keeps the session that changed it and revokes the others', async () => {
+    const b = await mkUser('pwd');
+    const mine = await login(b);
+    const other = await login(b);
+    const res = await request(app).put('/api/profile/password').set('Cookie', mine)
+      .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
+    expect(res.status).toBe(200);
+    expect((await me(mine)).status).toBe(200);
+    expect((await authed(mine, b.id)).status).toBe(200);
+    expect((await me(other)).status).toBe(401);
+    expect((await sessionsOf(b.id)).map((s) => s.sid)).toEqual([sidOf(mine)]);
+    await login(b, NEW_PASSWORD);
+  });
+
+  it('PUT /api/profile/password still enforces the password rules and the confirmation', async () => {
+    const b = await mkUser('pwdrules');
+    const mine = await login(b);
+    const put = (body: object) => request(app).put('/api/profile/password').set('Cookie', mine).send(body);
+    expect((await put({ currentPassword: PASSWORD, newPassword: 'weak', confirmPassword: 'weak' })).status).toBe(400);
+    expect((await put({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: 'Other1!pass' })).status).toBe(400);
+    expect((await put({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD })).status).toBe(400);
+    await login(b); // unchanged
+  });
+
+  it('PUT /api/profile/password: when revoking fails nothing is written and the session survives', async () => {
+    const b = await mkUser('pwdfail');
+    const mine = await login(b);
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      const res = await request(app).put('/api/profile/password').set('Cookie', mine)
+        .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
+      expect(res.status).toBe(400);
+    } finally {
+      revoke.mockRestore();
+    }
+    const [row] = await db.select().from(users).where(eq(users.id, b.id));
+    expect(row.passwordChangedAt).toBeNull();
+    expect((await authed(mine, b.id)).status).toBe(200);
+    await login(b); // old password still works
+  });
+
+  it('POST /api/enhanced-auth/change-password: when revoking fails nothing is written and the session survives', async () => {
+    const b = await mkUser('pwdfail2');
+    const mine = await login(b);
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      const res = await request(app).post('/api/enhanced-auth/change-password').set('Cookie', mine)
+        .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+      expect(res.body.success).toBe(false);
+    } finally {
+      revoke.mockRestore();
+    }
+    const [row] = await db.select().from(users).where(eq(users.id, b.id));
+    expect(row.passwordChangedAt).toBeNull();
+    expect((await authed(mine, b.id)).status).toBe(200);
+    await login(b);
+  });
 
   it('POST /api/enhanced-auth/change-password keeps the session that changed it and revokes the others', async () => {
     const b = await mkUser('pwd2');
@@ -401,5 +481,84 @@ describe('per-request re-check of the session user', () => {
     expect((await request(app).post(`/api/admin/impersonate/${target.id}`).set('Cookie', cookie)).status).toBe(200);
     await db.update(users).set({ isActive: false }).where(eq(users.id, admin2.id));
     expect((await authed(cookie, target.id)).status).toBe(401);
+  });
+});
+
+describe('logins store authenticatedAt in the session row', () => {
+  const storedSession = async (cookie: string) =>
+    (await db.select({ sess: sessions.sess }).from(sessions).where(eq(sessions.sid, sidOf(cookie))))[0]?.sess as any;
+
+  it('password login', async () => {
+    const b = await mkUser('atlogin');
+    const before = Date.now();
+    const sess = await storedSession(await login(b));
+    expect(sess.authenticatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('registration', async () => {
+    const name = `${PREFIX}reg${uid()}`;
+    const before = Date.now();
+    const res = await request(app).post('/api/auth/register').send({
+      firstName: 'Reg', lastName: 'User', email: `${name}@example.com`, username: name, password: PASSWORD,
+      legalAcceptedAt: new Date().toISOString(), birthDate: '1990-01-01',
+    });
+    expect(res.status).toBe(201);
+    const [row] = await db.select({ id: users.id }).from(users).where(eq(users.username, name));
+    userIds.push(row.id);
+    const cookie = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('connect.sid='))!;
+    const sess = await storedSession(cookie);
+    expect(sess.user.id).toBe(row.id);
+    expect(sess.authenticatedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it('accepting an invitation as a new account', async () => {
+    const org = await mkOrg('inv');
+    const inviter = await mkUser('inviter');
+    await join(inviter.id, org, 'org_admin');
+    const name = `${PREFIX}inv${uid()}`;
+    const inv = await storage.createInvitation({
+      email: `${name}@example.com`, firstName: 'Invited', lastName: 'Person', organizationId: org,
+      role: 'athlete', invitedBy: inviter.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600_000),
+    } as any);
+    const before = Date.now();
+    const res = await request(app).post(`/api/invitations/${inv.token}/accept`).send({
+      firstName: 'Invited', lastName: 'Person', username: name, password: PASSWORD,
+      legalAcceptedAt: new Date().toISOString(), birthDate: '1990-01-01',
+    });
+    expect(res.status).toBe(200);
+    const [row] = await db.select({ id: users.id }).from(users).where(eq(users.username, name));
+    userIds.push(row.id);
+    const cookie = (res.headers['set-cookie'] as unknown as string[]).find((c) => c.startsWith('connect.sid='))!;
+    const sess = await storedSession(cookie);
+    expect(sess.user.id).toBe(row.id);
+    expect(sess.authenticatedAt).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('enhanced-auth routes run the per-request check', () => {
+  it('a valid session still gets its answer', async () => {
+    const b = await mkUser('eaok');
+    const cookie = await login(b);
+    expect((await request(app).get('/api/enhanced-auth/security-events').set('Cookie', cookie)).status).toBe(200);
+  });
+
+  it('a deactivated user gets 401 on every session-reading enhanced-auth route', async () => {
+    const org = await mkOrg('ea');
+    const b = await mkUser('eadeact');
+    await join(b.id, org, 'org_admin');
+    const fresh = async () => {
+      await db.update(users).set({ isActive: true }).where(eq(users.id, b.id));
+      const cookie = await login(b);
+      await db.update(users).set({ isActive: false }).where(eq(users.id, b.id));
+      return cookie;
+    };
+    const calls: Array<(c: string) => request.Test> = [
+      (c) => request(app).get('/api/enhanced-auth/security-events').set('Cookie', c),
+      (c) => request(app).get(`/api/enhanced-auth/user-permissions/${org}`).set('Cookie', c),
+      (c) => request(app).post('/api/enhanced-auth/change-password').set('Cookie', c).send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD }),
+      (c) => request(app).post('/api/enhanced-auth/request-email-verification').set('Cookie', c).send({}),
+      (c) => request(app).post('/api/enhanced-auth/assign-role').set('Cookie', c).send({ targetUserId: b.id, newRole: 'coach', organizationId: org }),
+    ];
+    for (const call of calls) expect((await call(await fresh())).status).toBe(401);
   });
 });

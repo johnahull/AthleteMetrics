@@ -44,6 +44,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     setSessionExpiredHandler(() => {
+      // Same clean-up as logout (shared devices)
+      clearFormStorageForUser(user.id);
       setUser(null);
       setUserOrganizations(null);
       setOrganizationContext(null);
