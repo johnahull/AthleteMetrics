@@ -150,7 +150,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
       // Authorization: coach / org admin of the requested organization (site admins too); athletes, parents and guests
       // cannot access trends. The role there, never the session role (the role in the caller's FIRST organization).
       if (!(await hasOrgRole(user, organizationId, 'coach'))) {
-        return res.status(403).json({ message: "Access denied - athletes cannot view dashboard trends" });
+        return res.status(403).json({ message: "Access denied - coach or org admin required" });
       }
 
       // Parse optional filter parameters
