@@ -70,6 +70,13 @@ vi.mock('../../packages/api/services/email-service', () => ({
   })),
 }));
 
+// The AI call itself is stubbed so "allowed" means a real 200
+vi.mock('../../packages/api/services/ai-insights-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../packages/api/services/ai-insights-service')>()),
+  generateCoachingInsights: vi.fn().mockResolvedValue('stub insights'),
+  isModelAvailable: () => ({ available: true, provider: 'test', envVar: 'TEST' }),
+}));
+
 // This file calls the 10-per-window AI generation limiter more often than that
 vi.mock('express-rate-limit', async (importOriginal) => {
   const passthrough = () => (_req: unknown, _res: unknown, next: () => void) => next();
@@ -193,6 +200,7 @@ async function insertReport(opts: {
   };
   if (opts.athleteId) {
     config.filters = { athleteId: opts.athleteId };
+    config.athleteId = opts.athleteId; // the report builder reads this one
   }
   const [report] = await db.insert(reports).values({
     name: `${TEST_PREFIX}report_${uid()}`,
@@ -368,14 +376,7 @@ describe('POST /api/reports/:id/generate-insights — individual report, minor W
       .set('Cookie', adminCookie)
       .send({});
 
-    // The COPPA gate should NOT block this request.
-    // The response may be a non-403 error (e.g., 500 if no AI API key, or 404
-    // if the org is missing site settings) — any non-COPPA-403 is a pass.
-    expect(res.status).not.toBe(403);
-    // Specifically verify it is not the COPPA code
-    if (res.status === 403) {
-      expect(res.body.code).not.toBe('ai_consent_required');
-    }
+    expect(res.status).toBe(200);
   });
 });
 
@@ -478,11 +479,7 @@ describe('POST /api/reports/:id/generate-insights — team report, all minors ha
       .set('Cookie', adminCookie)
       .send({});
 
-    // COPPA gate should pass — response may be a different non-COPPA error
-    expect(res.status).not.toBe(403);
-    if (res.status === 403) {
-      expect(res.body.code).not.toBe('ai_consent_required');
-    }
+    expect(res.status).toBe(200);
   });
 });
 
@@ -522,7 +519,7 @@ describe('POST /api/reports/:id/generate-insights — team report, minor without
       .set('Cookie', adminCookie)
       .send({});
 
-    expect(res.body.code).not.toBe('ai_consent_required');
+    expect(res.status).toBe(200);
   });
 
   it('counts only the report athletes without consent', async () => {
@@ -567,15 +564,16 @@ async function individualFor(athlete: { id: string }) {
 describe('generate-insights — default coppaStatus, age decides', () => {
   const thisYear = new Date().getFullYear();
 
-  it('403 for a coach-created 10-year-old (isMinor=false, not_applicable)', async () => {
+  it('403 consent_required for a coach-created 10-year-old with a real birth date (isMinor=false, not_applicable)', async () => {
     const kid = await createUser('kid10', { birthDate: `${thisYear - 10}-01-01`, birthYear: thisYear - 10 });
     createdUserIds.push(kid.id);
     const res = await generate((await individualFor(kid)).id);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ai_consent_required');
     expect(res.body.featureDisabled).toBe(true);
-    expect(res.body.blocked).toEqual([{ id: kid.id, name: 'Test User', reason: 'age_unknown' }]);
-    expect(res.body.message).toMatch(/Add birth dates for: Test User/);
+    expect(res.body.blocked).toEqual([{ id: kid.id, name: 'Test User', reason: 'consent_required' }]);
+    expect(res.body.reason).toBe('minor_without_ai_consent');
+    expect(res.body.message).toMatch(/Parental AI consent needed for: Test User/);
   });
 
   it('403 age_unknown with no birth date and no birth year', async () => {
@@ -596,21 +594,21 @@ describe('generate-insights — default coppaStatus, age decides', () => {
     const a = await createUser('year14', { birthDate: null, birthYear: thisYear - 14 });
     createdUserIds.push(a.id);
     const res = await generate((await individualFor(a)).id);
-    expect(res.body.code).not.toBe('ai_consent_required');
+    expect(res.status).toBe(200);
   });
 
   it('allowed for an adult DOB', async () => {
     const a = await createUser('adult');
     createdUserIds.push(a.id);
     const res = await generate((await individualFor(a)).id);
-    expect(res.body.code).not.toBe('ai_consent_required');
+    expect(res.status).toBe(200);
   });
 
   it('allowed for a 15-year-old flagged minor with no consent record (individual)', async () => {
     const a = await createUser('teen', { isMinor: true, birthDate: `${thisYear - 15}-01-01` });
     createdUserIds.push(a.id);
     const res = await generate((await individualFor(a)).id);
-    expect(res.body.code).not.toBe('ai_consent_required');
+    expect(res.status).toBe(200);
   });
 
   it('403 for a teen whose parent consented but refused AI', async () => {
@@ -633,7 +631,7 @@ describe('generate-insights — default coppaStatus, age decides', () => {
     createdUserIds.push(a.id);
     createdConsentIds.push((await insertConfirmedConsent(a.id, a.parentEmail!, true)).id);
     const res = await generate((await individualFor(a)).id);
-    expect(res.body.code).not.toBe('ai_consent_required');
+    expect(res.status).toBe(200);
   });
 
   it('team report: teen with no consent row passes; an unknown-age athlete is named in the 403', async () => {
@@ -646,7 +644,7 @@ describe('generate-insights — default coppaStatus, age decides', () => {
     await addMeasurement(teen.id, org.id, adminUserId);
     const report = await insertReport({ orgId: org.id, createdBy: adminUserId, reportType: 'team' });
     createdReportIds.push(report.id);
-    expect((await generate(report.id)).body.code).not.toBe('ai_consent_required');
+    expect((await generate(report.id)).status).toBe(200);
 
     await addToOrg(unknown.id, org.id, 'athlete');
     await addMeasurement(unknown.id, org.id, adminUserId);
@@ -654,5 +652,40 @@ describe('generate-insights — default coppaStatus, age decides', () => {
     expect(res.status).toBe(403);
     expect(res.body.blocked).toEqual([{ id: unknown.id, name: 'Test User', reason: 'age_unknown' }]);
     expect(res.body.message).toMatch(/Add birth dates for: Test User/);
+  });
+});
+
+describe('generate-insights — report type and message shape', () => {
+  it('400 for a report type that is neither individual nor team (never fails open)', async () => {
+    const [report] = await db.insert(reports).values({
+      name: `${TEST_PREFIX}other_${uid()}`, organizationId: testOrg.id, createdBy: adminUserId, reportType: 'other',
+      config: { timeframe: { type: 'preset', preset: 'all_time' }, metrics: ['FLY10_TIME'] },
+    }).returning();
+    createdReportIds.push(report.id);
+    expect((await generate(report.id)).status).toBe(400);
+  });
+
+  it('caps the names in the message at 5 and keeps the full list in blocked; reason priority is fixed', async () => {
+    const org = await createOrgWithAI(Date.now() + 20);
+    createdOrgIds.push(org.id);
+    for (let i = 0; i < 7; i++) {
+      const a = await createUser(`cap${i}`, { birthDate: null });
+      createdUserIds.push(a.id);
+      await addToOrg(a.id, org.id, 'athlete');
+      await addMeasurement(a.id, org.id, adminUserId);
+    }
+    const kid = await createUser('capkid', { birthDate: `${new Date().getFullYear() - 9}-01-01` });
+    createdUserIds.push(kid.id);
+    await addToOrg(kid.id, org.id, 'athlete');
+    await addMeasurement(kid.id, org.id, adminUserId);
+    const report = await insertReport({ orgId: org.id, createdBy: adminUserId, reportType: 'team' });
+    createdReportIds.push(report.id);
+    const res = await generate(report.id);
+    expect(res.status).toBe(403);
+    expect(res.body.blocked).toHaveLength(8);
+    expect(res.body.message).toMatch(/and 2 more/);
+    expect(res.body.message.match(/Test User/g)!.length).toBeLessThanOrEqual(6);
+    // consent_required outranks age_unknown whatever the order
+    expect(res.body.reason).toBe('minor_without_ai_consent');
   });
 });

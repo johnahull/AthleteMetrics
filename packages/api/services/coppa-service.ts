@@ -625,9 +625,10 @@ export class CoppaService extends BaseService {
   /**
    * The AI access rule, written once. Returns the athletes that CANNOT use AI insights (fail closed):
    * - missing id → 'not_found'
-   * - coppaStatus 'not_applicable' (the default for coach-created athletes): allowed only if the birth date proves
-   *   13+, or, with no birth date, the birth year does even in the worst case; otherwise 'age_unknown'
-   * - any other status: needs 'consented' plus a confirmed consent row with aiConsentGranted === true,
+   * - coppaStatus 'not_applicable' (the default for coach-created athletes): a valid birth date decides (13+ allowed,
+   *   under 13 → 'consent_required'); with no valid date, allowed only if the birth year proves 13+ even in the worst
+   *   case, otherwise 'age_unknown'
+   * - any other status: needs 'consented' plus the NEWEST confirmed consent row with aiConsentGranted === true,
    *   else 'consent_required' (a parent's explicit refusal wins, teens included)
    * Two queries total, however many athletes.
    */
@@ -640,29 +641,36 @@ export class CoppaService extends BaseService {
     }).from(users).where(inArray(users.id, ids));
     const byId = new Map(rows.map(r => [r.id, r]));
 
+    // Newest confirmed consent row decides (a later refusal or grant supersedes an earlier one)
     const consentedIds = rows.filter(r => r.coppaStatus === 'consented').map(r => r.id);
     const aiGranted = new Set<string>();
     if (consentedIds.length > 0) {
-      const granted = await db.select({ athleteUserId: parentalConsents.athleteUserId })
+      const confirmed = await db.select({ athleteUserId: parentalConsents.athleteUserId, aiConsentGranted: parentalConsents.aiConsentGranted })
         .from(parentalConsents)
-        .where(and(
-          inArray(parentalConsents.athleteUserId, consentedIds),
-          eq(parentalConsents.status, 'confirmed'),
-          eq(parentalConsents.aiConsentGranted, true),
-        ));
-      granted.forEach(g => aiGranted.add(g.athleteUserId));
+        .where(and(inArray(parentalConsents.athleteUserId, consentedIds), eq(parentalConsents.status, 'confirmed')))
+        .orderBy(sql`${parentalConsents.confirmedAt} DESC NULLS LAST, ${parentalConsents.createdAt} DESC`);
+      const seen = new Set<string>();
+      for (const c of confirmed) {
+        if (seen.has(c.athleteUserId)) continue;
+        seen.add(c.athleteUserId);
+        if (c.aiConsentGranted === true) aiGranted.add(c.athleteUserId);
+      }
     }
 
+    const year = new Date().getFullYear();
     const blocked: BlockedFromAI[] = [];
     for (const id of ids) {
       const u = byId.get(id);
       if (!u) {
         blocked.push({ id, name: 'Unknown athlete', reason: 'not_found' });
       } else if (u.coppaStatus === 'not_applicable') {
-        const ageProven = u.birthDate != null
-          ? !isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)
-          : u.birthYear != null && new Date().getFullYear() - u.birthYear - 1 >= COPPA_AGE_THRESHOLD;
-        if (!ageProven) blocked.push({ id, name: u.name, reason: 'age_unknown' });
+        if (u.birthDate != null && !isUnderAgeOrUnknownDob(u.birthDate, 0)) {
+          // A real, past birth date decides: 13+ is allowed, under 13 needs parental consent
+          if (isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)) blocked.push({ id, name: u.name, reason: 'consent_required' });
+        } else if (u.birthDate != null || u.birthYear == null || u.birthYear < 1900 || year - u.birthYear - 1 < COPPA_AGE_THRESHOLD) {
+          // Missing/invalid date and no birth year that proves 13+ even in the worst case
+          blocked.push({ id, name: u.name, reason: 'age_unknown' });
+        }
       } else if (!aiGranted.has(id)) {
         blocked.push({ id, name: u.name, reason: 'consent_required' });
       }

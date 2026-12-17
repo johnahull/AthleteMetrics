@@ -1659,21 +1659,28 @@ export function registerReportRoutes(app: Express) {
       } else if (report.reportType === 'team') {
         coveredAthleteIds = await reportService.getTeamReportAthleteIds(report);
       } else {
-        coveredAthleteIds = [];
+        // Never fail open on a type this gate does not know (eval rows were rejected above)
+        return res.status(400).json({ message: "Insights are not available for this report type" });
       }
       const blocked = await coppaService.getAthletesBlockedFromAI(coveredAthleteIds);
       if (blocked.length > 0) {
-        const names = (reason: string) => blocked.filter(b => b.reason === reason).map(b => b.name).join(", ");
+        const names = (reason: string) => {
+          const list = blocked.filter(b => b.reason === reason).map(b => b.name);
+          return list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
+        };
         const parts = [
           blocked.some(b => b.reason === 'age_unknown') && `Add birth dates for: ${names('age_unknown')}`,
           blocked.some(b => b.reason === 'consent_required') && `Parental AI consent needed for: ${names('consent_required')}`,
           blocked.some(b => b.reason === 'not_found') && `Athlete not found: ${blocked.filter(b => b.reason === 'not_found').length}`,
         ].filter(Boolean);
+        // Fixed priority, not report order. consent_required keeps its old wire name; not_found was 'athlete_not_found'.
+        const reason = blocked.some(b => b.reason === 'not_found') ? 'not_found'
+          : blocked.some(b => b.reason === 'consent_required') ? 'minor_without_ai_consent' : 'age_unknown';
         return res.status(403).json({
           code: 'ai_consent_required',
           message: `AI coaching insights blocked. ${parts.join(". ")}.`,
           featureDisabled: true,
-          reason: blocked[0].reason === 'consent_required' ? 'minor_without_ai_consent' : blocked[0].reason,
+          reason,
           blocked,
         });
       }

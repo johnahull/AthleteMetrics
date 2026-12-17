@@ -765,20 +765,71 @@ describe('getAthletesBlockedFromAI (age rule)', () => {
     for (const id of made) await db.delete(users).where(eq(users.id, id)).catch(() => {});
   });
 
+  const reasons = async (...us: { id: string }[]) =>
+    Object.fromEntries((await coppaService.getAthletesBlockedFromAI(us.map(u => u.id))).map(b => [b.id, b.reason]));
+  const consentRow = (athleteUserId: string, o: Record<string, unknown>) => db.insert(parentalConsents).values({
+    athleteUserId, parentEmail: 'p@example.com', tokenHash: hashToken(crypto.randomBytes(32).toString('hex')),
+    status: 'confirmed', aiConsentGranted: true, confirmedAt: new Date(),
+    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), ...o,
+  } as any);
+  const day = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+  afterAll(async () => {
+    for (const id of made) await db.delete(parentalConsents).where(eq(parentalConsents.athleteUserId, id)).catch(() => {});
+  });
+
   it('reports each reason, and missing ids as not_found', async () => {
-    const svc = coppaService;
     const adult = await mk('adult', { birthDate: '1990-01-01' });
     const kid = await mk('kid', { birthDate: `${year - 10}-01-01` });
     const noDob = await mk('nodob', { birthDate: null, birthYear: null });
     const yearOnly = await mk('yearonly', { birthDate: null, birthYear: year - 20 });
     const pending = await mk('pending', { coppaStatus: 'pending_consent', birthDate: '1990-01-01' });
     const missing = crypto.randomUUID();
-    const blocked = await svc.getAthletesBlockedFromAI([adult.id, kid.id, noDob.id, yearOnly.id, pending.id, missing]);
-    expect(Object.fromEntries(blocked.map(b => [b.id, b.reason]))).toEqual({
-      [kid.id]: 'age_unknown', [noDob.id]: 'age_unknown', [pending.id]: 'consent_required', [missing]: 'not_found',
+    const got = await reasons(adult, kid, noDob, yearOnly, pending, { id: missing });
+    expect(got).toEqual({
+      [kid.id]: 'consent_required', [noDob.id]: 'age_unknown', [pending.id]: 'consent_required', [missing]: 'not_found',
     });
-    expect(await svc.canAccessAI(adult.id)).toBe(true);
-    expect(await svc.canAccessAI(kid.id)).toBe(false);
+    expect(await coppaService.canAccessAI(adult.id)).toBe(true);
+    expect(await coppaService.canAccessAI(kid.id)).toBe(false);
+  });
+
+  it('age_unknown only for missing/invalid/future dates and a year that cannot prove 13+', async () => {
+    const futureDate = await mk('futuredate', { birthDate: `${year + 1}-01-01` });
+    const futureYear = await mk('futureyear', { birthDate: null, birthYear: year + 5 });
+    const oldYear = await mk('oldyear', { birthDate: null, birthYear: 1850 });
+    const edgeYear = await mk('edgeyear', { birthDate: null, birthYear: year - 13 });
+    const okYear = await mk('okyear', { birthDate: null, birthYear: year - 14 });
+    expect(await reasons(futureDate, futureYear, oldYear, edgeYear, okYear)).toEqual({
+      [futureDate.id]: 'age_unknown', [futureYear.id]: 'age_unknown', [oldYear.id]: 'age_unknown', [edgeYear.id]: 'age_unknown',
+    });
+  });
+
+  it('consented without a consent row, or with only a revoked/pending/expired AI=true row, is blocked', async () => {
+    const none = await mk('norow', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    const revoked = await mk('revokedrow', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    const pend = await mk('pendrow', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    const expired = await mk('expiredrow', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    await consentRow(revoked.id, { status: 'revoked' });
+    await consentRow(pend.id, { status: 'pending', confirmedAt: null });
+    await consentRow(expired.id, { status: 'expired' });
+    expect(await reasons(none, revoked, pend, expired)).toEqual({
+      [none.id]: 'consent_required', [revoked.id]: 'consent_required', [pend.id]: 'consent_required', [expired.id]: 'consent_required',
+    });
+  });
+
+  it('consent_revoked status is blocked even with an AI=true row', async () => {
+    const u = await mk('revokedstatus', { coppaStatus: 'consent_revoked', birthDate: '2015-01-01' });
+    await consentRow(u.id, {});
+    expect(await reasons(u)).toEqual({ [u.id]: 'consent_required' });
+  });
+
+  it('decides on the NEWEST confirmed row, in both orders', async () => {
+    const grantedLast = await mk('grantedlast', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    const refusedLast = await mk('refusedlast', { coppaStatus: 'consented', birthDate: '2015-01-01' });
+    await consentRow(grantedLast.id, { aiConsentGranted: false, confirmedAt: day(2) });
+    await consentRow(grantedLast.id, { aiConsentGranted: true, confirmedAt: day(1) });
+    await consentRow(refusedLast.id, { aiConsentGranted: true, confirmedAt: day(2) });
+    await consentRow(refusedLast.id, { aiConsentGranted: false, confirmedAt: day(1) });
+    expect(await reasons(grantedLast, refusedLast)).toEqual({ [refusedLast.id]: 'consent_required' });
   });
 });
 
