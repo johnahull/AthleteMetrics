@@ -98,6 +98,11 @@ export function registerOAuthRoutes(app: Express) {
             return res.redirect('/login?error=user_not_found');
           }
 
+          // An account an admin deactivated gets no session
+          if (user.isActive === false) {
+            return res.redirect('/login?error=account_deactivated');
+          }
+
           // Determine user role and context
           const roleContext = await authService.determineUserRoleAndContext(user);
 
@@ -215,6 +220,11 @@ export function registerOAuthRoutes(app: Express) {
           const user = await oauthService.getUserById(oauthResult.userId);
           if (!user) {
             return res.redirect('/login?error=user_not_found');
+          }
+
+          // An account an admin deactivated gets no session
+          if (user.isActive === false) {
+            return res.redirect('/login?error=account_deactivated');
           }
 
           const roleContext = await authService.determineUserRoleAndContext(user);
