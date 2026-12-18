@@ -387,6 +387,19 @@ describe('every access change revokes the user\'s sessions', () => {
     expect(ok.body.success).toBe(true);
   });
 
+  it('PUT /api/profile/password: a user that no longer exists is a 404, not a 500', async () => {
+    const b = await mkUser('pwdgone');
+    const mine = await login(b);
+    const getUser = vi.spyOn(storage, 'getUser').mockResolvedValue(undefined);
+    try {
+      const res = await request(app).put('/api/profile/password').set('Cookie', mine)
+        .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
+      expect(res.status).toBe(404);
+    } finally {
+      getUser.mockRestore();
+    }
+  });
+
   it('PUT /api/profile/password: a wrong current password is a 400', async () => {
     const b = await mkUser('pwdwrong');
     const mine = await login(b);
@@ -658,6 +671,45 @@ describe('access changes revoke before they write', () => {
     } finally { write.mockRestore(); }
     expect(await roleOf(b.id, org)).toBe('athlete');
     expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('removing the last org admin is refused and does not sign them out', async () => {
+    const org = await mkOrg('lastadmin');
+    const onlyAdmin = await mkUser('lastadminonly');
+    await join(onlyAdmin.id, org, 'org_admin');
+    const cookie = await login(onlyAdmin);
+    const res = await request(app).delete(`/api/organizations/${org}/users/${onlyAdmin.id}`).set('Cookie', adminCookie);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await roleOf(onlyAdmin.id, org)).toBe('org_admin');
+    expect((await me(cookie)).status).toBe(200);
+  });
+
+  it('each access change revokes again after a successful write (closes the window between revoke and write)', async () => {
+    const order: string[] = [];
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockImplementation(async () => { order.push('revoke'); return 0; });
+    const revokeMany = vi.spyOn(storage, 'revokeSessionsForUsers').mockImplementation(async () => { order.push('revoke'); return 0; });
+    const writes = ['updateUserOrganizationRole', 'removeUserFromOrganization', 'deactivateOrganization', 'updateUserRole'] as const;
+    const spies = writes.map((name) => {
+      const real = (storage[name] as (...args: any[]) => Promise<any>).bind(storage);
+      return vi.spyOn(storage, name).mockImplementation((async (...args: any[]) => { order.push('write'); return real(...args); }) as any);
+    });
+    try {
+      const run = async (label: string, action: () => Promise<unknown>) => {
+        order.length = 0;
+        await action();
+        expect(order, label).toEqual(['revoke', 'write', 'revoke']);
+      };
+      const a = await setup('twicerole');
+      await run('role change', () => request(app).put(`/api/organizations/${a.org}/users/${a.b.id}/role`).set('Cookie', a.adminSession).send({ role: 'coach' }));
+      const c = await setup('twicerm');
+      await run('assignRole', () => RoleManager.assignRole(c.orgAdmin.id, c.b.id, 'coach' as any, c.org, '127.0.0.1'));
+      const d = await setup('twiceremove');
+      await run('membership removal', () => request(app).delete(`/api/organizations/${d.org}/users/${d.b.id}`).set('Cookie', d.adminSession));
+      const e = await setup('twicedeact');
+      await run('org deactivation', () => request(app).patch(`/api/organizations/${e.org}/status`).set('Cookie', adminCookie).send({ isActive: false }));
+    } finally {
+      for (const spy of [revoke, revokeMany, ...spies]) spy.mockRestore();
+    }
   });
 
   it('organization deactivation: if revoking fails the organization stays active (500)', async () => {

@@ -298,6 +298,9 @@ export function registerUserRoutes(app: Express) {
       if (error instanceof Error && error.message === "Current password is incorrect") {
         return res.status(400).json({ message: error.message });
       }
+      if (error instanceof Error && error.message === "User not found") {
+        return res.status(404).json({ message: error.message });
+      }
       // Revoking or the transaction failed: nothing was written
       res.status(500).json({ message: "Failed to change password" });
     }

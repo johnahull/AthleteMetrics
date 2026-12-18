@@ -40,6 +40,9 @@ export class RoleManager {
       const success = await storage.updateUserRole(targetUserId, organizationId, newRole);
 
       if (success) {
+        // Again, for a session saved between the revoke and the write
+        await storage.revokeAllUserSessions(targetUserId);
+
 
         // Determine if this is a permission escalation (promotion to higher role)
         const isEscalation = currentRole &&
