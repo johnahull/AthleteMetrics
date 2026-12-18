@@ -14,7 +14,7 @@ import { storage } from "../storage";
 import { requireAuth } from "../middleware";
 import { insertGoalSchema, updateGoalSchema, goalStatusEnum } from "@shared/schema";
 import { ZodError } from "zod";
-import { isSiteAdmin } from "../utils/auth-helpers";
+import { isAthleteReader } from "../permissions/measurement-helpers";
 import { isLowerBetter } from "../utils/metric-type";
 
 /**
@@ -75,7 +75,6 @@ export function registerGoalRoutes(app: Express) {
       }
 
       const { status, userId } = req.query;
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
 
       // Determine which user's goals to fetch
       let targetUserId: string;
@@ -86,40 +85,14 @@ export function registerGoalRoutes(app: Express) {
           return res.status(400).json({ message: "Invalid user ID format" });
         }
 
-        // Requesting another user's goals - check permissions
-        if (currentUser.role === "athlete") {
-          // Athletes can only view their own goals
-          if (currentUser.id !== userId) {
-            return res.status(403).json({
-              message: "Access denied"
-            });
-          }
-          targetUserId = currentUser.id;
-        } else if (!userIsSiteAdmin) {
-          // Coaches/org admins can view goals for athletes in their organization
-          const targetAthlete = await storage.getUser(userId);
-          if (!targetAthlete) {
-            return res.status(403).json({ message: "Access denied" });
-          }
-
-          // Check if target athlete is in coach's organization
-          const coachOrgs = await storage.getUserOrganizations(currentUser.id);
-          const athleteTeams = await storage.getUserTeams(userId);
-          const athleteOrgIds = athleteTeams.map(team => team.team.organizationId);
-          const coachOrgIds = coachOrgs.map(org => org.organizationId);
-
-          const hasSharedOrg = athleteOrgIds.some(orgId => coachOrgIds.includes(orgId));
-          if (!hasSharedOrg) {
-            return res.status(403).json({
-              message: "Access denied"
-            });
-          }
-
-          targetUserId = userId;
-        } else {
-          // Site admin can view any user's goals
-          targetUserId = userId;
+        // Your own goals, or coach / org admin in an organization the athlete belongs to (the role there, never the
+        // session role), or site admin
+        if (currentUser.id !== userId && !(await isAthleteReader(currentUser, userId))) {
+          return res.status(403).json({
+            message: "Access denied"
+          });
         }
+        targetUserId = userId;
       } else {
         // No userId specified - return current user's goals
         targetUserId = currentUser.id;
@@ -163,28 +136,11 @@ export function registerGoalRoutes(app: Express) {
         return res.status(404).json({ message: "Goal not found" });
       }
 
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      // Athletes can only view their own goals
-      if (currentUser.role === "athlete") {
-        if (currentUser.id !== goal.userId) {
-          return res.status(403).json({
-            message: "Access denied"
-          });
-        }
-      } else if (!userIsSiteAdmin) {
-        // Coaches/org admins can view goals for athletes in their organization
-        const coachOrgs = await storage.getUserOrganizations(currentUser.id);
-        const athleteTeams = await storage.getUserTeams(goal.userId);
-        const athleteOrgIds = athleteTeams.map(team => team.team.organizationId);
-        const coachOrgIds = coachOrgs.map(org => org.organizationId);
-
-        const hasSharedOrg = athleteOrgIds.some(orgId => coachOrgIds.includes(orgId));
-        if (!hasSharedOrg) {
-          return res.status(403).json({
-            message: "Access denied"
-          });
-        }
+      // Your own goal, or coach / org admin in an organization the athlete belongs to, or site admin
+      if (currentUser.id !== goal.userId && !(await isAthleteReader(currentUser, goal.userId))) {
+        return res.status(403).json({
+          message: "Access denied"
+        });
       }
 
       res.json(goal);
@@ -206,8 +162,10 @@ export function registerGoalRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Only athletes can create goals for themselves
-      if (currentUser.role !== "athlete") {
+      // Only athletes can create goals for themselves: an athlete in any of their organizations (the session role is
+      // only the role in the FIRST organization), or an athlete by session role (e.g. no organization yet)
+      const memberships = (await storage.getUserOrganizations(currentUser.id)) ?? [];
+      if (currentUser.role !== "athlete" && !memberships.some((m) => m.role === "athlete")) {
         return res.status(403).json({
           message: "Access denied"
         });

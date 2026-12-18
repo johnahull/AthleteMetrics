@@ -406,7 +406,8 @@ export interface IStorage {
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
   revokeLoginSession(token: string): Promise<void>;
-  revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean }): Promise<number>;
+  revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
+  revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
   createSecurityEvent(event: Omit<SecurityEvent, 'id' | 'createdAt'>): Promise<void>;
   getUserSecurityEvents(userId: string, limit: number): Promise<any[]>;
@@ -418,6 +419,7 @@ export interface IStorage {
   markPasswordResetTokenUsed(token: string): Promise<void>;
   updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
   updatePasswordChangedAt(userId: string): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
@@ -879,8 +881,7 @@ export class DatabaseStorage implements IStorage {
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
-      const { sessions } = await import('@shared/schema');
-      await tx.delete(sessions).where(eq(sessions.userId, id));
+      await this.revokeAllUserSessions(id, { tx });
       // API tokens too (AM-FEAT-036): a soft-deleted user's agents must stop at once
       await revokeAllApiTokensForUser(id, tx);
 
@@ -1743,6 +1744,9 @@ export class DatabaseStorage implements IStorage {
       if (adminCount <= 1) {
         throw new Error("Cannot remove the last organization administrator");
       }
+
+      // Sign them out in the same transaction, only once the removal is allowed
+      await this.revokeAllUserSessions(userId, { tx });
 
       // 3. Delete user from organization atomically
       await tx.delete(userOrganizations)
@@ -3702,8 +3706,7 @@ export class DatabaseStorage implements IStorage {
     await db.transaction(async (tx: any) => {
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
-      const { sessions } = await import('@shared/schema');
-      await tx.delete(sessions).where(eq(sessions.userId, id));
+      await this.revokeAllUserSessions(id, { tx });
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -4644,24 +4647,15 @@ export class DatabaseStorage implements IStorage {
     console.log('Revoking login session:', token);
   }
 
-  async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any }): Promise<number> {
+  async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
     // Revoke all sessions for a user by deleting them from the session store
-    // Sessions are stored with userId in a dedicated column (not JSONB)
-    const { sessions } = await import('@shared/schema');
-    const { eq } = await import('drizzle-orm');
     // SECURITY: Default to fail-secure (throwOnError = true)
     // Critical operations like password changes MUST ensure session revocation succeeds
     const throwOnError = options?.throwOnError ?? true;
     const dbConnection = options?.tx || db; // Use transaction if provided, otherwise use global db
 
     try {
-      // Delete all sessions using the native userId column (10-100x faster than JSONB extraction)
-      // Foreign key uses SET NULL on user deletion to require explicit session revocation with audit logging
-      const result = await dbConnection.delete(sessions).where(
-        eq(sessions.userId, userId)
-      ).returning({ sid: sessions.sid });
-
-      const count = result.length;
+      const count = await this.deleteSessionsOfUsers(dbConnection, [userId], options?.exceptSid);
       console.log(`Revoked ${count} session(s) for user: ${userId}`);
       return count;
     } catch (error) {
@@ -4703,6 +4697,37 @@ export class DatabaseStorage implements IStorage {
       // For non-critical operations, session revocation is best-effort
       return 0;
     }
+  }
+
+  /** Revoke every session of several users in one statement (e.g. all members of a deactivated organization). Fail-secure: throws. */
+  async revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number> {
+    if (userIds.length === 0) return 0;
+    try {
+      const count = await this.deleteSessionsOfUsers(options?.tx || db, userIds, options?.exceptSid);
+      console.log(`Revoked ${count} session(s) for ${userIds.length} user(s)`);
+      return count;
+    } catch (error) {
+      console.error('SECURITY: Failed to revoke sessions for users:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * sessions.user_id is only synced on a session's second request (routes.ts), so a session that made one
+   * request has it NULL: match the stored session payload too. An admin who is impersonating is in
+   * sess.originalUser (sess.user is the target), so match that as well.
+   */
+  private async deleteSessionsOfUsers(dbConnection: any, userIds: string[], exceptSid?: string): Promise<number> {
+    const { sessions } = await import('@shared/schema');
+    const result = await dbConnection.delete(sessions).where(and(
+      or(
+        inArray(sessions.userId, userIds),
+        inArray(sql`${sessions.sess}->'user'->>'id'`, userIds),
+        inArray(sql`${sessions.sess}->'originalUser'->>'id'`, userIds),
+      ),
+      ...(exceptSid ? [ne(sessions.sid, exceptSid)] : []),
+    )).returning({ sid: sessions.sid });
+    return result.length;
   }
 
   async updateUserBackupCodes(userId: string, codes: string[]): Promise<void> {
@@ -4781,9 +4806,21 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  /**
+   * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
+   * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   */
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
+    await db.transaction(async (tx: any) => {
+      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+      await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
+      await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+    });
+  }
+
   async updatePasswordChangedAt(userId: string): Promise<void> {
     await db.update(users)
-      .set({ lastLoginAt: new Date() }) // Using lastLoginAt as placeholder
+      .set({ passwordChangedAt: new Date() })
       .where(eq(users.id, userId));
   }
 

@@ -98,6 +98,11 @@ export function registerOAuthRoutes(app: Express) {
             return res.redirect('/login?error=user_not_found');
           }
 
+          // An account an admin deactivated gets no session
+          if (user.isActive === false) {
+            return res.redirect('/login?error=account_deactivated');
+          }
+
           // Determine user role and context
           const roleContext = await authService.determineUserRoleAndContext(user);
 
@@ -114,6 +119,7 @@ export function registerOAuthRoutes(app: Express) {
             }
 
             // Set session
+            req.session.authenticatedAt = Date.now();
             req.session.user = {
               id: user.id,
               username: user.username,
@@ -217,6 +223,11 @@ export function registerOAuthRoutes(app: Express) {
             return res.redirect('/login?error=user_not_found');
           }
 
+          // An account an admin deactivated gets no session
+          if (user.isActive === false) {
+            return res.redirect('/login?error=account_deactivated');
+          }
+
           const roleContext = await authService.determineUserRoleAndContext(user);
 
           // Regenerate session to prevent session fixation attacks
@@ -232,6 +243,7 @@ export function registerOAuthRoutes(app: Express) {
             }
 
             // Set session
+            req.session.authenticatedAt = Date.now();
             req.session.user = {
               id: user.id,
               username: user.username,

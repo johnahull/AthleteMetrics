@@ -8,6 +8,7 @@ import type { Organization, InsertOrganization, UpdateOrganization, User, UserOr
 import crypto from "crypto";
 import { invitationsVisibleTo, toSafeUser, visibilityForRole } from "../lib/safe-user";
 import { omitOrgAiTextUnless } from "./ai-style-example";
+import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface OrganizationFilters {
   search?: string;
@@ -419,7 +420,12 @@ export class OrganizationService extends BaseService {
       // If trying to delete an org admin, use transaction-based removal to prevent race conditions
       // The storage layer will atomically check admin count and perform deletion
       const isAdminRemoval = targetUserRole === "org_admin";
+      // Their sessions carry this organization: sign them out first, so a failed revoke changes nothing, and
+      // again after the write, for a session saved in between. An admin removal revokes inside its transaction,
+      // after the last-admin check, so a refused removal signs nobody out.
+      if (!isAdminRemoval) await this.storage.revokeAllUserSessions(userId);
       await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
+      await revokeAfterWrite(() => this.storage.revokeAllUserSessions(userId));
     } catch (error) {
       console.error("OrganizationService.removeUserFromOrganization:", error);
       throw error;
@@ -546,7 +552,8 @@ export class OrganizationService extends BaseService {
   async deactivateOrganization(
     organizationId: string,
     requestingUserId: string,
-    context: { ipAddress?: string; userAgent?: string } = {}
+    context: { ipAddress?: string; userAgent?: string } = {},
+    exceptSid?: string
   ): Promise<void> {
     try {
       // Verify permissions
@@ -565,8 +572,14 @@ export class OrganizationService extends BaseService {
         throw new Error("Organization is already deactivated");
       }
 
+      // Sign out every member first, so a failed revoke changes nothing, and again after the write for a session
+      // saved in between; the acting admin's own session (exceptSid) stays
+      const memberIds = (await this.storage.getOrganizationUsers(organizationId)).map((m) => m.userId);
+      await this.storage.revokeSessionsForUsers(memberIds, { exceptSid });
+
       // Deactivate organization
       await this.storage.deactivateOrganization(organizationId);
+      await revokeAfterWrite(() => this.storage.revokeSessionsForUsers(memberIds, { exceptSid }));
 
       // Sanitize organization name for audit log (prevent log injection)
       const sanitizedOrgName = sanitizeForAuditLog(org.name);

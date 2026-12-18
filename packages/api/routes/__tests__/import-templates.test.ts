@@ -13,6 +13,9 @@ import session from 'express-session';
 import { registerImportExportRoutes } from '../import-export-routes';
 import { importValidationService } from '../../services/import-validation-service';
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Create test app
 const createTestApp = () => {
   const app = express();

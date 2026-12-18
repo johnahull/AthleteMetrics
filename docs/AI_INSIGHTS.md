@@ -114,6 +114,16 @@ An org admin may override four of the six slots for their own organization: `phi
 - **Audit:** none. Like `aiPromptContext` and `aiStyleExample`, org wording edits write no audit row (a new action would also need the `audit_logs_action_valid` CHECK changed).
 - **UI:** four textareas in the org settings AI card (`org-admin-settings.tsx`), shown when AI is enabled; the inherited text is the placeholder and an empty field inherits.
 
+## Consent and age gate
+
+`POST /api/reports/:id/generate-insights` (and result-note drafting) runs every covered athlete through `CoppaService.getAthletesBlockedFromAI`:
+
+- An athlete with the default `coppaStatus` and an unknown age (no valid birth date, no birth year proving 13+) blocks insights until a birth date or year is set. A valid birth date under 13 needs parental AI consent.
+- Other statuses need `consented` and the newest confirmed consent row with AI granted; a refusal in the newest row wins.
+- Individual reports gate every id in `config.filters.athleteId` and `config.athleteId`.
+- The generate-insights 403 body is `{ code: 'ai_consent_required', featureDisabled: true, reason, message, blocked: [{ id, name, reason }] }` with per-athlete reasons `not_found`, `age_unknown`, `consent_required`. The top-level `reason` is `not_found`, `minor_without_ai_consent` or `age_unknown` (it was `athlete_not_found` before `not_found`), or `individual_report_missing_athlete` when an individual report has no athlete id in its config (that 403 has no `blocked`).
+- Result-note drafting (`POST /api/reports/:id/result-notes/generate`) uses the same rule but its 403 has no `blocked` field. Its `reason` is `athlete_not_found` or `minor_without_ai_consent` (also for an unknown age).
+
 ## Known limits
 
 - Coach-audience insights are saved on the report and are visible to athlete share viewers and in the public-link PDF. That is why the verbatim guard covers all audiences; it catches repeats, not paraphrase.

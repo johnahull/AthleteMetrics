@@ -51,6 +51,7 @@ export function EnhancedLoginForm() {
         'oauth_failed': 'OAuth authentication failed. Please try again.',
         'user_not_found': 'User account not found. Please contact support.',
         'linking_failed': 'Account linking failed. Please try again.',
+        'account_deactivated': 'This account has been deactivated. Please contact your administrator.',
       };
       setOauthMessage({
         type: 'error',
