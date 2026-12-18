@@ -1,3 +1,5 @@
+import { reportUnauthorized } from './queryClient';
+
 /**
  * Attaches the CSRF token to same-origin, state-changing /api requests made
  * with raw fetch().
@@ -6,6 +8,9 @@
  * sites use plain fetch() and never send the token. Wrapping fetch once keeps
  * them working without touching each caller; callers that already set
  * X-CSRF-Token (e.g. apiRequest) are left alone.
+ *
+ * It also reports every same-origin /api 401 to the session-expired handler (queryClient.ts), which re-checks
+ * /api/auth/me: most queries use raw fetch() and throw errors without the status.
  */
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -56,7 +61,22 @@ export function installCsrfFetch(): void {
     }
   };
 
-  const csrfFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  // Not the re-check itself, and not sign-in endpoints where 401 means wrong credentials
+  const NOT_REPORTED = new Set(['/api/auth/me', '/api/auth/login', '/api/enhanced-auth/login']);
+  const reportIfUnauthorized = (input: RequestInfo | URL, res: Response): Response => {
+    if (res.status === 401) {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
+      if (url.origin === window.location.origin && url.pathname.startsWith('/api/') && !NOT_REPORTED.has(url.pathname)) {
+        reportUnauthorized();
+      }
+    }
+    return res;
+  };
+
+  const csrfFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    reportIfUnauthorized(input, await sendWithCsrf(input, init));
+
+  const sendWithCsrf = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (!needsToken(input, init)) return baseFetch(input, init);
 
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));

@@ -9,6 +9,7 @@ import type { User, InsertUser } from "@shared/schema";
 import { z } from "zod";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { verifyUserPassword } from "../auth/pending-password";
+import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface UserFilters {
   organizationId?: string;
@@ -127,11 +128,13 @@ export class UserService extends BaseService {
   async changePassword(
     userId: string, 
     currentPassword: string, 
-    newPassword: string
+    newPassword: string,
+    options: { confirmPassword?: string; exceptSid?: string } = {}
   ): Promise<void> {
+    const { confirmPassword, exceptSid } = options;
     try {
-      // Validate new password
-      changePasswordSchema.parse({ currentPassword, newPassword });
+      // Validate new password (the profile form sends the confirmation too)
+      changePasswordSchema.parse({ currentPassword, newPassword, confirmPassword });
 
       // Get current user
       const user = await this.storage.getUser(userId);
@@ -150,7 +153,8 @@ export class UserService extends BaseService {
       // Hash new password
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
       
-      await this.storage.updateUserPassword(userId, hashedPassword);
+      // Also signs out every other session; the one that changed the password (exceptSid) stays
+      await this.storage.changeUserPassword(userId, hashedPassword, { exceptSid });
     } catch (error) {
       console.error("UserService.changePassword:", error);
       throw error;
@@ -201,7 +205,12 @@ export class UserService extends BaseService {
         throw new Error("Cannot deactivate your own account");
       }
 
-      return await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      // Deactivating: sign them out first, so a failed revoke changes nothing, and again after the write
+      // (best-effort) for a session saved in between
+      if (!isActive) await this.storage.revokeAllUserSessions(userId);
+      const updated = await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      if (!isActive) await revokeAfterWrite(() => this.storage.revokeAllUserSessions(userId));
+      return updated;
     } catch (error) {
       console.error("UserService.updateUserStatus:", error);
       throw error;

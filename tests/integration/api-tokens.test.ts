@@ -274,6 +274,16 @@ describe('password change revokes every token of the user', () => {
     expect((await stored(other.row.id)).revokedAt).toBeNull();
   });
 
+  it('storage.changeUserPassword (the reset and profile change paths) revokes; other users keep theirs', async () => {
+    const who = await mkUser('changer2');
+    await join(who.id, orgB, 'coach');
+    const mine = await mkToken(who.id);
+    const other = await mkToken(u.coach.id);
+    await storage.changeUserPassword(who.id, await bcrypt.hash('Zq7!velocityRun3', BCRYPT_SALT_ROUNDS));
+    expect((await stored(mine.row.id)).revokedAt).not.toBeNull();
+    expect((await stored(other.row.id)).revokedAt).toBeNull();
+  });
+
   it('storage.updateUser with a password (the admin-set path) revokes too', async () => {
     const who = await mkUser('resetter');
     await join(who.id, orgB, 'coach');
