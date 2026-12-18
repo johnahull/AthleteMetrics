@@ -33,6 +33,7 @@ import {
   UserPlus, Clock, Link as LinkIcon, Trash2, Users, Copy,
   Globe, CheckCircle, Pencil, X, Dices, Bell, Palette
 } from "lucide-react";
+import { McpAccessCard } from "@/components/api-tokens/McpAccessCard";
 import { OrgNotificationSettingsCard } from "@/components/notifications/org-notification-settings-card";
 import { Link } from "wouter";
 import { useForm } from "react-hook-form";
@@ -1336,6 +1337,8 @@ export default function OrgAdminSettings() {
           </div>
         </CardContent>
       </Card>
+
+      <McpAccessCard organizationId={organizationId!} mcpEnabled={organization.mcpEnabled ?? false} />
 
       {/* Push Notification Settings */}
       <OrgNotificationSettingsCard organizationId={organizationId!} />

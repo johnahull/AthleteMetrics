@@ -692,6 +692,13 @@ A status chip (Ahead / Near average / Behind) and one status sentence on each re
 
 **Key files:** `packages/api/services/result-note.ts`, `result-note-ai.ts`, `packages/shared/result-note-copy.ts`, `result-notes.ts`, `eval-report-config.ts` (`resultNotesOverride`), `migrations/0190_add_report_result_notes.sql` (number provisional), web `components/reports/ResultNote.tsx`, `ResultNoteEditor.tsx`, `ResultNoteDraftButton.tsx`, `components/events/EvalReportDialog.tsx`. Tests: `tests/integration/result-notes.test.ts`, `result-notes-generate.test.ts`, `eval-report-routes.test.ts`.
 
+### MCP server (AM-FEAT-036)
+`POST /mcp` (MCP Streamable HTTP, stateless) lets a coach's AI agent read data and push measurements, authenticated by personal API tokens (`Authorization: Bearer am_pat_...`, table `api_tokens`, only the SHA-256 hash stored). Off unless `MCP_ENABLED=true` (404 otherwise, read per request). Guide: `docs/MCP_SERVER.md`; spec `bta-business/specs/AM-FEAT-036_mcp-server.md`.
+
+**Rules:** a token acts as its user and never as more: only organizations where `getOrgRole` says coach / org_admin AND the org admin switched `mcp_enabled` on (notice accepted, stored); never `session.user.role`; site-admin status gives nothing (the token user is built with `isSiteAdmin: false`). Athletes resolve through athlete memberships only. Org switches are respected (wellness needs `wellnessEnabled`, F-V needs `sprintFvEnabled`). Writes are plain measurements only, always unverified, `import_source = 'mcp'`, with no notification or achievements until a coach verifies them (`MeasurementService.bulkVerify` runs them then, one notice per athlete). Revoke every token of a user wherever a password is written (`revokeAllApiTokensForUser`). **Owner decisions that override earlier rules: no AI flag or parental-consent gate on MCP reads, and all coaching-note categories (injury, readiness) are readable.** Free text goes out in `untrusted*` fields.
+
+**Key files:** `packages/api/mcp/{server,tools,access}.ts`, `services/api-token-service.ts`, `middleware/api-token-auth.ts`, `routes/api-token-routes.ts`, `services/measurement-create-auth.ts` (shared with `POST /api/measurements`), `services/athlete-note-service.ts`, `lib/api-token-revocation.ts`, `migrations/0196_add_api_tokens.sql` (number provisional; renumber at merge). Web: API tokens card, MCP switch in org-admin settings, `/pending-ai-entries`. Tests: `tests/integration/{api-tokens,mcp-server,measurement-bulk-verify-coach}.test.ts`, `tests/e2e/api-tokens-crud.spec.ts` (run locally until #490).
+
 ### Data Import/Export
 - CSV import with comprehensive validation and preview
 - Support for matching existing players or creating new ones
@@ -776,6 +783,9 @@ The application runs as a **single-process Node.js server** without clustering:
 - `MAX_CSV_ROWS` - Maximum number of rows in CSV import (default: 10000)
 
 **Security Note**: File upload endpoints validate both MIME types and file extensions to prevent malicious file uploads. Row limits prevent memory exhaustion from large CSV files. For production deployments, consider integrating virus scanning middleware (e.g., ClamAV).
+
+#### MCP server
+- `MCP_ENABLED` - Set to "true" to serve `POST /mcp` (default: off, 404). See `docs/MCP_SERVER.md`.
 
 #### Kinogram storage
 - `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` - Private S3-compatible bucket (Railway bucket) for form-review kinogram images. Unless all four are set, image upload answers 503 and everything else works. The bucket must stay private: images are served only through `GET /api/athlete-form-reviews/:id/image`.
