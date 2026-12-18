@@ -17,6 +17,7 @@ import { z, ZodError } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { isPasswordPending, verifyUserPassword } from "../auth/pending-password";
+import { AuthSecurity } from "../auth/security";
 import { emailService } from "../services/email-service";
 import {
   createApiToken, ApiTokenPasswordChangedError, hasWriterMembership, listActiveTokensForUser, listOrganizationTokens, revokeApiToken, revokeOrganizationToken,
@@ -28,7 +29,8 @@ import { isPlaceholderEmail } from "@shared/email-utils";
 const NOT_FOUND = { message: "API token not found" };
 const uuid = z.string().uuid();
 
-// Password guesses: per user, on top of the general API limit
+// Password guesses: per user, on top of the general API limit and the per-account lockout below. Successful creates
+// count too on purpose: ten tokens in fifteen minutes is already far beyond any real use.
 const createLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -37,6 +39,19 @@ const createLimiter = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
 });
+
+/** An audit row for a token event; ids and names only, never the secret. A failed audit write must not fail the request. */
+async function auditTokenEvent(req: AuthenticatedRequest, action: "api_token_created" | "api_token_revoked", tokenId: string, details: Record<string, unknown>) {
+  await storage.createAuditLog({
+    userId: req.session.user!.id,
+    action,
+    resourceType: "user",
+    resourceId: req.session.user!.id,
+    details: JSON.stringify({ tokenId, ...details }),
+    ipAddress: req.ip || null,
+    userAgent: req.get("user-agent") || null,
+  }).catch((error: unknown) => console.error("API token audit log failed:", error));
+}
 
 export function registerApiTokenRoutes(app: Express) {
   app.get("/api/api-tokens", requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -66,9 +81,16 @@ export function registerApiTokenRoutes(app: Express) {
       if (!account.password || (await isPasswordPending(account.password))) {
         return res.status(400).json({ message: "Set a password on your account before creating an API token" });
       }
+      // The same per-account lockout as the login: a stolen session cannot guess the password here without limit
+      const attempt = await AuthSecurity.reserveLoginAttempt(account, req.ip || "unknown", req.get("user-agent"));
+      if (!attempt.allowed) {
+        return res.status(423).json({ message: "Too many incorrect passwords. Try again later." });
+      }
       if (!(await verifyUserPassword(input.password, account.password))) {
+        await AuthSecurity.recordFailedLogin(account, req.ip || "unknown", req.get("user-agent"));
         return res.status(403).json({ message: "Password is incorrect" });
       }
+      await AuthSecurity.releaseLoginAttempt(account); // right password: this was not a failed guess
 
       const created = await createApiToken(user.id, input, account.password);
       const email = account.emails?.find((address) => !isPlaceholderEmail(address));
@@ -77,6 +99,7 @@ export function registerApiTokenRoutes(app: Express) {
           tokenName: created.apiToken.name, scope: created.apiToken.scope, expiresAt: created.apiToken.expiresAt,
         }).catch((error: unknown) => console.error("API token notice email failed:", error));
       }
+      await auditTokenEvent(req, "api_token_created", created.apiToken.id, { name: created.apiToken.name, scope: created.apiToken.scope });
       res.status(201).json(created);
     } catch (error) {
       if (error instanceof ZodError) return res.status(400).json({ message: "Invalid input data", errors: error.issues });
@@ -90,6 +113,7 @@ export function registerApiTokenRoutes(app: Express) {
     try {
       const id = uuid.safeParse(req.params.id);
       if (!id.success || !(await revokeApiToken(id.data, req.session.user!.id))) return res.status(404).json(NOT_FOUND);
+      await auditTokenEvent(req, "api_token_revoked", id.data, { by: "owner" });
       res.status(204).end();
     } catch (error) {
       console.error("Revoke API token error:", error);
@@ -124,6 +148,7 @@ export function registerApiTokenRoutes(app: Express) {
       if ("status" in check) return res.status(check.status).json({ message: check.message });
       const id = uuid.safeParse(req.params.id);
       if (!id.success || !(await revokeOrganizationToken(check.organizationId, id.data))) return res.status(404).json(NOT_FOUND);
+      await auditTokenEvent(req, "api_token_revoked", id.data, { by: "organization_admin", organizationId: check.organizationId });
       res.status(204).end();
     } catch (error) {
       console.error("Revoke organization API token error:", error);
