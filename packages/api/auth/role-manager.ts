@@ -1,6 +1,7 @@
 import { storage } from '../storage';
 import { Role, Permission, hasPermission, canManageRole, getAvailableRoles, getRoleLevel, PERMISSIONS } from '@shared/role-types';
 import { AuthSecurity } from './security';
+import { revokeAfterWrite } from '../lib/session-helpers';
 
 export class RoleManager {
   /**
@@ -41,7 +42,7 @@ export class RoleManager {
 
       if (success) {
         // Again, for a session saved between the revoke and the write
-        await storage.revokeAllUserSessions(targetUserId);
+        await revokeAfterWrite(() => storage.revokeAllUserSessions(targetUserId));
 
 
         // Determine if this is a permission escalation (promotion to higher role)

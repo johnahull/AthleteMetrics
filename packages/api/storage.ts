@@ -1737,6 +1737,9 @@ export class DatabaseStorage implements IStorage {
         throw new Error("Cannot remove the last organization administrator");
       }
 
+      // Sign them out in the same transaction, only once the removal is allowed
+      await this.revokeAllUserSessions(userId, { tx });
+
       // 3. Delete user from organization atomically
       await tx.delete(userOrganizations)
         .where(and(

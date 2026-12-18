@@ -41,3 +41,15 @@ export async function saveSession(req: Request): Promise<void> {
 export async function deleteUserSessions(userId: string, executor: Pick<typeof db, 'delete'> = db): Promise<number> {
   return storage.revokeAllUserSessions(userId, { tx: executor });
 }
+
+/**
+ * The second revoke after an access change is written (for a session saved between the first revoke and the
+ * write). The change is already saved, so a failure is logged, not thrown: the request and its audit still finish.
+ */
+export async function revokeAfterWrite(revoke: () => Promise<unknown>): Promise<void> {
+  try {
+    await revoke();
+  } catch (error) {
+    console.error('SECURITY: post-write session revoke failed', error);
+  }
+}

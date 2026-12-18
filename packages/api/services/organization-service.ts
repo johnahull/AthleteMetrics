@@ -8,6 +8,7 @@ import type { Organization, InsertOrganization, UpdateOrganization, User, UserOr
 import crypto from "crypto";
 import { invitationsVisibleTo, toSafeUser, visibilityForRole } from "../lib/safe-user";
 import { omitOrgAiTextUnless } from "./ai-style-example";
+import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface OrganizationFilters {
   search?: string;
@@ -419,19 +420,12 @@ export class OrganizationService extends BaseService {
       // If trying to delete an org admin, use transaction-based removal to prevent race conditions
       // The storage layer will atomically check admin count and perform deletion
       const isAdminRemoval = targetUserRole === "org_admin";
-      // Refuse removing the last admin before signing anyone out (storage re-checks it atomically)
-      if (isAdminRemoval) {
-        const members = await this.storage.getOrganizationUsers(organizationId);
-        if (members.filter((m) => m.role === "org_admin").length <= 1) {
-          throw new Error("Cannot remove the last organization administrator");
-        }
-      }
-
-      // Their sessions carry this organization: sign them out first, so a failed revoke changes nothing,
-      // and again after the write, for a session saved in between
-      await this.storage.revokeAllUserSessions(userId);
+      // Their sessions carry this organization: sign them out first, so a failed revoke changes nothing, and
+      // again after the write, for a session saved in between. An admin removal revokes inside its transaction,
+      // after the last-admin check, so a refused removal signs nobody out.
+      if (!isAdminRemoval) await this.storage.revokeAllUserSessions(userId);
       await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
-      await this.storage.revokeAllUserSessions(userId);
+      await revokeAfterWrite(() => this.storage.revokeAllUserSessions(userId));
     } catch (error) {
       console.error("OrganizationService.removeUserFromOrganization:", error);
       throw error;
@@ -585,7 +579,7 @@ export class OrganizationService extends BaseService {
 
       // Deactivate organization
       await this.storage.deactivateOrganization(organizationId);
-      await this.storage.revokeSessionsForUsers(memberIds, { exceptSid });
+      await revokeAfterWrite(() => this.storage.revokeSessionsForUsers(memberIds, { exceptSid }));
 
       // Sanitize organization name for audit log (prevent log injection)
       const sanitizedOrgName = sanitizeForAuditLog(org.name);

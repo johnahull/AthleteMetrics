@@ -16,6 +16,7 @@ import { DEFAULT_PROMPT_TEXT } from "../services/ai-insights-service";
 import { AI_PROMPT_OVERRIDE_MAX, ORG_AI_PROMPT_OVERRIDE_KEYS, orgAiPromptOverridesSchema, sanitizePromptOverride } from "@shared/ai-prompt-overrides";
 import type { OrganizationType } from "@shared/schema";
 import { isSafeLogoUrl } from "./report-branding-utils";
+import { revokeAfterWrite } from "../lib/session-helpers";
 // Session types are loaded globally
 
 const organizationService = new OrganizationService();
@@ -792,6 +793,9 @@ export function registerOrganizationRoutes(app: Express) {
       res.json({ message: "User removed from organization successfully" });
     } catch (error) {
       console.error("Remove user from organization error:", error);
+      if (error instanceof Error && error.message === "Cannot remove the last organization administrator") {
+        return res.status(409).json({ message: error.message });
+      }
       const message = sanitizeError(error, "Failed to remove user from organization");
       const statusCode = message.includes("Unauthorized") ? 403 : 500;
       res.status(statusCode).json({ message });
@@ -936,7 +940,7 @@ export function registerOrganizationRoutes(app: Express) {
       await storage.revokeAllUserSessions(userId);
       // Update the user's role in the organization
       await storage.updateUserOrganizationRole(userId, organizationId, role);
-      await storage.revokeAllUserSessions(userId);
+      await revokeAfterWrite(() => storage.revokeAllUserSessions(userId));
 
       // Create audit log
       await storage.createAuditLog({

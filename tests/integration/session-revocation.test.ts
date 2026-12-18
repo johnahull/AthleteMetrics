@@ -27,7 +27,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { sessions, coppaAuditLog, dataDeletionRequests, emailVerificationTokens } from '@shared/schema';
+import { sessions, coppaAuditLog, dataDeletionRequests, emailVerificationTokens, auditLogs } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
@@ -64,7 +64,6 @@ let app: Express;
 const orgIds: string[] = [];
 const userIds: string[] = [];
 let siteAdmin: any;
-let adminCookie: string;
 
 const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
   const id = uid();
@@ -106,7 +105,6 @@ beforeAll(async () => {
   app.use(express.urlencoded({ extended: false }));
   await registerRoutes(app);
   siteAdmin = await mkUser('siteadmin', { isSiteAdmin: true });
-  adminCookie = await login(siteAdmin);
 });
 
 afterAll(async () => {
@@ -218,14 +216,14 @@ describe('every access change revokes the user\'s sessions', () => {
   it('deactivating a user (PUT /api/users/:id/status) revokes their sessions', async () => {
     const b = await mkUser('deact');
     const cookie = await login(b);
-    const res = await request(app).put(`/api/users/${b.id}/status`).set('Cookie', adminCookie).send({ isActive: false });
+    const res = await request(app).put(`/api/users/${b.id}/status`).set('Cookie', await login(siteAdmin)).send({ isActive: false });
     expect(res.status).toBe(200);
     expect(await sessionsOf(b.id)).toEqual([]);
     expect((await me(cookie)).status).toBe(401);
   });
 
   it('PUT /api/users/:id/status is answered by user-routes, and self-deactivation is a 400', async () => {
-    const res = await request(app).put(`/api/users/${siteAdmin.id}/status`).set('Cookie', adminCookie).send({ isActive: false });
+    const res = await request(app).put(`/api/users/${siteAdmin.id}/status`).set('Cookie', await login(siteAdmin)).send({ isActive: false });
     expect(res.body.message).toBe('Cannot deactivate your own account');
     expect(res.status).toBe(400);
   });
@@ -302,13 +300,14 @@ describe('every access change revokes the user\'s sessions', () => {
     await join(c.id, org, 'coach');
     const cb = await login(b);
     const cc = await login(c);
-    const res = await request(app).patch(`/api/organizations/${org}/status`).set('Cookie', adminCookie).send({ isActive: false });
+    const actingAdmin = await login(siteAdmin);
+    const res = await request(app).patch(`/api/organizations/${org}/status`).set('Cookie', actingAdmin).send({ isActive: false });
     expect(res.status).toBe(200);
     expect(await sessionsOf(b.id)).toEqual([]);
     expect(await sessionsOf(c.id)).toEqual([]);
     expect((await me(cb)).status).toBe(401);
     expect((await me(cc)).status).toBe(401);
-    expect((await me(adminCookie)).status).toBe(200);
+    expect((await me(actingAdmin)).status).toBe(200);
   });
 
   it('PUT /api/profile/password keeps the session that changed it and revokes the others', async () => {
@@ -678,45 +677,126 @@ describe('access changes revoke before they write', () => {
     const onlyAdmin = await mkUser('lastadminonly');
     await join(onlyAdmin.id, org, 'org_admin');
     const cookie = await login(onlyAdmin);
-    const res = await request(app).delete(`/api/organizations/${org}/users/${onlyAdmin.id}`).set('Cookie', adminCookie);
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    const res = await request(app).delete(`/api/organizations/${org}/users/${onlyAdmin.id}`).set('Cookie', await login(siteAdmin));
+    expect(res.status).toBe(409);
     expect(await roleOf(onlyAdmin.id, org)).toBe('org_admin');
     expect((await me(cookie)).status).toBe(200);
   });
 
   it('each access change revokes again after a successful write (closes the window between revoke and write)', async () => {
-    const order: string[] = [];
-    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockImplementation(async () => { order.push('revoke'); return 0; });
-    const revokeMany = vi.spyOn(storage, 'revokeSessionsForUsers').mockImplementation(async () => { order.push('revoke'); return 0; });
+    // [kind, id]: revokes by user id (revokeSessionsForUsers: each id), writes by their first argument (user or org id)
+    const calls: Array<[string, string]> = [];
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockImplementation(async (userId: string) => { calls.push(['revoke', userId]); return 0; });
+    const revokeMany = vi.spyOn(storage, 'revokeSessionsForUsers').mockImplementation(async (ids: string[]) => {
+      for (const id of ids) calls.push(['revoke', id]);
+      return 0;
+    });
     const writes = ['updateUserOrganizationRole', 'removeUserFromOrganization', 'deactivateOrganization', 'updateUserRole'] as const;
     const spies = writes.map((name) => {
       const real = (storage[name] as (...args: any[]) => Promise<any>).bind(storage);
-      return vi.spyOn(storage, name).mockImplementation((async (...args: any[]) => { order.push('write'); return real(...args); }) as any);
+      return vi.spyOn(storage, name).mockImplementation((async (...args: any[]) => { calls.push(['write', args[0]]); return real(...args); }) as any);
     });
     try {
-      const run = async (label: string, action: () => Promise<unknown>) => {
-        order.length = 0;
+      // only the calls about this action's target (ignores stray timers such as zombie-session cleanups)
+      const run = async (label: string, targets: string[], action: () => Promise<unknown>) => {
+        calls.length = 0;
         await action();
-        expect(order, label).toEqual(['revoke', 'write', 'revoke']);
+        expect(calls.filter(([, id]) => targets.includes(id)).map(([kind]) => kind), label).toEqual(['revoke', 'write', 'revoke']);
       };
       const a = await setup('twicerole');
-      await run('role change', () => request(app).put(`/api/organizations/${a.org}/users/${a.b.id}/role`).set('Cookie', a.adminSession).send({ role: 'coach' }));
+      const aAdmin = await login(a.orgAdmin);
+      await run('role change', [a.b.id], () => request(app).put(`/api/organizations/${a.org}/users/${a.b.id}/role`).set('Cookie', aAdmin).send({ role: 'coach' }));
       const c = await setup('twicerm');
-      await run('assignRole', () => RoleManager.assignRole(c.orgAdmin.id, c.b.id, 'coach' as any, c.org, '127.0.0.1'));
+      await run('assignRole', [c.b.id], () => RoleManager.assignRole(c.orgAdmin.id, c.b.id, 'coach' as any, c.org, '127.0.0.1'));
       const d = await setup('twiceremove');
-      await run('membership removal', () => request(app).delete(`/api/organizations/${d.org}/users/${d.b.id}`).set('Cookie', d.adminSession));
+      const dAdmin = await login(d.orgAdmin);
+      await run('membership removal', [d.b.id], () => request(app).delete(`/api/organizations/${d.org}/users/${d.b.id}`).set('Cookie', dAdmin));
       const e = await setup('twicedeact');
-      await run('org deactivation', () => request(app).patch(`/api/organizations/${e.org}/status`).set('Cookie', adminCookie).send({ isActive: false }));
+      const eAdmin = await login(siteAdmin);
+      // the org is the write's target; the member's revokes come before and after it
+      const kinds: string[] = [];
+      calls.length = 0;
+      await request(app).patch(`/api/organizations/${e.org}/status`).set('Cookie', eAdmin).send({ isActive: false });
+      for (const [kind, id] of calls) if (id === e.org || id === e.b.id) kinds.push(kind);
+      expect(kinds, 'org deactivation').toEqual(['revoke', 'write', 'revoke']);
     } finally {
       for (const spy of [revoke, revokeMany, ...spies]) spy.mockRestore();
     }
+  });
+
+  it('a failing revoke AFTER the write does not fail the request: the change and its audit row stay', async () => {
+    const audited = async (action: string, resourceId: string) =>
+      (await db.select().from(auditLogs).where(sql`${auditLogs.action} = ${action} and ${auditLogs.resourceId} = ${resourceId}`)).length;
+    const failSecond = (name: 'revokeAllUserSessions' | 'revokeSessionsForUsers') => {
+      const real = (storage[name] as (...args: any[]) => Promise<number>).bind(storage);
+      return vi.spyOn(storage, name)
+        .mockImplementationOnce(real as any)
+        .mockRejectedValueOnce(new Error('post-write revoke failed'));
+    };
+
+    const a = await setup('postrole');
+    const aAdmin = await login(a.orgAdmin);
+    let spy = failSecond('revokeAllUserSessions');
+    try {
+      expect((await request(app).put(`/api/organizations/${a.org}/users/${a.b.id}/role`).set('Cookie', aAdmin).send({ role: 'coach' })).status).toBe(200);
+    } finally { spy.mockRestore(); }
+    expect(await roleOf(a.b.id, a.org)).toBe('coach');
+    expect(await audited('user_role_updated', a.b.id)).toBe(1);
+
+    const c = await setup('postrm');
+    spy = failSecond('revokeAllUserSessions');
+    try {
+      expect((await RoleManager.assignRole(c.orgAdmin.id, c.b.id, 'coach' as any, c.org, '127.0.0.1')).success).toBe(true);
+    } finally { spy.mockRestore(); }
+    expect(await roleOf(c.b.id, c.org)).toBe('coach');
+
+    const d = await setup('postremove');
+    const dAdmin = await login(d.orgAdmin);
+    spy = failSecond('revokeAllUserSessions');
+    try {
+      expect((await request(app).delete(`/api/organizations/${d.org}/users/${d.b.id}`).set('Cookie', dAdmin)).status).toBe(200);
+    } finally { spy.mockRestore(); }
+    expect(await roleOf(d.b.id, d.org)).toBeUndefined();
+
+    const e = await setup('postdeact');
+    const eAdmin = await login(siteAdmin);
+    const spyMany = failSecond('revokeSessionsForUsers');
+    try {
+      expect((await request(app).patch(`/api/organizations/${e.org}/status`).set('Cookie', eAdmin).send({ isActive: false })).status).toBe(200);
+    } finally { spyMany.mockRestore(); }
+    const [row] = await db.select({ isActive: organizations.isActive }).from(organizations).where(eq(organizations.id, e.org));
+    expect(row.isActive).toBe(false);
+    expect(await audited('organization_deactivated', e.org)).toBe(1);
+  });
+
+  it('removing one of two org admins revokes inside the removal; a concurrent second removal is refused without signing out', async () => {
+    const org = await mkOrg('twoadmins');
+    const a1 = await mkUser('twoadmins1');
+    const a2 = await mkUser('twoadmins2');
+    await join(a1.id, org, 'org_admin');
+    await join(a2.id, org, 'org_admin');
+    const c1 = await login(a1);
+    const c2 = await login(a2);
+    const actor = await login(siteAdmin);
+    const [r1, r2] = await Promise.all([
+      request(app).delete(`/api/organizations/${org}/users/${a1.id}`).set('Cookie', actor),
+      request(app).delete(`/api/organizations/${org}/users/${a2.id}`).set('Cookie', actor),
+    ]);
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([200, 409]);
+    const removed = r1.status === 200 ? { cookie: c1, id: a1.id } : { cookie: c2, id: a2.id };
+    const kept = r1.status === 200 ? { cookie: c2, id: a2.id } : { cookie: c1, id: a1.id };
+    expect(await roleOf(removed.id, org)).toBeUndefined();
+    expect(await roleOf(kept.id, org)).toBe('org_admin');
+    expect((await me(removed.cookie)).status).toBe(401);
+    expect((await me(kept.cookie)).status).toBe(200);
   });
 
   it('organization deactivation: if revoking fails the organization stays active (500)', async () => {
     const { org, cookie } = await setup('orddeact');
     const revoke = vi.spyOn(storage, 'revokeSessionsForUsers').mockRejectedValueOnce(new Error('revoke failed'));
     try {
-      expect((await request(app).patch(`/api/organizations/${org}/status`).set('Cookie', adminCookie).send({ isActive: false })).status).toBe(500);
+      expect((await request(app).patch(`/api/organizations/${org}/status`).set('Cookie', await login(siteAdmin)).send({ isActive: false })).status).toBe(500);
     } finally { revoke.mockRestore(); }
     const [row] = await db.select({ isActive: organizations.isActive }).from(organizations).where(eq(organizations.id, org));
     expect(row.isActive).toBe(true);
