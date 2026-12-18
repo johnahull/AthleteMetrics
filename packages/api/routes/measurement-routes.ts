@@ -19,7 +19,6 @@ import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import {
   getOrgRole,
   isMeasurementWriterRole,
-  writerOrgIds,
   canVerifyMeasurement,
   canUseBatchEndpoint,
   canQueryCrossOrganization,
@@ -979,7 +978,10 @@ export function registerMeasurementRoutes(app: Express) {
       let writerOrganizations: Set<string> | undefined;
       if (!isSiteAdmin(user)) {
         const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
-        writerOrganizations = await writerOrgIds(user, memberships.map((m: { organizationId: string }) => m.organizationId));
+        // Same rule as writerOrgIds / getOrgRole, on the memberships just loaded (one query, not two)
+        writerOrganizations = new Set(
+          memberships.filter((m: { role: string }) => isMeasurementWriterRole(m.role)).map((m: { organizationId: string }) => m.organizationId),
+        );
         if (writerOrganizations.size === 0) {
           return res.status(403).json({ message: "Only coaches and administrators can verify measurements" });
         }
