@@ -9,6 +9,7 @@ import type { User, InsertUser } from "@shared/schema";
 import { z } from "zod";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { verifyUserPassword } from "../auth/pending-password";
+import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface UserFilters {
   organizationId?: string;
@@ -204,8 +205,11 @@ export class UserService extends BaseService {
         throw new Error("Cannot deactivate your own account");
       }
 
-      const updated = await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      // Deactivating: sign them out first, so a failed revoke changes nothing, and again after the write
+      // (best-effort) for a session saved in between
       if (!isActive) await this.storage.revokeAllUserSessions(userId);
+      const updated = await this.storage.updateUser(userId, { isActive: isActive ? true : false });
+      if (!isActive) await revokeAfterWrite(() => this.storage.revokeAllUserSessions(userId));
       return updated;
     } catch (error) {
       console.error("UserService.updateUserStatus:", error);

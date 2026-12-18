@@ -213,6 +213,40 @@ describe('every access change revokes the user\'s sessions', () => {
     expect(rows[0].sid).toBe(sidOf(cookie));
   });
 
+  it('deactivation revokes before and after the write; reactivation does not revoke', async () => {
+    const b = await mkUser('deactorder');
+    const calls: Array<[string, string]> = [];
+    const realRevoke = storage.revokeAllUserSessions.bind(storage);
+    const realUpdate = storage.updateUser.bind(storage);
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockImplementation(async (id: string, opts?: any) => { calls.push(['revoke', id]); return realRevoke(id, opts); });
+    const update = vi.spyOn(storage, 'updateUser').mockImplementation((async (id: string, data: any) => { calls.push(['write', id]); return realUpdate(id, data); }) as any);
+    try {
+      const actor = await login(siteAdmin);
+      calls.length = 0;
+      expect((await request(app).put(`/api/users/${b.id}/status`).set('Cookie', actor).send({ isActive: false })).status).toBe(200);
+      expect(calls.filter(([, id]) => id === b.id).map(([k]) => k)).toEqual(['revoke', 'write', 'revoke']);
+      calls.length = 0;
+      expect((await request(app).put(`/api/users/${b.id}/status`).set('Cookie', actor).send({ isActive: true })).status).toBe(200);
+      expect(calls.filter(([, id]) => id === b.id).map(([k]) => k)).toEqual(['write']);
+    } finally {
+      revoke.mockRestore();
+      update.mockRestore();
+    }
+  });
+
+  it('deactivation: if revoking fails nothing is deactivated (500)', async () => {
+    const b = await mkUser('deactfail');
+    const cookie = await login(b);
+    const actor = await login(siteAdmin);
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await request(app).put(`/api/users/${b.id}/status`).set('Cookie', actor).send({ isActive: false })).status).toBe(500);
+    } finally { revoke.mockRestore(); }
+    const [row] = await db.select({ isActive: users.isActive }).from(users).where(eq(users.id, b.id));
+    expect(row.isActive).toBe(true);
+    expect((await me(cookie)).status).toBe(200);
+  });
+
   it('deactivating a user (PUT /api/users/:id/status) revokes their sessions', async () => {
     const b = await mkUser('deact');
     const cookie = await login(b);
