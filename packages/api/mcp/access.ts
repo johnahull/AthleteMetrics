@@ -22,16 +22,23 @@ export interface McpOrganization {
 const NOT_AVAILABLE = "That organization is not available for AI agent access";
 const ATHLETE_NOT_FOUND = "Athlete not found";
 
+/** The fields of a storage membership row this module reads: a renamed column fails the compile here, not silently */
+interface MembershipRow {
+  organizationId: string;
+  role: string;
+  organization?: { name: string; isActive: boolean; mcpEnabled: boolean; wellnessEnabled: boolean; sprintFvEnabled: boolean };
+}
+
 export async function mcpOrganizations(userId: string): Promise<McpOrganization[]> {
-  const memberships = (await storage.getUserOrganizations(userId)) ?? [];
+  const memberships = ((await storage.getUserOrganizations(userId)) ?? []) as MembershipRow[];
   return memberships
-    .filter((m: any) => (m.role === "coach" || m.role === "org_admin") && m.organization?.isActive === true && m.organization?.mcpEnabled === true)
-    .map((m: any) => ({
+    .filter((m) => (m.role === "coach" || m.role === "org_admin") && m.organization?.isActive === true && m.organization?.mcpEnabled === true)
+    .map((m) => ({
       id: m.organizationId,
-      name: m.organization.name,
-      role: m.role,
-      wellnessEnabled: m.organization.wellnessEnabled === true,
-      sprintFvEnabled: m.organization.sprintFvEnabled === true,
+      name: m.organization!.name,
+      role: m.role as McpOrganization["role"],
+      wellnessEnabled: m.organization!.wellnessEnabled === true,
+      sprintFvEnabled: m.organization!.sprintFvEnabled === true,
     }));
 }
 
