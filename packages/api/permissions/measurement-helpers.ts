@@ -136,7 +136,10 @@ export async function athleteOrgIds(athleteId: string): Promise<string[]> {
   return [
     ...new Set([
       // A team the athlete has left does not tie them to its organization
-      ...(athleteTeams ?? []).filter((t: any) => t.isActive !== false).map((t: any) => t.team.organizationId),
+      ...(athleteTeams ?? [])
+        .filter((t: any) => t.isActive !== false)
+        .map((t: any) => t.team.organizationId)
+        .filter((id: unknown): id is string => !!id),
       ...(memberships ?? []).map((m: any) => m.organizationId),
     ]),
   ];

@@ -16,6 +16,7 @@ import { z, ZodError } from "zod";
 import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { hasOrgRole } from "../permissions/index";
+import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Rate limiting for team endpoints
@@ -182,6 +183,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the new team's organization
       if (!(await hasOrgRole(user, targetOrgId, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: targetOrgId,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this organization" });
       }
 
@@ -223,6 +231,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -273,6 +288,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "org_admin"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin of this team's organization" });
       }
 
@@ -316,6 +338,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -357,6 +386,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -401,6 +437,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -447,6 +490,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -499,6 +549,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -575,6 +632,13 @@ export function registerTeamRoutes(app: Express) {
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
+        logAuthorizationFailure(user.id, 'write', 'team', {
+          attemptedOrgId: existingTeam.organization.id,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          route: req.path,
+          method: req.method,
+        });
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 

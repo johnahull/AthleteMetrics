@@ -245,9 +245,11 @@ export function registerSprintFvRoutes(app: Express) {
       try {
         const user = req.user as SessionUser;
         const profile = await sprintFvService.getById(req.params.id);
+        // Missing and not permitted answer the same 404, so only permitted callers learn that a profile exists
+        const notFound = () => res.status(404).json({ message: "Profile not found" });
 
         if (!profile) {
-          return res.status(404).json({ message: "Profile not found" });
+          return notFound();
         }
 
         // Only the submitter (still a coach in the profile's organization), an org_admin there, or a site admin can
@@ -259,7 +261,7 @@ export function registerSprintFvRoutes(app: Express) {
               (profile.submittedBy === user.id && (await hasOrgRole(user, profile.organizationId, 'coach')))
             : profile.submittedBy === user.id;
           if (!allowed) {
-            return res.status(403).json({ message: "Not authorized to delete this profile" });
+            return notFound();
           }
         }
 

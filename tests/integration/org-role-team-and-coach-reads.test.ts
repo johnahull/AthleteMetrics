@@ -35,6 +35,7 @@ vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
 });
 
 import { registerRoutes } from '../../packages/api/routes';
+import { storage } from '../../packages/api/storage';
 
 const PASSWORD = 'OrgRole3a123!';
 
@@ -232,6 +233,20 @@ describe('team writes and coach reads use the role in the data\'s organization',
       expect((await unarchive('coachAathleteB', id)).status).toBe(403);
       expect((await remove('coachAathleteB', id)).status).toBe(403);
       expect(await teamExists(id)).toBe(true);
+    });
+
+    it('a refused team write is recorded as an authorization failure', async () => {
+      const id = await newTeamB();
+      const spy = vi.spyOn(storage, 'createSecurityEvent').mockResolvedValue(undefined as any);
+      try {
+        expect((await update('coachAathleteB', id)).status).toBe(403);
+        expect((await addMember('coachAathleteB', id)).status).toBe(403);
+        expect((await remove('athleteAcoachB', id)).status).toBe(403);
+        const events = spy.mock.calls.map(([e]: any[]) => e);
+        expect(events.filter((e: any) => e.eventType === 'authorization_failed' && e.eventData.includes('"resource":"team"'))).toHaveLength(3);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('coach in A / athlete in B cannot add, update or remove members of a team of B', async () => {
@@ -511,7 +526,7 @@ describe('team writes and coach reads use the role in the data\'s organization',
 
     it('delete: a profile with no organization stays deletable by its submitter and a site admin only', async () => {
       const id = await seedProfile(coachB.id, null);
-      expect((await del('athleteAcoachB', id)).status).toBe(403);
+      expect((await del('athleteAcoachB', id)).status).toBe(404);
       expect((await del('coachB', id)).status).toBe(200);
       expect(await profileExists(id)).toBe(false);
       const id2 = await seedProfile(coachB.id, null);
@@ -520,13 +535,25 @@ describe('team writes and coach reads use the role in the data\'s organization',
 
     it('delete: a submitter who is only an athlete in the profile\'s organization may not', async () => {
       const id = await seedProfile(coachAathleteB.id);
-      expect((await del('coachAathleteB', id)).status).toBe(403);
+      expect((await del('coachAathleteB', id)).status).toBe(404);
+      expect(await profileExists(id)).toBe(true);
+    });
+
+    it('delete: a caller without access gets the same 404 for an existing and a missing profile', async () => {
+      const id = await seedProfile(coachB.id);
+      const missing = '00000000-0000-4000-8000-0000000000ff';
+      for (const who of ['aB', 'parentB']) {
+        const existing = await del(who, id);
+        const absent = await del(who, missing);
+        expect(existing.status, who).toBe(404);
+        expect({ status: existing.status, body: existing.body }, who).toEqual({ status: absent.status, body: absent.body });
+      }
       expect(await profileExists(id)).toBe(true);
     });
 
     it('delete: a coach who did not submit it may not; an org admin there and a site admin may', async () => {
       const id = await seedProfile(coachB.id);
-      expect((await del('athleteAcoachB', id)).status).toBe(403);
+      expect((await del('athleteAcoachB', id)).status).toBe(404);
       expect((await del('adminB', id)).status).toBe(200);
       const id2 = await seedProfile(coachB.id);
       expect((await del('siteAdmin', id2)).status).toBe(200);
