@@ -315,8 +315,9 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
   /**
    * Stop impersonation
    */
-  // Not requireAuth: the admin must be able to stop impersonating a user who was deactivated meanwhile, so only
-  // the admin's own row is re-checked here
+  // Not requireAuth: only the admin's own row is re-checked here, so stop still works when it is the first request
+  // after the impersonated user was deactivated or deleted. Any other request first ends the whole session, and
+  // the admin signs in again.
   const requireLiveAdminSession = async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (req.session?.user && !(await verifyLiveSession(req, { checkImpersonatedUser: false }))) {

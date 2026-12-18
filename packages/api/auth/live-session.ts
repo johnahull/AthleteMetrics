@@ -17,8 +17,9 @@ const LIVE_SESSION_CACHE_KEY = 'liveSession';
  * is copied into the session. A session without authenticatedAt (created before it existed) is not checked
  * against passwordChangedAt. No session user (anonymous, legacy admin): true.
  *
- * While impersonating, the impersonated user's row is checked too (inactive or deleted ends the session), unless
- * checkImpersonatedUser is false: stop-impersonation must still work when the target was deactivated meanwhile.
+ * While impersonating, the impersonated user's row is checked too: if that user was deactivated or deleted, the
+ * next request replaces the whole session, so the admin must sign in again. checkImpersonatedUser: false (only
+ * stop-impersonation) skips that check, which helps only when stop is the first request after the target died.
  */
 export async function verifyLiveSession(
   req: Request,

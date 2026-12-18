@@ -567,7 +567,18 @@ describe('per-request re-check of the session user', () => {
     }
   });
 
-  it('the admin can still stop impersonating a user who was deactivated meanwhile', async () => {
+  it('a request after the impersonated user was deactivated ends the whole session: stop then also gets 401', async () => {
+    const admin2 = await mkUser('impadmin5', { isSiteAdmin: true });
+    const target = await mkUser('imptarget5');
+    const cookie = await login(admin2);
+    expect((await request(app).post(`/api/admin/impersonate/${target.id}`).set('Cookie', cookie)).status).toBe(200);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, target.id));
+    expect((await authed(cookie, target.id)).status).toBe(401);
+    expect((await request(app).post('/api/admin/stop-impersonation').set('Cookie', cookie)).status).toBe(401);
+    expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('stop-impersonation as the first request after the impersonated user was deactivated still works', async () => {
     const admin2 = await mkUser('impadmin4', { isSiteAdmin: true });
     const target = await mkUser('imptarget4');
     const cookie = await login(admin2);
