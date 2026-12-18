@@ -167,6 +167,40 @@ export interface SprintSummary {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Keys of the cells holding the fastest time of their column, compared at the displayed 2 dp. Every tied cell is
+ * kept (the PR badge and fly tiles keep one run on a tie; this marker does not). A lone value is its column's best.
+ */
+export function bestCellKeys(cells: { key: string; column: string; time: number }[]): Set<string> {
+  const byColumn = new Map<string, { key: string; time: number }[]>();
+  for (const { key, column, time } of cells) byColumn.set(column, [...(byColumn.get(column) ?? []), { key, time: round2(time) }]);
+  const keys = new Set<string>();
+  for (const group of byColumn.values()) {
+    const best = Math.min(...group.map(c => c.time));
+    for (const c of group) if (c.time === best) keys.add(c.key);
+  }
+  return keys;
+}
+
+/** Cells (`${run.key}|${from}-${to}`) holding the best time of their interval column across every run given; pooled runs have no intervals */
+export function bestIntervalKeys(runs: SprintRun[]): Set<string> {
+  return bestCellKeys(
+    runs.flatMap(run => run.intervals.map(i => ({ key: `${run.key}|${i.from}-${i.to}`, column: `${i.from}-${i.to}`, time: i.time }))),
+  );
+}
+
+/** Cells (`${run.key}|${distance}`) holding the best time of their gate column across every run given */
+export function bestGateKeys(runs: SprintRun[]): Set<string> {
+  return bestCellKeys(
+    runs.flatMap(run => run.gates.map(g => ({ key: `${run.key}|${g.distance}`, column: String(g.distance), time: g.time }))),
+  );
+}
+
+/** `bestCellKeys` for a Top mph column: the highest wins, compared at the displayed 1 dp; cells without a speed are skipped */
+export function bestMphCellKeys(cells: { key: string; mph: number | null }[]): Set<string> {
+  return bestCellKeys(cells.flatMap(c => (c.mph === null ? [] : [{ key: c.key, column: 'mph', time: -Number(c.mph.toFixed(1)) }])));
+}
+
 /** Best of a group of timed runs (newest first), with the change since the oldest one */
 function bestOf<T extends { time: number; date: string }>(group: T[]) {
   const best = group.reduce((a, b) => (b.time < a.time ? b : a));

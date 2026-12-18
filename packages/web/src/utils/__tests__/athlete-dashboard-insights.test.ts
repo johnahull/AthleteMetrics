@@ -11,6 +11,7 @@ import {
   filterBestPerDate,
   noiseBand,
   orderMetricsByRecency,
+  metricsNewestFirst,
   summarizeLastSession,
   summarizeFourWeeks,
 } from '../athlete-dashboard-utils';
@@ -323,5 +324,44 @@ describe('calendar-day ordering west of UTC', () => {
       m('FLY10_TIME', 1, '2026-11-29'),
       m('FLY10_TIME', 2, '2026-11-30'),
     ])).toEqual([1, 2, 3]);
+  });
+});
+
+describe('metricsNewestFirst', () => {
+  it('lists every metric newest test day first, stale ones last', () => {
+    const rows = [
+      { metric: 'DASH_40YD', date: '2020-01-01' },
+      { metric: 'FLY10_TIME', date: '2026-12-13' },
+      { metric: 'VERTICAL_JUMP', date: '2026-12-01' },
+    ];
+    expect(metricsNewestFirst(rows, '2026-12-13')).toEqual(['FLY10_TIME', 'VERTICAL_JUMP', 'DASH_40YD']);
+  });
+});
+
+describe('orderMetricsByRecency same-day ties', () => {
+  it('puts the metric saved last first when several were tested the same day', () => {
+    const rows = [
+      { metric: 'DASH_40YD', date: '2026-12-13', createdAt: '2026-12-13T15:00:00Z' },
+      { metric: 'FLY10_TIME', date: '2026-12-13', createdAt: '2026-12-13T16:30:00Z' },
+      { metric: 'AGILITY_5105', date: '2026-12-13', createdAt: '2026-12-13T14:00:00Z' },
+    ];
+    expect(orderMetricsByRecency(rows, 180, '2026-12-13').recent).toEqual(['FLY10_TIME', 'DASH_40YD', 'AGILITY_5105']);
+  });
+});
+
+describe('orderMetricsByRecency tiebreak uses the newest day only', () => {
+  it('ignores when an older row of the metric was saved', () => {
+    const rows = [
+      // DASH was tested a week earlier but its old row was entered late: it must not win today's tie
+      { metric: 'DASH_40YD', date: '2026-12-13', createdAt: '2026-12-13T14:00:00Z' },
+      { metric: 'DASH_40YD', date: '2026-12-06', createdAt: '2026-12-13T18:00:00Z' },
+      { metric: 'FLY10_TIME', date: '2026-12-13', createdAt: '2026-12-13T16:00:00Z' },
+    ];
+    expect(orderMetricsByRecency(rows, 180, '2026-12-13').recent).toEqual(['FLY10_TIME', 'DASH_40YD']);
+  });
+
+  it('does not throw on an unreadable createdAt', () => {
+    const rows = [{ metric: 'FLY10_TIME', date: '2026-12-13', createdAt: 'not a date' }];
+    expect(orderMetricsByRecency(rows, 180, '2026-12-13').recent).toEqual(['FLY10_TIME']);
   });
 });

@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { FourWeekRecapCard } from '@/components/athlete/FourWeekRecapCard';
+import { GROWTH_NOTE, SNAPSHOT_NOTE } from '@/utils/athlete-dashboard-utils';
 
 const LABELS: Record<string, string> = {
   FLY10_TIME: '10-Yard Fly',
@@ -51,6 +52,23 @@ describe('FourWeekRecapCard', () => {
       'Compared with the 4 weeks before: 1 better, 1 about the same, 1 lower.',
     );
     expect(screen.getByTestId('four-week-recap-biggest-gain')).toHaveTextContent('Biggest gain: 10-Yard Fly (0.1 s faster).');
+  });
+
+  it('puts the one-snapshot note under a lower count, with the growth note only for a confirmed youth', () => {
+    const { rerender } = render(<FourWeekRecapCard measurements={measurements} today={today} />);
+    expect(screen.getByTestId('four-week-recap-note')).toHaveTextContent(SNAPSHOT_NOTE);
+    expect(screen.getByTestId('four-week-recap-note')).not.toHaveTextContent(GROWTH_NOTE);
+
+    rerender(<FourWeekRecapCard measurements={measurements} today={today} isYouth />);
+    expect(screen.getByTestId('four-week-recap-note')).not.toHaveTextContent(GROWTH_NOTE);
+
+    rerender(<FourWeekRecapCard measurements={measurements} today={today} isYouth ageConfirmed />);
+    expect(screen.getByTestId('four-week-recap-note')).toHaveTextContent(`${SNAPSHOT_NOTE} ${GROWTH_NOTE}`);
+  });
+
+  it('has no note when nothing is lower', () => {
+    render(<FourWeekRecapCard measurements={[m('FLY10_TIME', 1.3, '2026-11-27', 's')]} today={today} />);
+    expect(screen.queryByTestId('four-week-recap-note')).not.toBeInTheDocument();
   });
 
   it('leaves zero buckets out of the comparison sentence', () => {

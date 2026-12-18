@@ -211,8 +211,10 @@ ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_action_valid CHECK (action IN (
     -- MCP server (migration 0196)
     'org_mcp_enabled',                 -- routes/organization-routes.ts
     'org_mcp_disabled',                -- routes/organization-routes.ts
-    'mcp_tool_call'                    -- mcp/tools.ts
+    'mcp_tool_call',                   -- mcp/tools.ts
+    'api_token_created',               -- routes/api-token-routes.ts
+    'api_token_revoked'                -- routes/api-token-routes.ts
 ));
 
 COMMENT ON CONSTRAINT audit_logs_action_valid ON audit_logs IS
-  'Valid audit log actions: list of 0183 plus org_mcp_enabled, org_mcp_disabled, mcp_tool_call (migration 0196).';
+  'Valid audit log actions: list of 0183 plus org_mcp_enabled, org_mcp_disabled, mcp_tool_call, api_token_created, api_token_revoked (migration 0196).';

@@ -8,6 +8,7 @@
  */
 
 import crypto from "crypto";
+import { isPlaceholderEmail } from "@shared/email-utils";
 import { and, eq, exists, gt, isNull, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -156,7 +157,7 @@ export async function authenticateApiToken(rawToken: string): Promise<Authentica
       username: user.username,
       firstName: user.firstName,
       lastName: user.lastName,
-      email: user.emails?.[0] || `${user.username}@temp.local`,
+      email: user.emails?.find((address) => !isPlaceholderEmail(address)) || `${user.username}@temp.local`,
       role: context.role,
       isSiteAdmin: false,
       primaryOrganizationId: context.primaryOrganizationId,

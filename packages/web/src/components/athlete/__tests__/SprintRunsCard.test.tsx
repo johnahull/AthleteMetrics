@@ -98,6 +98,57 @@ describe('SprintRunsCard', () => {
     expect(rows[1].querySelectorAll('[data-faster="true"]')).toHaveLength(0);
   });
 
+  describe('best segment marker', () => {
+    const best = (row: Element) => Array.from(row.querySelectorAll<HTMLElement>('[data-best="true"]'));
+
+    it('stars the best time of each interval column, with a text alternative', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      const rows = screen.getAllByRole('row').slice(1);
+      // The cells are also faster than the older run, so the ▼ text follows
+      expect(best(rows[0]).map(c => c.textContent?.match(/^\d+\.\d+, best/)?.[0])).toEqual([
+        '1.85, best', '3.15, best', '4.35, best', '5.49, best', '1.30, best', '1.20, best', '1.14, best', '17.9, best',
+      ]);
+      expect(best(rows[1])).toHaveLength(0);
+      expect(best(rows[0])[0]).toHaveAttribute('title', 'All-time best');
+    });
+
+    it('can sit on a cell that is also faster than the previous run', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      const cells = best(screen.getAllByRole('row')[1]);
+      const cell = cells[cells.length - 2]; // the last interval, before Top mph
+      expect(cell).toHaveAttribute('data-faster', 'true');
+    });
+
+    it('stars the gate of a pooled (typed-in) row, which has no interval or Top mph', () => {
+      render(<SprintRunsCard measurements={[...NEW, m({ metric: 'DASH_10YD', value: 1.5, date: '2026-10-20' })]} />);
+      const pooled = screen.getAllByRole('row')[1];
+      expect(best(pooled).map(c => c.textContent)).toEqual(['1.50, best']);
+    });
+
+    it('stars nothing in a report', () => {
+      render(<SprintRunsCard reportMode measurements={[...OLD, ...NEW]} />);
+      expect(document.querySelector('[data-best]')).toBeNull();
+    });
+
+    it('stars every filled column of a lone run, Top mph included', () => {
+      render(<SprintRunsCard measurements={NEW} />);
+      expect(document.querySelectorAll('[data-best="true"]')).toHaveLength(8);
+      expect(document.querySelectorAll('[data-best="true"][data-column="top-mph"]')).toHaveLength(1);
+    });
+
+    it('keeps the best of all runs, so a shown run is not starred when the best is outside the range', () => {
+      render(<SprintRunsCard measurements={[...dash40('best', '2025-01-01', [1.8, 2.9, 4.0, 5.0]), ...NEW]} />);
+      const rows = screen.getAllByRole('row').slice(1);
+      expect(rows).toHaveLength(1);
+      expect(best(rows[0])).toHaveLength(0);
+    });
+
+    it('explains the star in the hint', () => {
+      render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
+      expect(screen.getByText(/★ marks the all-time best in each column/)).toBeInTheDocument();
+    });
+  });
+
   it('shows 50 and 60 yd columns only when the athlete has a 60 yd run', () => {
     const { unmount } = render(<SprintRunsCard measurements={[...OLD, ...NEW]} />);
     for (const name of ['50 yd', '60 yd']) expect(screen.queryByRole('columnheader', { name })).not.toBeInTheDocument();
@@ -235,7 +286,7 @@ describe('SprintRunsCard', () => {
       expect(screen.getByRole('columnheader', { name: 'Top 10 yd mph' })).toBeInTheDocument();
       const rows = screen.getAllByRole('row').slice(1);
       // NEW: 30–40 in 1.14 s; OLD: 30–40 in 1.19 s
-      expect(topCell(rows[0])).toBe('17.9');
+      expect(topCell(rows[0])).toBe('17.9, best');
       expect(topCell(rows[1])).toBe('17.2');
     });
 
@@ -243,7 +294,7 @@ describe('SprintRunsCard', () => {
       render(<SprintRunsCard measurements={dash40('m', '2026-10-18', [1.9, 3.2, 4.4, 5.6], 'M')} />);
       expect(screen.getByRole('columnheader', { name: 'Top 10 m mph' })).toBeInTheDocument();
       // 10 m in 1.2 s
-      expect(topCell(screen.getAllByRole('row')[1])).toBe('18.6');
+      expect(topCell(screen.getAllByRole('row')[1])).toBe('18.6, best');
     });
 
     it('shows a dash for a run whose only segment is not 10 yd wide (5–10, 10–40)', () => {

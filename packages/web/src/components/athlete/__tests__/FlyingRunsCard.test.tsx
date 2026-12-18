@@ -60,6 +60,7 @@ const KEY = 'athletemetrics:card-collapsed:flying-runs';
 
 const tile = (label: string) => screen.getByRole('group', { name: label });
 const historyRows = () => within(screen.getByRole('table', { name: 'Fly drill history' })).getAllByRole('row').slice(1);
+const bestCells = () => Array.from(document.querySelectorAll<HTMLElement>('[data-best="true"]:not([data-column="top"])')).map(c => `${c.dataset.column}:${c.textContent}`).sort();
 
 describe('FlyingRunsCard', () => {
   // Per test: vitest.setup.ts restores real timers after every test, so a beforeAll fake clock covered only the first
@@ -231,6 +232,54 @@ describe('FlyingRunsCard', () => {
     for (const row of rows) expect(within(row).getByText('Oct 9, 2026')).toBeInTheDocument();
     expect(screen.getByText('Manual entry')).toBeInTheDocument();
     expect(screen.getByText('Photo')).toBeInTheDocument();
+  });
+
+  describe('best segment marker', () => {
+    it('stars the best leg of each segment column; a Flying 20 split and a single fly share a column', () => {
+      // 20–30: a 1.03 beats z 1.06   30–40: b 0.99 beats a 1.00, c 1.01, z 1.04
+      render(<FlyingRunsCard measurements={ALL} />);
+      expect(bestCells()).toEqual(['20-30:1.03, best', '30-40:0.99, best']);
+      expect(document.querySelector('[data-best="true"]')).toHaveAttribute('title', expect.stringContaining('All-time best'));
+    });
+
+    it('keeps the best of all runs: a shown rep is not starred when a faster one is outside the range', () => {
+      render(<FlyingRunsCard measurements={[...ALL, m({ metric: 'FLY10_TIME_RI30', value: 0.95, date: '2025-09-30', runId: 'y' })]} />);
+      expect(bestCells()).toEqual(['20-30:1.03, best']);
+    });
+
+    it('stars a typed-in (manual) fly: it is laser-timed and entered by hand', () => {
+      render(<FlyingRunsCard measurements={[...ALL, m({ metric: 'FLY10_TIME_RI30', value: 0.8, date: '2026-12-03', source: 'manual' })]} />);
+      expect(bestCells()).toEqual(['20-30:1.03, best', '30-40:0.80, best']);
+    });
+
+    it('stars the best in a column made only of manual entries', () => {
+      const manual = (value: number, date: string) => m({ metric: 'FLY10_TIME', value, date, source: 'manual' });
+      render(<FlyingRunsCard measurements={[manual(1.14, '2026-01-14'), manual(1.13, '2025-12-19'), manual(1.15, '2025-12-19')]} />);
+      expect(bestCells()).toEqual(['20-30:1.13, best']);
+    });
+
+    it('stars the best Top mph, in meters too', () => {
+      const { unmount } = render(<FlyingRunsCard measurements={ALL} />);
+      expect(document.querySelectorAll('[data-best="true"][data-column="top"]')).toHaveLength(1);
+      unmount();
+      render(<FlyingRunsCard measurements={[...METERS, m({ metric: 'FLY10M_TIME', value: 1.1, date: '2026-11-01', runId: 'mn' })]} />);
+      expect(document.querySelectorAll('[data-best="true"]')).toHaveLength(1);
+    });
+
+    it('explains the star in the yards legend', () => {
+      render(<FlyingRunsCard measurements={ALL} />);
+      expect(screen.getByText(/★ marks the all-time best in each segment and Top mph column/)).toBeInTheDocument();
+    });
+
+    it('stars a lone fly', () => {
+      render(<FlyingRunsCard measurements={[m({ metric: 'FLY10_TIME_RI30', value: 1.0, date: '2026-12-02', runId: 'p' })]} />);
+      expect(bestCells()).toEqual(['30-40:1.00, best']);
+    });
+
+    it('keeps the star on the same line as the time', () => {
+      render(<FlyingRunsCard measurements={ALL} />);
+      expect(document.querySelector('[data-best="true"]')).toHaveClass('whitespace-nowrap');
+    });
   });
 
   it('range-filters only the history and offers all time when the range is empty', async () => {
