@@ -51,7 +51,7 @@ export type OrgAdminSettings = {
   aiEnabled?: boolean;
   /** AI agent (MCP) access; turning it on needs mcpNoticeAccepted: true */
   mcpEnabled?: boolean;
-  mcpNoticeAccepted?: boolean;
+  mcpNoticeAccepted?: true;
   wellnessEnabled?: boolean;
   eventsEnabled?: boolean;
   brandLogoUrl?: string | null;

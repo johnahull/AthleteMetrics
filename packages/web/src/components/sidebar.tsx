@@ -257,6 +257,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     navigation = navigation.filter(item => item.name !== "Wellness");
   }
 
+  // The AI review queue only matters once the organization has turned AI agent access on
+  if (organization?.mcpEnabled !== true) {
+    navigation = navigation.filter(item => item.name !== "Pending AI Entries");
+  }
+
   // Filter out Events link if events module is disabled for organization
   const eventsEnabled = organization?.eventsEnabled ?? false;
   if (!eventsEnabled) {
