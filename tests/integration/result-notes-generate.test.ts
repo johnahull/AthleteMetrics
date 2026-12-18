@@ -209,6 +209,7 @@ describe('POST /api/reports/:id/result-notes/generate', () => {
     const res = await gen(u.coach, r.id);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ai_consent_required');
+    expect(res.body.reason).toBe('minor_without_ai_consent');
     expect(generateResultNotes).not.toHaveBeenCalled();
   });
 

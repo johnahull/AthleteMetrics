@@ -19,6 +19,7 @@ import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { storage } from '../storage';
 import { db } from '../db';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
+import { verifyLiveSession } from '../auth/live-session';
 
 // Rate limiter for export request endpoint (strict — prevents export enumeration)
 const exportRequestLimiter = rateLimit({
@@ -73,7 +74,8 @@ export function registerCoppaExportRoutes(app: Express) {
    */
   app.post('/api/coppa/data-export/request', exportRequestLimiter, async (req, res) => {
     try {
-      const isAuthenticated = !!req.session.user;
+      // A session the live check rejects (deactivated, deleted, password changed) counts as anonymous
+      const isAuthenticated = !!req.session.user && await verifyLiveSession(req);
 
       if (isAuthenticated) {
         // ---- Authenticated path ----

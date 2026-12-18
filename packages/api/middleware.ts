@@ -1,5 +1,6 @@
 import { storage } from "./storage";
 import { isSiteAdmin } from "@shared/auth-utils";
+import { verifyLiveSession } from "./auth/live-session";
 import type { Request, Response, NextFunction } from "express";
 import { getCachedUserOrganizations } from "./helpers/cached-org-access";
 import { logAuthorizationFailure } from "./helpers/audit-logging";
@@ -49,14 +50,18 @@ const canAccessOrganization = async (req: Request, user: SessionUser, organizati
 };
 
 // Base authentication middleware
-export const requireAuth = (req: Request, res: Response, next: NextFunction) => {
-  const sessionUser = req.session?.user;
-  const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
-  if (!user) {
-    return res.status(401).json({ message: "Not authenticated" });
+export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const sessionUser = req.session?.user;
+    const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
+    if (!user || !(await verifyLiveSession(req))) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    req.user = user as Express.User;
+    next();
+  } catch (error) {
+    next(error);
   }
-  req.user = user as Express.User;
-  next();
 };
 
 // Site admin only middleware
@@ -65,7 +70,13 @@ export const requireSiteAdmin = async (req: Request, res: Response, next: NextFu
   const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
 
   // Check authentication first (return 401 if not authenticated)
-  if (!user) {
+  let live: boolean;
+  try {
+    live = !!user && await verifyLiveSession(req);
+  } catch (error) {
+    return next(error);
+  }
+  if (!user || !live) {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
