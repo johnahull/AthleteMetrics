@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestGateKeys,
+  bestIntervalKeys,
+  bestMphCellKeys,
   describeInterval,
   filterRunsByRange,
   groupSprintRuns,
@@ -489,5 +492,64 @@ describe('summarizeWindowChange', () => {
     ];
     const c = change([...m30('a', '2026-01-10', 4.4), ...m30('b', '2026-02-10', 4.2)], 'M');
     expect(c).toMatchObject({ distance: 30, first: { time: 4.4 }, recent: { time: 4.2 }, withinNoise: false });
+  });
+});
+
+describe('bestIntervalKeys', () => {
+  const runsOf = (...sets: SprintRunMeasurement[][]) => groupSprintRuns(sets.flat(), 'YD');
+  const keyOf = (runs: ReturnType<typeof runsOf>, date: string, interval: string) =>
+    `${runs.find(r => r.date === date)!.key}|${interval}`;
+
+  it('marks the fastest run in each interval column, per column', () => {
+    // A: 1.30 / 1.20 / 1.14   B: 1.40 / 1.30 / 1.10
+    const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), dash40('b', '2026-09-01', [1.9, 3.3, 4.6, 5.7]));
+    expect(bestIntervalKeys(runs)).toEqual(
+      new Set([keyOf(runs, '2026-10-17', '10-20'), keyOf(runs, '2026-10-17', '20-30'), keyOf(runs, '2026-09-01', '30-40')]),
+    );
+  });
+
+  it('marks every run that ties for the best', () => {
+    const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), dash40('b', '2026-09-01', [1.9, 3.2, 4.5, 5.7]));
+    const keys = bestIntervalKeys(runs);
+    expect(keys.has(keyOf(runs, '2026-10-17', '10-20'))).toBe(true);
+    expect(keys.has(keyOf(runs, '2026-09-01', '10-20'))).toBe(true);
+  });
+
+  it('compares at the displayed 2 dp', () => {
+    // 1.304 shows as 1.30, the same as 1.30
+    const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), dash40('b', '2026-09-01', [1.9, 3.204, 4.5, 5.7]));
+    expect(bestIntervalKeys(runs).has(keyOf(runs, '2026-09-01', '10-20'))).toBe(true);
+  });
+
+  it('marks a lone value as its column best', () => {
+    expect(bestIntervalKeys(runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]))).size).toBe(3);
+  });
+
+  it('ignores pooled runs, which have no intervals', () => {
+    const pooled = [m({ metric: 'DASH_40YD', value: 5.0, date: '2026-10-20' })];
+    const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), pooled);
+    expect(runs.some(r => r.pooled)).toBe(true);
+    expect([...bestIntervalKeys(runs)].some(k => k.startsWith('pool|'))).toBe(false);
+  });
+});
+
+describe('bestGateKeys', () => {
+  it('marks the fastest time of each gate column, counting pooled runs', () => {
+    const pooled = [m({ metric: 'DASH_10YD', value: 1.7, date: '2026-10-20' })];
+    const runs = groupSprintRuns(
+      [...dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), ...dash40('b', '2026-09-01', [1.9, 3.1, 4.6, 5.7]), ...pooled],
+      'YD',
+    );
+    const key = (date: string, d: number) => `${runs.find(r => r.date === date)!.key}|${d}`;
+    expect(bestGateKeys(runs)).toEqual(
+      new Set([key('2026-10-20', 10), key('2026-09-01', 20), key('2026-10-17', 30), key('2026-10-17', 40)]),
+    );
+  });
+});
+
+describe('bestMphCellKeys', () => {
+  it('marks the highest speed at the displayed 1 dp and skips cells without one', () => {
+    const cells = [{ key: 'a', mph: 17.91 }, { key: 'b', mph: 17.94 }, { key: 'c', mph: 16 }, { key: 'd', mph: null }];
+    expect(bestMphCellKeys(cells)).toEqual(new Set(['a', 'b']));
   });
 });

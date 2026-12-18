@@ -3,10 +3,10 @@
  *
  * Displays the athlete's dynamic performance data (verified results only):
  * - Welcome hero with streak tracking
+ * - 4-week recap
  * - Last session in plain sentences
  * - Metric progress cards, most recently tested first; tests older than 180 days collapsed;
  *   each says where the best result stands (tier / peers at 14+, above or below average under 14)
- * - 4-week recap
  * - Goal tracking in main area
  * - Achievements, peer comparison (14+ only) and wellness status (compact row)
  *
@@ -265,6 +265,9 @@ export default function MyDashboardPage() {
       {/* Pending Tasks Banner - shows wellness questionnaires to complete */}
       {isWellnessEnabled && <PendingTasksBanner />}
 
+      {/* Rolling 4-week recap */}
+      <FourWeekRecapCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
+
       {/* Last session in plain sentences */}
       <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
 
@@ -292,9 +295,6 @@ export default function MyDashboardPage() {
           </CollapsibleContent>
         </Collapsible>
       )}
-
-      {/* Rolling 4-week recap */}
-      <FourWeekRecapCard measurements={dashboardData.measurements} />
 
       <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} measurements={dashboardData.measurements} canAdd={false} />
 
