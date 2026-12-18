@@ -14,8 +14,10 @@
  *   Permission,
  * } from '../permissions';
  *
- * // Permission-based (legacy)
- * router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+ * // Role in the row's organization, checked in the handler (requirePermission only sees the primary organization)
+ * router.post('/teams', requireAuth, async (req, res) => {
+ *   if (!(await hasOrgRole(req.session.user!, req.body.organizationId, 'coach'))) return res.status(403).json(...);
+ * });
  *
  * // Role-based
  * router.get('/admin', requireAuth, requireRole('org_admin'), handler);

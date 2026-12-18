@@ -13,8 +13,7 @@ import { requireSprintFvEnabled } from "../middleware/require-sprint-fv-enabled"
 import { SprintFvService, SprintFvValidationError } from "../services/sprint-fv-service";
 import { generateSprintFvProfileSchema, sprintFvProfileQuerySchema } from "../validation/sprint-fv-validation";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
-import { storage } from "../storage";
-import { isAthleteReader } from "../permissions/measurement-helpers";
+import { athleteOrgIds, hasOrgRole, isAthleteReader, readerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 const sprintFvService = new SprintFvService();
@@ -68,9 +67,18 @@ export function registerSprintFvRoutes(app: Express) {
           return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
         }
 
+        // The athlete themselves and site admins keep the primary organization; a coach reads the sessions of the
+        // organization where they are coach / org admin (not their primary one, where they may be an athlete)
+        let orgId = user.primaryOrganizationId || undefined;
+        if (user.id !== userId && !isSiteAdmin(user)) {
+          const orgIds = await athleteOrgIds(userId);
+          const readable = await readerOrgIds(user, orgIds);
+          orgId = orgIds.find((id) => readable.has(id));
+        }
+
         const sessions = await sprintFvService.findEligibleSessions(
           userId,
-          user.primaryOrganizationId || undefined,
+          orgId,
           dateFrom,
           dateTo,
         );
@@ -231,7 +239,6 @@ export function registerSprintFvRoutes(app: Express) {
   app.delete(
     "/api/sprint-fv-profiles/:id",
     requireAuth,
-    requireRole('coach'),
     requireSprintFvEnabled,
     mutationLimiter,
     async (req: Request, res: Response) => {
@@ -243,14 +250,14 @@ export function registerSprintFvRoutes(app: Express) {
           return res.status(404).json({ message: "Profile not found" });
         }
 
-        // Only the submitter, org_admin in the profile's org, or site_admin can delete
-        if (profile.submittedBy !== user.id && !isSiteAdmin(user)) {
-          if (profile.organizationId) {
-            const roles = await storage.getUserRoles(user.id, profile.organizationId);
-            if (!roles.includes('org_admin')) {
-              return res.status(403).json({ message: "Not authorized to delete this profile" });
-            }
-          } else {
+        // Only the submitter (still a coach in the profile's organization), an org_admin there, or a site admin can
+        // delete. The role in the profile's organization, never the session role (the caller's FIRST organization).
+        if (!isSiteAdmin(user)) {
+          const allowed = profile.organizationId
+            ? (await hasOrgRole(user, profile.organizationId, 'org_admin')) ||
+              (profile.submittedBy === user.id && (await hasOrgRole(user, profile.organizationId, 'coach')))
+            : false;
+          if (!allowed) {
             return res.status(403).json({ message: "Not authorized to delete this profile" });
           }
         }

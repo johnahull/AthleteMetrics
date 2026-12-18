@@ -23,7 +23,6 @@ import { requireAuth } from '../middleware';
 import { isSiteAdmin } from '../utils/auth-helpers';
 import { getCachedUserOrganizations } from '../helpers/cached-org-access';
 import { logAuthorizationFailure } from '../helpers/audit-logging';
-import { readerOrgIds } from '../permissions/measurement-helpers';
 import {
   AthleteNotFoundError,
   buildAthleteLlmExport,
@@ -161,8 +160,9 @@ export function registerLlmExportRoutes(app: Express) {
           );
 
           // Coach / org admin THERE: a coach elsewhere who is an athlete in the athlete's organization is refused
-          const readable = await readerOrgIds(currentUser, allAthleteOrgIds);
-          const sharedOrgId = allAthleteOrgIds.find((id) => readable.has(id));
+          const sharedOrgId = allAthleteOrgIds.find((id) =>
+            userOrgs.some((o) => o.organizationId === id && ALLOWED_LLM_EXPORT_ROLES.has(o.role)),
+          );
           if (!sharedOrgId) {
             logAuthorizationFailure(currentUser.id, 'read', 'athlete', {
               attemptedOrgId: allAthleteOrgIds[0],

@@ -515,14 +515,20 @@ The unified permission module in `packages/api/permissions/` provides consistent
 
 ```typescript
 import {
-  requirePermission,
+  hasOrgRole,
   requireRole,
   requireOrgAccess,
   requireResourceAccess,
 } from '../permissions';
 
-// Permission-based (legacy PERMISSIONS matrix)
-router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+// Role in the ROW's organization, checked in the handler (requirePermission / requireRole only see the session's
+// primary organization, so they refuse a coach of another organization and admit an athlete there)
+router.post('/teams', requireAuth, async (req, res) => {
+  if (!(await hasOrgRole(req.session.user!, req.body.organizationId, 'coach'))) {
+    return res.status(403).json({ message: 'Access denied - you must be an org admin or coach of this organization' });
+  }
+  // ...
+});
 
 // Role-based (minimum role level)
 router.get('/coach-dashboard', requireAuth, requireRole('coach'), handler);

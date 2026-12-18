@@ -148,65 +148,6 @@ export const requireOrganizationAccess = (roleRequired?: string) => {
   };
 };
 
-// Team access middleware - checks if user can access team through organization
-export const requireTeamAccess = (actionRequired?: 'read' | 'write') => {
-  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    const user = req.session?.user || req.user;
-    const teamId = req.params.teamId || req.params.id;
-
-    if (!user?.id) {
-      return res.status(401).json({ message: "User not authenticated" });
-    }
-
-    if (!teamId) {
-      return res.status(400).json({ message: "Team ID required" });
-    }
-
-    // Site admins have access to all teams
-    if (isSiteAdmin(user)) {
-      req.user = user;
-      return next();
-    }
-
-    // Get team and check organization access
-    const team = await storage.getTeam(teamId);
-    if (!team) {
-      return res.status(404).json({ message: "Team not found" });
-    }
-
-    const hasOrgAccess = await canAccessOrganization(req, user, team.organizationId);
-    if (!hasOrgAccess) {
-      const userOrgs = await getCachedUserOrganizations(req, user.id);
-      logAuthorizationFailure(user.id, 'access', 'team', {
-        attemptedOrgId: team.organizationId,
-        userOrgIds: userOrgs.map(o => o.organizationId),
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        route: req.path,
-        method: req.method,
-      });
-      return res.status(403).json({ message: "Access denied to this team" });
-    }
-
-    // Check write permissions for modification actions
-    if (actionRequired === 'write') {
-      if (user.role === "athlete") {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: team.organizationId,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
-        return res.status(403).json({ message: "Athletes cannot modify teams" });
-      }
-    }
-
-    req.user = user;
-    next();
-  };
-};
-
 // Athlete access middleware - checks if user can access athlete data
 export const requireAthleteAccess = (actionRequired?: 'read' | 'write') => {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

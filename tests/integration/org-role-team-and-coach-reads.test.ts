@@ -20,7 +20,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { db } from '../../packages/api/db';
-import { goals, organizations, siteMetrics, siteSettings, teams, userOrganizations, users, userTeams } from '@shared/schema';
+import { goals, measurements, organizations, siteMetrics, siteSettings, sprintFvProfiles, teams, userOrganizations, users, userTeams } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
 vi.mock('../../packages/api/vite.js', () => ({
@@ -182,6 +182,8 @@ describe('team writes and coach reads use the role in the data\'s organization',
     }
     const userIds = [aB, coachB, adminB, siteAdmin, coachAathleteB, athleteAcoachB, parentB, aNoTeamB, aAB, coachC, coachAB, aAonly].filter(Boolean).map((u) => u.id);
     await db.delete(goals).where(inArray(goals.userId, userIds));
+    await db.delete(sprintFvProfiles).where(inArray(sprintFvProfiles.userId, userIds));
+    await db.delete(measurements).where(inArray(measurements.userId, userIds));
     // Teams created through the API by these tests
     const apiTeams = await db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, [orgA, orgB, orgC]));
     const teamIds = apiTeams.map((t) => t.id);
@@ -427,6 +429,73 @@ describe('team writes and coach reads use the role in the data\'s organization',
 
     it.each(reads)('an athlete of B still cannot read the %s of B', async (_name, url) => {
       expect((await request(app).get(url(orgB)).set('Cookie', cookies.aB)).status).toBe(403);
+    });
+  });
+
+  describe('sprint F-V profiles', () => {
+    const SPLITS = ['DASH_10YD', 'DASH_20YD', 'DASH_30YD', 'DASH_40YD'];
+    const seedSession = async (org: string, date: string) =>
+      db.insert(measurements).values(
+        SPLITS.map((metric, i) => ({
+          userId: aAB.id,
+          submittedBy: siteAdmin.id,
+          organizationId: org,
+          metric,
+          value: String(1.8 + i * 1.3),
+          units: 's',
+          date,
+          age: 17,
+          isVerified: true,
+        })) as any,
+      );
+    const seedProfile = async (submittedBy: string) =>
+      (
+        await db
+          .insert(sprintFvProfiles)
+          .values({
+            userId: aAB.id,
+            submittedBy,
+            organizationId: orgB,
+            date: '2026-02-02',
+            bodyMassKg: '70',
+            distanceUnit: 'yards',
+            splitTimesJson: {} as any,
+            sourceMeasurementIds: [],
+          } as any)
+          .returning()
+      )[0].id as string;
+    const del = (who: string, id: string) => request(app).delete(`/api/sprint-fv-profiles/${id}`).set('Cookie', cookies[who]);
+    const profileExists = async (id: string) =>
+      (await db.select({ id: sprintFvProfiles.id }).from(sprintFvProfiles).where(eq(sprintFvProfiles.id, id))).length === 1;
+
+    it('eligible sessions come from the organization where the caller is a coach, not their primary organization', async () => {
+      await seedSession(orgA, '2026-01-10');
+      await seedSession(orgB, '2026-01-20');
+      // athleteAcoachB: athlete in A (the primary organization), coach in B
+      const res = await request(app).get(`/api/sprint-fv-profiles/eligible/${aAB.id}`).set('Cookie', cookies.athleteAcoachB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      expect(res.body.sessions.map((x: any) => x.date)).toEqual(['2026-01-20']);
+    });
+
+    it('delete: a coach of the profile\'s organization who submitted it may delete it, even with an athlete session role', async () => {
+      const id = await seedProfile(athleteAcoachB.id);
+      const res = await del('athleteAcoachB', id);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await profileExists(id)).toBe(false);
+    });
+
+    it('delete: a submitter who is only an athlete in the profile\'s organization may not', async () => {
+      const id = await seedProfile(coachAathleteB.id);
+      expect((await del('coachAathleteB', id)).status).toBe(403);
+      expect(await profileExists(id)).toBe(true);
+    });
+
+    it('delete: a coach who did not submit it may not; an org admin there and a site admin may', async () => {
+      const id = await seedProfile(coachB.id);
+      expect((await del('athleteAcoachB', id)).status).toBe(403);
+      expect((await del('adminB', id)).status).toBe(200);
+      const id2 = await seedProfile(coachB.id);
+      expect((await del('siteAdmin', id2)).status).toBe(200);
     });
   });
 });

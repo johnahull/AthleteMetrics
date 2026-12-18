@@ -469,13 +469,7 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId is required" });
       }
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
-      }
-
-      // Permission check (after the organization is resolved): only coaches and admins of that organization can access leaderboard
+      // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access leaderboard
       const leaderboardPermission = await canAccessLeaderboard(user, organizationId);
       if (!leaderboardPermission.allowed) {
         return res.status(403).json({ message: leaderboardPermission.reason });
@@ -576,13 +570,7 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId is required" });
       }
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
-      }
-
-      // Permission check (after the organization is resolved): only coaches and admins of that organization can access most-improved
+      // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access most-improved
       const mostImprovedPermission = await canAccessMostImproved(user, organizationId);
       if (!mostImprovedPermission.allowed) {
         return res.status(403).json({ message: mostImprovedPermission.reason });
@@ -683,13 +671,7 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId is required" });
       }
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
-      }
-
-      // Permission check (after the organization is resolved): only coaches and admins of that organization can access at-risk data
+      // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access at-risk data
       const atRiskPermission = await canAccessAtRiskData(user, organizationId);
       if (!atRiskPermission.allowed) {
         return res.status(403).json({ message: atRiskPermission.reason });

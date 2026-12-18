@@ -9,9 +9,7 @@ import type { Express } from "express";
 import rateLimit from "express-rate-limit";
 import { requireAuth } from "../middleware";
 import { isSiteAdmin } from "../utils/auth-helpers";
-import { hasOrganizationAccess } from "../helpers/org-access";
 import { hasOrgRole } from "../permissions/measurement-helpers";
-import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
 import { db } from "../db";
 import { users, userTeams, teams, measurements } from "@shared/schema";
 import { eq, and, sql, gte, lt, inArray } from "drizzle-orm";
@@ -139,12 +137,6 @@ export function registerDashboardTrendsRoutes(app: Express) {
       const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (!uuidRegex.test(organizationId)) {
         return res.status(400).json({ message: "Invalid organizationId format" });
-      }
-
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
 
       // Authorization: coach / org admin of the requested organization (site admins too); athletes, parents and guests
