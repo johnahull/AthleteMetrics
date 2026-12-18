@@ -51,9 +51,10 @@ const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
 };
 const join = (userId: string, organizationId: string, role: string) =>
   db.insert(userOrganizations).values({ userId, organizationId, role } as any);
-const mkReport = async (createdBy: string, name = 'Orig') => {
+const mkReport = async (createdBy: string, name = 'Orig', aboutSelf = false) => {
   const [r] = await db.insert(reports).values({
-    name: `rolegate_${stamp}_${name}`, organizationId: orgB, createdBy, reportType: 'team', config: CONFIG,
+    name: `rolegate_${stamp}_${name}`, organizationId: orgB, createdBy,
+    ...(aboutSelf ? { reportType: 'individual', config: { ...CONFIG, athleteId: createdBy } } : { reportType: 'team', config: CONFIG }),
   } as any).returning();
   reportIds.push(r.id);
   return r;
@@ -127,8 +128,8 @@ describe('writers of the report organization', () => {
 });
 
 describe('the creator of a report', () => {
-  it('an athlete can still update and delete their own report', async () => {
-    const r = await mkReport(u.athlete.id);
+  it('an athlete can still update and delete their own individual report about themself', async () => {
+    const r = await mkReport(u.athlete.id, 'Orig', true);
     expect((await act.put(r.id, 'athlete')).status).toBe(200);
     expect((await row(r.id)).name).toBe(`rolegate_${stamp}_renamed`);
     expect((await act.del(r.id, 'athlete')).status).toBe(200);

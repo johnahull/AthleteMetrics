@@ -67,7 +67,7 @@ import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
 import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
-import { isOrgWriter, resolveReportAccess } from "./report-write-access";
+import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess } from "./report-write-access";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
@@ -252,6 +252,12 @@ const bulkOperationLimiter = rateLimit({
 
 const reportService = new ReportService();
 
+/** Join condition: the share's athlete is a member of the shared report's organization. */
+const shareAthleteIsMember = and(
+  eq(userOrganizations.userId, reportShares.athleteId),
+  eq(userOrganizations.organizationId, reports.organizationId),
+);
+
 /** Writer (coach / org_admin / site admin) of the report's own organization. */
 async function isReportWriter(user: Parameters<typeof getOrgRole>[0], report: { organizationId: string }): Promise<boolean> {
   return isMeasurementWriterRole(await getOrgRole(user, report.organizationId));
@@ -415,11 +421,18 @@ export function registerReportRoutes(app: Express) {
             ? sql`(${reports.reportType} <> ${EVAL_REPORT_TYPE} OR ${inArray(reports.organizationId, writerOrgIds)})`
             : sql`${reports.reportType} <> ${EVAL_REPORT_TYPE}`
         );
-        // Where the caller is not a writer they see only the reports they created (shared ones are under /api/my/reports)
+        // Where the caller is not a writer they see only individual reports they created about themselves, as
+        // resolveReportAccess allows (shared ones are under /api/my/reports)
+        const ownSelfReport = sql`(${reports.createdBy} = ${user.id} AND ${reports.reportType} = 'individual' AND coalesce(
+          ${reports.config}::jsonb->>'athleteId',
+          CASE WHEN jsonb_typeof(${reports.config}::jsonb->'athleteIds') = 'array'
+                AND jsonb_array_length(${reports.config}::jsonb->'athleteIds') = 1
+               THEN ${reports.config}::jsonb->'athleteIds'->>0 END
+        ) = ${user.id})`;
         conditions.push(
           writerOrgIds.length > 0
-            ? sql`(${inArray(reports.organizationId, writerOrgIds)} OR ${eq(reports.createdBy, user.id)})`
-            : eq(reports.createdBy, user.id)
+            ? sql`(${inArray(reports.organizationId, writerOrgIds)} OR ${ownSelfReport})`
+            : ownSelfReport
         );
       }
 
@@ -680,8 +693,9 @@ export function registerReportRoutes(app: Express) {
       }
 
       // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-      // primary one), or being the creator, so athletes keep their own reports
-      if (!(await isReportWriter(user, report)) && report.createdBy !== user.id) {
+      // primary one), or being the creator of an individual report about themselves (the POST create rule)
+      const writer = await isReportWriter(user, report);
+      if (!writer && !isOwnSelfReport(user.id, report)) {
         return res.status(403).json({ message: "Only coaches and administrators can change this report" });
       }
 
@@ -692,6 +706,10 @@ export function registerReportRoutes(app: Express) {
       const validatedData = report.reportType === EVAL_REPORT_TYPE
         ? evalReportUpdateSchema.parse(req.body)
         : reportPutSchema.parse(req.body);
+      // A non-writer's own report stays about themselves
+      if (!writer && "config" in validatedData && validatedData.config && configuredAthlete(validatedData.config) !== user.id) {
+        return res.status(403).json({ message: "Only coaches and administrators can change this report" });
+      }
 
       // Update report
       const [updated] = await db
@@ -760,8 +778,8 @@ export function registerReportRoutes(app: Express) {
         }
 
         // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-        // primary one), or being the creator, so athletes keep their own reports
-        if (!(await isReportWriter(user, report)) && report.createdBy !== user.id) {
+        // primary one), or being the creator of an individual report about themselves (the POST create rule)
+        if (!(await isReportWriter(user, report)) && !isOwnSelfReport(user.id, report)) {
           return res.status(403).json({ message: "Only coaches and administrators can change this report" });
         }
 
@@ -3538,6 +3556,8 @@ export function registerReportRoutes(app: Express) {
         })
         .from(reportShares)
         .innerJoin(reports, eq(reportShares.reportId, reports.id))
+        // Only while the athlete is still a member of the report's organization (opening it needs that too)
+        .innerJoin(userOrganizations, shareAthleteIsMember)
         .leftJoin(users, eq(reportShares.sharedBy, users.id))
         .where(
           and(
@@ -3596,6 +3616,8 @@ export function registerReportRoutes(app: Express) {
         const result = await db
           .select({ count: sql<number>`count(*)` })
           .from(reportShares)
+          .innerJoin(reports, eq(reportShares.reportId, reports.id))
+          .innerJoin(userOrganizations, shareAthleteIsMember)
           .where(
             and(
               eq(reportShares.athleteId, user.id),

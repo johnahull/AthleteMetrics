@@ -22,7 +22,7 @@ type ReportRow = { id: string; reportType: string; organizationId: string; creat
  * Who may read a report (GET /:id, generate, PDF) and whose data they get. Null means the 404 REPORT_NOT_FOUND.
  * - eval rows: canAccessEvalRow (writers of the row's organization only).
  * - a writer of the report's own organization: full access; the requested athleteId is honored.
- * - otherwise only the report's creator, an athlete it was shared with, or the linked parent of such an athlete.
+ * - otherwise only the creator of an individual report about themselves, an athlete it was shared with, or the linked parent of such an athlete.
  *   An individual report is then pinned to that athlete (self or child): the requested athleteId is ignored, so a
  *   shared report never yields a teammate's data. Membership of the organization alone gives nothing.
  * Creator and share access last only while that athlete (self or child) is still a member of the report's
@@ -53,7 +53,7 @@ export async function resolveReportAccess(
 
   const pinnedTo = (athleteId: string) => (report.reportType === "team" ? {} : { athleteId });
   const userIsMember = async () => (await membersOf(report.organizationId, [user.id])).length > 0;
-  if (report.createdBy === user.id && report.reportType === "individual" && (await userIsMember())) {
+  if (isOwnSelfReport(user.id, report) && (await userIsMember())) {
     return pinnedTo(user.id);
   }
 
@@ -66,8 +66,13 @@ export async function resolveReportAccess(
   return child ? pinnedTo(child) : null;
 }
 
+/** Created by this user as an individual report about themselves: the only report a non-writer creator keeps. */
+export function isOwnSelfReport(userId: string, report: Pick<ReportRow, "reportType" | "createdBy" | "config">): boolean {
+  return report.createdBy === userId && report.reportType === "individual" && configuredAthlete(report.config) === userId;
+}
+
 /** The athlete an individual report was created for: config.athleteId, or the only entry of config.athleteIds. */
-function configuredAthlete(config: unknown): string | undefined {
+export function configuredAthlete(config: unknown): string | undefined {
   const { athleteId, athleteIds } = (config ?? {}) as { athleteId?: string; athleteIds?: string[] };
   return athleteId ?? (athleteIds?.length === 1 ? athleteIds[0] : undefined);
 }

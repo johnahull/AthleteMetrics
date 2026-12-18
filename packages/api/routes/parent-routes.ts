@@ -27,7 +27,7 @@ import { requireParentAccess } from "../permissions/parent-middleware";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { storage } from "../storage";
 import { omitMediaUrlFromRows } from "../utils/measurement-redaction";
-import { reports, reportShares, auditLogs } from "@shared/schema";
+import { reports, reportShares, auditLogs, userOrganizations } from "@shared/schema";
 import { isSiteAdmin } from "@shared/auth-utils";
 import type { AuthenticatedRequest } from "../middleware";
 
@@ -215,6 +215,11 @@ export function registerParentRoutes(app: Express) {
         })
           .from(reportShares)
           .innerJoin(reports, eq(reportShares.reportId, reports.id))
+          // Only while the child is still a member of the report's organization (opening it needs that too)
+          .innerJoin(userOrganizations, and(
+            eq(userOrganizations.userId, reportShares.athleteId),
+            eq(userOrganizations.organizationId, reports.organizationId),
+          ))
           .where(and(
             eq(reportShares.athleteId, athleteId),
             isNull(reportShares.dismissedAt),

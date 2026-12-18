@@ -142,6 +142,9 @@ beforeAll(async () => {
   await mkReport('leftKidTeam', 'team', u.coachB.id);
   await share('leftKidReport', 'leftKid');
   await share('leftKidTeam', 'leftKid');
+  // Created by the athlete (still a member, never a writer) but not about themselves
+  await mkReport('athleteMadeTeammate', 'individual', u.athlete.id, u.teammate.id);
+  await mkReport('athleteMadeTeam', 'team', u.athlete.id);
 
   for (const tag of Object.keys(u)) await login(tag);
 });
@@ -331,5 +334,48 @@ describe('a writer naming an athlete', () => {
   it('a team report ignores the athleteId', async () => {
     expect((await generate('coachB', 'team', u.cAthlete.id)).status).toBe(200);
     expect((await postPdf('coachB', 'team', u.cAthlete.id)).status).toBe(200);
+  });
+});
+
+describe('creator access is only for an individual report about the creator', () => {
+  it('a report the athlete created about someone else, or a team report they created: 404 and not listed', async () => {
+    for (const key of ['athleteMadeTeammate', 'athleteMadeTeam']) {
+      expect((await get('athlete', `/api/reports/${r[key].id}`)).status, key).toBe(404);
+      expect((await generate('athlete', key, u.teammate.id)).status, key).toBe(404);
+      expect(await listIds('athlete'), key).not.toContain(r[key].id);
+    }
+    expect(await listIds('athlete')).toContain(r.ownReport.id);
+  });
+
+  it('PUT and DELETE: a non-writer creator may change only their own report about themselves', async () => {
+    const put = (key: string, body: object) => request(app).put(`/api/reports/${r[key].id}`).set('Cookie', cookies.athlete).send(body);
+    const del = (key: string) => request(app).delete(`/api/reports/${r[key].id}`).set('Cookie', cookies.athlete);
+    for (const key of ['athleteMadeTeammate', 'athleteMadeTeam']) {
+      expect((await put(key, { name: `rptacc_${stamp}_renamed` })).status, key).toBe(403);
+      expect((await del(key)).status, key).toBe(403);
+    }
+    // Retargeting their own report at a teammate is refused; a plain rename works
+    const retarget = await put('ownReport', { config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteId: u.teammate.id } });
+    expect(retarget.status, JSON.stringify(retarget.body)).toBe(403);
+    expect((await put('ownReport', { name: `rptacc_${stamp}_ownReport` })).status).toBe(200);
+  });
+});
+
+describe('share listings follow membership of the report organization', () => {
+  it('/api/my/reports and the unread count leave out shares of an organization the athlete left', async () => {
+    const mine = await get('leftKid', '/api/my/reports');
+    expect(mine.status).toBe(200);
+    expect(mine.body.reports).toEqual([]);
+    expect((await get('leftKid', '/api/my/reports/unread-count')).body.unreadCount).toBe(0);
+    const current = (await get('athlete', '/api/my/reports')).body.reports.map((x: any) => x.reportId);
+    expect(current).toContain(r.athleteReport.id);
+  });
+
+  it('a parent\'s child report list leaves them out too', async () => {
+    const left = await get('leftKidParent', `/api/parent/children/${u.leftKid.id}/reports`);
+    expect(left.status).toBe(200);
+    expect(left.body).toEqual([]);
+    const current = await get('parent', `/api/parent/children/${u.athlete.id}/reports`);
+    expect(current.body.map((x: any) => x.id)).toContain(r.athleteReport.id);
   });
 });

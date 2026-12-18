@@ -277,8 +277,8 @@ describe('coachNotes read strip', () => {
   });
 
   it('GET /api/reports list: writers keep coachNotes, an athlete never gets the key', async () => {
-    const r = await mkReport(orgB, 'individual', u.athlete.id);
-    // A non-writer lists only the reports they created
+    // A non-writer lists only the individual reports they created about themselves
+    const r = await mkReport(orgB, 'individual', u.mixed.id);
     await db.update(reports).set({ createdBy: u.mixed.id }).where(eq(reports.id, r.id));
     const find = (body: any) => body.reports.find((x: any) => x.id === r.id);
     const coach = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.coach.username));
