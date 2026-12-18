@@ -38,6 +38,7 @@ import {
   getLastMeasurementDate,
   calculatePersonalRecords,
   generateActivityTimeline,
+  metricsNewestFirst,
 } from "@/utils/athlete-dashboard-utils";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
@@ -225,8 +226,8 @@ export default function AthleteProfile() {
 
   // Get all unique metrics that have measurements
   const availableMetrics = useMemo(
-    () => Object.keys(measurementsByMetric).sort(),
-    [measurementsByMetric]
+    () => metricsNewestFirst(measurements),
+    [measurements]
   );
 
   // Handler functions
@@ -430,6 +431,7 @@ export default function AthleteProfile() {
           <h2 className="text-xl font-semibold text-gray-900 mb-4">Performance Progress</h2>
           <MetricGroupGrid
             codes={availableMetrics}
+            sortWithinGroup="input"
             categories={Object.fromEntries(metricConfigs.map((m) => [m.code, m.category]))}
             loading={metricConfigsLoading}
             headingLevel={3}

@@ -1,6 +1,6 @@
 import type { FlyRunMeasurement } from '@shared/report-sprint-runs-types';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
+import { bestCellKeys, bestMphCellKeys, filterRunsByRange, type SprintInterval, type SprintRange, type SprintRun, type SprintUnit } from './sprint-runs';
 
 export type { FlyRunMeasurement };
 
@@ -309,6 +309,22 @@ export function summarizeFlyDrills(rows: FlyRunMeasurement[], unit: SprintUnit):
  */
 export function hasFlyRunInTiles(rows: FlyRunMeasurement[] | undefined): boolean {
   return !!rows?.length && !!summarizeFlyDrills(rows, 'YD')?.tiles.some(t => t.kind === 'runIn');
+}
+
+/**
+ * Cells (`${session.key}/${rep.key}|${column}`) holding the best time of the 10–20 / 20–30 / 30–40 columns, and
+ * (`...|mph`) the best Top mph, across the sessions given. Every source counts: manual and photo flies are laser-timed and typed in.
+ */
+export function bestFlyColumnKeys(sessions: FlySession[]): Set<string> {
+  const times = bestCellKeys(
+    sessions.flatMap(s =>
+      s.reps.flatMap(r =>
+        (Object.entries(r.columns) as [string, FlyLeg][]).map(([column, leg]) => ({ key: `${s.key}/${r.key}|${column}`, column, time: leg.time })),
+      ),
+    ),
+  );
+  const speeds = bestMphCellKeys(sessions.flatMap(s => s.reps.map(r => ({ key: `${s.key}/${r.key}|mph`, mph: r.topMph }))));
+  return new Set([...times, ...speeds]);
 }
 
 /** Sessions in range, with the Sprint runs card's rule (same day 6 or 12 months back, month-end clamped) */

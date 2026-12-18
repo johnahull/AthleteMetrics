@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bestFlyColumnKeys,
   bestTopMph,
   dashTopMph,
   filterSessionsByRange,
@@ -529,5 +530,75 @@ describe('bestTopMph', () => {
 
   it('uses meters for meters runs', () => {
     expect(bestTopMph([run('a', '2026-01-01', [{ from: 10, to: 20, time: 1 }], { unit: 'M' })])?.mph).toBeCloseTo(22.3694, 4);
+  });
+});
+
+describe('bestFlyColumnKeys', () => {
+  const sessionsOf = (rows: FlyRunMeasurement[], unit: 'YD' | 'M' = 'YD') => groupFlyDrills(rows, unit);
+  const cellKey = (sessions: ReturnType<typeof sessionsOf>, runId: string, column: string) => {
+    for (const s of sessions) for (const r of s.reps) if (r.runId === runId) return `${s.key}/${r.key}|${column}`;
+    throw new Error(`no rep ${runId}`);
+  };
+  const manualKey = (sessions: ReturnType<typeof sessionsOf>, column: string) => {
+    const s = sessions.find(x => x.source === 'manual')!;
+    return `${s.key}/${s.reps[0].key}|${column}`;
+  };
+
+  const timeKeys = (sessions: ReturnType<typeof sessionsOf>) =>
+    new Set([...bestFlyColumnKeys(sessions)].filter(k => !k.endsWith('|mph')));
+
+  // 20-30: a 1.03, z 1.05   30-40: a 1.00, b 0.99, c 1.01, z 1.02
+  const base = [...dec2, ...fly20('z', 2.1, 1.05, 1.02, '2026-11-01')];
+
+  it('marks the fastest leg in each segment column; a Flying 20 split and a single fly share a column', () => {
+    const sessions = sessionsOf(base);
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'a', '20-30'), cellKey(sessions, 'b', '30-40')]));
+  });
+
+  it('marks every tied leg', () => {
+    const rows = [
+      f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'p' }),
+      f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'q', date: '2026-11-01' }),
+    ];
+    const sessions = sessionsOf(rows);
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'p', '30-40'), cellKey(sessions, 'q', '30-40')]));
+  });
+
+  it('marks a lone leg and ignores Other run-in legs', () => {
+    const rows = [
+      f({ metric: 'FLY10_TIME_RI30', value: 1.0, runId: 'p' }),
+      f({ metric: 'FLY10_TIME_RI5', value: 1.1, runId: 'q' }),
+      f({ metric: 'FLY10_TIME_RI5', value: 1.2, runId: 'r', date: '2026-11-01' }),
+    ];
+    const sessions = sessionsOf(rows);
+    expect(timeKeys(sessions)).toEqual(new Set([cellKey(sessions, 'p', '30-40')]));
+  });
+
+  it('counts typed-in (manual) flies: they are laser-timed, so they can hold the best and fill a column', () => {
+    // Only manual flies in the column (laser-timed, hand-entered): still starred
+    const manualOnly = sessionsOf([
+      f({ metric: 'FLY10_TIME', value: 1.15, source: 'manual', date: '2026-11-01' }),
+      f({ metric: 'FLY10_TIME', value: 1.13, source: 'manual', date: '2026-12-19' }),
+    ]);
+    expect(timeKeys(manualOnly).size).toBe(1);
+
+    const sessions = sessionsOf([...base, f({ metric: 'FLY10_TIME_RI30', value: 0.8, source: 'manual', date: '2026-12-05' })]);
+    const keys = bestFlyColumnKeys(sessions);
+    expect(keys.has(manualKey(sessions, '30-40'))).toBe(true);
+    expect(keys.has(cellKey(sessions, 'b', '30-40'))).toBe(false);
+  });
+
+  it('counts a photo fly, which is a picture of the device screen', () => {
+    const sessions = sessionsOf([...base, f({ metric: 'FLY10_TIME_RI30', value: 0.95, source: 'photo', date: '2026-12-05' })]);
+    const photo = sessions.find(s => s.source === 'photo')!;
+    expect(bestFlyColumnKeys(sessions).has(`${photo.key}/${photo.reps[0].key}|30-40`)).toBe(true);
+  });
+
+  it('marks the best Top mph in yards and meters', () => {
+    const rows = [f({ metric: 'FLY10M_TIME', value: 1.0, runId: 'p' }), f({ metric: 'FLY10M_TIME', value: 0.9, runId: 'q', date: '2026-11-01' })];
+    const sessions = sessionsOf(rows, 'M');
+    expect(bestFlyColumnKeys(sessions)).toEqual(new Set([cellKey(sessions, 'q', 'mph')]));
+    const yards = sessionsOf(base);
+    expect([...bestFlyColumnKeys(yards)].filter(k => k.endsWith('|mph'))).toEqual([cellKey(yards, 'b', 'mph')]);
   });
 });

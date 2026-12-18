@@ -27,7 +27,7 @@ const listOf = (sql: string) => {
   const body = sql.slice(start, sql.indexOf('))', start));
   return [...body.replace(/--.*$/gm, '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 };
-const MCP_ACTIONS = ['org_mcp_enabled', 'org_mcp_disabled', 'mcp_tool_call'];
+const MCP_ACTIONS = ['org_mcp_enabled', 'org_mcp_disabled', 'mcp_tool_call', 'api_token_created', 'api_token_revoked'];
 
 describe('Migration 0196: audit actions', () => {
   const previous = listOf(read('0183_add_ai_prompt_overrides.sql'));

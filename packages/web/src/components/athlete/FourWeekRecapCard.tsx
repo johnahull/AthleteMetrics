@@ -10,15 +10,24 @@ import { CalendarRange } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { isLowerBetterType } from '@shared/analytics-types';
-import { describeChange, summarizeFourWeeks } from '@/utils/athlete-dashboard-utils';
+import {
+  describeChange,
+  summarizeFourWeeks,
+  GROWTH_NOTE,
+  SNAPSHOT_NOTE,
+} from '@/utils/athlete-dashboard-utils';
 
 interface FourWeekRecapCardProps {
   measurements: Array<{ metric: string; value: string | number; date: string; units?: string | null }>;
   /** 'YYYY-MM-DD'; defaults to today in local time (tests pin it) */
   today?: string;
+  /** Under 14 or unknown birth date: a lower result also gets the growth-spurt sentence. */
+  isYouth?: boolean;
+  /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
+  ageConfirmed?: boolean;
 }
 
-export function FourWeekRecapCard({ measurements, today }: FourWeekRecapCardProps) {
+export function FourWeekRecapCard({ measurements, today, isYouth = false, ageConfirmed = false }: FourWeekRecapCardProps) {
   const { getLabel, getUnit, formats, types } = useMetricLabels();
 
   const summary = useMemo(
@@ -71,6 +80,11 @@ export function FourWeekRecapCard({ measurements, today }: FourWeekRecapCardProp
                   formats[gain.metric],
                 )}
                 ).
+              </p>
+            )}
+            {summary.lower > 0 && (
+              <p data-testid="four-week-recap-note" className="text-xs text-gray-600">
+                {isYouth && ageConfirmed ? `${SNAPSHOT_NOTE} ${GROWTH_NOTE}` : SNAPSHOT_NOTE}
               </p>
             )}
           </>

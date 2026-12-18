@@ -51,8 +51,8 @@ vi.mock('@/components/athlete/MetricProgressCard', () => ({
 vi.mock('@/components/athlete/PeerComparisonCard', () => ({ PeerComparisonCard: () => <div data-testid="peer-card" /> }));
 vi.mock('@/components/athlete/AthleteHomeHero', () => ({ AthleteHomeHero: () => null }));
 vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: () => null }));
-vi.mock('@/components/athlete/LastSessionCard', () => ({ LastSessionCard: () => null }));
-vi.mock('@/components/athlete/FourWeekRecapCard', () => ({ FourWeekRecapCard: () => null }));
+vi.mock('@/components/athlete/LastSessionCard', () => ({ LastSessionCard: () => <div data-testid="last-session" /> }));
+vi.mock('@/components/athlete/FourWeekRecapCard', () => ({ FourWeekRecapCard: () => <div data-testid="four-week" /> }));
 vi.mock('@/components/athlete/WellnessStatusCard', () => ({ WellnessStatusCard: () => null }));
 vi.mock('@/components/athlete/PendingTasksBanner', () => ({ PendingTasksBanner: () => null }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: () => null }));
@@ -73,6 +73,14 @@ describe('MyDashboardPage insights', () => {
     render(<MyDashboardPage />);
     expect(screen.getByTestId('card-VERTICAL_JUMP')).toHaveAttribute('data-standing', 'tier');
     expect(standingHook).toHaveBeenCalledWith(expect.objectContaining({ athleteId: 'a1', userId: 'u1', birthDate: '2008-01-01' }));
+  });
+
+  it('shows the 4-week recap above the last session and the metric cards', () => {
+    profile.birthDate = '2008-01-01';
+    render(<MyDashboardPage />);
+    const lastSession = screen.getByTestId('last-session');
+    expect(screen.getByTestId('four-week').compareDocumentPosition(lastSession)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(lastSession.compareDocumentPosition(screen.getByTestId('card-VERTICAL_JUMP'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('shows the peer card at 14+', () => {

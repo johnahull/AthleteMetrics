@@ -19,7 +19,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { createApiToken, ApiTokenPasswordChangedError } from '../../packages/api/services/api-token-service';
@@ -108,7 +108,7 @@ beforeAll(async () => {
   app.use(express.urlencoded({ extended: false }));
   await registerRoutes(app);
   app.get('/__test/token-probe', requireApiToken, (req: any, res) =>
-    res.json({ id: req.user.id, isSiteAdmin: req.user.isSiteAdmin, scope: req.apiToken.scope }));
+    res.json({ id: req.user.id, email: req.user.email, isSiteAdmin: req.user.isSiteAdmin, scope: req.apiToken.scope }));
 
   orgA = await mkOrg('a_org');
   orgB = await mkOrg('b_org');
@@ -463,5 +463,41 @@ describe('review hardening', () => {
     ]);
     const active = (await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).filter((t) => t.revokedAt === null);
     expect(active).toHaveLength(0);
+  });
+
+  it('five wrong passwords lock the account for token creation too, even for the right password', async () => {
+    const locky = await mkUser('locky');
+    await join(locky.id, orgB, 'coach');
+    const cookie = await as(locky);
+    const post = (password: string) => request(app).post('/api/api-tokens').set('Cookie', cookie).send({ name: 'agent', password });
+    for (let i = 0; i < 3; i++) expect((await post('WrongPassword1!')).status).toBe(403);
+    expect((await post(PASSWORD)).status).toBe(201); // a right password gives its attempt back
+    for (let i = 0; i < 2; i++) expect((await post('WrongPassword1!')).status).toBe(403); // the fifth counted attempt locks
+    expect((await post(PASSWORD)).status).toBe(423);
+  });
+
+  it('creating and revoking a token leave audit rows with the token id and never the secret', async () => {
+    const who = await mkUser('audited');
+    await join(who.id, orgB, 'coach');
+    const made = await create(who);
+    expect(made.status).toBe(201);
+    const del = await request(app).delete(`/api/api-tokens/${made.body.apiToken.id}`).set('Cookie', await as(who));
+    expect(del.status).toBe(204);
+    const logs = await db.select().from(auditLogs).where(and(eq(auditLogs.userId, who.id), inArray(auditLogs.action, ['api_token_created', 'api_token_revoked'])));
+    expect(logs.map((l) => l.action).sort()).toEqual(['api_token_created', 'api_token_revoked']);
+    for (const l of logs) {
+      expect(l.details).toContain(made.body.apiToken.id);
+      expect(l.details).not.toContain(made.body.token);
+    }
+  });
+
+  it('a token user\'s email skips placeholder addresses', async () => {
+    const who = await mkUser('placeholder');
+    await join(who.id, orgB, 'coach');
+    await db.update(users).set({ emails: [`${PREFIX}ph@temp.local`, `${PREFIX}real_${uid()}@example.com`] }).where(eq(users.id, who.id));
+    const t = await mkToken(who.id);
+    const res = await request(app).get('/__test/token-probe').set('Authorization', `Bearer ${t.raw}`);
+    expect(res.status).toBe(200);
+    expect(res.body.email).toMatch(/real_.*@example\.com$/);
   });
 });

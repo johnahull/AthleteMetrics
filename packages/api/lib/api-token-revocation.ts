@@ -6,7 +6,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "../db";
 import { apiTokens } from "@shared/schema";
 
-type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** executor: pass the transaction when this belongs to a password write, so both commit or neither does */
 export async function revokeAllApiTokensForUser(userId: string, executor: Executor = db): Promise<void> {
