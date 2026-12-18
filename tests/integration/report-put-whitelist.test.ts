@@ -51,7 +51,9 @@ beforeAll(async () => {
     fullName: 'Put Athlete',
     birthDate: '1990-01-01', // the profile-completeness gate blocks athletes without one
   }).returning();
-  await db.insert(userOrganizations).values({ userId: athlete.id, organizationId: org.id, role: 'athlete' });
+  // A writer of the organization: since fix/report-access a non-writer may change only an individual report about
+  // themself, and this file is about the field whitelist, not roles (see report-mutation-roles / report-access)
+  await db.insert(userOrganizations).values({ userId: athlete.id, organizationId: org.id, role: 'coach' });
 
   [report] = await db.insert(reports).values({
     name: 'Original',
