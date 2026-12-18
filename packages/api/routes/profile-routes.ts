@@ -5,7 +5,6 @@
 
 import type { Express } from "express";
 import { z } from "zod";
-import { verifyUserPassword } from "../auth/pending-password";
 import rateLimit from "express-rate-limit";
 import { eq, and, or, isNull, ne, sql } from "drizzle-orm";
 import { storage } from "../storage";
@@ -13,7 +12,7 @@ import { db } from "../db";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
-import { updateProfileSchema, changePasswordSchema, completeProfileSchema, userOrganizations, users, sessions } from "@shared/schema";
+import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { isPlaceholderEmail } from "@shared/email-utils";
@@ -129,40 +128,6 @@ export function registerProfileRoutes(app: Express) {
     } catch (error) {
       console.error("Error fetching site admins:", error);
       res.status(500).json({ message: "Failed to fetch site admins" });
-    }
-  });
-
-  /**
-   * Toggle user active/inactive status (site admin only)
-   */
-  app.put("/api/users/:id/status", requireAuth, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const { isActive } = req.body;
-      const currentUser = req.session.user;
-
-      // Only site admins can activate/deactivate users
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userIsSiteAdmin) {
-        return res.status(403).json({ message: "Access denied. Only site administrators can activate/deactivate users." });
-      }
-
-      // Cannot deactivate self
-      if (currentUser?.id === id) {
-        return res.status(400).json({ message: "You cannot deactivate your own account." });
-      }
-
-      // Update user status
-      const user = await storage.updateUser(id, { isActive: isActive ? true : false });
-
-      res.json({
-        message: `User ${isActive ? 'activated' : 'deactivated'} successfully`,
-        user
-      });
-    } catch (error) {
-      console.error("Error updating user status:", error);
-      res.status(500).json({ message: "Failed to update user status" });
     }
   });
 
@@ -430,53 +395,6 @@ export function registerProfileRoutes(app: Express) {
     } catch (error) {
       console.error("Error updating onboarding status:", error);
       res.status(500).json({ message: "Failed to update onboarding status" });
-    }
-  });
-
-  /**
-   * Change password for current user
-   */
-  app.put("/api/profile/password", requireAuth, async (req, res) => {
-    try {
-      const currentUser = req.session.user;
-
-      // Handle old admin system
-      if (req.session.admin && !currentUser) {
-        return res.status(400).json({ message: "Password changes not available for legacy admin account. Please use the new user system." });
-      }
-
-      if (!currentUser?.id) {
-        return res.status(401).json({ message: "User not authenticated" });
-      }
-
-      const passwordData = changePasswordSchema.parse(req.body);
-
-      // Get current user from database to check password
-      const dbUser = await storage.getUser(currentUser.id);
-      if (!dbUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      // Verify current password (OAuth users may not have password set)
-      if (!dbUser.password) {
-        return res.status(400).json({ message: "Cannot change password for OAuth-only accounts. Please set a password first." });
-      }
-      const isCurrentPasswordValid = await verifyUserPassword(passwordData.currentPassword, dbUser.password);
-      if (!isCurrentPasswordValid) {
-        return res.status(400).json({ message: "Current password is incorrect" });
-      }
-
-      // Update password
-      await storage.updateUser(currentUser.id, { password: passwordData.newPassword });
-
-      res.json({ message: "Password updated successfully" });
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        res.status(400).json({ message: "Validation error", errors: error.issues });
-      } else {
-        console.error("Error changing password:", error);
-        res.status(500).json({ message: "Failed to change password" });
-      }
     }
   });
 

@@ -6,12 +6,14 @@ import { AuthSecurity } from '../auth/security';
 import { PasswordResetService } from '../auth/password-reset';
 import { RoleManager } from '../auth/role-manager';
 import { requirePermission } from '../permissions/index';
+import { requireAuth } from '../middleware';
 import { regenerateSession, saveSession } from '../lib/session-helpers';
 import rateLimit from 'express-rate-limit';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { z } from 'zod';
 import { resolveGateDecision } from '../middleware/profile-completion-gate';
 import { isPlaceholderEmail } from '@shared/email-utils';
+import { verifyLiveSession } from '../auth/live-session';
 
 // Per-IP throttle for the sensitive enhanced-auth endpoints. These previously
 // had no rate limiting, allowing credential stuffing / reset-token probing that
@@ -319,13 +321,14 @@ router.post('/reset-password', enhancedAuthLimiter, async (req: Request, res: Re
 });
 
 // Change password (authenticated users)
-router.post('/change-password', changePasswordLimiter, async (req: Request, res: Response) => {
+router.post('/change-password', changePasswordLimiter, requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
-      return res.status(401).json({
+      // requireAuth also lets the legacy admin session (no users row) through
+      return res.status(400).json({
         success: false,
-        message: 'Authentication required'
+        message: 'Password change is not available for the legacy admin account'
       });
     }
 
@@ -345,10 +348,14 @@ router.post('/change-password', changePasswordLimiter, async (req: Request, res:
       currentPassword,
       newPassword,
       ipAddress,
-      userAgent
+      userAgent,
+      req.sessionID
     );
-    
-    return res.status(200).json(result);
+    // This session stays signed in: it is newer than the password change (see verifyLiveSession)
+    if (result.success) req.session.authenticatedAt = Date.now();
+
+    const status = result.success ? 200 : result.code === 'internal' ? 500 : 400;
+    return res.status(status).json(result);
   } catch (error) {
     console.error('Password change error:', error);
     return res.status(500).json({
@@ -359,7 +366,7 @@ router.post('/change-password', changePasswordLimiter, async (req: Request, res:
 });
 
 // Email verification request
-router.post('/request-email-verification', async (req: Request, res: Response) => {
+router.post('/request-email-verification', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -418,7 +425,8 @@ router.post('/verify-email', async (req: Request, res: Response) => {
     }
 
     // An impersonating admin is not the account holder, so that session never counts as the account's own
-    const signedInUserId = req.session?.isImpersonating ? undefined : req.session?.user?.id;
+    // A session the live check rejects proves nothing either
+    const signedInUserId = req.session?.isImpersonating || !(await verifyLiveSession(req)) ? undefined : req.session?.user?.id;
     const result = await PasswordResetService.verifyEmail(token, ipAddress, userAgent, signedInUserId);
     
     return res.status(200).json(result);
@@ -432,7 +440,7 @@ router.post('/verify-email', async (req: Request, res: Response) => {
 });
 
 // Get user's security events
-router.get('/security-events', async (req: Request, res: Response) => {
+router.get('/security-events', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -459,7 +467,7 @@ router.get('/security-events', async (req: Request, res: Response) => {
 });
 
 // Role management endpoints
-router.post('/assign-role', requirePermission('MANAGE_USERS'), async (req: Request, res: Response) => {
+router.post('/assign-role', requireAuth, requirePermission('MANAGE_USERS'), async (req: Request, res: Response) => {
   try {
     const { targetUserId, newRole, organizationId } = req.body;
     const assignerId = req.session?.user?.id;
@@ -497,7 +505,7 @@ router.post('/assign-role', requirePermission('MANAGE_USERS'), async (req: Reque
   }
 });
 
-router.get('/user-permissions/:organizationId', async (req: Request, res: Response) => {
+router.get('/user-permissions/:organizationId', requireAuth, async (req: Request, res: Response) => {
   try {
     const user = req.session?.user;
     if (!user) {

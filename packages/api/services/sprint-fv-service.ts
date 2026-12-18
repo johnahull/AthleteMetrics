@@ -238,7 +238,7 @@ export class SprintFvService {
    */
   async findEligibleSessions(
     userId: string,
-    orgId?: string,
+    orgId?: string | string[],
     dateFrom?: string,
     dateTo?: string,
   ): Promise<EligibleSession[]> {
@@ -247,7 +247,9 @@ export class SprintFvService {
       eq(measurements.userId, userId),
       inArray(measurements.metric, SPLIT_METRIC_CODES),
     ];
-    if (orgId) conditions.push(eq(measurements.organizationId, orgId));
+    // One organization, or any of several (callers never pass an empty list)
+    if (Array.isArray(orgId)) conditions.push(inArray(measurements.organizationId, orgId));
+    else if (orgId) conditions.push(eq(measurements.organizationId, orgId));
     if (dateFrom) conditions.push(gte(measurements.date, dateFrom));
     if (dateTo) conditions.push(lte(measurements.date, dateTo));
 

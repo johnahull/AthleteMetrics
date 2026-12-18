@@ -67,7 +67,7 @@ import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
 import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
-import { isOrgWriter } from "./report-write-access";
+import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
@@ -290,6 +290,15 @@ export function registerReportRoutes(app: Express) {
           .json({ message: "Access denied to this organization" });
       }
 
+      // A non-writer of the organization may create only an individual report about themselves
+      if (!(await isOrgWriter(user, validatedData.organizationId))) {
+        const { athleteIds, athleteId } = validatedData.config as IndividualReportConfig;
+        const targets = new Set(athleteIds?.length ? athleteIds : athleteId ? [athleteId] : []);
+        if (validatedData.reportType !== "individual" || targets.size !== 1 || !targets.has(user.id)) {
+          return res.status(403).json({ message: "Only coaches and administrators can create this report" });
+        }
+      }
+
       const result = await createReportsFromInput(user.id, validatedData);
       return result.kind === "batch"
         ? res.status(201).json({ reports: result.reports })
@@ -405,6 +414,19 @@ export function registerReportRoutes(app: Express) {
           writerOrgIds.length > 0
             ? sql`(${reports.reportType} <> ${EVAL_REPORT_TYPE} OR ${inArray(reports.organizationId, writerOrgIds)})`
             : sql`${reports.reportType} <> ${EVAL_REPORT_TYPE}`
+        );
+        // Where the caller is not a writer they see only individual reports they created about themselves, as
+        // resolveReportAccess allows (shared ones are under /api/my/reports)
+        const ownSelfReport = sql`(${reports.createdBy} = ${user.id} AND ${reports.reportType} = 'individual' AND coalesce(
+          ${reports.config}::jsonb->>'athleteId',
+          CASE WHEN jsonb_typeof(${reports.config}::jsonb->'athleteIds') = 'array'
+               THEN CASE WHEN jsonb_array_length(${reports.config}::jsonb->'athleteIds') = 1
+                         THEN ${reports.config}::jsonb->'athleteIds'->>0 END END
+        ) = ${user.id})`;
+        conditions.push(
+          writerOrgIds.length > 0
+            ? sql`(${inArray(reports.organizationId, writerOrgIds)} OR ${ownSelfReport})`
+            : ownSelfReport
         );
       }
 
@@ -618,17 +640,8 @@ export function registerReportRoutes(app: Express) {
         return res.status(404).json({ message: "Report not found" });
       }
 
-      // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-      if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-      // Validate organization access
-      const hasAccess = await reportService["validateOrganizationAccess"](
-        user.id,
-        report.organizationId
-      );
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied to this report" });
-      }
+      // Writers of the report's org, its creator, or a share recipient (or their parent); eval rows writer-only
+      if (!(await resolveReportAccess(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
 
       res.json(await forViewer(user, report));
     } catch (error) {
@@ -674,8 +687,9 @@ export function registerReportRoutes(app: Express) {
       }
 
       // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-      // primary one), or being the creator, so athletes keep their own reports
-      if (!(await isReportWriter(user, report)) && report.createdBy !== user.id) {
+      // primary one), or being the creator of an individual report about themselves (the POST create rule)
+      const writer = await isReportWriter(user, report);
+      if (!writer && !isOwnSelfReport(user.id, report)) {
         return res.status(403).json({ message: "Only coaches and administrators can change this report" });
       }
 
@@ -686,6 +700,10 @@ export function registerReportRoutes(app: Express) {
       const validatedData = report.reportType === EVAL_REPORT_TYPE
         ? evalReportUpdateSchema.parse(req.body)
         : reportPutSchema.parse(req.body);
+      // A non-writer's own report stays about themselves
+      if (!writer && "config" in validatedData && validatedData.config && configuredAthlete(validatedData.config) !== user.id) {
+        return res.status(403).json({ message: "Only coaches and administrators can change this report" });
+      }
 
       // Update report
       const [updated] = await db
@@ -754,8 +772,8 @@ export function registerReportRoutes(app: Express) {
         }
 
         // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-        // primary one), or being the creator, so athletes keep their own reports
-        if (!(await isReportWriter(user, report)) && report.createdBy !== user.id) {
+        // primary one), or being the creator of an individual report about themselves (the POST create rule)
+        if (!(await isReportWriter(user, report)) && !isOwnSelfReport(user.id, report)) {
           return res.status(403).json({ message: "Only coaches and administrators can change this report" });
         }
 
@@ -1052,7 +1070,6 @@ export function registerReportRoutes(app: Express) {
         }
 
         const reportId = req.params.id;
-        const athleteId = req.body.athleteId; // For individual reports
 
         const report = await db
           .select()
@@ -1065,13 +1082,16 @@ export function registerReportRoutes(app: Express) {
           return res.status(404).json({ message: "Report not found" });
         }
 
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
+        // Writers of the report's org, its creator, or a share recipient (or their parent); eval rows writer-only
+        const access = await resolveReportAccess(user, report, req.body.athleteId);
+        if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
+        const { athleteId } = access; // For individual reports; pinned to self or child for non-writers
 
         // Generate report based on type
         let reportData;
         if (report.reportType === 'team') {
-          reportData = await reportService.generateTeamReport(reportId, user.id);
+          reportData = await reportService.generateTeamReport(reportId, user.id, true);
         } else if (report.reportType === "individual") {
           if (!athleteId) {
             return res
@@ -1081,7 +1101,8 @@ export function registerReportRoutes(app: Express) {
           reportData = await reportService.generateIndividualReport(
             reportId,
             user.id,
-            athleteId
+            athleteId,
+            true
           );
         } else {
           return res.status(400).json({ message: "Invalid report type" });
@@ -1336,12 +1357,17 @@ export function registerReportRoutes(app: Express) {
         // AM-FEAT-019: eval reports render from their frozen model, after their own org + role check
         if (report.reportType === EVAL_REPORT_TYPE) return await sendEvalReportPdf(user, report, res);
 
+        // Same access and athlete pinning as /generate
+        const access = await resolveReportAccess(user, report, athleteId);
+        if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
+
         // Generate report data
         let reportData: unknown;
         if (report.reportType === 'team') {
-          reportData = await reportService.generateTeamReport(reportId, user.id);
+          reportData = await reportService.generateTeamReport(reportId, user.id, true);
         } else {
-          if (!athleteId) {
+          if (!access.athleteId) {
             return res
               .status(400)
               .json({ message: "Athlete ID required for individual reports" });
@@ -1349,7 +1375,8 @@ export function registerReportRoutes(app: Express) {
           reportData = await reportService.generateIndividualReport(
             reportId,
             user.id,
-            athleteId
+            access.athleteId,
+            true
           );
         }
 
@@ -1483,12 +1510,17 @@ export function registerReportRoutes(app: Express) {
         // AM-FEAT-019: eval reports render from their frozen model, after their own org + role check
         if (report.reportType === EVAL_REPORT_TYPE) return await sendEvalReportPdf(user, report, res);
 
+        // Same access and athlete pinning as /generate
+        const access = await resolveReportAccess(user, report, athleteId);
+        if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+        if ("error" in access) return res.status(400).json({ message: access.error });
+
         // Generate report data
         let reportData: unknown;
         if (report.reportType === 'team') {
-          reportData = await reportService.generateTeamReport(reportId, user.id);
+          reportData = await reportService.generateTeamReport(reportId, user.id, true);
         } else {
-          if (!athleteId) {
+          if (!access.athleteId) {
             return res
               .status(400)
               .json({ message: "Athlete ID required for individual reports" });
@@ -1496,7 +1528,8 @@ export function registerReportRoutes(app: Express) {
           reportData = await reportService.generateIndividualReport(
             reportId,
             user.id,
-            athleteId
+            access.athleteId,
+            true
           );
         }
 
@@ -1640,30 +1673,14 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "Only coaches and administrators can generate insights" });
       }
 
-      // COPPA: check AI consent for any minor athletes in this report.
-      // canAccessAI fails closed: null/undefined/false → blocked.
+      // COPPA: one rule for every athlete the report covers (CoppaService.getAthletesBlockedFromAI, fail closed).
+      let coveredAthleteIds: string[];
       if (report.reportType === 'individual') {
-        // For individual reports, check the specific athlete.
         const config = report.config as any;
-        const athleteId = config?.filters?.athleteId || config?.athleteId;
-        if (athleteId) {
-          const canAccess = await coppaService.canAccessAI(athleteId);
-          if (!canAccess) {
-            const athlete = await storage.getUser(athleteId);
-            // Block if minor, or if athlete can't be found (fail closed)
-            if (!athlete || athlete.isMinor) {
-              return res.status(403).json({
-                code: 'ai_consent_required',
-                message: "AI coaching insights require parental consent for AI features for this athlete.",
-                featureDisabled: true,
-                reason: !athlete ? 'athlete_not_found' : 'minor_without_ai_consent',
-              });
-            }
-          }
-        } else {
-          // Cannot resolve athleteId from individual report config — fail closed to
-          // maintain the COPPA invariant. A missing athleteId could mean the report
-          // covers a minor whose consent status cannot be verified.
+        // buildReportDataForAI reads config.athleteId only; gate every distinct id so the two fields cannot disagree
+        const configIds = [config?.filters?.athleteId, config?.athleteId].filter((v): v is string => typeof v === 'string' && v !== '');
+        if (configIds.length === 0) {
+          // A missing athleteId could mean the report covers a child whose consent cannot be verified.
           console.warn(`[COPPA] Individual report ${report.id} has no athleteId in config — blocking AI access (fail closed)`);
           return res.status(403).json({
             code: 'ai_consent_required',
@@ -1672,21 +1689,34 @@ export function registerReportRoutes(app: Express) {
             reason: 'individual_report_missing_athlete',
           });
         }
+        coveredAthleteIds = [...new Set<string>(configIds)];
       } else if (report.reportType === 'team') {
-        // For team reports, check the minor athletes the report covers (not the whole organization).
-        // If any lacks AI consent, block the report generation.
-        // Uses batch queries instead of per-user queries (2*N).
-        const athleteIds = await reportService.getTeamReportAthleteIds(report);
-        const minorIds = await coppaService.filterMinorIds(athleteIds);
-        const minorsWithoutConsent = await coppaService.getMinorsWithoutAIConsent(minorIds);
-        if (minorsWithoutConsent.length > 0) {
-          return res.status(403).json({
-            code: 'ai_consent_required',
-            message: `AI coaching insights blocked: ${minorsWithoutConsent.length} minor athlete(s) in this report lack parental consent for AI features.`,
-            featureDisabled: true,
-            reason: 'minor_without_ai_consent',
-          });
-        }
+        coveredAthleteIds = await reportService.getTeamReportAthleteIds(report);
+      } else {
+        // Never fail open on a type this gate does not know (eval rows were rejected above)
+        return res.status(400).json({ message: "Insights are not available for this report type" });
+      }
+      const blocked = await coppaService.getAthletesBlockedFromAI(coveredAthleteIds);
+      if (blocked.length > 0) {
+        const names = (reason: string) => {
+          const list = blocked.filter(b => b.reason === reason).map(b => b.name);
+          return list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
+        };
+        const parts = [
+          blocked.some(b => b.reason === 'age_unknown') && `Add birth dates for: ${names('age_unknown')}`,
+          blocked.some(b => b.reason === 'consent_required') && `Parental AI consent needed for: ${names('consent_required')}`,
+          blocked.some(b => b.reason === 'not_found') && `Athlete not found: ${blocked.filter(b => b.reason === 'not_found').length}`,
+        ].filter(Boolean);
+        // Fixed priority, not report order. consent_required keeps its old wire name; not_found was 'athlete_not_found'.
+        const reason = blocked.some(b => b.reason === 'not_found') ? 'not_found'
+          : blocked.some(b => b.reason === 'consent_required') ? 'minor_without_ai_consent' : 'age_unknown';
+        return res.status(403).json({
+          code: 'ai_consent_required',
+          message: `AI coaching insights blocked. ${parts.join(". ")}.`,
+          featureDisabled: true,
+          reason,
+          blocked,
+        });
       }
 
       // Get organization to check AI flags
@@ -3524,7 +3554,9 @@ export function registerReportRoutes(app: Express) {
         .where(
           and(
             eq(reportShares.athleteId, user.id),
-            isNull(reportShares.dismissedAt)
+            isNull(reportShares.dismissedAt),
+            // Only while the athlete is still a member of the report's organization (opening it needs that too)
+            shareAthleteIsMember
           )
         )
         .orderBy(desc(reportShares.createdAt));
@@ -3573,20 +3605,21 @@ export function registerReportRoutes(app: Express) {
           return res.status(401).json({ message: "User not authenticated" });
         }
 
-        // Count unread reports using efficient query
-        // Only count non-dismissed reports
-        const result = await db
-          .select({ count: sql<number>`count(*)` })
+        // Unread, non-dismissed shares, under the same rules as /api/my/reports (membership, eval age gate)
+        const unread = await db
+          .select({ reportType: reports.reportType })
           .from(reportShares)
+          .innerJoin(reports, eq(reportShares.reportId, reports.id))
           .where(
             and(
               eq(reportShares.athleteId, user.id),
               isNull(reportShares.viewedAt),
-              isNull(reportShares.dismissedAt)
+              isNull(reportShares.dismissedAt),
+              shareAthleteIsMember
             )
           );
 
-        const unreadCount = Number(result[0]?.count || 0);
+        const unreadCount = (await dropBlockedEvalShares(unread, user.id)).length;
 
         res.json({ unreadCount });
       } catch (error) {

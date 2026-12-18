@@ -7,7 +7,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { storage } from "../storage";
-import { requireSiteAdmin, requireOrganizationAccess } from "../middleware";
+import { requireAuth, requireSiteAdmin, requireOrganizationAccess } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { generateInvitationLink, getBaseUrl } from "../utils/url-utils";
 import { emailService } from "../services/email-service";
@@ -239,7 +239,7 @@ export function registerAdminUtilityRoutes(app: Express) {
    *   - createMissing: optional - if "false", only update existing (default: true)
    * Rate limiting: 5 requests per hour to prevent database overload
    */
-  app.post("/api/organizations/:organizationId/recalculate-derived-metrics", bulkRecalculationLimiter, requireOrganizationAccess('org_admin'), async (req, res) => {
+  app.post("/api/organizations/:organizationId/recalculate-derived-metrics", bulkRecalculationLimiter, requireAuth, requireOrganizationAccess('org_admin'), async (req, res) => {
     try {
       const { organizationId } = req.params;
       const { metricCode, createMissing } = req.query;

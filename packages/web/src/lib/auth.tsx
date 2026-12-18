@@ -3,7 +3,7 @@ import { useLocation } from 'wouter';
 import { EnhancedUser, ImpersonationStatus, UserOrganization } from './types/user';
 import { apiClient } from './api';
 import { clearFormStorageForUser } from './form-storage';
-import { queryClient } from './queryClient';
+import { queryClient, setSessionExpiredHandler } from './queryClient';
 
 interface AuthContextType {
   user: EnhancedUser | null;
@@ -39,6 +39,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     checkAuth();
   }, []);
+
+  // While signed in, a 401 from a query may mean the server ended the session. Some endpoints answer 401 for
+  // other reasons, so ask /api/auth/me first; only a 401 there drops local state and goes to /login.
+  useEffect(() => {
+    if (!user) return;
+    let checking = false;
+    let active = true; // false once this user's handler is gone (logout, user change, unmount)
+    setSessionExpiredHandler(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        if (res.status !== 401) return;
+      } catch {
+        return; // network error: not proof the session ended
+      } finally {
+        checking = false;
+      }
+      if (!active) return;
+      // Same clean-up as logout (shared devices)
+      clearFormStorageForUser(user.id);
+      setUser(null);
+      setUserOrganizations(null);
+      setOrganizationContext(null);
+      setImpersonationStatus(null);
+      apiClient.clearCsrfTokenCache();
+      queryClient.clear();
+      setLocation('/login');
+    });
+    return () => {
+      active = false;
+      setSessionExpiredHandler(null);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (user && user.isSiteAdmin) {

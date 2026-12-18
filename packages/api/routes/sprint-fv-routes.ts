@@ -13,7 +13,7 @@ import { requireSprintFvEnabled } from "../middleware/require-sprint-fv-enabled"
 import { SprintFvService, SprintFvValidationError } from "../services/sprint-fv-service";
 import { generateSprintFvProfileSchema, sprintFvProfileQuerySchema } from "../validation/sprint-fv-validation";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
-import { storage } from "../storage";
+import { athleteOrgIds, hasOrgRole, isAthleteReader, readerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 const sprintFvService = new SprintFvService();
@@ -36,25 +36,11 @@ const mutationLimiter = rateLimit({
 
 /**
  * Check if the requesting user can view profiles for a given athlete.
- * Athletes can view their own; coaches/admins can view athletes in their org.
- *
- * Known limitation: only checks user.primaryOrganizationId, so a coach whose
- * primary org differs from the athlete's org will get a 403 even with legitimate
- * secondary-org access. Matches the existing measurement/analytics access pattern.
+ * Athletes can view their own; coaches/admins can view athletes of an organization where they are coach / org admin
+ * (the role there, never the session role or the primary organization).
  */
 async function canViewAthleteProfiles(user: SessionUser, athleteUserId: string): Promise<boolean> {
-  if (isSiteAdmin(user)) return true;
-  if (user.id === athleteUserId) return true;
-
-  // Check if user is a coach/admin in their primary org and the athlete is in that org
-  if (user.primaryOrganizationId) {
-    const athleteRoles = await storage.getUserRoles(athleteUserId, user.primaryOrganizationId);
-    if (athleteRoles.length > 0) {
-      const userRoles = await storage.getUserRoles(user.id, user.primaryOrganizationId);
-      return userRoles.includes('coach') || userRoles.includes('org_admin');
-    }
-  }
-  return false;
+  return user.id === athleteUserId || isAthleteReader(user, athleteUserId);
 }
 
 export function registerSprintFvRoutes(app: Express) {
@@ -70,8 +56,17 @@ export function registerSprintFvRoutes(app: Express) {
         const user = req.user as SessionUser;
         const { userId } = req.params;
 
-        if (!await canViewAthleteProfiles(user, userId)) {
-          return res.status(403).json({ message: "Not authorized to view this athlete's data" });
+        // The athlete themselves and site admins are filtered to their primary organization when they have one, and
+        // are intentionally unfiltered (every organization) when they have none: own sessions, or full site-admin
+        // access. Anyone else reads the sessions of every organization of the athlete where they are coach / org
+        // admin (not their primary one, where they may be an athlete), and none at all is a 403, never unfiltered.
+        let orgFilter: string | string[] | undefined = user.primaryOrganizationId || undefined;
+        if (user.id !== userId && !isSiteAdmin(user)) {
+          const readable = [...(await readerOrgIds(user, await athleteOrgIds(userId)))];
+          if (readable.length === 0) {
+            return res.status(403).json({ message: "Not authorized to view this athlete's data" });
+          }
+          orgFilter = readable;
         }
 
         const dateFrom = req.query.dateFrom as string | undefined;
@@ -83,7 +78,7 @@ export function registerSprintFvRoutes(app: Express) {
 
         const sessions = await sprintFvService.findEligibleSessions(
           userId,
-          user.primaryOrganizationId || undefined,
+          orgFilter,
           dateFrom,
           dateTo,
         );
@@ -244,27 +239,29 @@ export function registerSprintFvRoutes(app: Express) {
   app.delete(
     "/api/sprint-fv-profiles/:id",
     requireAuth,
-    requireRole('coach'),
     requireSprintFvEnabled,
     mutationLimiter,
     async (req: Request, res: Response) => {
       try {
         const user = req.user as SessionUser;
         const profile = await sprintFvService.getById(req.params.id);
+        // Missing and not permitted answer the same 404, so only permitted callers learn that a profile exists
+        const notFound = () => res.status(404).json({ message: "Profile not found" });
 
         if (!profile) {
-          return res.status(404).json({ message: "Profile not found" });
+          return notFound();
         }
 
-        // Only the submitter, org_admin in the profile's org, or site_admin can delete
-        if (profile.submittedBy !== user.id && !isSiteAdmin(user)) {
-          if (profile.organizationId) {
-            const roles = await storage.getUserRoles(user.id, profile.organizationId);
-            if (!roles.includes('org_admin')) {
-              return res.status(403).json({ message: "Not authorized to delete this profile" });
-            }
-          } else {
-            return res.status(403).json({ message: "Not authorized to delete this profile" });
+        // Only the submitter (still a coach in the profile's organization), an org_admin there, or a site admin can
+        // delete. The role in the profile's organization, never the session role (the caller's FIRST organization).
+        // A profile with no organization stays deletable by its submitter, as before.
+        if (!isSiteAdmin(user)) {
+          const allowed = profile.organizationId
+            ? (await hasOrgRole(user, profile.organizationId, 'org_admin')) ||
+              (profile.submittedBy === user.id && (await hasOrgRole(user, profile.organizationId, 'coach')))
+            : profile.submittedBy === user.id;
+          if (!allowed) {
+            return notFound();
           }
         }
 

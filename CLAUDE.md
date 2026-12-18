@@ -515,14 +515,20 @@ The unified permission module in `packages/api/permissions/` provides consistent
 
 ```typescript
 import {
-  requirePermission,
+  hasOrgRole,
   requireRole,
   requireOrgAccess,
   requireResourceAccess,
 } from '../permissions';
 
-// Permission-based (legacy PERMISSIONS matrix)
-router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+// Role in the ROW's organization, checked in the handler (requirePermission / requireRole only see the session's
+// primary organization, so they refuse a coach of another organization and admit an athlete there)
+router.post('/teams', requireAuth, async (req, res) => {
+  if (!(await hasOrgRole(req.session.user!, req.body.organizationId, 'coach'))) {
+    return res.status(403).json({ message: 'Access denied - you must be an org admin or coach of this organization' });
+  }
+  // ...
+});
 
 // Role-based (minimum role level)
 router.get('/coach-dashboard', requireAuth, requireRole('coach'), handler);
@@ -545,8 +551,10 @@ router.put('/athletes/:id', requireAuth, requireResourceAccess('athlete', 'updat
 - `canCreateMeasurementFor()` - Measurement creation authorization
 - `canModifyMeasurement()` - Update authorization with verified check
 - `canVerifyMeasurement()` - Verification authorization
-- `canAccessLeaderboard()` - Coach-only analytics features
+- `canAccessLeaderboard(user, orgId)` - Coach-only analytics features, by the role in that organization
 - `getOrgRole(user, orgId)` / `isMeasurementWriterRole(role)` - The caller's role in ONE organization
+- `hasOrgRole(user, orgId, minRole)` - The caller's role in that organization is at least `minRole` (site admins always); team writes use it
+- `isAthleteReader(user, athleteId)` - Coach / org admin in an organization the athlete belongs to (membership or team), or site admin; for coach reads of one athlete's data
 
 **Measurement writes use the role in the row's organization, never `session.user.role`.** The session role is the
 caller's role in their *first* organization (alphabetically by name), so for a user who is a coach in one organization
@@ -580,6 +588,8 @@ Key schema features:
 - Session management using Express sessions
 - Protected routes on frontend with automatic login redirects
 - Credentials: `ADMIN_USER` and `ADMIN_PASS` environment variables
+
+**Session revocation rule:** any path that ends or narrows a user's access (deactivate, role change, membership removal, organization deactivation, password change) must revoke their sessions via `storage.revokeAllUserSessions` / `storage.revokeSessionsForUsers`, before the write. `requireAuth` / `requireSiteAdmin` re-check the users row on every request (`packages/api/auth/live-session.ts`: inactive, deleted, or password changed after login). Revocation works only with the Postgres session store (the memory-store fallback makes it a no-op; the per-request check still applies). Any route that reads `req.session.user` without `requireAuth` must call `verifyLiveSession(req)`.
 
 ### OAuth Authentication
 AthleteMetrics supports Google and Apple OAuth authentication via Passport.js as an **alternative login method** for athletes. Username/password remains the **primary authentication method**, with OAuth buttons offered as a convenience option.
@@ -624,6 +634,9 @@ AthleteMetrics supports Google and Apple OAuth authentication via Passport.js as
 
 ### Report Templates
 Org-wide saved metrics + benchmark sets/picks + chart choices that prefill the report wizard; wizard step 6 accepts several benchmark sets. Manage page + editor at `/reports/templates`. See `docs/REPORT_TEMPLATES.md`.
+
+### Report Access
+**Rule: team and individual report reads (`GET /api/reports/:id`, generate, PDF) go through `resolveReportAccess` (`packages/api/routes/report-write-access.ts`). A writer (coach / org admin / site admin) of the report row's own organization has full access. A non-writer gets access only through a share to them, a share to their linked child, or as the creator of an individual report about themself, and only while that athlete is still a member of the report's organization; an individual report is then pinned to that athlete whatever `athleteId` is sent. Everyone else gets 404. For an individual report, a writer naming an athlete outside the report's organization gets 400, except the report's own configured athlete who has since left (team reports ignore `athleteId`). Any new route that reads reports must use it (eval rows keep `canAccessEvalRow` first).** The `GET /api/reports` list, `/api/my/reports`, its unread count and the parent's child report list follow the same rules; a non-writer creator may change or delete only their own individual report about themself. Tests: `tests/integration/report-access.test.ts`.
 
 ### Eval Report (AM-FEAT-019)
 Coach-generated, family-facing PDF for one athlete at one evaluation event. Each generation is a saved `reports` row with `reportType = 'eval'` whose `config` holds the frozen `EvalReportModel`; snapshots, shares and public links reuse the existing report plumbing. Data is event-, athlete-, organization- and verified-only; derived metrics are recomputed from per-leg bests; age-group sets are single "Average" rows, so the comparison is above/below average and the PDF never prints tier names. No wellness data; MQI is a band word only.

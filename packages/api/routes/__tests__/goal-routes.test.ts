@@ -22,6 +22,9 @@ import session from 'express-session';
 import { registerGoalRoutes } from '../goal-routes';
 import { storage } from '../../storage';
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Mock storage
 vi.mock('../../storage', () => ({
   storage: {
@@ -174,9 +177,10 @@ describe('Goal Routes', () => {
         username: 'athlete',
         role: 'athlete',
       } as any);
-      vi.mocked(storage.getUserOrganizations).mockResolvedValue([
-        { userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any },
-      ]);
+      // Memberships per user: the coach is a coach of mockOrgId; the athlete's own memberships are read too
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === mockCoachId ? [{ userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any }] : []) as any
+      );
       vi.mocked(storage.getUserTeams).mockResolvedValue([
         { userId: mockAthleteId, teamId: mockTeamId, team: { organizationId: mockOrgId } as any },
       ]);
@@ -194,9 +198,10 @@ describe('Goal Routes', () => {
         username: 'otherathlete',
         role: 'athlete',
       } as any);
-      vi.mocked(storage.getUserOrganizations).mockResolvedValue([
-        { userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any },
-      ]);
+      // Memberships per user: the coach is a coach of mockOrgId; the athlete's own memberships are read too
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === mockCoachId ? [{ userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any }] : []) as any
+      );
       vi.mocked(storage.getUserTeams).mockResolvedValue([
         { userId: mockOtherAthleteId, teamId: 'other-team', team: { organizationId: mockOtherOrgId } as any },
       ]);
@@ -225,6 +230,9 @@ describe('Goal Routes', () => {
 
     it('should return 403 if athlete not found (security: no user enumeration)', async () => {
       vi.mocked(storage.getUser).mockResolvedValue(undefined);
+      // An unknown user has no memberships and no teams
+      vi.mocked(storage.getUserOrganizations).mockResolvedValue([]);
+      vi.mocked(storage.getUserTeams).mockResolvedValue([]);
 
       const response = await request(coachApp).get(`/api/goals?userId=${mockOtherAthleteId}`);
 
@@ -281,6 +289,11 @@ describe('Goal Routes', () => {
         ...mockGoal,
         userId: mockOtherAthleteId,
       });
+      // Both are athletes of the same organization
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        [{ userId: id, organizationId: mockOrgId, role: 'athlete', organization: {} as any }] as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([]);
 
       const response = await request(athleteApp).get(`/api/goals/${mockGoalId}`);
 
@@ -290,9 +303,10 @@ describe('Goal Routes', () => {
 
     it('should allow coach to view athlete goal in same org', async () => {
       vi.mocked(storage.getGoal).mockResolvedValue(mockGoal);
-      vi.mocked(storage.getUserOrganizations).mockResolvedValue([
-        { userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any },
-      ]);
+      // Memberships per user: the coach is a coach of mockOrgId; the athlete's own memberships are read too
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === mockCoachId ? [{ userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any }] : []) as any
+      );
       vi.mocked(storage.getUserTeams).mockResolvedValue([
         { userId: mockAthleteId, teamId: mockTeamId, team: { organizationId: mockOrgId } as any },
       ]);
@@ -307,9 +321,10 @@ describe('Goal Routes', () => {
         ...mockGoal,
         userId: mockOtherAthleteId,
       });
-      vi.mocked(storage.getUserOrganizations).mockResolvedValue([
-        { userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any },
-      ]);
+      // Memberships per user: the coach is a coach of mockOrgId; the athlete's own memberships are read too
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === mockCoachId ? [{ userId: mockCoachId, organizationId: mockOrgId, role: 'coach', organization: {} as any }] : []) as any
+      );
       vi.mocked(storage.getUserTeams).mockResolvedValue([
         { userId: mockOtherAthleteId, teamId: 'other-team', team: { organizationId: mockOtherOrgId } as any },
       ]);

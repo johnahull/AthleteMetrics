@@ -14,10 +14,31 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
 import { isSiteAdmin } from '@shared/auth-utils';
+
+/**
+ * The first of athleteIds this user is the parent of, under the same rules as requireParentAccess (parent role,
+ * verified email, an active link by parentUserId); undefined otherwise. For handlers that cannot use the middleware
+ * because the athlete comes from a row, not a route parameter.
+ */
+export async function linkedChildAmong(
+  user: { id: string; role?: string; emailVerified?: boolean },
+  athleteIds: string[],
+): Promise<string | undefined> {
+  if (user.role !== 'parent' || !user.emailVerified || athleteIds.length === 0) return undefined;
+  const [link] = await db.select({ athleteUserId: parentAthleteLinks.athleteUserId })
+    .from(parentAthleteLinks)
+    .where(and(
+      eq(parentAthleteLinks.parentUserId, user.id),
+      inArray(parentAthleteLinks.athleteUserId, athleteIds),
+      eq(parentAthleteLinks.isActive, true),
+    ))
+    .limit(1);
+  return link?.athleteUserId;
+}
 
 /**
  * Require an active parent-to-athlete link for the authenticated user.

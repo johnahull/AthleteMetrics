@@ -31,6 +31,7 @@ import { hashToken } from "../lib/token-hash";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
+import { verifyLiveSession } from '../auth/live-session';
 
 // Rate limiting for invitation endpoints
 const invitationLimiter = rateLimit({
@@ -1005,11 +1006,13 @@ export function registerInvitationRoutes(app: Express) {
 
       // An existing account is joined only by its owner signed in as it, or claimed when it is unclaimed
       // (lib/invitation-account.ts). Refused before any write, so the token is not consumed or locked.
+      // A session the live check rejects (deactivated, deleted, password changed) counts as signed out.
+      const signedInUserId = req.session?.user && await verifyLiveSession(req) ? req.session.user.id : undefined;
       const account = await storage.getInvitationAccount(invitation);
       let claim = false;
       if (account) {
         try {
-          ({ claim } = await assertMayAcceptFor(account.user, account.organizationIds, invitation, req.session.user?.id));
+          ({ claim } = await assertMayAcceptFor(account.user, account.organizationIds, invitation, signedInUserId));
         } catch (error) {
           if (error instanceof InvitationAccountError) {
             return res.status(error.status).json({ code: error.code, message: error.message });
@@ -1120,7 +1123,7 @@ export function registerInvitationRoutes(app: Express) {
           lastName,
           legalAcceptedAt,
           legalAcceptedVersion: getLegalAcceptanceTimestamp(), // Format: "2024-12-13"
-          actingUserId: req.session.user?.id,
+          actingUserId: signedInUserId,
           ...(effectiveBirthDate ? {
             coppa: {
               birthDate: effectiveBirthDate,
@@ -1167,7 +1170,7 @@ export function registerInvitationRoutes(app: Express) {
       // An existing account that is consent-blocked now loses every session it holds, as sign-in would refuse it.
       if (account && ['consent_revoked', 'pending_consent', 'needs_parent_email'].includes(result.user.coppaStatus ?? '')) {
         await deleteUserSessions(result.user.id);
-        if (req.session.user?.id === result.user.id) {
+        if (req.session?.user?.id === result.user.id) {
           await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
         }
       }
@@ -1280,6 +1283,7 @@ export function registerInvitationRoutes(app: Express) {
           return res.status(500).json({ message: "Account creation successful but login failed" });
         }
 
+        req.session.authenticatedAt = Date.now();
         req.session.user = {
           id: result.user.id,
           username: result.user.username,
