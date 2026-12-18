@@ -668,8 +668,10 @@ export class CoppaService extends BaseService {
         if (u.birthDate != null && !isUnderAgeOrUnknownDob(u.birthDate, 0)) {
           // A real, past birth date decides: 13+ is allowed, under 13 needs parental consent
           if (isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)) blocked.push({ id, name: u.name, reason: 'consent_required' });
-        } else if (u.birthDate != null || u.birthYear == null || u.birthYear < 1900 || year - u.birthYear - 1 < COPPA_AGE_THRESHOLD) {
-          // Missing/invalid date and no birth year that proves 13+ even in the worst case
+        } else if (u.birthDate != null) {
+          blocked.push({ id, name: u.name, reason: 'age_unknown' }); // a bad stored date is never overridden by the year
+        } else if (u.birthYear == null || u.birthYear < 1900 || year - u.birthYear - 1 < COPPA_AGE_THRESHOLD) {
+          // No date and no birth year that proves 13+ even in the worst case
           blocked.push({ id, name: u.name, reason: 'age_unknown' });
         }
       } else if (!aiGranted.has(id)) {

@@ -193,6 +193,8 @@ async function insertReport(opts: {
   createdBy: string;
   reportType: 'individual' | 'team';
   athleteId?: string;
+  /** Differs from athleteId on purpose in the mismatch test; defaults to the same athlete */
+  configAthleteId?: string;
 }) {
   const config: Record<string, unknown> = {
     timeframe: { type: 'preset', preset: 'all_time' },
@@ -200,7 +202,7 @@ async function insertReport(opts: {
   };
   if (opts.athleteId) {
     config.filters = { athleteId: opts.athleteId };
-    config.athleteId = opts.athleteId; // the report builder reads this one
+    config.athleteId = opts.configAthleteId ?? opts.athleteId; // the report builder reads this one
   }
   const [report] = await db.insert(reports).values({
     name: `${TEST_PREFIX}report_${uid()}`,
@@ -656,6 +658,21 @@ describe('generate-insights — default coppaStatus, age decides', () => {
 });
 
 describe('generate-insights — report type and message shape', () => {
+  it('gates every athlete id in the config (filters.athleteId and athleteId differ)', async () => {
+    const ok = await createUser('mm_ok');
+    const kid = await createUser('mm_kid', { birthDate: `${new Date().getFullYear() - 9}-01-01` });
+    createdUserIds.push(ok.id, kid.id);
+    await addToOrg(ok.id, testOrg.id, 'athlete');
+    await addToOrg(kid.id, testOrg.id, 'athlete');
+    for (const [filterId, cfgId] of [[ok.id, kid.id], [kid.id, ok.id]]) {
+      const report = await insertReport({ orgId: testOrg.id, createdBy: adminUserId, reportType: 'individual', athleteId: filterId, configAthleteId: cfgId });
+      createdReportIds.push(report.id);
+      const res = await generate(report.id);
+      expect(res.status).toBe(403);
+      expect(res.body.blocked.map((b: any) => b.id)).toEqual([kid.id]);
+    }
+  });
+
   it('400 for a report type that is neither individual nor team (never fails open)', async () => {
     const [report] = await db.insert(reports).values({
       name: `${TEST_PREFIX}other_${uid()}`, organizationId: testOrg.id, createdBy: adminUserId, reportType: 'other',

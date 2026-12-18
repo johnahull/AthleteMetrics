@@ -1665,8 +1665,9 @@ export function registerReportRoutes(app: Express) {
       let coveredAthleteIds: string[];
       if (report.reportType === 'individual') {
         const config = report.config as any;
-        const athleteId = config?.filters?.athleteId || config?.athleteId;
-        if (!athleteId) {
+        // buildReportDataForAI reads config.athleteId only; gate every distinct id so the two fields cannot disagree
+        const configIds = [config?.filters?.athleteId, config?.athleteId].filter((v): v is string => typeof v === 'string' && v !== '');
+        if (configIds.length === 0) {
           // A missing athleteId could mean the report covers a child whose consent cannot be verified.
           console.warn(`[COPPA] Individual report ${report.id} has no athleteId in config — blocking AI access (fail closed)`);
           return res.status(403).json({
@@ -1676,7 +1677,7 @@ export function registerReportRoutes(app: Express) {
             reason: 'individual_report_missing_athlete',
           });
         }
-        coveredAthleteIds = [athleteId];
+        coveredAthleteIds = [...new Set<string>(configIds)];
       } else if (report.reportType === 'team') {
         coveredAthleteIds = await reportService.getTeamReportAthleteIds(report);
       } else {

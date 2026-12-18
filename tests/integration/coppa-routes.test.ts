@@ -798,8 +798,10 @@ describe('getAthletesBlockedFromAI (age rule)', () => {
     const oldYear = await mk('oldyear', { birthDate: null, birthYear: 1850 });
     const edgeYear = await mk('edgeyear', { birthDate: null, birthYear: year - 13 });
     const okYear = await mk('okyear', { birthDate: null, birthYear: year - 14 });
-    expect(await reasons(futureDate, futureYear, oldYear, edgeYear, okYear)).toEqual({
-      [futureDate.id]: 'age_unknown', [futureYear.id]: 'age_unknown', [oldYear.id]: 'age_unknown', [edgeYear.id]: 'age_unknown',
+    // A bad stored date is never overridden by a birth year that would prove 13+
+    const futureDateGoodYear = await mk('futuredategoodyear', { birthDate: `${year + 1}-01-01`, birthYear: year - 20 });
+    expect(await reasons(futureDate, futureYear, oldYear, edgeYear, okYear, futureDateGoodYear)).toEqual({
+      [futureDateGoodYear.id]: 'age_unknown', [futureDate.id]: 'age_unknown', [futureYear.id]: 'age_unknown', [oldYear.id]: 'age_unknown', [edgeYear.id]: 'age_unknown',
     });
   });
 
