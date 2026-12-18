@@ -3,8 +3,8 @@
  * organization. requireRole('coach') only sees the session's primary organization, and validateOrganizationAccess
  * only checks membership, so neither alone stops an athlete (or a coach of some other organization).
  */
-import { and, eq, inArray } from "drizzle-orm";
-import { reportShares, userOrganizations } from "@shared/schema";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { reports, reportShares, userOrganizations } from "@shared/schema";
 import { db } from "../db";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
@@ -76,6 +76,13 @@ export function configuredAthlete(config: unknown): string | undefined {
   const { athleteId, athleteIds } = (config ?? {}) as { athleteId?: string; athleteIds?: string[] };
   return athleteId ?? (athleteIds?.length === 1 ? athleteIds[0] : undefined);
 }
+
+/**
+ * WHERE condition for a query over reportShares joined to reports: the share's athlete is still a member of the
+ * report's organization. EXISTS, not a join: user_organizations has no unique (user, organization) constraint, so a
+ * join could list a share twice.
+ */
+export const shareAthleteIsMember = sql`exists (select 1 from ${userOrganizations} where ${userOrganizations.userId} = ${reportShares.athleteId} and ${userOrganizations.organizationId} = ${reports.organizationId})`;
 
 /** Those of userIds who are members of the organization (any role). */
 async function membersOf(organizationId: string, userIds: string[]): Promise<string[]> {

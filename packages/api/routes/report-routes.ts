@@ -67,7 +67,7 @@ import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
 import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
-import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess } from "./report-write-access";
+import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
@@ -252,12 +252,6 @@ const bulkOperationLimiter = rateLimit({
 
 const reportService = new ReportService();
 
-/** Join condition: the share's athlete is a member of the shared report's organization. */
-const shareAthleteIsMember = and(
-  eq(userOrganizations.userId, reportShares.athleteId),
-  eq(userOrganizations.organizationId, reports.organizationId),
-);
-
 /** Writer (coach / org_admin / site admin) of the report's own organization. */
 async function isReportWriter(user: Parameters<typeof getOrgRole>[0], report: { organizationId: string }): Promise<boolean> {
   return isMeasurementWriterRole(await getOrgRole(user, report.organizationId));
@@ -426,8 +420,8 @@ export function registerReportRoutes(app: Express) {
         const ownSelfReport = sql`(${reports.createdBy} = ${user.id} AND ${reports.reportType} = 'individual' AND coalesce(
           ${reports.config}::jsonb->>'athleteId',
           CASE WHEN jsonb_typeof(${reports.config}::jsonb->'athleteIds') = 'array'
-                AND jsonb_array_length(${reports.config}::jsonb->'athleteIds') = 1
-               THEN ${reports.config}::jsonb->'athleteIds'->>0 END
+               THEN CASE WHEN jsonb_array_length(${reports.config}::jsonb->'athleteIds') = 1
+                         THEN ${reports.config}::jsonb->'athleteIds'->>0 END END
         ) = ${user.id})`;
         conditions.push(
           writerOrgIds.length > 0
@@ -3556,13 +3550,13 @@ export function registerReportRoutes(app: Express) {
         })
         .from(reportShares)
         .innerJoin(reports, eq(reportShares.reportId, reports.id))
-        // Only while the athlete is still a member of the report's organization (opening it needs that too)
-        .innerJoin(userOrganizations, shareAthleteIsMember)
         .leftJoin(users, eq(reportShares.sharedBy, users.id))
         .where(
           and(
             eq(reportShares.athleteId, user.id),
-            isNull(reportShares.dismissedAt)
+            isNull(reportShares.dismissedAt),
+            // Only while the athlete is still a member of the report's organization (opening it needs that too)
+            shareAthleteIsMember
           )
         )
         .orderBy(desc(reportShares.createdAt));
@@ -3611,22 +3605,21 @@ export function registerReportRoutes(app: Express) {
           return res.status(401).json({ message: "User not authenticated" });
         }
 
-        // Count unread reports using efficient query
-        // Only count non-dismissed reports
-        const result = await db
-          .select({ count: sql<number>`count(*)` })
+        // Unread, non-dismissed shares, under the same rules as /api/my/reports (membership, eval age gate)
+        const unread = await db
+          .select({ reportType: reports.reportType })
           .from(reportShares)
           .innerJoin(reports, eq(reportShares.reportId, reports.id))
-          .innerJoin(userOrganizations, shareAthleteIsMember)
           .where(
             and(
               eq(reportShares.athleteId, user.id),
               isNull(reportShares.viewedAt),
-              isNull(reportShares.dismissedAt)
+              isNull(reportShares.dismissedAt),
+              shareAthleteIsMember
             )
           );
 
-        const unreadCount = Number(result[0]?.count || 0);
+        const unreadCount = (await dropBlockedEvalShares(unread, user.id)).length;
 
         res.json({ unreadCount });
       } catch (error) {

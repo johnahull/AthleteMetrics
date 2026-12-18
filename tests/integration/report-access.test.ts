@@ -18,7 +18,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -105,6 +105,10 @@ beforeAll(async () => {
   await mkUser('leftKidParent');
   await mkUser('unverifiedParent', { isEmailVerified: false });
   await mkUser('inactiveParent');
+  // Under 13: an eval share is never listed or counted for them
+  const young = new Date();
+  young.setFullYear(young.getFullYear() - 11);
+  await mkUser('youngKid', { birthDate: young.toISOString().slice(0, 10), isMinor: true });
 
   await db.insert(userOrganizations).values([
     { userId: u.coachB.id, organizationId: orgB, role: 'coach' },
@@ -116,6 +120,7 @@ beforeAll(async () => {
     { userId: u.athleteAcoachB.id, organizationId: orgA, role: 'athlete' },
     { userId: u.athleteAcoachB.id, organizationId: orgB, role: 'coach' },
     { userId: u.cAthlete.id, organizationId: orgC, role: 'athlete' },
+    { userId: u.youngKid.id, organizationId: orgB, role: 'athlete' },
   ] as any);
   await db.insert(parentAthleteLinks).values([
     { parentEmail: `rptacc_p1_${stamp}@test.com`, parentUserId: u.parent.id, athleteUserId: u.athlete.id, organizationId: orgB, isActive: true },
@@ -145,6 +150,10 @@ beforeAll(async () => {
   // Created by the athlete (still a member, never a writer) but not about themselves
   await mkReport('athleteMadeTeammate', 'individual', u.athlete.id, u.teammate.id);
   await mkReport('athleteMadeTeam', 'team', u.athlete.id);
+  [r.youngEval] = await db.insert(reports).values({
+    name: `rptacc_${stamp}_youngEval`, organizationId: orgB, createdBy: u.coachB.id, reportType: 'eval', config: { model: {} },
+  } as any).returning();
+  await share('youngEval', 'youngKid');
 
   for (const tag of Object.keys(u)) await login(tag);
 });
@@ -377,5 +386,33 @@ describe('share listings follow membership of the report organization', () => {
     expect(left.body).toEqual([]);
     const current = await get('parent', `/api/parent/children/${u.athlete.id}/reports`);
     expect(current.body.map((x: any) => x.id)).toContain(r.athleteReport.id);
+  });
+});
+
+describe('share listings count each share once', () => {
+  it('a duplicate membership row does not duplicate shares in /api/my/reports, the unread count or the parent list', async () => {
+    // user_organizations has no unique constraint on (user_id, organization_id) in every database shape
+    let dupId: string | undefined;
+    try {
+      [{ id: dupId }] = await db.insert(userOrganizations).values({ userId: u.athlete.id, organizationId: orgB, role: 'athlete' } as any)
+        .returning({ id: userOrganizations.id });
+    } catch {
+      // a unique constraint exists here, so duplicates cannot happen; the assertions still hold
+    }
+    try {
+      const mine = (await get('athlete', '/api/my/reports')).body.reports.map((x: any) => x.shareId);
+      expect(new Set(mine).size).toBe(mine.length);
+      // athleteReport and teamShared are unviewed; teamDismissed is dismissed
+      expect((await get('athlete', '/api/my/reports/unread-count')).body.unreadCount).toBe(2);
+      const parentIds = (await get('parent', `/api/parent/children/${u.athlete.id}/reports`)).body.map((x: any) => x.id);
+      expect(new Set(parentIds).size).toBe(parentIds.length);
+    } finally {
+      if (dupId) await db.delete(userOrganizations).where(eq(userOrganizations.id, dupId));
+    }
+  });
+
+  it('an eval share hidden from an under-13 athlete is not counted as unread either', async () => {
+    expect((await get('youngKid', '/api/my/reports')).body.reports).toEqual([]);
+    expect((await get('youngKid', '/api/my/reports/unread-count')).body.unreadCount).toBe(0);
   });
 });
