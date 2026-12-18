@@ -3,7 +3,7 @@
  */
 
 import { resolveGateDecision } from '../middleware/profile-completion-gate';
-import type { Express, Request } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { AuthService } from "../services/auth-service";
 import { coppaService } from "../services/coppa-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
@@ -315,7 +315,20 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
   /**
    * Stop impersonation
    */
-  app.post("/api/admin/stop-impersonation", requireAuth, (req, res) => {
+  // Not requireAuth: the admin must be able to stop impersonating a user who was deactivated meanwhile, so only
+  // the admin's own row is re-checked here
+  const requireLiveAdminSession = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (req.session?.user && !(await verifyLiveSession(req, { checkImpersonatedUser: false }))) {
+        return res.status(401).json({ message: "Not authenticated" });
+      }
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  app.post("/api/admin/stop-impersonation", requireLiveAdminSession, (req, res) => {
     try {
       if (!req.session.user || !req.session.originalUser) {
         return res.status(401).json({ message: "Not impersonating any user" });

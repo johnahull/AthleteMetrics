@@ -554,6 +554,30 @@ describe('per-request re-check of the session user', () => {
     await db.update(users).set({ isActive: false }).where(eq(users.id, admin2.id));
     expect((await authed(cookie, target.id)).status).toBe(401);
   });
+
+  it('impersonating a user who is deactivated or deleted meanwhile answers 401', async () => {
+    for (const change of [{ isActive: false }, { deletedAt: new Date() }]) {
+      const admin2 = await mkUser('impadmin3', { isSiteAdmin: true });
+      const target = await mkUser('imptarget3');
+      const cookie = await login(admin2);
+      expect((await request(app).post(`/api/admin/impersonate/${target.id}`).set('Cookie', cookie)).status).toBe(200);
+      expect((await me(cookie)).status).toBe(200);
+      await db.update(users).set(change as any).where(eq(users.id, target.id));
+      expect((await me(cookie)).status, JSON.stringify(change)).toBe(401);
+    }
+  });
+
+  it('the admin can still stop impersonating a user who was deactivated meanwhile', async () => {
+    const admin2 = await mkUser('impadmin4', { isSiteAdmin: true });
+    const target = await mkUser('imptarget4');
+    const cookie = await login(admin2);
+    expect((await request(app).post(`/api/admin/impersonate/${target.id}`).set('Cookie', cookie)).status).toBe(200);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, target.id));
+    const stop = await request(app).post('/api/admin/stop-impersonation').set('Cookie', cookie);
+    expect(stop.status).toBe(200);
+    expect(stop.body.user.id).toBe(admin2.id);
+    expect((await me(cookie)).status).toBe(200);
+  });
 });
 
 describe('logins store authenticatedAt in the session row', () => {

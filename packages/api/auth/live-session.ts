@@ -16,11 +16,19 @@ const LIVE_SESSION_CACHE_KEY = 'liveSession';
  * (isSiteAdmin or role site_admin) for a user who no longer is one ends too: its role is stale as well. A promotion
  * is copied into the session. A session without authenticatedAt (created before it existed) is not checked
  * against passwordChangedAt. No session user (anonymous, legacy admin): true.
+ *
+ * While impersonating, the impersonated user's row is checked too (inactive or deleted ends the session), unless
+ * checkImpersonatedUser is false: stop-impersonation must still work when the target was deactivated meanwhile.
  */
-export async function verifyLiveSession(req: Request): Promise<boolean> {
+export async function verifyLiveSession(
+  req: Request,
+  options: { checkImpersonatedUser?: boolean } = {},
+): Promise<boolean> {
   const sessionUser = req.session?.user;
   if (!sessionUser) return true;
-  if (req.cache?.has(LIVE_SESSION_CACHE_KEY)) return req.cache.get(LIVE_SESSION_CACHE_KEY) as boolean;
+  const checkTarget = options.checkImpersonatedUser !== false;
+  const cacheKey = checkTarget ? LIVE_SESSION_CACHE_KEY : `${LIVE_SESSION_CACHE_KEY}:adminOnly`;
+  if (req.cache?.has(cacheKey)) return req.cache.get(cacheKey) as boolean;
 
   const principal = req.session.originalUser ?? sessionUser;
   const [row] = await db.select({
@@ -30,13 +38,21 @@ export async function verifyLiveSession(req: Request): Promise<boolean> {
     isSiteAdmin: users.isSiteAdmin,
   }).from(users).where(eq(users.id, principal.id)).limit(1);
 
+  let targetOk = true;
+  if (checkTarget && req.session.originalUser && sessionUser.id !== principal.id) {
+    const [target] = await db.select({ isActive: users.isActive, deletedAt: users.deletedAt })
+      .from(users).where(eq(users.id, sessionUser.id)).limit(1);
+    targetOk = !!target && target.isActive !== false && !target.deletedAt;
+  }
+
   const authenticatedAt = req.session.authenticatedAt;
   const accountOk = !!row && row.isActive !== false && !row.deletedAt
-    && (row.isSiteAdmin === true || !isSiteAdmin(principal));
+    && (row.isSiteAdmin === true || !isSiteAdmin(principal)) && targetOk;
   const passwordOk = !(authenticatedAt && row?.passwordChangedAt && row.passwordChangedAt.getTime() > authenticatedAt);
   const live = accountOk && passwordOk;
 
   if (live) {
+    // Relies on express-session tracking this mutation of req.session.user (it saves a changed session)
     if (row.isSiteAdmin === true && principal.isSiteAdmin !== true) principal.isSiteAdmin = true;
   } else if (!accountOk) {
     // Replace the session with an empty one (the stored row is deleted); callers that go on as anonymous still
@@ -47,6 +63,6 @@ export async function verifyLiveSession(req: Request): Promise<boolean> {
       resolve();
     }));
   }
-  req.cache?.set(LIVE_SESSION_CACHE_KEY, live);
+  req.cache?.set(cacheKey, live);
   return live;
 }
