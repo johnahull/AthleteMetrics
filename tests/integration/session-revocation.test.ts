@@ -739,6 +739,7 @@ describe('access changes revoke before they write', () => {
     let spy = failSecond('revokeAllUserSessions');
     try {
       expect((await request(app).put(`/api/organizations/${a.org}/users/${a.b.id}/role`).set('Cookie', aAdmin).send({ role: 'coach' })).status).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
     } finally { spy.mockRestore(); }
     expect(await roleOf(a.b.id, a.org)).toBe('coach');
     expect(await audited('user_role_updated', a.b.id)).toBe(1);
@@ -747,6 +748,7 @@ describe('access changes revoke before they write', () => {
     spy = failSecond('revokeAllUserSessions');
     try {
       expect((await RoleManager.assignRole(c.orgAdmin.id, c.b.id, 'coach' as any, c.org, '127.0.0.1')).success).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(2);
     } finally { spy.mockRestore(); }
     expect(await roleOf(c.b.id, c.org)).toBe('coach');
 
@@ -755,14 +757,31 @@ describe('access changes revoke before they write', () => {
     spy = failSecond('revokeAllUserSessions');
     try {
       expect((await request(app).delete(`/api/organizations/${d.org}/users/${d.b.id}`).set('Cookie', dAdmin)).status).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
     } finally { spy.mockRestore(); }
     expect(await roleOf(d.b.id, d.org)).toBeUndefined();
+
+    // An org admin removal: the first revoke runs inside the removal's transaction, so the removed admin is
+    // signed out even when the post-write revoke fails
+    const f = await setup('postadmin');
+    const fSecondAdmin = await mkUser('postadmin2');
+    await join(fSecondAdmin.id, f.org, 'org_admin');
+    const fCookie = await login(fSecondAdmin);
+    const fActor = await login(f.orgAdmin);
+    spy = failSecond('revokeAllUserSessions');
+    try {
+      expect((await request(app).delete(`/api/organizations/${f.org}/users/${fSecondAdmin.id}`).set('Cookie', fActor)).status).toBe(200);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally { spy.mockRestore(); }
+    expect(await roleOf(fSecondAdmin.id, f.org)).toBeUndefined();
+    expect((await me(fCookie)).status).toBe(401);
 
     const e = await setup('postdeact');
     const eAdmin = await login(siteAdmin);
     const spyMany = failSecond('revokeSessionsForUsers');
     try {
       expect((await request(app).patch(`/api/organizations/${e.org}/status`).set('Cookie', eAdmin).send({ isActive: false })).status).toBe(200);
+      expect(spyMany).toHaveBeenCalledTimes(2);
     } finally { spyMany.mockRestore(); }
     const [row] = await db.select({ isActive: organizations.isActive }).from(organizations).where(eq(organizations.id, e.org));
     expect(row.isActive).toBe(false);
