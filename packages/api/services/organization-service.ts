@@ -419,9 +419,9 @@ export class OrganizationService extends BaseService {
       // If trying to delete an org admin, use transaction-based removal to prevent race conditions
       // The storage layer will atomically check admin count and perform deletion
       const isAdminRemoval = targetUserRole === "org_admin";
-      await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
-      // Their sessions still carry this organization: sign them out
+      // Their sessions carry this organization: sign them out first, so a failed revoke changes nothing
       await this.storage.revokeAllUserSessions(userId);
+      await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
     } catch (error) {
       console.error("OrganizationService.removeUserFromOrganization:", error);
       throw error;
@@ -568,12 +568,12 @@ export class OrganizationService extends BaseService {
         throw new Error("Organization is already deactivated");
       }
 
-      // Deactivate organization
-      await this.storage.deactivateOrganization(organizationId);
-
-      // Sign out every member; the acting admin's own session (exceptSid) stays
+      // Sign out every member first, so a failed revoke changes nothing; the acting admin's own session (exceptSid) stays
       const members = await this.storage.getOrganizationUsers(organizationId);
       await this.storage.revokeSessionsForUsers(members.map((m) => m.userId), { exceptSid });
+
+      // Deactivate organization
+      await this.storage.deactivateOrganization(organizationId);
 
       // Sanitize organization name for audit log (prevent log injection)
       const sanitizedOrgName = sanitizeForAuditLog(org.name);

@@ -13,6 +13,7 @@ import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { z } from 'zod';
 import { resolveGateDecision } from '../middleware/profile-completion-gate';
 import { isPlaceholderEmail } from '@shared/email-utils';
+import { verifyLiveSession } from '../auth/live-session';
 
 // Per-IP throttle for the sensitive enhanced-auth endpoints. These previously
 // had no rate limiting, allowing credential stuffing / reset-token probing that
@@ -324,9 +325,10 @@ router.post('/change-password', changePasswordLimiter, requireAuth, async (req: 
   try {
     const user = req.session?.user;
     if (!user) {
-      return res.status(401).json({
+      // requireAuth also lets the legacy admin session (no users row) through
+      return res.status(400).json({
         success: false,
-        message: 'Authentication required'
+        message: 'Password change is not available for the legacy admin account'
       });
     }
 
@@ -352,7 +354,8 @@ router.post('/change-password', changePasswordLimiter, requireAuth, async (req: 
     // This session stays signed in: it is newer than the password change (see verifyLiveSession)
     if (result.success) req.session.authenticatedAt = Date.now();
 
-    return res.status(200).json(result);
+    const status = result.success ? 200 : result.code === 'internal' ? 500 : 400;
+    return res.status(status).json(result);
   } catch (error) {
     console.error('Password change error:', error);
     return res.status(500).json({
@@ -422,7 +425,8 @@ router.post('/verify-email', async (req: Request, res: Response) => {
     }
 
     // An impersonating admin is not the account holder, so that session never counts as the account's own
-    const signedInUserId = req.session?.isImpersonating ? undefined : req.session?.user?.id;
+    // A session the live check rejects proves nothing either
+    const signedInUserId = req.session?.isImpersonating || !(await verifyLiveSession(req)) ? undefined : req.session?.user?.id;
     const result = await PasswordResetService.verifyEmail(token, ipAddress, userAgent, signedInUserId);
     
     return res.status(200).json(result);

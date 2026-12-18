@@ -33,12 +33,13 @@ export class RoleManager {
         return { success: false, error: `You cannot modify this user's current role` };
       }
 
+      // Their sessions hold the old role: sign them out first, so a failed revoke changes nothing
+      await storage.revokeAllUserSessions(targetUserId);
+
       // Update the role
       const success = await storage.updateUserRole(targetUserId, organizationId, newRole);
 
       if (success) {
-        // Their sessions hold the old role: sign them out
-        await storage.revokeAllUserSessions(targetUserId);
 
         // Determine if this is a permission escalation (promotion to higher role)
         const isEscalation = currentRole &&

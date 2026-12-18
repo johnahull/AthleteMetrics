@@ -4714,7 +4714,7 @@ export class DatabaseStorage implements IStorage {
         inArray(sql`${sessions.sess}->'user'->>'id'`, userIds),
         inArray(sql`${sessions.sess}->'originalUser'->>'id'`, userIds),
       ),
-      exceptSid ? ne(sessions.sid, exceptSid) : undefined,
+      ...(exceptSid ? [ne(sessions.sid, exceptSid)] : []),
     )).returning({ sid: sessions.sid });
     return result.length;
   }

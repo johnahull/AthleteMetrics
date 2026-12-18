@@ -292,10 +292,14 @@ export function registerUserRoutes(app: Express) {
       res.json({ message: "Password updated successfully" });
     } catch (error) {
       console.error("Change password error:", error);
-      const message = error instanceof ZodError
-        ? error.issues[0]?.message ?? "Invalid password"
-        : error instanceof Error ? error.message : "Failed to change password";
-      res.status(400).json({ message });
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid password" });
+      }
+      if (error instanceof Error && error.message === "Current password is incorrect") {
+        return res.status(400).json({ message: error.message });
+      }
+      // Revoking or the transaction failed: nothing was written
+      res.status(500).json({ message: "Failed to change password" });
     }
   });
 

@@ -536,7 +536,9 @@ describe('accepting: parent invitations, races, organizations, email case, deact
 
     const res = await agent.post(`/api/invitations/${token}/accept`).send({ legalAcceptedAt: new Date().toISOString() });
 
-    expect(res.status).toBe(403);
+    // The live session check ends that session, so the request counts as signed out
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('SIGN_IN_REQUIRED');
     expect(await membership(existing.id, orgId)).toBeUndefined();
     expect((await reload(existing.id)).isActive).toBe(false);
   });

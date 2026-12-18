@@ -931,10 +931,10 @@ export function registerOrganizationRoutes(app: Express) {
         }
       }
 
+      // Their sessions hold the old role: sign them out first, so a failed revoke changes nothing
+      await storage.revokeAllUserSessions(userId);
       // Update the user's role in the organization
       await storage.updateUserOrganizationRole(userId, organizationId, role);
-      // Their sessions hold the old role: sign them out
-      await storage.revokeAllUserSessions(userId);
 
       // Create audit log
       await storage.createAuditLog({

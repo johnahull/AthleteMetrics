@@ -27,7 +27,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { sessions, coppaAuditLog, dataDeletionRequests } from '@shared/schema';
+import { sessions, coppaAuditLog, dataDeletionRequests, emailVerificationTokens } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
@@ -346,7 +346,7 @@ describe('every access change revokes the user\'s sessions', () => {
     try {
       const res = await request(app).put('/api/profile/password').set('Cookie', mine)
         .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(500);
     } finally {
       revoke.mockRestore();
     }
@@ -363,8 +363,7 @@ describe('every access change revokes the user\'s sessions', () => {
     try {
       const res = await request(app).post('/api/enhanced-auth/change-password').set('Cookie', mine)
         .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
-      // this route reports failures as 200 with success: false (PasswordResetService catches them)
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(500);
       expect(res.body.success).toBe(false);
     } finally {
       revoke.mockRestore();
@@ -373,6 +372,27 @@ describe('every access change revokes the user\'s sessions', () => {
     expect(row.passwordChangedAt).toBeNull();
     expect((await authed(mine, b.id)).status).toBe(200);
     await login(b);
+  });
+
+  it('POST /api/enhanced-auth/change-password: a wrong current password or a weak new one is a 400', async () => {
+    const b = await mkUser('pwdinvalid2');
+    const mine = await login(b);
+    const post = (body: object) => request(app).post('/api/enhanced-auth/change-password').set('Cookie', mine).send(body);
+    const wrong = await post({ currentPassword: 'WrongPass1!', newPassword: NEW_PASSWORD });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.success).toBe(false);
+    expect((await post({ currentPassword: PASSWORD, newPassword: 'weak' })).status).toBe(400);
+    const ok = await post({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD });
+    expect(ok.status).toBe(200);
+    expect(ok.body.success).toBe(true);
+  });
+
+  it('PUT /api/profile/password: a wrong current password is a 400', async () => {
+    const b = await mkUser('pwdwrong');
+    const mine = await login(b);
+    const res = await request(app).put('/api/profile/password').set('Cookie', mine)
+      .send({ currentPassword: 'WrongPass1!', newPassword: NEW_PASSWORD, confirmPassword: NEW_PASSWORD });
+    expect(res.status).toBe(400);
   });
 
   it('POST /api/enhanced-auth/change-password keeps the session that changed it and revokes the others', async () => {
@@ -575,5 +595,162 @@ describe('enhanced-auth routes run the per-request check', () => {
       (c) => request(app).post('/api/enhanced-auth/assign-role').set('Cookie', c).send({ targetUserId: b.id, newRole: 'coach', organizationId: org }),
     ];
     for (const call of calls) expect((await call(await fresh())).status).toBe(401);
+  });
+});
+
+describe('access changes revoke before they write', () => {
+  const roleOf = async (userId: string, orgId: string) =>
+    (await db.select({ role: userOrganizations.role }).from(userOrganizations)
+      .where(sql`${userOrganizations.userId} = ${userId} and ${userOrganizations.organizationId} = ${orgId}`))[0]?.role;
+  const setup = async (tag: string) => {
+    const org = await mkOrg(tag);
+    const orgAdmin = await mkUser(`${tag}admin`);
+    const b = await mkUser(`${tag}member`);
+    await join(orgAdmin.id, org, 'org_admin');
+    await join(b.id, org, 'athlete');
+    return { org, orgAdmin, b, adminSession: await login(orgAdmin), cookie: await login(b) };
+  };
+
+  it('role change: if revoking fails nothing changes (500)', async () => {
+    const { org, b, adminSession, cookie } = await setup('ordrole');
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await request(app).put(`/api/organizations/${org}/users/${b.id}/role`).set('Cookie', adminSession).send({ role: 'coach' })).status).toBe(500);
+    } finally { revoke.mockRestore(); }
+    expect(await roleOf(b.id, org)).toBe('athlete');
+    expect((await me(cookie)).status).toBe(200);
+  });
+
+  it('role change: if the write fails after revoking, the user is only signed out', async () => {
+    const { org, b, adminSession, cookie } = await setup('ordrolew');
+    const write = vi.spyOn(storage, 'updateUserOrganizationRole').mockRejectedValueOnce(new Error('write failed'));
+    try {
+      expect((await request(app).put(`/api/organizations/${org}/users/${b.id}/role`).set('Cookie', adminSession).send({ role: 'coach' })).status).toBe(500);
+    } finally { write.mockRestore(); }
+    expect(await roleOf(b.id, org)).toBe('athlete');
+    expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('RoleManager.assignRole: if revoking fails the role is unchanged', async () => {
+    const { org, orgAdmin, b } = await setup('ordrm');
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await RoleManager.assignRole(orgAdmin.id, b.id, 'coach' as any, org, '127.0.0.1')).success).toBe(false);
+    } finally { revoke.mockRestore(); }
+    expect(await roleOf(b.id, org)).toBe('athlete');
+  });
+
+  it('membership removal: if revoking fails the member stays (500)', async () => {
+    const { org, b, adminSession, cookie } = await setup('ordrmv');
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await request(app).delete(`/api/organizations/${org}/users/${b.id}`).set('Cookie', adminSession)).status).toBe(500);
+    } finally { revoke.mockRestore(); }
+    expect(await roleOf(b.id, org)).toBe('athlete');
+    expect((await me(cookie)).status).toBe(200);
+  });
+
+  it('membership removal: if the write fails after revoking, the user is only signed out', async () => {
+    const { org, b, adminSession, cookie } = await setup('ordrmvw');
+    const write = vi.spyOn(storage, 'removeUserFromOrganization').mockRejectedValueOnce(new Error('write failed'));
+    try {
+      expect((await request(app).delete(`/api/organizations/${org}/users/${b.id}`).set('Cookie', adminSession)).status).toBe(500);
+    } finally { write.mockRestore(); }
+    expect(await roleOf(b.id, org)).toBe('athlete');
+    expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('organization deactivation: if revoking fails the organization stays active (500)', async () => {
+    const { org, cookie } = await setup('orddeact');
+    const revoke = vi.spyOn(storage, 'revokeSessionsForUsers').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await request(app).patch(`/api/organizations/${org}/status`).set('Cookie', adminCookie).send({ isActive: false })).status).toBe(500);
+    } finally { revoke.mockRestore(); }
+    const [row] = await db.select({ isActive: organizations.isActive }).from(organizations).where(eq(organizations.id, org));
+    expect(row.isActive).toBe(true);
+    expect((await me(cookie)).status).toBe(200);
+  });
+});
+
+describe('routes that read the session without requireAuth run the live check', () => {
+  it('COPPA data export: a deactivated admin\'s session counts as anonymous', async () => {
+    const admin2 = await mkUser('expadmin', { isSiteAdmin: true });
+    const athlete = await mkUser('expathlete');
+    const cookie = await login(admin2);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, admin2.id));
+    const res = await request(app).post('/api/coppa/data-export/request').set('Cookie', cookie).send({ athleteUserId: athlete.id, requestedByEmail: 'parent@example.com' });
+    // the anonymous path needs a consent id and parent email
+    expect(res.status).toBe(400);
+  });
+
+  it('COPPA data deletion: a deactivated admin\'s session counts as anonymous', async () => {
+    const admin2 = await mkUser('deladmin', { isSiteAdmin: true });
+    const athlete = await mkUser('delathlete');
+    const cookie = await login(admin2);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, admin2.id));
+    const res = await request(app).post('/api/coppa/data-deletion/request').set('Cookie', cookie).send({ athleteUserId: athlete.id, requestedByEmail: 'parent@example.com' });
+    expect(res.status).toBe(401);
+    expect(await db.select().from(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, athlete.id))).toEqual([]);
+  });
+
+  it('verify-email: a session whose password changed since login is no identity proof', async () => {
+    const b = await mkUser('vemail');
+    const cookie = await login(b);
+    await db.update(users).set({ passwordChangedAt: new Date(Date.now() + 1000) }).where(eq(users.id, b.id));
+    const { token } = await storage.createEmailVerificationToken(b.id, b.emails![0]);
+    const res = await request(app).post('/api/enhanced-auth/verify-email').set('Cookie', cookie).send({ token });
+    expect(res.body.success).toBe(true);
+    const [row] = await db.select({ proof: emailVerificationTokens.identityProofAt }).from(emailVerificationTokens)
+      .where(eq(emailVerificationTokens.userId, b.id));
+    expect(row.proof).toBeNull();
+  });
+
+  it('verify-email: a live session of the account owner is an identity proof (control)', async () => {
+    const b = await mkUser('vemailok');
+    const cookie = await login(b);
+    const { token } = await storage.createEmailVerificationToken(b.id, b.emails![0]);
+    await request(app).post('/api/enhanced-auth/verify-email').set('Cookie', cookie).send({ token });
+    const [row] = await db.select({ proof: emailVerificationTokens.identityProofAt }).from(emailVerificationTokens)
+      .where(eq(emailVerificationTokens.userId, b.id));
+    expect(row.proof).not.toBeNull();
+  });
+
+  it('invitation accept: a stale session of the invited account is not its signed-in owner', async () => {
+    const org = await mkOrg('invstale');
+    const inviter = await mkUser('invstaleadmin');
+    await join(inviter.id, org, 'org_admin');
+    const b = await mkUser('invstaleb');
+    const invite = async () => (await storage.createInvitation({
+      email: b.emails![0], firstName: 'Test', lastName: 'B', organizationId: org, role: 'athlete',
+      invitedBy: inviter.id, expiresAt: new Date(Date.now() + 7 * 24 * 3600_000),
+    } as any)).token;
+    const body = { firstName: 'Test', lastName: 'B', username: `${PREFIX}x${uid()}`, password: PASSWORD, legalAcceptedAt: new Date().toISOString(), birthDate: '1990-01-01' };
+
+    const stale = await login(b);
+    await db.update(users).set({ passwordChangedAt: new Date(Date.now() + 1000) }).where(eq(users.id, b.id));
+    const refused = await request(app).post(`/api/invitations/${await invite()}/accept`).set('Cookie', stale).send(body);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(await db.select().from(userOrganizations).where(sql`${userOrganizations.userId} = ${b.id} and ${userOrganizations.organizationId} = ${org}`)).toEqual([]);
+
+    await db.update(users).set({ passwordChangedAt: null }).where(eq(users.id, b.id));
+    const live = await login(b);
+    const accepted = await request(app).post(`/api/invitations/${await invite()}/accept`).set('Cookie', live).send(body);
+    expect(accepted.status).toBe(200);
+  });
+});
+
+describe('verifyLiveSession and parallel requests', () => {
+  it('a session rejected only for a newer password is not destroyed; an inactive one is', async () => {
+    const b = await mkUser('nodestroy');
+    const cookie = await login(b);
+    await db.update(users).set({ passwordChangedAt: new Date(Date.now() + 1000) }).where(eq(users.id, b.id));
+    expect((await authed(cookie, b.id)).status).toBe(401);
+    expect(await db.select().from(sessions).where(eq(sessions.sid, sidOf(cookie)))).toHaveLength(1);
+
+    const c = await mkUser('yesdestroy');
+    const cookieC = await login(c);
+    await db.update(users).set({ isActive: false }).where(eq(users.id, c.id));
+    expect((await authed(cookieC, c.id)).status).toBe(401);
+    expect(await db.select().from(sessions).where(eq(sessions.sid, sidOf(cookieC)))).toEqual([]);
   });
 });

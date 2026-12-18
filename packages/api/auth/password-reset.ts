@@ -315,17 +315,17 @@ export class PasswordResetService {
     ipAddress: string,
     userAgent?: string,
     exceptSid?: string
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; code?: 'invalid' | 'internal' }> {
     try {
       // Get user
       const user = await storage.getUser(userId);
       if (!user) {
-        return { success: false, message: 'User not found' };
+        return { success: false, message: 'User not found', code: 'invalid' };
       }
 
       // OAuth users may not have a password set
       if (!user.password) {
-        return { success: false, message: 'Cannot change password for OAuth-only accounts. Please set a password first.' };
+        return { success: false, message: 'Cannot change password for OAuth-only accounts. Please set a password first.', code: 'invalid' };
       }
 
       // Verify current password
@@ -345,20 +345,20 @@ export class PasswordResetService {
           severity: 'warning',
         });
         
-        return { success: false, message: 'Current password is incorrect' };
+        return { success: false, message: 'Current password is incorrect', code: 'invalid' };
       }
 
       // Validate new password
       const passwordValidation = passwordSchema.safeParse(newPassword);
       if (!passwordValidation.success) {
         const errors = passwordValidation.error.issues.map(e => e.message).join(', ');
-        return { success: false, message: `Password validation failed: ${errors}` };
+        return { success: false, message: `Password validation failed: ${errors}`, code: 'invalid' };
       }
 
       // Check if new password is the same as current
       const isSamePassword = await bcrypt.compare(newPassword, user.password);
       if (isSamePassword) {
-        return { success: false, message: 'New password must be different from current password' };
+        return { success: false, message: 'New password must be different from current password', code: 'invalid' };
       }
 
       // Hash and update password
@@ -380,7 +380,7 @@ export class PasswordResetService {
       return { success: true, message: 'Password changed successfully' };
     } catch (error) {
       console.error('Password change error:', error);
-      return { success: false, message: 'Failed to change password' };
+      return { success: false, message: 'Failed to change password', code: 'internal' };
     }
   }
 
