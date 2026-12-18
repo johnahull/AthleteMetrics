@@ -51,6 +51,7 @@ import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-acc
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
 import { verifyUserPassword } from "./auth/pending-password";
+import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "./lib/pg-error";
@@ -832,11 +833,16 @@ export class DatabaseStorage implements IStorage {
       updateData.birthYear = new Date(user.birthDate).getFullYear();
     }
 
-    const [updatedUser] = await executor.update(users)
-      .set(updateData)
-      .where(eq(users.id, id))
-      .returning();
-    return updatedUser;
+    // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). The password is written
+    // first and the revoke shares its transaction, so a token being created against the old password waits for the row
+    // lock and is then refused; and tokens are never revoked without the new password.
+    const write = async (ex: ApiTokenExecutor): Promise<User> => {
+      const [updatedUser] = await ex.update(users).set(updateData).where(eq(users.id, id)).returning();
+      if (updateData.password) await revokeAllApiTokensForUser(id, ex);
+      return updatedUser;
+    };
+    if (updateData.password && executor === db) return db.transaction((tx) => write(tx));
+    return write(executor);
   }
 
   /**
@@ -876,6 +882,8 @@ export class DatabaseStorage implements IStorage {
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
+      // API tokens too (AM-FEAT-036): a soft-deleted user's agents must stop at once
+      await revokeAllApiTokensForUser(id, tx);
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -4790,9 +4798,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    await db.update(users)
-      .set({ password: hashedPassword })
-      .where(eq(users.id, userId));
+    // One transaction: the password write takes the users row lock first, so a token being created against the old
+    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
+      await revokeAllApiTokensForUser(userId, tx);
+    });
   }
 
   /**
@@ -4803,6 +4814,7 @@ export class DatabaseStorage implements IStorage {
     await db.transaction(async (tx: any) => {
       await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
       await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
+      await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
     });
   }
 

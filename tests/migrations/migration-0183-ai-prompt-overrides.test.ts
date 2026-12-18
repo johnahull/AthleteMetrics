@@ -60,7 +60,8 @@ describe('Migration 0183: static analysis', () => {
     expect(used).toContain(ACTION);
     const allowed = new Set(listOf(UP));
     // waiver_submission_received: also needs a resource_type and user_id the table rejects (see the 0173 test)
-    expect([...used].filter((a) => !allowed.has(a)).sort()).toEqual(['waiver_submission_received']);
+    // the MCP and API token actions are allowed by migration 0196
+    expect([...used].filter((a) => !allowed.has(a) && !['mcp_tool_call', 'api_token_created', 'api_token_revoked'].includes(a)).sort()).toEqual(['waiver_submission_received']);
   });
 });
 

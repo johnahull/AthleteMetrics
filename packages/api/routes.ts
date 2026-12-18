@@ -27,6 +27,7 @@ import { z } from "zod";
 import bcrypt from "bcrypt";
 import { AccessController } from "./access-control";
 import { AuthSecurity } from "./auth/security";
+import { revokeAllApiTokensForUser } from "./lib/api-token-revocation";
 import { validateAIProviderConfiguration } from "./services/ai-insights-service";
 import { registerAllRoutes } from "./routes/index";
 import { configurePassport } from "./auth/passport-config";
@@ -313,6 +314,8 @@ export async function initializeDefaultUser() {
         // with the new password for security
         // Pass tx to ensure session deletion is part of the same transaction
         revokedCount = await AuthSecurity.revokeAllSessions(lockedUser.id, { throwOnError: true, tx });
+        // API tokens (AM-FEAT-036) are credentials too: a rotated admin password ends them
+        await revokeAllApiTokensForUser(lockedUser.id, tx);
       }
 
       if (needsPrivilegeRestore) {

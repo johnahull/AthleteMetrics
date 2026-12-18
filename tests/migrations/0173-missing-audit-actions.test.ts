@@ -36,7 +36,7 @@ const NEW_ACTIONS = [
 const KNOWN_UNCOVERED = ['waiver_submission_received'];
 
 /** Allowed by a later migration's constraint (0183), not by 0173 */
-const ADDED_LATER = ['site_ai_prompt_changed'];
+const ADDED_LATER = ['site_ai_prompt_changed', 'mcp_tool_call', 'api_token_created', 'api_token_revoked']; // 0183, 0196
 
 /** The quoted values of one CHECK (... IN (...)) list */
 const listOf = (sql: string, constraint: string) => {
