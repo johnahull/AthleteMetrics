@@ -49,6 +49,14 @@ describe('SprintRunsCard reportMode', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('never stars a best segment, in the tables or the hint', () => {
+    const { container } = render(
+      <SprintRunsCard reportMode detail="full" measurements={[...run('a', '2026-09-01', 1.9, 3.3), ...run('b', '2026-10-01', 1.8, 3.2)]} />,
+    );
+    expect(container.querySelector('[data-best]')).toBeNull();
+    expect(container).not.toHaveTextContent('★');
+  });
+
   it('renders yards and meters one after the other when the athlete has both', () => {
     const { container } = render(
       <SprintRunsCard reportMode measurements={[...run('a', '2026-09-01', 1.9, 3.3), ...run('b', '2026-09-02', 2.0, 3.5, 'M')]} />,

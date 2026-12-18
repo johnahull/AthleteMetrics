@@ -51,7 +51,7 @@ import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-acc
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
 import { verifyUserPassword } from "./auth/pending-password";
-import { revokeAllApiTokensForUser } from "./lib/api-token-revocation";
+import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "./lib/pg-error";
@@ -834,7 +834,7 @@ export class DatabaseStorage implements IStorage {
     // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). The password is written
     // first and the revoke shares its transaction, so a token being created against the old password waits for the row
     // lock and is then refused; and tokens are never revoked without the new password.
-    const write = async (ex: any): Promise<User> => {
+    const write = async (ex: ApiTokenExecutor): Promise<User> => {
       const [updatedUser] = await ex.update(users).set(updateData).where(eq(users.id, id)).returning();
       if (updateData.password) await revokeAllApiTokensForUser(id, ex);
       return updatedUser;
