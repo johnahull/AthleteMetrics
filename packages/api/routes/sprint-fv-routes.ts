@@ -56,9 +56,10 @@ export function registerSprintFvRoutes(app: Express) {
         const user = req.user as SessionUser;
         const { userId } = req.params;
 
-        // The athlete themselves and site admins keep the primary organization; anyone else reads the sessions of
-        // every organization of the athlete where they are coach / org admin (not their primary one, where they may
-        // be an athlete), and none at all is a 403, never an unfiltered read
+        // The athlete themselves and site admins are filtered to their primary organization when they have one, and
+        // are intentionally unfiltered (every organization) when they have none: own sessions, or full site-admin
+        // access. Anyone else reads the sessions of every organization of the athlete where they are coach / org
+        // admin (not their primary one, where they may be an athlete), and none at all is a 403, never unfiltered.
         let orgFilter: string | string[] | undefined = user.primaryOrganizationId || undefined;
         if (user.id !== userId && !isSiteAdmin(user)) {
           const readable = [...(await readerOrgIds(user, await athleteOrgIds(userId)))];

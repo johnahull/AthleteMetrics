@@ -501,6 +501,14 @@ describe('team writes and coach reads use the role in the data\'s organization',
       expect(dates).toContain('2026-01-21');
     });
 
+    it('eligible sessions for a site admin with no primary organization are not filtered by organization', async () => {
+      await seedSession(orgA, '2026-01-12');
+      await seedSession(orgB, '2026-01-22');
+      const res = await request(app).get(`/api/sprint-fv-profiles/eligible/${aAB.id}`).set('Cookie', cookies.siteAdmin);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      expect(res.body.sessions.map((x: any) => x.date)).toEqual(expect.arrayContaining(['2026-01-12', '2026-01-22']));
+    });
+
     it('delete: a profile with no organization stays deletable by its submitter and a site admin only', async () => {
       const id = await seedProfile(coachB.id, null);
       expect((await del('athleteAcoachB', id)).status).toBe(403);
