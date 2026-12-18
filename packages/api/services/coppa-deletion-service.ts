@@ -62,6 +62,7 @@ import {
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
+import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
 // Types
@@ -491,7 +492,8 @@ export class CoppaDeletionService extends BaseService {
         });
         deletedCategories.push('coppa_audit_log (retained)');
 
-        // STEP 10: Soft-delete user — retain minimal record for compliance.
+        // STEP 10: Soft-delete user — retain minimal record for compliance, and sign out every session.
+        await deleteUserSessions(athleteUserId, tx);
         await tx.update(users)
           .set({
             isActive: false,

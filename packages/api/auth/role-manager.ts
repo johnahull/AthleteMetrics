@@ -1,6 +1,7 @@
 import { storage } from '../storage';
 import { Role, Permission, hasPermission, canManageRole, getAvailableRoles, getRoleLevel, PERMISSIONS } from '@shared/role-types';
 import { AuthSecurity } from './security';
+import { revokeAfterWrite } from '../lib/session-helpers';
 
 export class RoleManager {
   /**
@@ -33,10 +34,16 @@ export class RoleManager {
         return { success: false, error: `You cannot modify this user's current role` };
       }
 
+      // Their sessions hold the old role: sign them out first, so a failed revoke changes nothing
+      await storage.revokeAllUserSessions(targetUserId);
+
       // Update the role
       const success = await storage.updateUserRole(targetUserId, organizationId, newRole);
 
       if (success) {
+        // Again, for a session saved between the revoke and the write
+        await revokeAfterWrite(() => storage.revokeAllUserSessions(targetUserId));
+
         // Determine if this is a permission escalation (promotion to higher role)
         const isEscalation = currentRole &&
           getRoleLevel(newRole) > getRoleLevel(currentRole as Role);

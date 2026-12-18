@@ -83,6 +83,7 @@ vi.mock('../storage', () => ({
     getUser: vi.fn(),
     getUserOrganizations: vi.fn(),
     createAuditLog: vi.fn(),
+    revokeAllUserSessions: vi.fn().mockResolvedValue(0),
   },
 }));
 

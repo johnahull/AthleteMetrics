@@ -5,6 +5,7 @@
 import crypto from 'crypto';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
+import { isPasswordPending } from '../auth/pending-password';
 import type { User, InsertOAuthUser } from '@shared/schema';
 import { getLegalAcceptanceTimestamp, AUDIT_ACTION_LEGAL_ACCEPTED } from '@shared/legal-acceptance';
 
@@ -306,8 +307,10 @@ export class OAuthService extends BaseService {
         return { success: false, error: 'This linking token has been invalidated due to too many failed attempts', shouldIncrementFailedAttempts: false };
       }
 
-      // Link OAuth account to existing user and activate them
-      // (mirrors invitation acceptance flow where athletes are activated on account claim)
+      // Link OAuth account to the existing user. Only claiming a pending invited account (password not set yet)
+      // activates it, as invitation acceptance does; an account an admin deactivated stays deactivated.
+      const user = await this.storage.getUser(linkingToken.userId);
+      const claimsPendingAccount = await isPasswordPending(user?.password);
       await this.storage.updateUser(linkingToken.userId, {
         googleId: linkingToken.provider === 'google' ? linkingToken.providerId : undefined,
         appleId: linkingToken.provider === 'apple' ? linkingToken.providerId : undefined,
@@ -315,7 +318,7 @@ export class OAuthService extends BaseService {
         oauthEmail: linkingToken.providerEmail,
         oauthEmailVerified: true,
         accountLinkedAt: new Date(),
-        isActive: true,
+        ...(claimsPendingAccount ? { isActive: true } : {}),
       });
 
       // Mark token as used
@@ -342,14 +345,12 @@ export class OAuthService extends BaseService {
   }
 
   /**
-   * Update last login timestamp and auth method
-   * Also activates the user - if they can authenticate via OAuth, they should be active
+   * Update last login timestamp and auth method. Never changes isActive: the callback refuses a deactivated account.
    */
   private async updateLastLogin(userId: string, authMethod: 'google' | 'apple'): Promise<void> {
     await this.storage.updateUser(userId, {
       lastLoginAt: new Date(),
       lastAuthMethod: authMethod,
-      isActive: true,
     });
   }
 

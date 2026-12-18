@@ -44,6 +44,11 @@ declare module "express-session" {
      * session table when the userId is already set.
      */
     userIdSynced?: boolean;
+    /**
+     * When this session signed in (ms since epoch). A password changed after it ends the session
+     * (middleware.ts verifyLiveSession). Sessions created before this field existed lack it.
+     */
+    authenticatedAt?: number;
   }
 }
 

@@ -32,6 +32,7 @@ vi.mock('../storage', () => ({
     getUserByEmail: vi.fn(),
     getUserOrganizations: vi.fn(),
     getOrganizationUsers: vi.fn(),
+    revokeSessionsForUsers: vi.fn(),
     getUser: vi.fn(),
   },
 }));
@@ -70,11 +71,14 @@ describe('Organization Deactivation', () => {
 
       vi.mocked(mockStorage.deactivateOrganization).mockResolvedValue(undefined);
       vi.mocked(mockStorage.createAuditLog).mockResolvedValue(undefined as any);
+      vi.mocked(mockStorage.getOrganizationUsers).mockResolvedValue([{ userId: 'm1' }, { userId: 'm2' }] as any);
 
-      await organizationService.deactivateOrganization(orgId, siteAdminUserId, { ipAddress: '127.0.0.1' });
+      await organizationService.deactivateOrganization(orgId, siteAdminUserId, { ipAddress: '127.0.0.1' }, 'admin-sid');
 
       expect(mockStorage.deactivateOrganization).toHaveBeenCalledWith(orgId);
       expect(mockStorage.createAuditLog).toHaveBeenCalled();
+      // every member is signed out, the acting admin's own session stays
+      expect(mockStorage.revokeSessionsForUsers).toHaveBeenCalledWith(['m1', 'm2'], { exceptSid: 'admin-sid' });
     });
 
     it('should throw error if organization not found', async () => {
