@@ -22,6 +22,9 @@ import session from 'express-session';
 import { registerGoalRoutes } from '../goal-routes';
 import { storage } from '../../storage';
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Mock storage
 vi.mock('../../storage', () => ({
   storage: {

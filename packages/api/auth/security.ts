@@ -183,7 +183,7 @@ export class AuthSecurity {
    * @param options - Optional settings (throwOnError: fail-secure for critical operations, tx: database transaction)
    * @returns Number of sessions revoked
    */
-  static async revokeAllSessions(userId: string, options?: { throwOnError?: boolean; tx?: any }): Promise<number> {
+  static async revokeAllSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
     return await storage.revokeAllUserSessions(userId, options);
   }
 
