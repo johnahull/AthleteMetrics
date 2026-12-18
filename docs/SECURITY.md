@@ -16,6 +16,11 @@
   - `sameSite: 'strict'` (CSRF protection)
   - `maxAge: 24 hours`
 
+### Session Revocation
+- Deactivation, role change, membership removal, organization deactivation and password change revoke the user's sessions (`storage.revokeAllUserSessions` / `revokeSessionsForUsers`; matched by `user_id`, `sess.user.id` and, while impersonating, `sess.originalUser.id`), before the change is written.
+- `requireAuth` / `requireSiteAdmin` re-check the users row on every request (`packages/api/auth/live-session.ts`): inactive, deleted, or password changed after login (`authenticatedAt`) answers 401. Routes that read `req.session.user` without `requireAuth` call `verifyLiveSession(req)`.
+- Revocation needs the Postgres session store; with the Redis store or the memory-store fallback it is a no-op (the per-request check still applies).
+
 ### Password Security
 - Passwords hashed using bcrypt with 12 rounds
 - Minimum password requirements enforced via Zod schema
