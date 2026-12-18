@@ -230,6 +230,24 @@ describe('creating a report', () => {
     expect(own.status, JSON.stringify(own.body)).toBe(201);
   });
 
+  it('create and read agree: [me, me] is saved as one report about me that I can open; a conflicting athleteId cannot sneak in', async () => {
+    const dup = await post('athlete', '/api/reports', body('individual', [u.athlete.id, u.athlete.id]));
+    expect(dup.status, JSON.stringify(dup.body)).toBe(201);
+    const id = (dup.body.id ?? dup.body.reports?.[0]?.id) as string;
+    r.dupSelf = { id };
+    expect((await get('athlete', `/api/reports/${id}`)).status).toBe(200);
+    const data = await post('athlete', `/api/reports/${id}/generate`, {});
+    expect(data.status, JSON.stringify(data.body)).toBe(200);
+    expect(data.body.athlete.userId).toBe(u.athlete.id);
+    expect(await listIds('athlete')).toContain(id);
+    // The create path reads athleteIds before athleteId, so athleteId = me cannot cover a teammate in athleteIds
+    const mixed = await post('athlete', '/api/reports', {
+      ...body('individual', [u.teammate.id]),
+      config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteId: u.athlete.id, athleteIds: [u.teammate.id] },
+    });
+    expect(mixed.status).toBe(403);
+  });
+
   it('a writer of the organization can create any kind', async () => {
     expect((await post('coachB', '/api/reports', body('team'))).status).toBe(201);
     expect((await post('athleteAcoachB', '/api/reports', body('individual', [u.teammate.id]))).status).toBe(201);
