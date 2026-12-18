@@ -17,6 +17,7 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { hasOrgRole } from "../permissions/index";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
+import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Rate limiting for team endpoints
@@ -40,6 +41,23 @@ const teamMutationLimiter = rateLimit({
 const bulkAthleteIdsSchema = z.object({
   athleteIds: z.array(z.string().uuid()).min(1).max(200),
 }).strict();
+
+/**
+ * Audit a refused team write, as the removed requireTeamAccess middleware did: 'access' when the caller is not a
+ * member of the team's organization (with their organizations), 'write' when their role there is too low.
+ */
+async function logTeamWriteRefused(req: Request, user: SessionUser, organizationId: string | undefined, action: "access" | "write") {
+  const userOrgIds =
+    action === "access" ? (await getCachedUserOrganizations(req, user.id)).map((o) => o.organizationId) : undefined;
+  logAuthorizationFailure(user.id, action, "team", {
+    attemptedOrgId: organizationId,
+    userOrgIds,
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent"),
+    route: req.path,
+    method: req.method,
+  });
+}
 
 export function registerTeamRoutes(app: Express) {
   const teamService = new TeamService();
@@ -177,19 +195,14 @@ export function registerTeamRoutes(app: Express) {
         // If provided, validate user has access to that organization
         const hasCreateAccess = await hasOrganizationAccess(user, targetOrgId);
         if (!hasCreateAccess) {
+          await logTeamWriteRefused(req, user, targetOrgId, 'access');
           return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
         }
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the new team's organization
       if (!(await hasOrgRole(user, targetOrgId, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: targetOrgId,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, targetOrgId, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this organization" });
       }
 
@@ -226,18 +239,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasUpdateAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasUpdateAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -283,18 +291,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "org_admin"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin of this team's organization" });
       }
 
@@ -333,18 +336,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -381,18 +379,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -432,18 +425,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -485,18 +473,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -544,18 +527,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 
@@ -627,18 +605,13 @@ export function registerTeamRoutes(app: Express) {
       // SECURITY: Validate user has access to team's organization via database membership
       const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
       if (!hasAccess) {
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
       }
 
       // The session role is the role in the caller's FIRST organization; use the role in the team's organization
       if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: existingTeam.organization.id,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
+        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
         return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
       }
 

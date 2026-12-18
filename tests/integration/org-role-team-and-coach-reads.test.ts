@@ -242,8 +242,15 @@ describe('team writes and coach reads use the role in the data\'s organization',
         expect((await update('coachAathleteB', id)).status).toBe(403);
         expect((await addMember('coachAathleteB', id)).status).toBe(403);
         expect((await remove('athleteAcoachB', id)).status).toBe(403);
-        const events = spy.mock.calls.map(([e]: any[]) => e);
-        expect(events.filter((e: any) => e.eventType === 'authorization_failed' && e.eventData.includes('"resource":"team"'))).toHaveLength(3);
+        // not a member of the team's organization at all: logged as an access failure with the caller's organizations
+        expect((await update('coachC', id)).status).toBe(403);
+        const events = spy.mock.calls
+          .map(([e]: any[]) => e)
+          .filter((e: any) => e.eventType === 'authorization_failed' && e.eventData.includes('"resource":"team"'));
+        expect(events).toHaveLength(4);
+        const access = events.filter((e: any) => e.eventData.includes('"action":"access"'));
+        expect(access).toHaveLength(1);
+        expect(access[0].eventData).toContain(orgC);
       } finally {
         spy.mockRestore();
       }
