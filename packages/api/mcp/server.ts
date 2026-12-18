@@ -50,7 +50,8 @@ const methodNotAllowed = (_req: Request, res: Response) =>
 
 export function registerMcpRoutes(app: Express) {
   app.post("/mcp", enabled, failedAuthLimiter, requireApiToken, tokenLimiter, async (req, res) => {
-    // Batching was removed from the protocol (2025-06-18); refusing it keeps one request = one tool call for the limiter
+    // Batching was removed from the protocol (2025-06-18); refusing it keeps one request = one tool call for the limiter.
+    // The error answers the whole request, not one batch item, so its id is null (JSON-RPC 2.0).
     if (Array.isArray(req.body)) {
       return res.status(400).json({ jsonrpc: "2.0", error: { code: -32600, message: "Batch requests are not supported" }, id: null });
     }

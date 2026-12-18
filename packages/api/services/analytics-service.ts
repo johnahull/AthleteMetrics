@@ -98,6 +98,14 @@ interface PerformanceTrendsData {
   };
 }
 
+/** A metric code that is not in the metric configuration; callers can tell it from a failure with instanceof */
+export class InvalidMetricError extends Error {
+  constructor(metric: string) {
+    super(`Invalid metric: ${metric}`);
+    this.name = "InvalidMetricError";
+  }
+}
+
 export class AnalyticsService {
   /**
    * Get statistics for an athlete
@@ -642,7 +650,7 @@ export class AnalyticsService {
       .limit(1);
 
     if (metricInfo.length === 0) {
-      throw new Error(`Invalid metric: ${metric}`);
+      throw new InvalidMetricError(metric);
     }
 
     const { label: metricLabel, metricType } = metricInfo[0];
@@ -821,7 +829,7 @@ export class AnalyticsService {
       .limit(1);
 
     if (metricInfo.length === 0) {
-      throw new Error(`Invalid metric: ${metric}`);
+      throw new InvalidMetricError(metric);
     }
 
     const { label: metricLabel, metricType } = metricInfo[0];

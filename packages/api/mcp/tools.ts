@@ -21,7 +21,7 @@ import { MetricService } from "../services/metric-service";
 import { BenchmarkService } from "../services/benchmark-service";
 import { checkWellnessEnabled } from "../middleware/require-wellness-enabled";
 import { checkSprintFvEnabled } from "../middleware/require-sprint-fv-enabled";
-import { AnalyticsService } from "../services/analytics-service";
+import { AnalyticsService, InvalidMetricError } from "../services/analytics-service";
 import { gatherAthleteExportData, renderJson } from "../services/llm-export-service";
 import { listAthleteNotes } from "../services/athlete-note-service";
 import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
@@ -123,6 +123,8 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
             userAgent: ctx.userAgent ?? null,
           }).catch((error: unknown) => console.error("MCP audit log failed:", error));
         }
+      // The SDK's registerTool overloads infer the handler type from the zod shape, which a generic wrapper over all
+      // tools cannot name; every handler is typed on its own args in the tool() calls below.
       }) as never,
     );
   }
@@ -293,7 +295,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
       // isPersonalBest compares with results from every organization: not sent
       return { ...board, rankings: board.rankings.map(({ isPersonalBest: _pb, ...entry }) => entry) };
     } catch (error) {
-      if (error instanceof Error && /invalid metric/i.test(error.message)) throw new McpToolError("Unknown metric: take a code from list_metrics");
+      if (error instanceof InvalidMetricError) throw new McpToolError("Unknown metric: take a code from list_metrics");
       throw error;
     }
   });
