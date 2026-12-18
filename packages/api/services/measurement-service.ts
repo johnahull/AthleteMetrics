@@ -140,6 +140,9 @@ export interface MeasurementWriteOptions {
   expectedOrganizationId?: string | null;
 }
 
+/** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
+export const AI_IMPORT_SOURCE = 'mcp';
+
 export interface MeasurementFilters {
   userId?: string;
   athleteId?: string;
@@ -157,6 +160,8 @@ export interface MeasurementFilters {
   gender?: string;
   position?: string;
   includeUnverified?: boolean;
+  /** Only unverified rows an AI agent pushed (importSource 'mcp'): the coach's review queue. Ignores includeUnverified. */
+  pendingAiEntries?: boolean;
   includeUnknownBirthYear?: boolean;
   limit?: number;
   offset?: number;
@@ -668,10 +673,22 @@ export class MeasurementService {
 
     // Event entries before results are published (and in-place score edits) do not
     // notify the athlete or award achievements.
-    if (options.suppressSideEffects || replaced) {
+    // Rows an AI agent pushes wait for a coach: their side effects run when the coach verifies (AM-FEAT-036)
+    if (options.suppressSideEffects || replaced || newMeasurement.importSource === AI_IMPORT_SOURCE) {
       return result;
     }
 
+    await this.runRecordedSideEffects(newMeasurement, submittedBy);
+
+    return result;
+  }
+
+  /**
+   * Achievements and the athlete notification for a recorded measurement. Runs after the write has committed; a failure
+   * is logged and never undoes the write. createMeasurement calls it at once; an AI-pushed ('mcp') row skips it there
+   * and gets it when a coach verifies the row (verifyMeasurement / bulkVerify).
+   */
+  private async runRecordedSideEffects(newMeasurement: Measurement, submittedBy: string, notifyAthlete = true): Promise<void> {
     // ACHIEVEMENTS: Check for newly unlocked achievements AFTER transaction commits
     // This ensures measurement data is persisted before checking achievements
     // Wrapped in try/catch so achievement failures don't affect measurement creation
@@ -691,7 +708,7 @@ export class MeasurementService {
     // NOTIFICATIONS: Notify athlete when a coach/admin records their measurement
     // Fire-and-forget to avoid adding latency to the request path
     const actualSubmitter = newMeasurement.submittedBy ?? submittedBy;
-    if (actualSubmitter !== newMeasurement.userId) {
+    if (notifyAthlete && actualSubmitter !== newMeasurement.userId) {
       notifyNewMeasurement({
         measurementId: newMeasurement.id,
         userId: newMeasurement.userId,
@@ -703,8 +720,6 @@ export class MeasurementService {
         date: newMeasurement.date,
       }).catch(err => console.error('Measurement notification failed:', err));
     }
-
-    return result;
   }
 
   /**
@@ -1320,6 +1335,7 @@ export class MeasurementService {
       });
       if (!wasVerified) {
         await this.recalculateAfterVerificationChange([result]);
+        if (result.importSource === AI_IMPORT_SOURCE) await this.runRecordedSideEffects(result, verifiedBy);
       }
       return result;
     } catch (error) {
@@ -1348,12 +1364,15 @@ export class MeasurementService {
    * @param measurementIds Array of measurement IDs to verify
    * @param verifiedByUserId User ID of verifier
    * @param expectedOrganizationId Optional organization ID for IDOR protection (site admins pass undefined)
+   * @param allowedOrganizationIds Organizations the caller may verify in (coaches / org admins: where they are writers).
+   *   A row outside them, or with no organization, answers "Measurement not found" like a missing row. Undefined: no limit.
    * @returns Result with success count and errors
    */
   async bulkVerify(
     measurementIds: string[],
     verifiedByUserId: string,
-    expectedOrganizationId?: string
+    expectedOrganizationId?: string,
+    allowedOrganizationIds?: ReadonlySet<string>
   ): Promise<{ success: number; failed: number; errors: Array<{ id: string; message: string }> }> {
     const errors: Array<{ id: string; message: string }> = [];
 
@@ -1384,6 +1403,11 @@ export class MeasurementService {
           // Defense-in-depth: Verify organization ownership
           if (expectedOrganizationId && measurement.organizationId !== expectedOrganizationId) {
             errors.push({ id, message: 'Access denied - measurement belongs to different organization' });
+            continue;
+          }
+
+          if (allowedOrganizationIds && !(measurement.organizationId && allowedOrganizationIds.has(measurement.organizationId))) {
+            errors.push({ id, message: 'Measurement not found' });
             continue;
           }
 
@@ -1422,6 +1446,16 @@ export class MeasurementService {
         };
       });
       await this.recalculateAfterVerificationChange(changed);
+      // One notification per athlete, not one per row: a coach verifying a whole agent session must not flood them
+      const lastRowOfAthlete = new Map<string, string>();
+      const agentRows = changed.filter(row => row.importSource === AI_IMPORT_SOURCE);
+      // The row that carries the notice is one the athlete did not submit themselves (those never notify). The last such
+      // row in the caller's id order wins, so the notice is the same for the same request. Side effects run one row at a
+      // time on purpose (at most 100 rows per request); batch them only if a queue ever needs it.
+      for (const row of agentRows) if ((row.submittedBy ?? verifiedByUserId) !== row.userId) lastRowOfAthlete.set(row.userId, row.id);
+      for (const row of agentRows) {
+        await this.runRecordedSideEffects(row, verifiedByUserId, lastRowOfAthlete.get(row.userId) === row.id);
+      }
       return outcome;
     } catch (error) {
       // Transaction failed - all measurements failed
@@ -1776,7 +1810,9 @@ export class MeasurementService {
       conditions.push(lte(measurements.date, dateOnly));
     }
 
-    if (!filters?.includeUnverified) {
+    if (filters?.pendingAiEntries) {
+      conditions.push(eq(measurements.isVerified, false), eq(measurements.importSource, AI_IMPORT_SOURCE));
+    } else if (!filters?.includeUnverified) {
       conditions.push(eq(measurements.isVerified, true));
     }
 

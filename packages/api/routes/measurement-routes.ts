@@ -113,6 +113,8 @@ const measurementQuerySchema = z.object({
   dateFrom: dateStringSchema.optional(),
   dateTo: dateStringSchema.optional(),
   includeUnverified: z.enum(['true', 'false']).optional(),
+  // The coach's review queue of AI-pushed rows (AM-FEAT-036)
+  pendingAiEntries: z.enum(['true', 'false']).optional(),
   includeUnknownBirthYear: z
     .string()
     .transform(val => val === 'true')
@@ -202,6 +204,7 @@ export function registerMeasurementRoutes(app: Express) {
    * @param {string} [dateFrom] - Filter measurements from this date (ISO 8601 or YYYY-MM-DD)
    * @param {string} [dateTo] - Filter measurements to this date (ISO 8601 or YYYY-MM-DD)
    * @param {boolean} [includeUnverified=false] - Include unverified measurements
+   * @param {boolean} [pendingAiEntries=false] - Only unverified rows an AI agent pushed (import_source 'mcp'): the coach review queue; coaches and org admins of the organization only (403 otherwise)
    * @param {number} [birthYearFrom] - Filter by birth year range (1900-2100)
    * @param {number} [birthYearTo] - Filter by birth year range (1900-2100)
    * @param {number} [ageFrom] - Filter by age range (0-120)
@@ -238,6 +241,7 @@ export function registerMeasurementRoutes(app: Express) {
         ...(validatedParams.dateFrom && { dateFrom: validatedParams.dateFrom }),
         ...(validatedParams.dateTo && { dateTo: validatedParams.dateTo }),
         includeUnverified: validatedParams.includeUnverified === 'true',
+        ...(validatedParams.pendingAiEntries === 'true' && { pendingAiEntries: true }),
         ...(validatedParams.includeUnknownBirthYear !== undefined && { includeUnknownBirthYear: validatedParams.includeUnknownBirthYear }),
         ...(validatedParams.birthYearFrom !== undefined && { birthYearFrom: validatedParams.birthYearFrom }),
         ...(validatedParams.birthYearTo !== undefined && { birthYearTo: validatedParams.birthYearTo }),
@@ -293,6 +297,16 @@ export function registerMeasurementRoutes(app: Express) {
 
       // Site admins can query across organizations, non-admins cannot
       const allowCrossOrganization = canQueryCrossOrganization(user);
+      // The AI review queue is for the organization's coaches and org admins, not athletes (AM-FEAT-036)
+      if (validatedParams.pendingAiEntries === 'true') {
+        // One organization at a time, for site admins too: the queue is never an unbounded cross-organization scan
+        if (!filters.organizationId) {
+          return res.status(400).json({ message: "organizationId is required with pendingAiEntries" });
+        }
+        if (!allowCrossOrganization && !isMeasurementWriterRole(await getOrgRole(user, filters.organizationId))) {
+          return res.status(403).json({ message: "Only coaches and organization admins can review pending AI entries" });
+        }
+      }
       // SECURITY: personal (no-org) rows returned by filterMode queries are the requester's own
       if (filters.filterMode && !allowCrossOrganization) {
         filters.personalOwnerId = user.id;
@@ -949,13 +963,28 @@ export function registerMeasurementRoutes(app: Express) {
   });
 
   /**
-   * Bulk verify measurements (site admins only)
+   * Bulk verify measurements (site admins anywhere; coaches and org admins in the organizations where they are one).
+   * A row outside the caller's writer organizations fails per row as "Measurement not found".
    */
-  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireSiteAdmin, async (req, res) => {
+  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
         return res.status(401).json({ message: "User not authenticated" });
+      }
+
+      // The role that counts is the one in each row's organization (issue #514), so the caller's writer organizations
+      // are resolved once and the service checks every row against them
+      let writerOrganizations: Set<string> | undefined;
+      if (!isSiteAdmin(user)) {
+        const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
+        // Same rule as writerOrgIds / getOrgRole, on the memberships just loaded (one query, not two)
+        writerOrganizations = new Set(
+          memberships.filter((m: { role: string }) => isMeasurementWriterRole(m.role)).map((m: { organizationId: string }) => m.organizationId),
+        );
+        if (writerOrganizations.size === 0) {
+          return res.status(403).json({ message: "Only coaches and administrators can verify measurements" });
+        }
       }
 
       // Validate request body
@@ -966,13 +995,8 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBody = bodySchema.parse(req.body);
       const { measurementIds } = validatedBody;
 
-      // Call bulk verify service method
-      // Site admins can verify across organizations, so pass undefined for expectedOrganizationId
-      const result = await measurementService.bulkVerify(
-        measurementIds,
-        user.id,
-        undefined // Site admins bypass org restriction
-      );
+      // No single expected organization: site admins verify anywhere, others anywhere in writerOrganizations
+      const result = await measurementService.bulkVerify(measurementIds, user.id, undefined, writerOrganizations);
 
       // Create audit log for bulk verify operation
       if (result.success > 0 || result.failed > 0) {
