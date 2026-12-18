@@ -6,14 +6,14 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { reports, reportShares, userOrganizations } from "@shared/schema";
 import { db } from "../db";
-import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
+import { getOrgRole, hasOrgRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { canAccessEvalRow } from "./eval-report-access";
 
 type Viewer = Parameters<typeof getOrgRole>[0];
 
 export async function isOrgWriter(user: Viewer, organizationId: string): Promise<boolean> {
-  return isMeasurementWriterRole(await getOrgRole(user, organizationId));
+  return hasOrgRole(user, organizationId, 'coach');
 }
 
 type ReportRow = { id: string; reportType: string; organizationId: string; createdBy: string | null; config: unknown };

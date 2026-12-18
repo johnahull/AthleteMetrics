@@ -240,6 +240,13 @@ describe('Achievement Routes', () => {
 
     it('should deny access if athlete tries to view another athlete achievements', async () => {
       const otherAthleteId = '550e8400-e29b-41d4-a716-446655440099'; // Valid UUID, different user
+      // Both are athletes of the same organization
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        [{ userId: id, organizationId: mockOrgId, role: 'athlete', organization: {} as any }] as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([
+        { userId: otherAthleteId, teamId: 'team-1', team: { organizationId: mockOrgId } as any },
+      ] as any);
 
       const response = await request(app).get(`/api/achievements/user?userId=${otherAthleteId}`);
 

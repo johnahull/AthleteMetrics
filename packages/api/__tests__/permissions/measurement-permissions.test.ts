@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../storage', () => ({
   storage: {
     getUserOrganizations: vi.fn(),
+    getUserTeams: vi.fn(),
   },
 }));
 
@@ -30,6 +31,8 @@ import {
   canUseBatchEndpoint,
   canQueryCrossOrganization,
   getOrgRole,
+  hasOrgRole,
+  isAthleteReader,
   isMeasurementWriterRole,
 } from '../../permissions/measurement-helpers';
 
@@ -235,6 +238,70 @@ describe('Measurement Permission Helpers', () => {
     it('treats a missing membership list as no membership', async () => {
       vi.mocked(storage.getUserOrganizations).mockResolvedValue(undefined as any);
       expect(await getOrgRole({ id: 'u' }, 'org-a')).toBeUndefined();
+    });
+  });
+
+  describe('hasOrgRole', () => {
+    const orgs = [
+      { organizationId: 'org-a', role: 'coach' },
+      { organizationId: 'org-b', role: 'athlete' },
+      { organizationId: 'org-c', role: 'org_admin' },
+      { organizationId: 'org-d', role: 'bogus' },
+    ];
+
+    it('uses the role in the requested organization, not the first one', async () => {
+      vi.mocked(storage.getUserOrganizations).mockResolvedValue(orgs as any);
+      expect(await hasOrgRole({ id: 'u' }, 'org-a', 'coach')).toBe(true);
+      expect(await hasOrgRole({ id: 'u' }, 'org-b', 'coach')).toBe(false);
+    });
+
+    it('compares role levels (org_admin is at least coach, coach is not org_admin)', async () => {
+      vi.mocked(storage.getUserOrganizations).mockResolvedValue(orgs as any);
+      expect(await hasOrgRole({ id: 'u' }, 'org-c', 'coach')).toBe(true);
+      expect(await hasOrgRole({ id: 'u' }, 'org-a', 'org_admin')).toBe(false);
+    });
+
+    it('fails closed for a non-member, an unknown role, or no organization', async () => {
+      vi.mocked(storage.getUserOrganizations).mockResolvedValue(orgs as any);
+      expect(await hasOrgRole({ id: 'u' }, 'org-z', 'athlete')).toBe(false);
+      expect(await hasOrgRole({ id: 'u' }, 'org-d', 'guest')).toBe(false);
+      expect(await hasOrgRole({ id: 'u' }, null, 'athlete')).toBe(false);
+    });
+
+    it('is always true for a site admin', async () => {
+      expect(await hasOrgRole({ id: 'u', isSiteAdmin: true }, 'org-z', 'org_admin')).toBe(true);
+    });
+  });
+
+  describe('isAthleteReader', () => {
+    it('allows a coach of an organization the athlete belongs to, by membership or by team', async () => {
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === 'coach' ? [{ organizationId: 'org-a', role: 'coach' }] : []) as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([{ team: { organizationId: 'org-a' } }] as any);
+      expect(await isAthleteReader({ id: 'coach' }, 'athlete')).toBe(true);
+    });
+
+    it('refuses a member who is only an athlete in the athlete\'s organization, even if a coach elsewhere', async () => {
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === 'u'
+          ? [{ organizationId: 'org-a', role: 'coach' }, { organizationId: 'org-b', role: 'athlete' }]
+          : [{ organizationId: 'org-b', role: 'athlete' }]) as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([] as any);
+      expect(await isAthleteReader({ id: 'u' }, 'athlete')).toBe(false);
+    });
+
+    it('ignores a team the athlete has left (inactive)', async () => {
+      vi.mocked(storage.getUserOrganizations).mockImplementation(async (id: string) =>
+        (id === 'coach' ? [{ organizationId: 'org-a', role: 'coach' }] : []) as any
+      );
+      vi.mocked(storage.getUserTeams).mockResolvedValue([{ isActive: false, team: { organizationId: 'org-a' } }] as any);
+      expect(await isAthleteReader({ id: 'coach' }, 'athlete')).toBe(false);
+    });
+
+    it('is always true for a site admin', async () => {
+      expect(await isAthleteReader({ id: 'u', isSiteAdmin: true }, 'athlete')).toBe(true);
     });
   });
 
