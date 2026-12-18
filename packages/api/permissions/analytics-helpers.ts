@@ -9,21 +9,23 @@
 
 import { hasOrgRole, type PermissionResult, type UserForPermission } from './measurement-helpers';
 
-async function coachIn(user: UserForPermission, organizationId: string, reason: string): Promise<PermissionResult> {
-  return (await hasOrgRole(user, organizationId, 'coach')) ? { allowed: true } : { allowed: false, reason };
+const COACH_REQUIRED = 'Access denied - coach or org admin required in this organization';
+
+async function coachIn(user: UserForPermission, organizationId: string): Promise<PermissionResult> {
+  return (await hasOrgRole(user, organizationId, 'coach')) ? { allowed: true } : { allowed: false, reason: COACH_REQUIRED };
 }
 
 /** Coach / org admin of organizationId, or site admin. */
 export function canAccessLeaderboard(user: UserForPermission, organizationId: string): Promise<PermissionResult> {
-  return coachIn(user, organizationId, 'Access denied - athletes cannot view leaderboards');
+  return coachIn(user, organizationId);
 }
 
 /** Coach / org admin of organizationId, or site admin. */
 export function canAccessMostImproved(user: UserForPermission, organizationId: string): Promise<PermissionResult> {
-  return coachIn(user, organizationId, 'Access denied - athletes cannot view improvement rankings');
+  return coachIn(user, organizationId);
 }
 
 /** Coach / org admin of organizationId, or site admin. */
 export function canAccessAtRiskData(user: UserForPermission, organizationId: string): Promise<PermissionResult> {
-  return coachIn(user, organizationId, 'Access denied - athletes cannot view at-risk data');
+  return coachIn(user, organizationId);
 }

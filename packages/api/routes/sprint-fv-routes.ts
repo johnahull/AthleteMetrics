@@ -56,8 +56,16 @@ export function registerSprintFvRoutes(app: Express) {
         const user = req.user as SessionUser;
         const { userId } = req.params;
 
-        if (!await canViewAthleteProfiles(user, userId)) {
-          return res.status(403).json({ message: "Not authorized to view this athlete's data" });
+        // The athlete themselves and site admins keep the primary organization; anyone else reads the sessions of
+        // every organization of the athlete where they are coach / org admin (not their primary one, where they may
+        // be an athlete), and none at all is a 403, never an unfiltered read
+        let orgFilter: string | string[] | undefined = user.primaryOrganizationId || undefined;
+        if (user.id !== userId && !isSiteAdmin(user)) {
+          const readable = [...(await readerOrgIds(user, await athleteOrgIds(userId)))];
+          if (readable.length === 0) {
+            return res.status(403).json({ message: "Not authorized to view this athlete's data" });
+          }
+          orgFilter = readable;
         }
 
         const dateFrom = req.query.dateFrom as string | undefined;
@@ -67,18 +75,9 @@ export function registerSprintFvRoutes(app: Express) {
           return res.status(400).json({ message: "Invalid date format. Use YYYY-MM-DD." });
         }
 
-        // The athlete themselves and site admins keep the primary organization; a coach reads the sessions of the
-        // organization where they are coach / org admin (not their primary one, where they may be an athlete)
-        let orgId = user.primaryOrganizationId || undefined;
-        if (user.id !== userId && !isSiteAdmin(user)) {
-          const orgIds = await athleteOrgIds(userId);
-          const readable = await readerOrgIds(user, orgIds);
-          orgId = orgIds.find((id) => readable.has(id));
-        }
-
         const sessions = await sprintFvService.findEligibleSessions(
           userId,
-          orgId,
+          orgFilter,
           dateFrom,
           dateTo,
         );
@@ -252,11 +251,12 @@ export function registerSprintFvRoutes(app: Express) {
 
         // Only the submitter (still a coach in the profile's organization), an org_admin there, or a site admin can
         // delete. The role in the profile's organization, never the session role (the caller's FIRST organization).
+        // A profile with no organization stays deletable by its submitter, as before.
         if (!isSiteAdmin(user)) {
           const allowed = profile.organizationId
             ? (await hasOrgRole(user, profile.organizationId, 'org_admin')) ||
               (profile.submittedBy === user.id && (await hasOrgRole(user, profile.organizationId, 'coach')))
-            : false;
+            : profile.submittedBy === user.id;
           if (!allowed) {
             return res.status(403).json({ message: "Not authorized to delete this profile" });
           }

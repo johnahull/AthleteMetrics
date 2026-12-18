@@ -423,6 +423,12 @@ describe('team writes and coach reads use the role in the data\'s organization',
       }
     });
 
+    it.each(reads)('a coach of another organization gets an accurate 403 for the %s of B', async (_name, url) => {
+      const res = await request(app).get(url(orgB)).set('Cookie', cookies.coachC);
+      expect(res.status).toBe(403);
+      expect(res.body.message).toMatch(/coach or org admin required/i);
+    });
+
     it.each(reads)('a parent member of B cannot read the %s of B', async (_name, url) => {
       expect((await request(app).get(url(orgB)).set('Cookie', cookies.parentB)).status).toBe(403);
     });
@@ -448,14 +454,14 @@ describe('team writes and coach reads use the role in the data\'s organization',
           isVerified: true,
         })) as any,
       );
-    const seedProfile = async (submittedBy: string) =>
+    const seedProfile = async (submittedBy: string, organizationId: string | null = orgB) =>
       (
         await db
           .insert(sprintFvProfiles)
           .values({
             userId: aAB.id,
             submittedBy,
-            organizationId: orgB,
+            organizationId,
             date: '2026-02-02',
             bodyMassKg: '70',
             distanceUnit: 'yards',
@@ -482,6 +488,26 @@ describe('team writes and coach reads use the role in the data\'s organization',
       const res = await del('athleteAcoachB', id);
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(await profileExists(id)).toBe(false);
+    });
+
+    it('eligible sessions for a coach of several of the athlete\'s organizations cover all of them', async () => {
+      await seedSession(orgA, '2026-01-11');
+      await seedSession(orgB, '2026-01-21');
+      // coachAB: coach in A and B; aAB is in both
+      const res = await request(app).get(`/api/sprint-fv-profiles/eligible/${aAB.id}`).set('Cookie', cookies.coachAB);
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      const dates = res.body.sessions.map((x: any) => x.date);
+      expect(dates).toContain('2026-01-11');
+      expect(dates).toContain('2026-01-21');
+    });
+
+    it('delete: a profile with no organization stays deletable by its submitter and a site admin only', async () => {
+      const id = await seedProfile(coachB.id, null);
+      expect((await del('athleteAcoachB', id)).status).toBe(403);
+      expect((await del('coachB', id)).status).toBe(200);
+      expect(await profileExists(id)).toBe(false);
+      const id2 = await seedProfile(coachB.id, null);
+      expect((await del('siteAdmin', id2)).status).toBe(200);
     });
 
     it('delete: a submitter who is only an athlete in the profile\'s organization may not', async () => {

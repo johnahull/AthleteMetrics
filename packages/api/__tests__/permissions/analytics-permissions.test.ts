@@ -41,9 +41,9 @@ const memberships: Record<string, Array<{ organizationId: string; role: string }
 };
 
 const cases = [
-  { name: 'canAccessLeaderboard', fn: canAccessLeaderboard, reason: 'cannot view leaderboards' },
-  { name: 'canAccessMostImproved', fn: canAccessMostImproved, reason: 'cannot view improvement rankings' },
-  { name: 'canAccessAtRiskData', fn: canAccessAtRiskData, reason: 'cannot view at-risk data' },
+  { name: 'canAccessLeaderboard', fn: canAccessLeaderboard, reason: 'coach or org admin required in this organization' },
+  { name: 'canAccessMostImproved', fn: canAccessMostImproved, reason: 'coach or org admin required in this organization' },
+  { name: 'canAccessAtRiskData', fn: canAccessAtRiskData, reason: 'coach or org admin required in this organization' },
 ];
 
 describe('Analytics Permission Helpers', () => {
