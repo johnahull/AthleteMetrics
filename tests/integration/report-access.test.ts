@@ -18,11 +18,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { getPgErrorCode, PG_UNIQUE_VIOLATION } from '../../packages/api/lib/pg-error';
 
 vi.mock('../../packages/api/vite.js', () => ({
   setupVite: vi.fn().mockResolvedValue(undefined),
@@ -396,8 +397,14 @@ describe('share listings count each share once', () => {
     try {
       [{ id: dupId }] = await db.insert(userOrganizations).values({ userId: u.athlete.id, organizationId: orgB, role: 'athlete' } as any)
         .returning({ id: userOrganizations.id });
-    } catch {
-      // a unique constraint exists here, so duplicates cannot happen; the assertions still hold
+    } catch (err) {
+      // Only a unique violation is expected (then duplicates cannot happen here and the assertions still hold)
+      if (getPgErrorCode(err) !== PG_UNIQUE_VIOLATION) throw err;
+    }
+    if (dupId) {
+      const rows = await db.select({ id: userOrganizations.id }).from(userOrganizations)
+        .where(and(eq(userOrganizations.userId, u.athlete.id), eq(userOrganizations.organizationId, orgB)));
+      expect(rows).toHaveLength(2);
     }
     try {
       const mine = (await get('athlete', '/api/my/reports')).body.reports.map((x: any) => x.shareId);
