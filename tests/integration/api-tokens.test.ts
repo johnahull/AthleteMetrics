@@ -409,12 +409,16 @@ describe('review hardening', () => {
   it('a site_admin membership role alone is not a token user, and inactive accounts cannot create', async () => {
     const siteRole = await mkUser('siterole');
     await join(siteRole.id, orgB, 'site_admin');
-    expect((await create(siteRole)).status).toBe(403);
+    // develop now ends the session of a user whose session claims site admin without being one (401); either way no token
+    expect([401, 403]).toContain((await create(siteRole)).status);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, siteRole.id))).toHaveLength(0);
     const gone = await mkUser('inactive');
     await join(gone.id, orgB, 'coach');
     await as(gone);
     await db.update(users).set({ isActive: false }).where(eq(users.id, gone.id));
-    expect((await create(gone)).status).toBe(403);
+    // develop now ends the session of a deactivated account (401); either way no token is made
+    expect([401, 403]).toContain((await create(gone)).status);
+    expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, gone.id))).toHaveLength(0);
   });
 
   it('a password change between the check and the insert refuses the token (no token survives it)', async () => {
