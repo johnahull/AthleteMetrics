@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import MeasurementForm from "@/components/measurement-form";
+import { AddRunButton } from '@/components/run-entry/AddRunButton';
 import { BatchEntryGrid } from '@/components/batch-measurement-entry/batch-entry-grid';
 import { BatchEntryCard } from '@/components/batch-measurement-entry/batch-entry-card';
 import { BatchWizard, BatchWizardConfig } from '@/components/batch-measurement-entry/batch-wizard';
@@ -174,7 +175,10 @@ export default function DataEntry() {
           <TabsContent value="single">
             <Card className="bg-white mb-6">
               <CardContent className="p-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-6">Add New Measurement</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
+                  <h3 className="text-lg font-semibold text-gray-900">Add New Measurement</h3>
+                  <AddRunButton />
+                </div>
                 <MeasurementForm />
               </CardContent>
             </Card>

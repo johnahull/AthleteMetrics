@@ -5,6 +5,10 @@
 
 import { Link } from "wouter";
 import { DeviceImportButton } from "@/components/device-import";
+import { AddRunButton } from "@/components/run-entry/AddRunButton";
+import { canManageEvent } from "@/lib/event-permissions";
+import { useAuth } from "@/lib/auth";
+import { toCalendarDate } from "@/utils/date-utils";
 import {
   useResultsVisibilityStatus,
   usePublishResults,
@@ -41,6 +45,7 @@ interface EventResultsTabProps {
   eventType?: string | null;
   isFrozen?: boolean;
   eventStatus?: string;
+  eventStartDate?: string | Date | null;
   resultsPublishedAt?: string | Date | null;
 }
 
@@ -67,9 +72,13 @@ export function EventResultsTab({
   eventType,
   isFrozen = false,
   eventStatus,
+  eventStartDate,
   resultsPublishedAt,
 }: EventResultsTabProps) {
   const { toast } = useToast();
+  const { user, userOrganizations } = useAuth();
+  const canAddRun = !!organizationId && canManageEvent(user, userOrganizations, { organizationId });
+  const eventDay = toCalendarDate(eventStartDate);
 
   // Fetch results visibility status
   const { data: visibilityStatus, isLoading } = useResultsVisibilityStatus(eventId);
@@ -308,7 +317,7 @@ export function EventResultsTab({
 
         {/* Data Entry Link */}
         <div className="pt-4 border-t">
-          <div className="flex items-center justify-between p-4 bg-muted/30 rounded-lg">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 bg-muted/30 rounded-lg">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-full bg-primary/10">
                 <BarChart3 className="h-5 w-5 text-primary" />
@@ -320,13 +329,20 @@ export function EventResultsTab({
                 </p>
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {organizationId && (
                 <DeviceImportButton
                   organizationId={organizationId}
                   eventId={eventId}
                   eventType={eventType ?? undefined}
                   isFrozen={isFrozen}
+                />
+              )}
+              {canAddRun && (
+                <AddRunButton
+                  eventId={eventId}
+                  defaultDate={eventDay ? format(eventDay, "yyyy-MM-dd") : undefined}
+                  disabled={isFrozen}
                 />
               )}
               {isFrozen ? (
