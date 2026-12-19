@@ -191,6 +191,8 @@ function extractRunAt(timestamp: string): string | undefined {
   const match = timestamp.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!match) return undefined;
   const [, month, day, year, hour, minute, second] = match;
+  // An impossible clock time is no time: the run still imports, just without runAt
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second ?? 0) > 59) return undefined;
   return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute}:${second ?? '00'}`;
 }
 

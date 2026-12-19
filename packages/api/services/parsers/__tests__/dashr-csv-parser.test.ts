@@ -438,6 +438,28 @@ describe('every run is kept', () => {
     expect(runAt('10:05:42')).not.toBe(runAt('10:05'));
   });
 
+  it('drops an out-of-range clock time but still imports the run', () => {
+    const runAt = (time: string) => parser.parse(makeCsv([run(time, 4.5, [])])).athletes[0].drills[0].runAt;
+    expect(runAt('25:00:00')).toBeUndefined();
+    expect(runAt('10:60:00')).toBeUndefined();
+    expect(runAt('10:00:60')).toBeUndefined();
+    expect(runAt('10:60')).toBeUndefined();
+    expect(parser.parse(makeCsv([run('25:00:00', 4.5, [])])).athletes[0].drills).toHaveLength(1);
+  });
+
+  it('numbers a bad-time run first, ahead of runs with a valid time', () => {
+    const drills = parser.parse(makeCsv([RUN_A, run('25:00:00', 4.6, []), RUN_B])).athletes[0].drills
+      .filter(d => d.metric === 'DASH_30YD');
+    expect(drills.map(d => [d.value, d.runIndex])).toEqual(expect.arrayContaining([[4.6, 0], [4.5, 1], [4.4, 2]]));
+    expect(drills.find(d => d.value === 4.6)!.runAt).toBeUndefined();
+  });
+
+  it('keeps the boundary clock times 00:00:00 and 23:59:59', () => {
+    const runAt = (time: string) => parser.parse(makeCsv([run(time, 4.5, [])])).athletes[0].drills[0].runAt;
+    expect(runAt('00:00:00')).toBe('2025-01-01T00:00:00');
+    expect(runAt('23:59:59')).toBe('2025-01-01T23:59:59');
+  });
+
   it('keeps the highest RSI even when it comes second in the file', () => {
     const csv = makeCsv([run('10:00:00', 4.5, [], { RSI: '1.2' }), run('10:05:00', 4.6, [], { RSI: '1.9' })]);
     const rsi = parser.parse(csv).athletes[0].drills.filter(d => d.metric === 'RSI');

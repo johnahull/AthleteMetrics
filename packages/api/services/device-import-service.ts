@@ -706,7 +706,7 @@ export class DeviceImportService {
       .limit(50);
 
     // Runs per batch: drill rows with runAt. Only device rows written since every run is kept have runAt
-    // (derived flies and RSI never do); older batches cannot tell a derived fly from a run, so they get null.
+    // (derived flies, RSI and runs whose timestamp has no valid time never do); older batches cannot tell a derived fly from a run, so they get null.
     const runCounts = batches.length > 0
       ? await db
           .select({ batchId: measurements.importBatchId, runs: count() })
