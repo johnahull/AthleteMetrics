@@ -12,7 +12,11 @@ import { and, eq } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
-import { insertMeasurementSchema, measurements, type ApiToken } from "@shared/schema";
+import { athleteFormReviews, insertMeasurementSchema, measurements } from "@shared/schema";
+import { formReviewCreateSchema, formReviewFields } from "@shared/athlete-form-reviews";
+import { createFormReview, formReviewRejectionMessage, updateFormReview } from "../services/athlete-form-review-service";
+import { deleteFormReview } from "../services/form-review-image-service";
+import { recordMcpCall, type McpContext } from "./audit";
 import { PeerComparisonExcludedMetricError } from "@shared/peer-comparison-exclusions";
 import { MeasurementValueValidationError } from "@shared/measurement-value-validation";
 import { MeasurementService, AI_IMPORT_SOURCE, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
@@ -26,14 +30,6 @@ import { gatherAthleteExportData, renderJson } from "../services/llm-export-serv
 import { listAthleteNotes } from "../services/athlete-note-service";
 import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
 import { mcpOrganizations, requireMcpOrganization, resolveAthleteOrganization, McpToolError, type McpOrganization } from "./access";
-import type { SessionUser } from "../utils/auth-helpers";
-
-export interface McpContext {
-  user: SessionUser;
-  token: ApiToken;
-  ipAddress?: string;
-  userAgent?: string;
-}
 
 const measurementService = new MeasurementService();
 const metricService = new MetricService();
@@ -92,7 +88,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
   /** Registers a tool with the audit row, readable refusals and a generic failure for anything else */
   function tool<Shape extends z.ZodRawShape>(
     name: string,
-    config: { title: string; description: string; inputSchema: Shape; readOnly?: boolean },
+    config: { title: string; description: string; inputSchema: Shape; readOnly?: boolean; destructive?: boolean },
     run: (args: z.infer<z.ZodObject<Shape>>, scope: Scope) => Promise<unknown>,
   ) {
     server.registerTool(
@@ -101,7 +97,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
         title: config.title,
         description: config.description,
         inputSchema: config.inputSchema,
-        annotations: { readOnlyHint: config.readOnly !== false, destructiveHint: false, openWorldHint: false },
+        annotations: { readOnlyHint: config.readOnly !== false, destructiveHint: config.destructive === true, openWorldHint: false },
       },
       (async (args: z.infer<z.ZodObject<Shape>>) => {
         const scope: Scope = { athleteId: (args as { athleteId?: string }).athleteId, organizationId: (args as { organizationId?: string }).organizationId };
@@ -113,15 +109,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
           console.error(`MCP tool ${name} failed:`, error);
           return asError("The tool failed. Try again; if it keeps failing, tell the coach.");
         } finally {
-          await storage.createAuditLog({
-            userId: user.id,
-            action: "mcp_tool_call",
-            resourceType: "user", // an allowed audit resource type; the tool name is in details
-            resourceId: user.id,
-            details: JSON.stringify({ tool: name, tokenId: token.id, athleteId: scope.athleteId ?? null, organizationId: scope.organizationId ?? null }),
-            ipAddress: ctx.ipAddress ?? null,
-            userAgent: ctx.userAgent ?? null,
-          }).catch((error: unknown) => console.error("MCP audit log failed:", error));
+          await recordMcpCall(ctx, name, scope);
         }
       // The SDK's registerTool overloads infer the handler type from the zod shape, which a generic wrapper over all
       // tools cannot name; every handler is typed on its own args in the tool() calls below.
@@ -236,6 +224,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
     return {
       measurements: page.measurements.map((m) => ({
         id: m.id, date: m.date, metric: m.metric, value: m.value, units: m.units, isVerified: m.isVerified, source: m.importSource ?? null,
+        runId: m.calculationMetadata?.runId ?? null, runAt: m.calculationMetadata?.runAt ?? null,
         flyInDistance: m.flyInDistance, auxiliaryValue: m.auxiliaryValue, teamId: m.teamId, teamName: m.teamNameSnapshot, eventName: m.eventNameSnapshot,
         untrustedNotes: m.notes,
       })),
@@ -302,6 +291,11 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
 
   if (token.scope !== "read_write") return;
 
+  // Redundant with the registration gate above on purpose: each write path keeps its own check if that gate moves
+  const requireWriteScope = () => {
+    if (token.scope !== "read_write") throw new McpToolError("This token cannot write");
+  };
+
   tool("create_measurement", {
     title: "Create measurement",
     description: "Record one measurement for an athlete. It is saved UNVERIFIED and tagged as pushed by an agent: reports ignore it and the athlete is not told until a coach verifies it. Pushing the same athlete, metric, date and value again returns the existing row. Needs an active team (pass teamId when the athlete is on several).",
@@ -311,8 +305,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
       notes: z.string().max(500).optional(), auxiliaryValue: z.number().finite().optional(), flyInDistance: z.number().finite().optional(),
     },
   }, async (args, scope) => {
-    // Redundant with the registration gate above on purpose: the write path keeps its own check if that gate moves
-    if (token.scope !== "read_write") throw new McpToolError("This token cannot write");
+    requireWriteScope();
     const org = await resolveAthlete(args.athleteId, scope, args.organizationId);
 
     const data = insertMeasurementSchema.parse({
@@ -343,5 +336,54 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
       });
       return { id: created.id, created: true, isVerified: created.isVerified, metric: created.metric, value: created.value, units: created.units, date: created.date, warnings: created.warnings };
     });
+  });
+
+  tool("create_form_review", {
+    title: "Create form review",
+    description: "Post a sprint form review (YouTube link and/or kinogram) for an athlete. The athlete sees it and is notified at once. For a kinogram only, pass withImage: true and then upload the file to POST /api/athlete-form-reviews/{id}/image. Posting the same video again returns the existing review with created: false.",
+    readOnly: false,
+    inputSchema: { ...formReviewCreateSchema.shape, athleteId: uuid, organizationId: optionalOrganizationId },
+  }, async (args, scope) => {
+    requireWriteScope();
+    const org = await resolveAthlete(args.athleteId, scope, args.organizationId);
+    const { results: [result] } = await createFormReview([{ ...args, organizationId: org.id }], user, { source: "phora_lab" });
+    if (result.status === "created") return { id: result.review.id, created: true };
+    if (result.status === "duplicate") return { id: result.review?.id ?? null, created: false, authorId: result.review?.authorId ?? null };
+    throw new McpToolError(formReviewRejectionMessage(result));
+  });
+
+  /** The review, only if it is in one of the caller's MCP organizations and the caller wrote it */
+  const ownReview = async (reviewId: string, scope: Scope) => {
+    requireWriteScope();
+    const [review] = await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, reviewId));
+    if (!review || !(await mcpOrganizations(user.id)).some((o) => o.id === review.organizationId)) {
+      throw new McpToolError("Form review not found");
+    }
+    scope.athleteId = review.athleteId;
+    scope.organizationId = review.organizationId;
+    if (review.authorId !== user.id) throw new McpToolError("Only the author can change a form review");
+    return review;
+  };
+
+  tool("update_form_review", {
+    title: "Update form review",
+    description: "Change a form review you wrote. Pass only the fields to change.",
+    readOnly: false,
+    inputSchema: { reviewId: uuid, ...z.object(formReviewFields).partial().shape },
+  }, async ({ reviewId, ...changes }, scope) => {
+    const outcome = await updateFormReview(await ownReview(reviewId, scope), changes);
+    if (outcome.status !== 200) throw new McpToolError(outcome.message);
+    return { id: outcome.review.id, updated: true };
+  });
+
+  tool("delete_form_review", {
+    title: "Delete form review",
+    description: "Remove a form review you wrote, with its kinogram (for example one posted to the wrong athlete).",
+    readOnly: false,
+    destructive: true,
+    inputSchema: { reviewId: uuid },
+  }, async ({ reviewId }, scope) => {
+    await deleteFormReview((await ownReview(reviewId, scope)).id);
+    return { id: reviewId, deleted: true };
   });
 }

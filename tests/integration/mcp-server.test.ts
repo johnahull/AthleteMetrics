@@ -29,12 +29,22 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { db } from '../../packages/api/db';
 import { users, organizations, teams, userTeams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { measurements, athleteNotes, wellnessResponses, auditLogs, customBenchmarks, organizationBenchmarks, siteSettings } from '@shared/schema';
+import { measurements, athleteNotes, wellnessResponses, auditLogs, customBenchmarks, organizationBenchmarks, siteSettings, athleteFormReviews } from '@shared/schema';
+import sharp from 'sharp';
+import { fakeBucket } from '../helpers/fake-media-storage';
+import { resetFormReviewNotificationThrottle } from '../../packages/api/services/athlete-form-review-service';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { createApiToken } from '../../packages/api/services/api-token-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 const notifyNewMeasurement = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const formReviewMail = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+const formReviewPush = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('../../packages/api/services/media-storage', async () => (await import('../helpers/fake-media-storage')).fakeMediaStorageModule());
+vi.mock('../../packages/api/services/push-notification-service', async (orig) => ({
+  ...(await orig<any>()),
+  getPushNotificationService: () => ({ sendToUser: formReviewPush }),
+}));
 
 vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
   const actual: any = await importOriginal();
@@ -43,7 +53,7 @@ vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 vi.mock('../../packages/api/services/measurement-notification-service', () => ({ notifyNewMeasurement }));
 vi.mock('../../packages/api/services/email-service', () => ({
-  emailService: { sendEmailVerification: vi.fn().mockResolvedValue(true), sendInvitation: vi.fn().mockResolvedValue(true), sendWelcome: vi.fn().mockResolvedValue(true) },
+  emailService: { sendFormReviewNotification: formReviewMail, sendEmailVerification: vi.fn().mockResolvedValue(true), sendInvitation: vi.fn().mockResolvedValue(true), sendWelcome: vi.fn().mockResolvedValue(true) },
   EmailService: vi.fn().mockImplementation(() => ({})),
 }));
 
@@ -381,6 +391,115 @@ describe('create_measurement', () => {
     const [row] = await db.select().from(measurements).where(eq(measurements.id, res.json.id));
     expect(row.submittedBy).toBe(u.orgadmin.id);
     expect(notifyNewMeasurement).not.toHaveBeenCalled();
+  });
+});
+
+describe('form reviews (AM-FEAT-037)', () => {
+  const vid = () => crypto.randomBytes(9).toString('base64url').slice(0, 11);
+  const input = (extra: Record<string, unknown> = {}) => ({
+    athleteId: u.athlete.id, videoUrl: `https://youtu.be/${vid()}`, title: `${PREFIX}review`, reviewedOn: '2026-11-01', mediaReleaseConfirmed: true, ...extra,
+  });
+  const row = async (id: string) => (await db.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, id)))[0];
+  const seed = async (organizationId: string, athleteId: string, authorId: string) => (await db.insert(athleteFormReviews).values({
+    organizationId, athleteId, authorId, videoId: vid(), videoUrl: 'https://www.youtube.com/watch?v=x', title: `${PREFIX}seed`,
+    mediaReleaseConfirmed: true, reviewedOn: '2026-11-01',
+  } as any).returning())[0];
+  const png = () => sharp({ create: { width: 10, height: 20, channels: 3, background: 'blue' } }).png().toBuffer();
+  const upload = async (raw: string, id: string, body?: Buffer) => request(app).post(`/api/athlete-form-reviews/${id}/image`)
+    .set('Authorization', `Bearer ${raw}`).attach('file', body ?? await png(), { filename: 'k.png', contentType: 'image/png' });
+
+  beforeEach(() => { fakeBucket.reset(); resetFormReviewNotificationThrottle(); formReviewMail.mockClear(); });
+  afterAll(async () => { await db.delete(athleteFormReviews).where(inArray(athleteFormReviews.organizationId, orgIds)); });
+
+  it('a read token sees no form review tools', async () => {
+    const names = (await (await connect(tokens['coach:read'])).listTools()).tools.map((t) => t.name);
+    for (const n of ['create_form_review', 'update_form_review', 'delete_form_review']) expect(names).not.toContain(n);
+  });
+
+  it('create_form_review saves with source phora_lab, notifies, and a duplicate returns the same id', async () => {
+    const coach = await connect(tokens['coach:rw']);
+    const args = input();
+    const first = await call(coach, 'create_form_review', args);
+    expect(first.text).toContain('"created":true');
+    expect(await row(first.json.id)).toMatchObject({ source: 'phora_lab', organizationId: orgOn, authorId: u.coach.id });
+    expect(formReviewMail).toHaveBeenCalledTimes(1);
+    const again = await call(coach, 'create_form_review', args);
+    expect(again.json).toEqual({ id: first.json.id, created: false, authorId: u.coach.id });
+  });
+
+  it('create_form_review refuses another organization athlete, an MCP-off organization and a bad run', async () => {
+    const coach = await connect(tokens['coach:rw']);
+    expect((await call(coach, 'create_form_review', input({ athleteId: u.athleteOff.id }))).text).toBe('Athlete not found');
+    expect((await call(await connect(tokens['coachOff:rw']), 'create_form_review', input({ athleteId: u.athleteOff.id }))).isError).toBe(true);
+    const badRun = await call(coach, 'create_form_review', input({ sessionDate: '2026-11-01', runId: 'nope' }));
+    expect(badRun.text).toBe('That run does not belong to this athlete on the session date');
+  });
+
+  it('update_form_review and delete_form_review are author only; delete removes the image', async () => {
+    const coach = await connect(tokens['coach:rw']);
+    const id = (await call(coach, 'create_form_review', input())).json.id;
+    const other = await connect(tokens['orgadmin:rw']);
+    expect((await call(other, 'update_form_review', { reviewId: id, title: 'nope' })).isError).toBe(true);
+    expect((await call(other, 'delete_form_review', { reviewId: id })).isError).toBe(true);
+
+    expect((await call(coach, 'update_form_review', { reviewId: id, cue: 'Push the ground away' })).isError).toBe(false);
+    expect((await row(id)).cue).toBe('Push the ground away');
+
+    expect((await upload(tokens['coach:rw'], id)).status).toBe(200);
+    expect(fakeBucket.objects.size).toBe(1);
+    expect((await call(coach, 'delete_form_review', { reviewId: id })).isError).toBe(false);
+    expect(await row(id)).toBeUndefined();
+    expect(fakeBucket.objects.size).toBe(0);
+  });
+
+  it('update and delete answer not found for a review of another organization', async () => {
+    const foreign = await seed(orgOff, u.athleteOff.id, u.coach.id);
+    const coach = await connect(tokens['coach:rw']);
+    expect((await call(coach, 'update_form_review', { reviewId: foreign.id, title: 'x' })).text).toBe('Form review not found');
+    expect((await call(coach, 'delete_form_review', { reviewId: foreign.id })).text).toBe('Form review not found');
+  });
+
+  it('image route: token needs read_write, MCP on for server and organization, and a real image', async () => {
+    const mine = await seed(orgOn, u.athlete.id, u.coach.id);
+    const off = await seed(orgOff, u.athleteOff.id, u.coachOff.id);
+    expect((await upload(tokens['coach:read'], mine.id)).status).toBe(403);
+    expect((await upload('am_pat_nope', mine.id)).status).toBe(401);
+    expect((await upload(tokens['coachOff:rw'], off.id)).status).toBe(404);
+    expect((await upload(tokens['coach:rw'], off.id)).status).toBe(404);
+    expect((await upload(tokens['coach:rw'], mine.id, Buffer.from('not an image'))).status).toBe(400);
+    process.env.MCP_ENABLED = 'false';
+    try {
+      expect((await upload(tokens['coach:rw'], mine.id)).status).toBe(404);
+    } finally {
+      process.env.MCP_ENABLED = 'true';
+    }
+    expect(fakeBucket.objects.size).toBe(0);
+    // Refused uploads are audited too, naming an athlete only once the caller passed the gate
+    const uploads = (await db.select().from(auditLogs).where(eq(auditLogs.userId, u.coach.id)))
+      .map((r) => JSON.parse(r.details as string)).filter((d) => d.tool === 'upload_form_review_image' && d.athleteId !== u.athlete.id);
+    expect(uploads).toContainEqual(expect.objectContaining({ athleteId: null, organizationId: null }));
+    // The suite runs with CSRF off; a token upload must also pass with it on (there is no session to ride)
+    process.env.DISABLE_CSRF = 'false';
+    const ok = await upload(tokens['coach:rw'], mine.id).finally(() => { process.env.DISABLE_CSRF = 'true'; });
+    expect(ok.body).toEqual({ hasImage: true });
+    expect((await row(mine.id)).hasImage).toBe(true);
+  });
+
+  it('no other /api route accepts a token', async () => {
+    const mine = await seed(orgOn, u.athlete.id, u.coach.id);
+    const auth = `Bearer ${tokens['coach:rw']}`;
+    expect((await request(app).get(`/api/athletes/${u.athlete.id}/form-reviews`).set('Authorization', auth)).status).toBe(401);
+    expect((await request(app).delete(`/api/athlete-form-reviews/${mine.id}`).set('Authorization', auth)).status).toBe(401);
+    expect((await request(app).delete(`/api/athlete-form-reviews/${mine.id}/image`).set('Authorization', auth)).status).toBe(401);
+  });
+
+  it('get_measurements returns runId and runAt', async () => {
+    await db.insert(measurements).values({
+      userId: u.athlete.id, submittedBy: u.coach.id, isVerified: true, verifiedBy: u.coach.id, date: '2026-10-01', age: 18, metric: 'DASH_10YD',
+      value: '1.800', units: 's', organizationId: orgOn, calculationMetadata: { runId: 'run-037', runAt: '2026-10-01T10:00:00' },
+    } as any);
+    const res = await call(await connect(tokens['coach:read']), 'get_measurements', { athleteId: u.athlete.id, metric: 'DASH_10YD' });
+    expect(res.json.measurements[0]).toMatchObject({ runId: 'run-037', runAt: '2026-10-01T10:00:00' });
   });
 });
 
