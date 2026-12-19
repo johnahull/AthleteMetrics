@@ -907,6 +907,7 @@ export default function EventDetail() {
             eventType={event.eventType}
             isFrozen={event.isFrozen}
             eventStatus={event.status}
+            eventStartDate={event.startDate}
             resultsPublishedAt={event.resultsPublishedAt}
           />
         </TabsContent>

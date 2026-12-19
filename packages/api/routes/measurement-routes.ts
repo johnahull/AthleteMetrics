@@ -7,6 +7,8 @@ import type { Express } from "express";
 import rateLimit, { type Options } from "express-rate-limit";
 import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
+import { runEntrySchema } from "@shared/run-entry";
+import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
 import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
 import { insertMeasurementSchema, teams, userTeams, siteMetrics, type Measurement } from "@shared/schema";
 import {
@@ -189,6 +191,7 @@ async function roleForExistingRow(
 
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
+  const runEntryService = new RunEntryService(measurementService);
 
   /**
    * Get measurements with optional filters
@@ -598,6 +601,50 @@ export function registerMeasurementRoutes(app: Express) {
       }
       const message = error instanceof Error ? error.message : "Failed to create measurement";
       res.status(400).json({ message });
+    }
+  });
+
+  /**
+   * Add one hand-entered sprint run (drill, gate splits), outside any event
+   * POST /api/measurements/runs
+   */
+  app.post("/api/measurements/runs", measurementLimiter, requireAuth, async (req, res) => {
+    try {
+      const user = req.session.user;
+      if (!user?.id) {
+        return res.status(401).json({ message: "User not authenticated" });
+      }
+      const memberships = await loadMeasurementWriterMemberships(user);
+      const run = runEntrySchema.parse(req.body);
+      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+        userId: run.athleteId,
+        date: run.date,
+        teamId: run.teamId,
+      });
+      const result = await runEntryService.createRun(run, {
+        submittedBy: user.id,
+        submitterRole: writerRole,
+        expectedOrganizationId,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid run", errors: error.issues });
+      }
+      if (error instanceof DuplicateRunError) {
+        return res.status(409).json({ message: error.message });
+      }
+      if (error instanceof MeasurementAccessDeniedError) {
+        return res.status(403).json({ message: error.message });
+      }
+      if (error instanceof MeasurementValueValidationError) {
+        return res.status(400).json({ message: error.message, field: error.field });
+      }
+      console.error("Create run error:", error);
+      res.status(500).json({ message: "Failed to save the run" });
     }
   });
 
