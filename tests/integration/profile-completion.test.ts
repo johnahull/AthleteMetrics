@@ -18,7 +18,7 @@ import bcrypt from 'bcrypt';
 import { randomUUID } from 'crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { users, organizations, userOrganizations, emailVerificationTokens } from '@shared/schema';
+import { users, organizations, userOrganizations, emailVerificationTokens, measurements } from '@shared/schema';
 import { coppaService } from '../../packages/api/services/coppa-service';
 import { storage } from '../../packages/api/storage';
 import { parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
@@ -117,6 +117,18 @@ describe('POST /api/profile/complete', () => {
     expect(String((await row(u.id)).birthDate)).toBe(adultDob);
   });
 
+  it('supplying a DOB re-derives the ages of existing measurements', async () => {
+    const u = await makeUser('ages');
+    const [m] = await db.insert(measurements).values({
+      userId: u.id, submittedBy: u.id, organizationId: orgId, date: '2026-03-10', age: 0, metric: 'FLY10_TIME', value: '1.2', units: 's',
+    }).returning();
+    const agent = await login(u.username);
+    expect((await agent.post('/api/profile/complete').send({ birthDate: adultDob })).status).toBe(200);
+    const [after] = await db.select().from(measurements).where(eq(measurements.id, m.id));
+    await db.delete(measurements).where(eq(measurements.id, m.id));
+    expect(after.age).toBe(30);
+  });
+
   it('400 when a missing field is not supplied', async () => {
     const u = await makeUser('nofield');
     const agent = await login(u.username);
@@ -157,11 +169,17 @@ describe('POST /api/profile/complete', () => {
       const u = await makeUser('u13fail', { emails: [`u13fail-${tag}@temp.local`] });
       const agent = await login(u.username);
       vi.spyOn(coppaService, 'initiateConsent').mockResolvedValueOnce({ success: false, error: 'x' } as any);
+      const [m] = await db.insert(measurements).values({
+        userId: u.id, submittedBy: u.id, organizationId: orgId, date: '2026-03-10', age: 0, metric: 'FLY10_TIME', value: '1.2', units: 's',
+      }).returning();
       const res = await agent.post('/api/profile/complete')
         .send({ birthDate: yearsAgo(10), email: `u13fail-${tag}@example.com`, parentEmail: `p-${tag}@example.com` });
       expect(res.status).toBe(500);
       const r = await row(u.id);
       expect(r.birthDate).toBeNull();
+      const [after] = await db.select().from(measurements).where(eq(measurements.id, m.id));
+      await db.delete(measurements).where(eq(measurements.id, m.id));
+      expect(after.age).toBe(0);
       expect(r.coppaStatus).toBe('not_applicable');
       expect(r.parentEmail).toBeNull();
       expect(r.emails).toEqual([`u13fail-${tag}@temp.local`]);

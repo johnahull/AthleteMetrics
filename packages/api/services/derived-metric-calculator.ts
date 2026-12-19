@@ -5,6 +5,7 @@
  * Handles date matching strategies, direct measurement priority, and recalculation.
  */
 
+import { measurementAge } from '../lib/measurement-age';
 import type { db as dbType } from '../db';
 import {
   measurements,
@@ -647,21 +648,7 @@ export class DerivedMetricCalculator {
       return null;
     }
 
-    // Calculate age at measurement date
-    const measurementDate = new Date(date);
-    let age = 0;
-    if (user.birthDate) {
-      const birthDate = new Date(user.birthDate);
-      age = measurementDate.getFullYear() - birthDate.getFullYear();
-      const birthdayThisYear = new Date(
-        measurementDate.getFullYear(),
-        birthDate.getMonth(),
-        birthDate.getDate()
-      );
-      if (measurementDate < birthdayThisYear) {
-        age -= 1;
-      }
-    }
+    const age = measurementAge(user.birthDate, date);
 
     const calculationMetadata = {
       formula: derivedMetric.formula || '',
@@ -2113,23 +2100,12 @@ export class DerivedMetricCalculator {
                   continue;
                 }
 
-                // Calculate age from user's birth date if available
-                let age: number = 0;
                 const [userRecord] = await tx
                   .select({ birthDate: users.birthDate })
                   .from(users)
                   .where(eq(users.id, source.userId))
                   .limit(1);
-
-                if (userRecord?.birthDate) {
-                  const birthDate = new Date(userRecord.birthDate);
-                  const measurementDate = new Date(source.date);
-                  age = measurementDate.getFullYear() - birthDate.getFullYear();
-                  // Adjust if birthday hasn't occurred yet in measurement year
-                  if (measurementDate < new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate())) {
-                    age--;
-                  }
-                }
+                const age = measurementAge(userRecord?.birthDate, source.date);
 
                 // Create the derived measurement using reference measurement for metadata
                 await tx.insert(measurements).values({

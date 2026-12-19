@@ -4,6 +4,7 @@
  * This reduces coupling and improves modularity
  */
 
+import { measurementAge, recalculateMeasurementAges } from '../lib/measurement-age';
 import {
   measurements,
   teams,
@@ -310,30 +311,17 @@ export class MeasurementService {
     try {
       newMeasurement = await (options.tx ?? db).transaction(async (tx) => {
       // Get user info for age calculation
+      // FOR SHARE: a concurrent birth date change waits for this insert, so its age recalculation sees the row.
       const [user] = await tx
         .select()
         .from(users)
-        .where(eq(users.id, measurement.userId));
+        .where(eq(users.id, measurement.userId))
+        .for('share');
 
       if (!user) throw new Error('User not found');
 
       const measurementDate = new Date(measurement.date);
-      let age = 0;
-
-      // Calculate age from birthDate (source of truth)
-      // Note: birthYear field is not reliably maintained
-      if (user.birthDate) {
-        const birthDate = new Date(user.birthDate);
-        age = measurementDate.getFullYear() - birthDate.getFullYear();
-        const birthdayThisYear = new Date(
-          measurementDate.getFullYear(),
-          birthDate.getMonth(),
-          birthDate.getDate()
-        );
-        if (measurementDate < birthdayThisYear) {
-          age -= 1;
-        }
-      }
+      const age = measurementAge(user.birthDate, measurement.date);
 
       // Get units AND paired-input config from siteMetrics table
       // (supports derived metrics, custom metrics, and paired-input metrics)
@@ -1071,6 +1059,12 @@ export class MeasurementService {
           .set(updateData)
           .where(eq(measurements.id, id))
           .returning();
+
+        if (updateData.date || updateData.userId) {
+          await recalculateMeasurementAges(tx, eq(measurements.id, id), { keepWhenUnknown: true });
+          const [{ age }] = await tx.select({ age: measurements.age }).from(measurements).where(eq(measurements.id, id));
+          updated.age = age;
+        }
 
         return { updated, previous: existing };
       });

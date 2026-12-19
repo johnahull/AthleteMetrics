@@ -47,6 +47,7 @@ import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNu
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
+import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
@@ -839,9 +840,10 @@ export class DatabaseStorage implements IStorage {
     const write = async (ex: ApiTokenExecutor): Promise<User> => {
       const [updatedUser] = await ex.update(users).set(updateData).where(eq(users.id, id)).returning();
       if (updateData.password) await revokeAllApiTokensForUser(id, ex);
+      if ('birthDate' in updateData) await recalculateMeasurementAges(ex, eq(measurements.userId, id));
       return updatedUser;
     };
-    if (updateData.password && executor === db) return db.transaction((tx) => write(tx));
+    if ((updateData.password || 'birthDate' in updateData) && executor === db) return db.transaction((tx) => write(tx));
     return write(executor);
   }
 
@@ -2639,6 +2641,7 @@ export class DatabaseStorage implements IStorage {
     await executor.update(measurements)
       .set({ userId: requesterId })
       .where(eq(measurements.userId, existingAthleteId));
+    await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
 
     // 2. Transfer team memberships from existing athlete to requester
     // First, get existing team memberships to avoid duplicates
@@ -3649,7 +3652,11 @@ export class DatabaseStorage implements IStorage {
     // teamIds below if needed).
     let updated: User | undefined;
     if (Object.keys(updateData).length > 0) {
-      [updated] = await db.update(users).set(updateData).where(eq(users.id, id)).returning();
+      updated = await db.transaction(async (tx) => {
+        const [row] = await tx.update(users).set(updateData).where(eq(users.id, id)).returning();
+        if ('birthDate' in updateData) await recalculateMeasurementAges(tx, eq(measurements.userId, id));
+        return row;
+      });
     } else {
       updated = await this.getUser(id);
     }
@@ -4216,18 +4223,7 @@ export class DatabaseStorage implements IStorage {
     if (!user) throw new Error("User not found");
 
     const measurementDate = new Date(measurement.date);
-    let age = 0;
-
-    // Calculate age from birthDate (source of truth)
-    // Note: birthYear field is not reliably maintained
-    if (user.birthDate) {
-      const birthDate = new Date(user.birthDate);
-      age = measurementDate.getFullYear() - birthDate.getFullYear();
-      const birthdayThisYear = new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate());
-      if (measurementDate < birthdayThisYear) {
-        age -= 1;
-      }
-    }
+    const age = measurementAge(user.birthDate, measurement.date);
 
     // Units: caller-supplied (non-empty) > site_metrics.unit (non-empty) > legacy hard-coded mapping.
     // Exception: an MQ score always takes its configured unit ('score'); import
@@ -4362,8 +4358,15 @@ export class DatabaseStorage implements IStorage {
     if (measurement.mediaUrl !== undefined) updateData.mediaUrl = measurement.mediaUrl;
     if (measurement.flyInDistance !== undefined) updateData.flyInDistance = measurement.flyInDistance?.toString();
 
-    const [updated] = await db.update(measurements).set(updateData).where(eq(measurements.id, id)).returning();
-    return updated;
+    return db.transaction(async (tx) => {
+      const [updated] = await tx.update(measurements).set(updateData).where(eq(measurements.id, id)).returning();
+      if (updateData.date || updateData.userId) {
+        await recalculateMeasurementAges(tx, eq(measurements.id, id), { keepWhenUnknown: true });
+        const [{ age }] = await tx.select({ age: measurements.age }).from(measurements).where(eq(measurements.id, id));
+        updated.age = age;
+      }
+      return updated;
+    });
   }
 
   async deleteMeasurement(id: string): Promise<void> {

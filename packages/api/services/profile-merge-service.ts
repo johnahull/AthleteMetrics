@@ -13,6 +13,7 @@
  * - Comprehensive audit logging for compliance
  */
 
+import { recalculateMeasurementAges } from '../lib/measurement-age';
 import { BaseService } from "./base-service";
 import { db } from "../db";
 import { eq, and, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
@@ -339,6 +340,7 @@ export class ProfileMergeService extends BaseService {
         ))
         .returning({ id: measurements.id });
       summary.measurementsTransferred = measurementsResult.length;
+      await recalculateMeasurementAges(tx, eq(measurements.userId, targetUserId), { keepWhenUnknown: true });
 
       // 2. Transfer team memberships (handle duplicates)
       const targetTeamMemberships = await tx.select({ teamId: userTeams.teamId })
