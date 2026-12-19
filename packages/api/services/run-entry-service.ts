@@ -39,7 +39,10 @@ export interface RunWriteContext {
   event?: MeasurementEventContext;
   /** Athlete notification and achievements wait (event results not yet published) */
   suppressSideEffects?: boolean;
-  /** Runs inside the write transaction with the metric codes about to be written */
+  /**
+   * Runs inside the write transaction before each batch of inserts, with that batch's metric codes: once for the
+   * entered rows and, when a worked-out fly is kept, once more for those. Must be safe to call twice.
+   */
   beforeWrite?: (tx: RunTransaction, metricCodes: string[]) => Promise<void>;
 }
 
@@ -96,7 +99,8 @@ export class RunEntryService {
       for (const row of entered) {
         // createMeasurement would store an unknown code with the unit 'in'
         if (!configs.has(row.metric)) {
-          throw new MeasurementValueValidationError(`${row.metric} is not a configured metric`, 'drillMetric');
+          throw new MeasurementValueValidationError(`${row.metric} is not a configured metric`,
+            row.parentMetric ? 'splits' : 'drillMetric');
         }
       }
 

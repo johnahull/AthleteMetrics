@@ -24,6 +24,8 @@ vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
 });
 
 import { registerRoutes } from '../../packages/api/routes';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
+import { MeasurementValueValidationError } from '@shared/measurement-value-validation';
 import { db } from '../../packages/api/db';
 import {
   organizations, users, userOrganizations, teams, userTeams, measurements, events, eventRegistrations, eventMetrics, siteMetrics,
@@ -225,6 +227,23 @@ describe('POST /api/measurements/runs', () => {
     const res = await post('/api/measurements/runs', dash40({ splits: [{ distance: 10, time: 6 }] }));
     expect(res.status).toBe(400);
     expect(await rowsFor(athlete.id)).toHaveLength(0);
+  });
+
+  it('rolls back the rows already inserted when a later one fails', async () => {
+    const real = MeasurementService.prototype.createMeasurement;
+    let calls = 0;
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement')
+      .mockImplementation(function (this: MeasurementService, ...args) {
+        if (++calls === 3) throw new MeasurementValueValidationError('forced failure');
+        return real.apply(this, args);
+      });
+    try {
+      expect((await post('/api/measurements/runs', dash40())).status).toBe(400);
+      expect(calls).toBe(3);
+      expect(await rowsFor(athlete.id)).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('stores an athlete self-entry unverified, with top speed once a coach verifies the fly', async () => {
