@@ -8,48 +8,48 @@
  * - Edit: the author only. Delete: the author, an org admin of the row's organization, or a site admin.
  * - Kinogram image (AM-FEAT-035): any writer of the row's organization uploads, replaces or removes it; it is read with the
  *   same gate as the row. The object lives in the private bucket and is deleted with the row on every delete path.
+ * - The image upload also accepts a read_write API token (AM-FEAT-037), with the MCP switches on.
  */
 
 import type { Express, RequestHandler, Response } from "express";
 import multer from "multer";
-import sharp from "sharp";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { athleteFormReviews, events, organizations, users } from "@shared/schema";
-import { formReviewUpdateSchema, runLinkIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { getOrgRole, isMeasurementWriterRole, writerOrgIds } from "../permissions/measurement-helpers";
-import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
-import { createFormReview, eventInOrganization, notifyAthlete, runInSession } from "../services/athlete-form-review-service";
-import {
-  deleteObjects, formReviewImageColumns, formReviewImageKey, formReviewImageKeys, getObjectStream, isMediaStorageConfigured, putObject,
-} from "../services/media-storage";
+import { createFormReview, formReviewRejectionMessage, updateFormReview } from "../services/athlete-form-review-service";
+import { deleteFormReview, storeKinogram } from "../services/form-review-image-service";
+import { requireApiToken } from "../middleware/api-token-auth";
+import { requireMcpEnabled } from "../mcp/enabled";
+import { mcpOrganizations } from "../mcp/access";
+import { recordMcpCall } from "../mcp/audit";
+import type { SessionUser } from "../utils/auth-helpers";
+import { deleteObjects, formReviewImageKey, getObjectStream, isMediaStorageConfigured } from "../services/media-storage";
 
 const NOT_FOUND = { message: "Form review not found" };
 const DUPLICATE = { message: "This video is already recorded for this athlete" };
 const NOT_AN_IMAGE = { message: "That file is not a usable image" };
-const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const REAL_FORMATS = new Set(["jpeg", "png", "webp"]);
-const KINOGRAM_MAX_SIDE = 2400;
 const passThrough: RequestHandler = (_req, _res, next) => next();
+
+/** A Bearer header means API token and nothing else (no fallback to a cookie); otherwise the session, as everywhere */
+const sessionOrApiToken: RequestHandler = (req, res, next) => {
+  if (!/^bearer /i.test(req.get("authorization") ?? "")) return requireAuth(req, res, next);
+  requireMcpEnabled(req, res, () => {
+    void requireApiToken(req, res, () => {
+      if (req.apiToken!.scope !== "read_write") return res.status(403).json({ message: "This token cannot write" });
+      next();
+    });
+  });
+};
 
 /** multer for one kinogram, in memory; the size limit is read per request (MAX_KINOGRAM_FILE_SIZE, default 5 MB) */
 const kinogramUpload = (): RequestHandler => multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: (parseInt(process.env.MAX_KINOGRAM_FILE_SIZE || "", 10) || 5242880), files: 1 },
 }).single("file");
-
-/**
- * Decode and re-encode as JPEG. rotate() applies the EXIF orientation; the output carries no metadata, so EXIF (GPS,
- * camera, time) is stripped. Throws when the bytes are not a decodable image.
- */
-const reencodeKinogram = (input: Buffer) => sharp(input, { limitInputPixels: 40_000_000, failOn: "error" })
-  .rotate()
-  .resize({ width: KINOGRAM_MAX_SIDE, height: KINOGRAM_MAX_SIDE, fit: "inside", withoutEnlargement: true })
-  .jpeg({ quality: 85 })
-  .toBuffer();
 
 type Membership = { organizationId: string };
 const uuid = z.string().uuid();
@@ -138,9 +138,7 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
         case "duplicate": return res.status(409).json(DUPLICATE);
         case "rejected":
           if (result.reason === "invalid") return res.status(400).json({ message: "Invalid form review", errors: result.errors });
-          if (result.reason === "invalid_event") return res.status(400).json({ message: "Event does not belong to this organization" });
-          if (result.reason === "invalid_run") return res.status(400).json({ message: "That run does not belong to this athlete on the session date" });
-          return res.status(404).json(NOT_FOUND);
+          return res.status(result.reason === "not_found" ? 404 : 400).json({ message: formReviewRejectionMessage(result) });
       }
     } catch (error) {
       sendError(res, error, "creating the form review");
@@ -158,44 +156,9 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
       // nobody, so it can no longer be edited; an org admin can still delete it.
       if (review.authorId !== user.id) return res.status(403).json({ message: "Only the author can edit a form review" });
 
-      const { videoUrl, ...rest } = formReviewUpdateSchema.parse(req.body);
-      if (rest.eventId && !(await eventInOrganization(rest.eventId, review.organizationId))) {
-        return res.status(400).json({ message: "Event does not belong to this organization" });
-      }
-      const video = videoUrl === undefined ? {} : videoUrl === null ? { videoId: null, videoUrl: null } : (() => {
-        const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
-        return { videoId, videoUrl: youtubeCanonicalUrl(videoId) };
-      })();
-
-      try {
-        // The row is locked while the link is checked, so two edits of one row cannot each pass against the other's old state.
-        // The link is validated as the row would be after the update; only a CHANGED link is looked up again, so a form that
-        // posts every field does not fail because an old run was later unverified.
-        const outcome = await db.transaction(async (tx) => {
-          const [locked] = await tx.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
-          if (!locked) return { status: 404 as const }; // deleted by someone else since the read above
-          if (videoUrl === null && !locked.hasImage) return { status: 400 as const, message: "A review needs a video or an image" };
-          const link = {
-            sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : locked.sessionDate,
-            runId: rest.runId !== undefined ? rest.runId : locked.runId,
-          };
-          const linkIssue = runLinkIssue(link);
-          if (linkIssue) return { status: 400 as const, message: linkIssue };
-          const changed = link.sessionDate !== locked.sessionDate || link.runId !== locked.runId;
-          if (link.runId && changed && !(await runInSession(locked.athleteId, locked.organizationId, link.sessionDate!, link.runId))) {
-            return { status: 400 as const, message: "That run does not belong to this athlete on the session date" };
-          }
-          const [updated] = await tx.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
-            .where(eq(athleteFormReviews.id, locked.id)).returning();
-          return { status: 200 as const, review: updated };
-        });
-        if (outcome.status === 404) return res.status(404).json(NOT_FOUND);
-        if (outcome.status === 400) return res.status(400).json({ message: outcome.message });
-        res.json({ review: outcome.review });
-      } catch (error) {
-        if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) return res.status(409).json(DUPLICATE);
-        throw error;
-      }
+      const outcome = await updateFormReview(review, req.body);
+      if (outcome.status !== 200) return res.status(outcome.status).json({ message: outcome.message });
+      res.json({ review: outcome.review });
     } catch (error) {
       sendError(res, error, "updating the form review");
     }
@@ -213,9 +176,7 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
         return res.status(403).json({ message: "Only the author, an organization admin or a site admin can delete a form review" });
       }
 
-      const deleted = await db.delete(athleteFormReviews).where(eq(athleteFormReviews.id, review.id))
-        .returning(formReviewImageColumns);
-      await deleteObjects(formReviewImageKeys(deleted));
+      await deleteFormReview(review.id);
       res.status(204).end();
     } catch (error) {
       sendError(res, error, "deleting the form review");
@@ -230,11 +191,20 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
     return review && isMeasurementWriterRole(await getOrgRole(user!, review.organizationId)) ? review : undefined;
   };
 
-  app.post("/api/athlete-form-reviews/:id/image", requireAuth, uploadLimiter, async (req: AuthenticatedRequest, res) => {
+  // AM-FEAT-037: the only /api route that also takes an API token (a kinogram does not fit in /mcp's JSON body)
+  app.post("/api/athlete-form-reviews/:id/image", sessionOrApiToken, uploadLimiter, async (req: AuthenticatedRequest, res) => {
+    const token = req.apiToken;
+    const user = token ? req.user as SessionUser : req.session.user!;
+    // What the audit row may name: filled only once the caller has passed the gate
+    const scope: { athleteId?: string; organizationId?: string } = {};
     try {
       // Gate before the body is read, so nobody else can make the server buffer a file
-      const review = await writableReview(req.session.user, req.params.id);
+      const review = await writableReview(user, req.params.id);
       if (!review) return res.status(404).json(NOT_FOUND);
+      // A token also needs the organization's MCP switch, like every MCP tool
+      if (token && !(await mcpOrganizations(user.id)).some((o) => o.id === review.organizationId)) return res.status(404).json(NOT_FOUND);
+      scope.athleteId = review.athleteId;
+      scope.organizationId = review.organizationId;
       if (!isMediaStorageConfigured()) return res.status(503).json({ message: "Image storage is not configured" });
 
       const uploadError = await new Promise<unknown>((resolve) => kinogramUpload()(req, res, resolve));
@@ -245,44 +215,16 @@ export function registerAthleteFormReviewRoutes(app: Express, { uploadLimiter = 
       }
       if (uploadError) throw uploadError;
       if (!req.file) return res.status(400).json({ message: "Send one image in the field \"file\"" });
-      if (!IMAGE_TYPES.has(req.file.mimetype)) return res.status(400).json(NOT_AN_IMAGE);
 
-      let jpeg: Buffer;
-      try {
-        // The decoder decides by the bytes, so check the real format too (an SVG or GIF can claim image/png)
-        const format = (await sharp(req.file.buffer, { limitInputPixels: 40_000_000 }).metadata()).format;
-        if (!format || !REAL_FORMATS.has(format)) return res.status(400).json(NOT_AN_IMAGE);
-        jpeg = await reencodeKinogram(req.file.buffer);
-      } catch {
-        return res.status(400).json(NOT_AN_IMAGE);
-      }
-
-      // Replace = overwrite the same key. The put and the mark run under the row lock, so a concurrent image removal
-      // (same lock) cannot leave the row claiming an image whose object was just deleted.
-      const key = formReviewImageKey(review.organizationId, review.id);
-      const marked = await db.transaction(async (tx) => {
-        const [locked] = await tx.select({ id: athleteFormReviews.id, hasImage: athleteFormReviews.hasImage, videoId: athleteFormReviews.videoId })
-          .from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
-        if (!locked) return null; // deleted by someone else meanwhile
-        await putObject(key, jpeg, "image/jpeg");
-        try {
-          await tx.update(athleteFormReviews).set({ hasImage: true, updatedAt: new Date() }).where(eq(athleteFormReviews.id, review.id));
-        } catch (error) {
-          if (!locked.hasImage) await deleteObjects([key]);
-          throw error;
-        }
-        // The first image of an image-only review is when that review is complete: announce it now (create did not)
-        return { firstOfImageOnly: !locked.hasImage && locked.videoId === null };
-      });
-      if (!marked) {
-        await deleteObjects([key]);
-        return res.status(404).json(NOT_FOUND);
-      }
-      // Best effort: the image is stored, so a notification failure must not turn the upload into an error
-      if (marked.firstOfImageOnly) await notifyAthlete(review.athleteId, review.organizationId, req.session.user!.id).catch((error) => console.error("notify after kinogram upload failed:", error));
+      const outcome = await storeKinogram(review, req.file, user.id);
+      if (outcome === "not_an_image") return res.status(400).json(NOT_AN_IMAGE);
+      if (outcome === "gone") return res.status(404).json(NOT_FOUND);
       res.json({ hasImage: true });
     } catch (error) {
       sendError(res, error, "uploading the image");
+    } finally {
+      // Like every MCP tool: a token call is audited whether it succeeded or was refused
+      if (token) await recordMcpCall({ user, token, ipAddress: req.ip, userAgent: req.get("user-agent") }, "upload_form_review_image", scope);
     }
   });
 
