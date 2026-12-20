@@ -6,7 +6,7 @@ Lets a coach connect an AI agent (Claude Code, Claude Desktop, the Agent SDK or 
 
 1. Server: set `MCP_ENABLED=true` (read on every request; unset or anything else answers 404 on `/mcp`).
 2. Organization: an org admin switches on **AI agent access (MCP)** in organization settings and accepts the notice (the organization's athletes' data, including minors' wellness and injury notes, goes to the AI provider each member chooses; the organization is responsible for telling parents). Acceptance (who, when) is stored. Off by default; switching it off cuts access at once.
-3. Coach: **Notifications → API tokens** (the card sits on the notification settings page), create a token (name, scope, expiry, password). The token is shown once.
+3. Coach: **Profile → API tokens** (the card sits at the bottom of the profile page, `/profile`), create a token (name, scope, expiry, password). The token is shown once.
 
 Only coaches and org admins get tokens, and a token only covers organizations where its user is coach or org admin **and** the switch is on. Site-admin status gives a token nothing extra.
 
