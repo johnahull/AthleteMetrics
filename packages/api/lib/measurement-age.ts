@@ -3,6 +3,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 import { measurements, users } from '@shared/schema';
+import type { db } from '../db';
 import { ageAtDate } from '../services/eval-report/tier-match';
 
 /** Completed years on the measurement date; 0 when the birth date is unknown (the column is NOT NULL). */
@@ -24,7 +25,7 @@ function calendarDay(date: string): string {
  * `keepWhenUnknown`: for moved rows, keep the current age if the athlete has no birth date.
  */
 export async function recalculateMeasurementAges(
-  executor: any,
+  executor: Pick<typeof db, 'update'>,
   where: SQL,
   { keepWhenUnknown = false }: { keepWhenUnknown?: boolean } = {},
 ): Promise<void> {
