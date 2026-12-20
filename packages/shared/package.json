@@ -8,6 +8,8 @@
   "types": "./schema.ts",
   "exports": {
     "./schema": "./schema.ts",
+    "./run-entry": "./run-entry.ts",
+    "./outlier-ranges": "./outlier-ranges.ts",
     "./analytics-types": "./analytics-types.ts",
     "./analytics-utils": "./analytics-utils.ts",
     "./auth-utils": "./auth-utils.ts",

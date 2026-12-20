@@ -24,6 +24,8 @@ import { MeasurementValueValidationError } from "@shared/measurement-value-valid
 import { db as defaultDb } from "../db";
 import { MeasurementService } from "./measurement-service";
 import { DerivedMetricCalculator } from "./derived-metric-calculator";
+import type { RunEntryInput } from "@shared/run-entry";
+import { RunEntryService, type RunResult } from "./run-entry-service";
 import { staleWarning, warningsFromCalculator, withWarnings, type DerivedTotalWarning } from "./derived-total-warnings";
 import { PairedInputValidationError } from "./paired-input-compute";
 
@@ -480,6 +482,52 @@ export class EventMeasurementsService {
 
     const scope = await this.loadWriteScope(eventId, [data]);
     return this.writeEventMeasurement(event, data, createdBy, submitterRole, undefined, undefined, scope);
+  }
+
+  /**
+   * Save one hand-entered run at an event: the same checks as a single event measurement, except that a run metric the
+   * event does not list yet (a gate split, a worked-out fly) is added to it, as device import can.
+   */
+  async createEventRun(
+    eventId: string,
+    run: RunEntryInput,
+    createdBy: string,
+    submitterRole: string
+  ): Promise<RunResult> {
+    const event = await this.getWritableEvent(eventId);
+    await this.assertAthleteInEventOrg(event, run.athleteId);
+    const scope = await this.loadWriteScope(eventId, [{ userId: run.athleteId, metric: run.drillMetric } as EventMeasurementInput]);
+    if (!scope.registered.has(run.athleteId)) {
+      throw new EventMeasurementInputError(
+        "Athlete is not registered for this event (registration must be approved, checked in or completed)"
+      );
+    }
+
+    return new RunEntryService(this.measurementService, this.db).createRun(
+      { ...run, teamId: undefined },
+      {
+        submittedBy: createdBy,
+        submitterRole,
+        suppressSideEffects: !event.resultsPublishedAt,
+        event: {
+          eventId: event.id,
+          eventNameSnapshot: event.name,
+          eventDateSnapshot: eventCalendarDate(event),
+          organizationId: event.organizationId,
+        },
+        beforeWrite: async (tx, codes) => {
+          const listed = await tx
+            .select({ code: eventMetrics.metricCode })
+            .from(eventMetrics)
+            .where(eq(eventMetrics.eventId, eventId));
+          const have = new Set(listed.map((m) => m.code));
+          const missing = [...new Set(codes)].filter((c) => !have.has(c));
+          if (missing.length) {
+            await tx.insert(eventMetrics).values(missing.map((metricCode) => ({ eventId, metricCode }))).onConflictDoNothing();
+          }
+        },
+      }
+    );
   }
 
   /**

@@ -142,6 +142,8 @@ export interface MeasurementWriteOptions {
   forceUnverified?: boolean;
   /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
   importSource?: string;
+  /** Stored on a directly entered row (manual run entry: run id, split marker). Paired-input metrics keep their own. */
+  calculationMetadata?: Measurement['calculationMetadata'];
 }
 
 /** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
@@ -577,7 +579,7 @@ export class MeasurementService {
           eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
           eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,
           isCalculated: isCalculatedFromPairedInput,
-          calculationMetadata: pairedInputMetadata,
+          calculationMetadata: pairedInputMetadata ?? options.calculationMetadata ?? null,
           // Paired-input metrics are computed from inline inputs (not from
           // other measurement rows), but the chk_calculated_measurements_valid
           // CHECK constraint requires this column to be non-null when
@@ -687,6 +689,16 @@ export class MeasurementService {
     await this.runRecordedSideEffects(newMeasurement, submittedBy);
 
     return result;
+  }
+
+  /**
+   * Side effects for the rows of one hand-entered run, after the caller's transaction committed: achievements for every
+   * row, one athlete notification for the run (its first row).
+   */
+  async runRunSideEffects(rows: Measurement[], submittedBy: string): Promise<void> {
+    for (const [index, row] of rows.entries()) {
+      await this.runRecordedSideEffects(row, submittedBy, index === 0);
+    }
   }
 
   /**

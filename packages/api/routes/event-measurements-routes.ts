@@ -24,6 +24,8 @@ import {
 } from "../services/measurement-service";
 import { PairedInputValidationError } from "../services/paired-input-compute";
 import { requireAuth } from "../middleware";
+import { runEntrySchema } from "@shared/run-entry";
+import { DuplicateRunError } from "../services/run-entry-service";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import { storage } from "../storage";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
@@ -150,6 +152,40 @@ export function sendEventMeasurementError(res: Response, error: unknown) {
 
 export function registerEventMeasurementsRoutes(app: Express) {
   const eventMeasurementsService = new EventMeasurementsService(storage);
+
+  /**
+   * Add one hand-entered sprint run (drill, gate splits) to an event
+   * POST /api/events/:eventId/runs
+   */
+  app.post(
+    "/api/events/:eventId/runs",
+    requireAuth,
+    eventMeasurementsMutationLimiter,
+    async (req: Request, res: Response) => {
+      try {
+        const { eventId } = req.params;
+        const user = req.session.user;
+        if (!user?.id) {
+          return res.status(401).json({ error: "User not authenticated" });
+        }
+        const role = await getEventManagerRole(user, eventId);
+        if (!role) {
+          return res.status(403).json({ error: "Access denied" });
+        }
+        const run = runEntrySchema.safeParse(req.body);
+        if (!run.success) {
+          return res.status(400).json({ error: run.error.issues[0]?.message ?? "Invalid run", errors: run.error.issues });
+        }
+        return res.status(201).json(await eventMeasurementsService.createEventRun(eventId, run.data, user.id, role));
+      } catch (error) {
+        if (error instanceof DuplicateRunError) {
+          return res.status(409).json({ error: error.message });
+        }
+        console.error("Error saving event run:", error);
+        return sendEventMeasurementError(res, error);
+      }
+    }
+  );
 
   /**
    * List all measurements for an event
