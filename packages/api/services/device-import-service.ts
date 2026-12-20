@@ -5,6 +5,7 @@
  * device data imports (Dashr, OVR, etc.)
  */
 
+import { measurementAge } from '../lib/measurement-age';
 import { randomUUID } from 'crypto';
 import { db } from '../db';
 import {
@@ -344,12 +345,7 @@ export class DeviceImportService {
         missingBirthDateAthletes.add(athleteId);
         return 0;
       }
-      const measurementDate = new Date(dateStr);
-      const bd = new Date(birthDate);
-      let age = measurementDate.getFullYear() - bd.getFullYear();
-      const birthdayThisYear = new Date(measurementDate.getFullYear(), bd.getMonth(), bd.getDate());
-      if (measurementDate < birthdayThisYear) age -= 1;
-      return age;
+      return measurementAge(birthDate, dateStr);
     };
 
     let created = 0;

@@ -3,6 +3,7 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { recalculateMeasurementAges } from '../lib/measurement-age';
 import type { Express } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
@@ -12,7 +13,7 @@ import { db } from "../db";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
-import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions } from "@shared/schema";
+import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions, measurements } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { isPlaceholderEmail } from "@shared/email-utils";
@@ -478,6 +479,7 @@ export function registerProfileRoutes(app: Express) {
         const where = needDob ? and(eq(users.id, userId), isNull(users.birthDate)) : eq(users.id, userId);
         const written = await tx.update(users).set(updates).where(where).returning({ id: users.id });
         if (written.length === 0) return fail(409, "Profile is already complete");
+        if (needDob) await recalculateMeasurementAges(tx, eq(measurements.userId, userId));
 
         const athleteOrgId = orgs.find((o) => o.role === "athlete")?.organizationId ?? null;
         return { ok: true as const, user, updates, under13, teen, parentEmail, athleteOrgId, needEmail };
@@ -509,7 +511,10 @@ export function registerProfileRoutes(app: Express) {
           // Undo the committed write so the child keeps a usable session and can retry.
           const restore: Record<string, unknown> = {};
           for (const key of Object.keys(updates)) restore[key] = (user as Record<string, unknown>)[key] ?? null;
-          await db.update(users).set(restore).where(eq(users.id, userId));
+          await db.transaction(async (tx) => {
+            await tx.update(users).set(restore).where(eq(users.id, userId));
+            if ('birthDate' in restore) await recalculateMeasurementAges(tx, eq(measurements.userId, userId));
+          });
           return res.status(500).json({ message: "We could not start the parental consent request. Please try again." });
         }
         auditCompletion();
