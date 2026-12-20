@@ -189,6 +189,21 @@ describe('POST /api/measurements/runs', () => {
     expect(await rowsFor(athlete.id)).toHaveLength(count);
   });
 
+  it('lets only a timed fly of the same organization and at least the same trust stop the worked-out one', async () => {
+    const flies = async () => (await rowsFor(athlete.id)).filter((r) => r.metric === 'FLY10_TIME');
+    const timed = {
+      userId: athlete.id, submittedBy: athlete.id, metric: 'FLY10_TIME', value: '1.3', units: 's', age: 18, date: DATE,
+    };
+    // Timed in another organization, and an unverified self-entry in this one
+    await db.insert(measurements).values([
+      { ...timed, organizationId: orgB.id, isVerified: true },
+      { ...timed, organizationId: orgA.id, isVerified: false },
+    ]);
+
+    expect((await post('/api/measurements/runs', dash40())).status).toBe(201);
+    expect((await flies()).map((r) => Number(r.value)).sort()).toEqual([1.1, 1.3, 1.3]);
+  });
+
   it('keeps one worked-out fly per day, the fastest', async () => {
     const flyTimes = async () =>
       (await rowsFor(athlete.id)).filter((r) => r.metric === 'FLY10_TIME').map((r) => Number(r.value));

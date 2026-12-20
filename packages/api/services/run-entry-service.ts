@@ -94,7 +94,7 @@ export class RunEntryService {
         .limit(1);
       if (existing) throw new DuplicateRunError();
 
-      const derived = await this.deriveFlies(tx, run, entered);
+      const derived = this.deriveFlies(entered);
       const configs = await this.metricConfigs(tx, [...entered, ...derived].map((r) => r.metric));
       for (const row of entered) {
         // createMeasurement would store an unknown code with the unit 'in'
@@ -157,9 +157,10 @@ export class RunEntryService {
   }
 
   /**
-   * A worked-out fly is one per day (as in the import), per organization and event. A new one is saved only when it is
-   * faster than what is there, and replaces the slower hand-entered one. Imported rows are never removed, and an
-   * unverified run neither removes a verified fly nor blocks a verified one.
+   * Which worked-out flies to save. Only rows of the same organization and event count. As in the import, a fly the
+   * athlete timed that day wins. Otherwise a worked-out fly is one per day: a new one is saved only when it is faster,
+   * and replaces the slower hand-entered one. Imported rows are never removed, and an unverified row neither blocks a
+   * verified run nor loses a verified fly to it.
    */
   private async keepBestOfDay(
     tx: RunTransaction, run: RunEntryInput, flies: RunRow[], drill: Measurement
@@ -173,14 +174,14 @@ export class RunEntryService {
         eq(measurements.date, run.date),
         inArray(measurements.metric, flies.map((f) => f.metric)),
       )))
-      .filter((r) => r.calculationMetadata?.derivedFrom
-        && r.organizationId === drill.organizationId
-        && r.eventId === drill.eventId);
+      .filter((r) => r.organizationId === drill.organizationId && r.eventId === drill.eventId);
+    const derived = existing.filter((r) => r.calculationMetadata?.derivedFrom);
+    const trusted = existing.filter((r) => r.isVerified || !drill.isVerified);
 
-    const kept = flies.filter((fly) => !existing.some(
-      (r) => r.metric === fly.metric && Number(r.value) <= fly.value && (r.isVerified || !drill.isVerified)
+    const kept = flies.filter((fly) => !trusted.some(
+      (r) => r.metric === fly.metric && (!r.calculationMetadata?.derivedFrom || Number(r.value) <= fly.value)
     ));
-    const beaten = existing.filter((r) => !r.importSource
+    const beaten = derived.filter((r) => !r.importSource
       && (drill.isVerified || !r.isVerified)
       && kept.some((fly) => fly.metric === r.metric && Number(r.value) > fly.value));
     if (beaten.length) {
@@ -189,8 +190,8 @@ export class RunEntryService {
     return kept;
   }
 
-  /** The import's gate arithmetic, over this one run. Like the import, a fly the athlete timed that day wins. */
-  private async deriveFlies(tx: RunTransaction, run: RunEntryInput, entered: RunRow[]): Promise<RunRow[]> {
+  /** The import's gate arithmetic, over this one run */
+  private deriveFlies(entered: RunRow[]): RunRow[] {
     const [drill, ...splits] = entered;
     const drills = [{
       metric: drill.metric,
@@ -200,28 +201,13 @@ export class RunEntryService {
       splits: splits.map((s) => ({ metric: s.metric, value: s.value, units: 's' })),
     }];
     const metres = deriveFly10MForAthlete(drills);
-    const flies = [...deriveYardFly10sForAthlete(drills), ...(metres ? [metres] : [])];
-    if (flies.length === 0) return [];
-
-    const timed = await tx
-      .select({ metric: measurements.metric, calculationMetadata: measurements.calculationMetadata })
-      .from(measurements)
-      .where(and(
-        eq(measurements.userId, run.athleteId),
-        eq(measurements.date, run.date),
-        inArray(measurements.metric, flies.map((f) => f.metric)),
-      ));
-    const direct = new Set(timed.filter((r) => !r.calculationMetadata?.derivedFrom).map((r) => r.metric));
-
-    return flies
-      .filter((f) => !direct.has(f.metric))
-      .map((f) => ({
-        metric: f.metric,
-        value: f.value,
-        runId: randomUUID(),
-        formula: 'manual_run',
-        derivedFrom: f.derivedFrom,
-      }));
+    return [...deriveYardFly10sForAthlete(drills), ...(metres ? [metres] : [])].map((f) => ({
+      metric: f.metric,
+      value: f.value,
+      runId: randomUUID(),
+      formula: 'manual_run',
+      derivedFrom: f.derivedFrom,
+    }));
   }
 
   private async metricConfigs(tx: RunTransaction, codes: string[]) {
