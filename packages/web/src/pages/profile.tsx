@@ -10,6 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/queryClient";
+import { ApiTokensCard } from "@/components/api-tokens/ApiTokensCard";
 import { updateProfileSchema, changePasswordSchema, type UpdateProfile, type ChangePassword } from "@shared/schema";
 import { User, Lock, Save, Eye, EyeOff, Mail, CheckCircle2, AlertCircle, Shield } from "lucide-react";
 
@@ -467,6 +468,11 @@ export default function Profile() {
             </div>
           </CardContent>
         </Card>
+      </div>
+
+      {/* AI agent API tokens (coaches and org admins only) */}
+      <div className="mt-6">
+        <ApiTokensCard />
       </div>
     </div>
   );
