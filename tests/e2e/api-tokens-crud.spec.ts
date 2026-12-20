@@ -22,7 +22,7 @@ test.describe('API tokens', () => {
   test('create a token, see it once, then revoke it', async ({ page }) => {
     test.skip(!password, 'TESTING_PASSWORD or STAGING_PASSWORD is not set');
     await loginAsDefaultUser(page);
-    await page.goto(`${BASE_URL}/notification-settings`);
+    await page.goto(`${BASE_URL}/profile`);
 
     const card = page.getByTestId('api-tokens-card');
     if (!(await card.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) {

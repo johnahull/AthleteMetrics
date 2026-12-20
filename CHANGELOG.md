@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The API tokens card moved from Notification settings to the Profile page (`/profile`).
+
 ## [0.45.0] - 2026-12-19
 
 ### Added
