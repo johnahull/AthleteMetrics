@@ -91,40 +91,35 @@ export function registerLlmExportRoutes(app: Express) {
         // caller cannot distinguish "athlete exists but you can't read it"
         // (403) from "athlete does not exist" (404). The 404-vs-403 split is
         // an existence oracle for unauthorised callers; flatten it to 403.
-        if (!userIsSiteAdmin && !ALLOWED_LLM_EXPORT_ROLES.has(currentUser.role)) {
+        //
+        // The roles are the caller's roles in their organizations, never the session role (the role in the caller's
+        // FIRST organization): this gate needs coach / org admin somewhere, the org check below needs it in one of the
+        // athlete's organizations.
+        const userOrgs = userIsSiteAdmin ? [] : await getCachedUserOrganizations(req, currentUser.id);
+        if (!userIsSiteAdmin && userOrgs.length === 0) {
+          // Audit the revoked-coach probe pattern: a session that survived
+          // org-membership removal is a signal worth capturing. Without
+          // this log, the only other 403 branch (`sharedOrgId === null`,
+          // below) is the only audited path — revoked coaches would probe
+          // silently.
+          logAuthorizationFailure(currentUser.id, 'read', 'athlete', {
+            userOrgIds: [],
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+            route: req.path,
+            method: req.method,
+          });
+          return res
+            .status(403)
+            .json({ message: 'Access denied - no organization access' });
+        }
+        if (!userIsSiteAdmin && !userOrgs.some((o) => ALLOWED_LLM_EXPORT_ROLES.has(o.role))) {
           return res.status(403).json({
             message: 'LLM export is only available to coaches and organization admins',
           });
         }
 
-        const athlete = await storage.getAthlete(athleteId);
-        if (!athlete) {
-          return res.status(404).json({ message: 'Athlete not found' });
-        }
-
         if (!userIsSiteAdmin) {
-          const userOrgs = await getCachedUserOrganizations(
-            req,
-            currentUser.id,
-          );
-          if (userOrgs.length === 0) {
-            // Audit the revoked-coach probe pattern: a session that survived
-            // org-membership removal is a signal worth capturing. Without
-            // this log, the only other 403 branch (`sharedOrgId === null`,
-            // below) is the only audited path — revoked coaches would probe
-            // silently.
-            logAuthorizationFailure(currentUser.id, 'read', 'athlete', {
-              userOrgIds: [],
-              ipAddress: req.ip,
-              userAgent: req.get('user-agent'),
-              route: req.path,
-              method: req.method,
-            });
-            return res
-              .status(403)
-              .json({ message: 'Access denied - no organization access' });
-          }
-
           // Two independent lookups — fetch in parallel to halve the
           // authorization round-trip cost.
           const [athleteOrgs, athleteTeams] = await Promise.all([
@@ -156,15 +151,17 @@ export function registerLlmExportRoutes(app: Express) {
 
           const userOrgIds = userOrgs.map((o) => o.organizationId);
           const athleteOrgIds = athleteOrgs.map((o) => o.organizationId);
-          const athleteTeamOrgIds = athleteTeams.map(
-            (t) => t.team.organizationId,
-          );
+          // A team the athlete has left does not tie them to its organization
+          const athleteTeamOrgIds = athleteTeams
+            .filter((t) => t.isActive !== false)
+            .map((t) => t.team.organizationId);
           const allAthleteOrgIds = Array.from(
             new Set([...athleteOrgIds, ...athleteTeamOrgIds]),
           );
 
+          // Coach / org admin THERE: a coach elsewhere who is an athlete in the athlete's organization is refused
           const sharedOrgId = allAthleteOrgIds.find((id) =>
-            userOrgIds.includes(id),
+            userOrgs.some((o) => o.organizationId === id && ALLOWED_LLM_EXPORT_ROLES.has(o.role)),
           );
           if (!sharedOrgId) {
             logAuthorizationFailure(currentUser.id, 'read', 'athlete', {
@@ -188,6 +185,12 @@ export function registerLlmExportRoutes(app: Express) {
           // Site admin: use athlete's first org if present, else null.
           const athleteOrgs = await getCachedUserOrganizations(req, athleteId);
           targetOrganizationId = athleteOrgs[0]?.organizationId ?? null;
+        }
+
+        // Only after the access check: an unauthorised caller gets the same 403 whether or not the athlete exists
+        const athlete = await storage.getAthlete(athleteId);
+        if (!athlete) {
+          return res.status(404).json({ message: 'Athlete not found' });
         }
 
         const format = rawFormat as 'markdown' | 'json';

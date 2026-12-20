@@ -6,6 +6,7 @@
  */
 
 import { useAuth } from '@/lib/auth';
+import { AddRunButton } from '@/components/run-entry/AddRunButton';
 import { useCreateSelfMeasurement } from '@/hooks/useAthleteMeasurements';
 import { SelfEntryForm, SelfEntryData } from '@/components/athlete/SelfEntryForm';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -72,11 +73,14 @@ export default function MyMeasurementsAdd() {
       </Link>
 
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Add Measurement</h1>
-        <p className="text-gray-500 mt-1">
-          Log a personal performance measurement
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Add Measurement</h1>
+          <p className="text-gray-500 mt-1">
+            Log a personal performance measurement
+          </p>
+        </div>
+        {user?.id && <AddRunButton athleteId={user.id} selfEntry />}
       </div>
 
       {/* Form Card */}

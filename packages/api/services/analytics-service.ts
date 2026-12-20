@@ -98,6 +98,14 @@ interface PerformanceTrendsData {
   };
 }
 
+/** A metric code that is not in the metric configuration; callers can tell it from a failure with instanceof */
+export class InvalidMetricError extends Error {
+  constructor(metric: string) {
+    super(`Invalid metric: ${metric}`);
+    this.name = "InvalidMetricError";
+  }
+}
+
 export class AnalyticsService {
   /**
    * Get statistics for an athlete
@@ -619,9 +627,11 @@ export class AnalyticsService {
       startDate?: Date;
       endDate?: Date;
       limit?: number;
+      /** Rank only rows recorded in this organization (a multi-organization athlete's other results do not count) */
+      onlyOrganizationRows?: boolean;
     }
   ): Promise<LeaderboardResponse> {
-    const { teamId, startDate, endDate, limit = 10 } = options || {};
+    const { teamId, startDate, endDate, limit = 10, onlyOrganizationRows = false } = options || {};
 
     // MQ ordinal scores are excluded from leaderboards in v1 (AM-FEAT-015 D7)
     if (isPeerComparisonExcludedMetric(metric)) {
@@ -640,7 +650,7 @@ export class AnalyticsService {
       .limit(1);
 
     if (metricInfo.length === 0) {
-      throw new Error(`Invalid metric: ${metric}`);
+      throw new InvalidMetricError(metric);
     }
 
     const { label: metricLabel, metricType } = metricInfo[0];
@@ -688,6 +698,7 @@ export class AnalyticsService {
           inArray(measurements.userId, athleteIds),
           eq(measurements.metric, metric),
           eq(measurements.isVerified, true),
+          ...(onlyOrganizationRows ? [eq(measurements.organizationId, organizationId)] : []),
           ...dateConditions
         )
       )
@@ -818,7 +829,7 @@ export class AnalyticsService {
       .limit(1);
 
     if (metricInfo.length === 0) {
-      throw new Error(`Invalid metric: ${metric}`);
+      throw new InvalidMetricError(metric);
     }
 
     const { label: metricLabel, metricType } = metricInfo[0];

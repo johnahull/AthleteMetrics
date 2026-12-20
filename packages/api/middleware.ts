@@ -1,8 +1,10 @@
 import { storage } from "./storage";
 import { isSiteAdmin } from "@shared/auth-utils";
+import { verifyLiveSession } from "./auth/live-session";
 import type { Request, Response, NextFunction } from "express";
 import { getCachedUserOrganizations } from "./helpers/cached-org-access";
 import { logAuthorizationFailure } from "./helpers/audit-logging";
+import { athleteOrgIds, hasOrgRole, isAthleteReader } from "./permissions/measurement-helpers";
 
 // Re-export for backwards compatibility - AuthenticatedRequest is now just Request
 // since we've augmented the Express.Request interface globally in types/session.d.ts
@@ -48,14 +50,18 @@ const canAccessOrganization = async (req: Request, user: SessionUser, organizati
 };
 
 // Base authentication middleware
-export const requireAuth = (req: Request, res: Response, next: NextFunction) => {
-  const sessionUser = req.session?.user;
-  const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
-  if (!user) {
-    return res.status(401).json({ message: "Not authenticated" });
+export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const sessionUser = req.session?.user;
+    const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
+    if (!user || !(await verifyLiveSession(req))) {
+      return res.status(401).json({ message: "Not authenticated" });
+    }
+    req.user = user as Express.User;
+    next();
+  } catch (error) {
+    next(error);
   }
-  req.user = user as Express.User;
-  next();
 };
 
 // Site admin only middleware
@@ -64,7 +70,13 @@ export const requireSiteAdmin = async (req: Request, res: Response, next: NextFu
   const user: SessionUser | null = sessionUser || (req.session?.admin ? LEGACY_ADMIN_USER : null);
 
   // Check authentication first (return 401 if not authenticated)
-  if (!user) {
+  let live: boolean;
+  try {
+    live = !!user && await verifyLiveSession(req);
+  } catch (error) {
+    return next(error);
+  }
+  if (!user || !live) {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
@@ -147,65 +159,6 @@ export const requireOrganizationAccess = (roleRequired?: string) => {
   };
 };
 
-// Team access middleware - checks if user can access team through organization
-export const requireTeamAccess = (actionRequired?: 'read' | 'write') => {
-  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    const user = req.session?.user || req.user;
-    const teamId = req.params.teamId || req.params.id;
-
-    if (!user?.id) {
-      return res.status(401).json({ message: "User not authenticated" });
-    }
-
-    if (!teamId) {
-      return res.status(400).json({ message: "Team ID required" });
-    }
-
-    // Site admins have access to all teams
-    if (isSiteAdmin(user)) {
-      req.user = user;
-      return next();
-    }
-
-    // Get team and check organization access
-    const team = await storage.getTeam(teamId);
-    if (!team) {
-      return res.status(404).json({ message: "Team not found" });
-    }
-
-    const hasOrgAccess = await canAccessOrganization(req, user, team.organizationId);
-    if (!hasOrgAccess) {
-      const userOrgs = await getCachedUserOrganizations(req, user.id);
-      logAuthorizationFailure(user.id, 'access', 'team', {
-        attemptedOrgId: team.organizationId,
-        userOrgIds: userOrgs.map(o => o.organizationId),
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        route: req.path,
-        method: req.method,
-      });
-      return res.status(403).json({ message: "Access denied to this team" });
-    }
-
-    // Check write permissions for modification actions
-    if (actionRequired === 'write') {
-      if (user.role === "athlete") {
-        logAuthorizationFailure(user.id, 'write', 'team', {
-          attemptedOrgId: team.organizationId,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
-        return res.status(403).json({ message: "Athletes cannot modify teams" });
-      }
-    }
-
-    req.user = user;
-    next();
-  };
-};
-
 // Athlete access middleware - checks if user can access athlete data
 export const requireAthleteAccess = (actionRequired?: 'read' | 'write') => {
   return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -226,40 +179,22 @@ export const requireAthleteAccess = (actionRequired?: 'read' | 'write') => {
       return next();
     }
 
-    // Athletes can only access their own data
-    if (user.role === "athlete") {
-      if (user.id !== athleteId) {
-        logAuthorizationFailure(user.id, 'access', 'athlete', {
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          route: req.path,
-          method: req.method,
-        });
-        return res.status(403).json({ message: "Athletes can only access their own data" });
-      }
+    // Your own data
+    if (user.id === athleteId) {
       req.user = user;
       return next();
     }
 
-    // For coaches and org admins, check if athlete is in their organization
-    const athlete = await storage.getUser(athleteId);
-    if (!athlete) {
-      return res.status(404).json({ message: "Athlete not found" });
-    }
-
-    const athleteTeams = await storage.getUserTeams(athleteId);
-    const athleteOrganizations = athleteTeams.map(team => team.team.organization.id);
-
-    const userOrgs = await getCachedUserOrganizations(req, user.id);
-    const userOrganizationIds = userOrgs.map(userOrg => userOrg.organizationId);
-
-    const hasSharedOrg = athleteOrganizations.some(orgId =>
-      userOrganizationIds.includes(orgId)
-    );
-
-    if (!hasSharedOrg) {
+    // Anyone else needs coach / org admin in an organization the athlete belongs to: the role there, never the session
+    // role (the role in the caller's FIRST organization). On an organization-scoped route that is the route's
+    // organization, and the athlete must belong to it. An unknown athlete belongs to none, so it is a 403 too (no
+    // existence oracle).
+    const routeOrgId = req.params.organizationId;
+    const allowed = routeOrgId
+      ? (await hasOrgRole(user, routeOrgId, 'coach')) && (await athleteOrgIds(athleteId)).includes(routeOrgId)
+      : await isAthleteReader(user, athleteId);
+    if (!allowed) {
       logAuthorizationFailure(user.id, 'access', 'athlete', {
-        userOrgIds: userOrganizationIds,
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
         route: req.path,

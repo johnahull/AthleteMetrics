@@ -29,6 +29,7 @@ import { coppaService } from "../services/coppa-service";
 import { storage } from "../storage";
 import { db } from "../db";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
+import { verifyLiveSession } from '../auth/live-session';
 
 // ============================================================================
 // Rate limiters
@@ -102,7 +103,8 @@ export function registerCoppaDeletionRoutes(app: Express) {
 
         // Authenticate BEFORE looking up the athlete to prevent unauthenticated
         // callers from probing athlete IDs and discovering minor status.
-        const actor = req.session?.user ?? null;
+        // A session the live check rejects (deactivated, deleted, password changed) counts as anonymous
+        const actor = req.session?.user && await verifyLiveSession(req) ? req.session.user : null;
         let actorUserId: string | undefined;
 
         if (actor) {

@@ -9,8 +9,10 @@
  * - Inline role checks in route handlers
  *
  * @example
- * // Permission-based (legacy)
- * router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+ * // Role in the row's organization, checked in the handler (requirePermission only sees the primary organization)
+ * router.post('/teams', requireAuth, async (req, res) => {
+ *   if (!(await hasOrgRole(req.session.user!, req.body.organizationId, 'coach'))) return res.status(403).json(...);
+ * });
  *
  * // Role-based
  * router.get('/admin', requireAuth, requireRole('org_admin'), handler);
@@ -35,8 +37,11 @@ import { isSiteAdmin, getRoleLevel, hasMinRoleLevel, canPerformAction } from './
  *
  * @param permission - Permission name from PERMISSIONS constant
  *
+ * Without an :organizationId / :orgId route param it uses the session's primary organization, so for a row that
+ * belongs to an organization prefer hasOrgRole(user, row.organizationId, minRole) in the handler.
+ *
  * @example
- * router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+ * router.put('/organizations/:organizationId/settings', requireAuth, requirePermission('MANAGE_ORGANIZATION'), handler);
  */
 export function requirePermission(permission: Permission) {
   return async (req: Request, res: Response, next: NextFunction) => {

@@ -11,8 +11,9 @@ import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
 import { athleteFormReviews, events, measurements, notificationPreferences, users, type AthleteFormReview } from "@shared/schema";
-import { formReviewCreateSchema, runLinkIssue, videoOrImageIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
+import { formReviewCreateSchema, formReviewUpdateSchema, runLinkIssue, videoOrImageIssue, youtubeCanonicalUrl, youtubeVideoId } from "@shared/athlete-form-reviews";
 import { isUnder13OrUnknownDob } from "@shared/coppa-utils";
+import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
 import { getPushNotificationService, type NotificationPayload } from "./push-notification-service";
@@ -23,9 +24,22 @@ const itemSchema = formReviewCreateSchema.extend({ athleteId: z.string().uuid() 
 
 export type FormReviewResult =
   | { status: "created"; review: AthleteFormReview }
-  | { status: "duplicate" }
+  | { status: "duplicate"; review?: AthleteFormReview } // the row already there (absent only if deleted meanwhile)
   | { status: "rejected"; reason: "invalid"; errors: z.ZodIssue[] }
   | { status: "rejected"; reason: "not_found" | "invalid_event" | "invalid_run" };
+
+const EVENT_MESSAGE = "Event does not belong to this organization";
+const RUN_MESSAGE = "That run does not belong to this athlete on the session date";
+
+/** The text a caller may read for a rejected item (REST and MCP) */
+export function formReviewRejectionMessage(result: Extract<FormReviewResult, { status: "rejected" }>): string {
+  switch (result.reason) {
+    case "invalid": return `Invalid form review: ${result.errors.map((i) => `${i.path.join(".") || "value"}: ${i.message}`).join("; ")}`;
+    case "invalid_event": return EVENT_MESSAGE;
+    case "invalid_run": return RUN_MESSAGE;
+    case "not_found": return "Form review not found";
+  }
+}
 
 const NOTIFY_WINDOW_MS = 10 * 60_000;
 // shortcut: in-memory, resets on restart and is per-process; move to the database if the server is ever clustered
@@ -52,7 +66,8 @@ export async function runInSession(athleteId: string, organizationId: string, se
   return row !== undefined;
 }
 
-export async function createFormReview(items: unknown[], actor: Actor): Promise<{ results: FormReviewResult[] }> {
+/** source says where the rows came from; it is chosen by the server-side caller, never by the client's input */
+export async function createFormReview(items: unknown[], actor: Actor, { source }: { source?: string } = {}): Promise<{ results: FormReviewResult[] }> {
   const memberOrgs = new Map<string, Set<string>>(); // athleteId -> organization ids where they are an athlete
   const createdByAthlete = new Map<string, string>(); // athleteId -> organizationId of a created row
   const results: FormReviewResult[] = [];
@@ -100,11 +115,15 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
     // the schema already proved a present link parses; an image-only review (withImage) has no video until the coach adds one
     const videoId = videoUrl ? youtubeVideoId(videoUrl)! : null;
     const [review] = await db.insert(athleteFormReviews)
-      .values({ ...input, athleteId, authorId: actor.id, videoId, videoUrl: videoId && youtubeCanonicalUrl(videoId) })
+      .values({ ...input, source, athleteId, authorId: actor.id, videoId, videoUrl: videoId && youtubeCanonicalUrl(videoId) })
       .onConflictDoNothing({ target: [athleteFormReviews.organizationId, athleteFormReviews.athleteId, athleteFormReviews.videoId] })
       .returning();
     if (!review) {
-      results.push({ status: "duplicate" });
+      // videoId is not null here: an image-only row never conflicts
+      const [existing] = await db.select().from(athleteFormReviews).where(and(
+        eq(athleteFormReviews.organizationId, input.organizationId), eq(athleteFormReviews.athleteId, athleteId), eq(athleteFormReviews.videoId, videoId!),
+      ));
+      results.push({ status: "duplicate", review: existing });
       continue;
     }
     // One nudge per athlete per call: the first created row's organization (its push settings) applies. An image-only
@@ -117,6 +136,49 @@ export async function createFormReview(items: unknown[], actor: Actor): Promise<
     await notifyAthlete(athleteId, organizationId, actor.id);
   }
   return { results };
+}
+
+export type FormReviewUpdateResult =
+  | { status: 200; review: AthleteFormReview }
+  | { status: 400 | 404 | 409; message: string };
+
+/** Update a review the caller has already been authorized to edit. Throws ZodError on invalid input. */
+export async function updateFormReview(review: { id: string; organizationId: string }, input: unknown): Promise<FormReviewUpdateResult> {
+  const { videoUrl, ...rest } = formReviewUpdateSchema.parse(input);
+  if (rest.eventId && !(await eventInOrganization(rest.eventId, review.organizationId))) {
+    return { status: 400, message: EVENT_MESSAGE };
+  }
+  const video = videoUrl === undefined ? {} : videoUrl === null ? { videoId: null, videoUrl: null } : (() => {
+    const videoId = youtubeVideoId(videoUrl)!; // the schema already proved it parses
+    return { videoId, videoUrl: youtubeCanonicalUrl(videoId) };
+  })();
+
+  try {
+    // The row is locked while the link is checked, so two edits of one row cannot each pass against the other's old state.
+    // The link is validated as the row would be after the update; only a CHANGED link is looked up again, so a form that
+    // posts every field does not fail because an old run was later unverified.
+    return await db.transaction(async (tx): Promise<FormReviewUpdateResult> => {
+      const [locked] = await tx.select().from(athleteFormReviews).where(eq(athleteFormReviews.id, review.id)).for("update");
+      if (!locked) return { status: 404, message: "Form review not found" }; // deleted by someone else since the caller read it
+      if (videoUrl === null && !locked.hasImage) return { status: 400, message: "A review needs a video or an image" };
+      const link = {
+        sessionDate: rest.sessionDate !== undefined ? rest.sessionDate : locked.sessionDate,
+        runId: rest.runId !== undefined ? rest.runId : locked.runId,
+      };
+      const linkIssue = runLinkIssue(link);
+      if (linkIssue) return { status: 400, message: linkIssue };
+      const changed = link.sessionDate !== locked.sessionDate || link.runId !== locked.runId;
+      if (link.runId && changed && !(await runInSession(locked.athleteId, locked.organizationId, link.sessionDate!, link.runId))) {
+        return { status: 400, message: RUN_MESSAGE };
+      }
+      const [updated] = await tx.update(athleteFormReviews).set({ ...rest, ...video, updatedAt: new Date() })
+        .where(eq(athleteFormReviews.id, locked.id)).returning();
+      return { status: 200, review: updated };
+    });
+  } catch (error) {
+    if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) return { status: 409, message: "This video is already recorded for this athlete" };
+    throw error;
+  }
 }
 
 /**

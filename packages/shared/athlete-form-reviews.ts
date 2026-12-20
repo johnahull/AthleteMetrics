@@ -42,7 +42,8 @@ export const youtubeCanonicalUrl = (videoId: string) => `https://www.youtube.com
 
 const text = (max: number) => z.string().transform(stripControlChars).pipe(z.string().min(1).max(max));
 
-const fields = {
+/** The editable fields; the MCP tools build their input schemas from these (AM-FEAT-037) */
+export const formReviewFields = {
   // AM-FEAT-035: optional, a review may be image-only (a kinogram); null on update removes the video
   videoUrl: z.string().max(FORM_REVIEW_URL_MAX).refine((v) => youtubeVideoId(v) !== null, "Enter a YouTube link (youtube.com or youtu.be)").nullable().optional(),
   title: text(FORM_REVIEW_TITLE_MAX),
@@ -71,14 +72,14 @@ export function videoOrImageIssue(v: { videoUrl?: string | null; withImage?: boo
 
 /** Create: organizationId is separate (a review never moves); the release checkbox (it covers kinograms too) must be literally true. */
 export const formReviewCreateSchema = z.object({
-  ...fields,
+  ...formReviewFields,
   organizationId: z.string().uuid(),
   mediaReleaseConfirmed: z.literal(true),
   withImage: z.boolean().optional(),
 }).strict();
 
 /** Update: any editable field; neither the organization nor the release flag can change. */
-export const formReviewUpdateSchema = z.object(fields).partial().strict()
+export const formReviewUpdateSchema = z.object(formReviewFields).partial().strict()
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
 export type FormReviewCreateInput = z.infer<typeof formReviewCreateSchema>;

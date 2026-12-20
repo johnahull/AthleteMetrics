@@ -17,6 +17,9 @@ import request from "supertest";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Use vi.hoisted to ensure mockResults is available when vi.mock runs
 const { mockResults, createChainableMock } = vi.hoisted(() => {
   const mockResults = {

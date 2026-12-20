@@ -429,12 +429,17 @@ describe('GET /api/athletes/:id/llm-export', () => {
     expect(res.text).toMatch(/^# Athlete Performance Export — Jane Doe/m);
   });
 
-  it('returns 404 for a non-existent athlete id', async () => {
+  it('returns 404 for a non-existent athlete id to a site admin, 403 to a coach (no existence oracle)', async () => {
     const fakeId = '00000000-0000-0000-0000-000000000000';
-    const res = await request(app)
+    const asAdmin = await request(app)
+      .get(`/api/athletes/${fakeId}/llm-export`)
+      .set('Cookie', siteAdminAuthCookie);
+    expect(asAdmin.status).toBe(404);
+    // A coach is authorised only for athletes of their organizations; an unknown id belongs to none
+    const asCoach = await request(app)
       .get(`/api/athletes/${fakeId}/llm-export`)
       .set('Cookie', coachAuthCookie);
-    expect(res.status).toBe(404);
+    expect(asCoach.status).toBe(403);
   });
 
   it('returns 403 (not 404) when a role-denied user probes a non-existent athlete id', async () => {

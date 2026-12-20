@@ -103,7 +103,7 @@ describe('Athlete management authorization', () => {
     const athlete = await makeUser('athlete');
     // Log in while active (a deactivated user cannot authenticate), then the
     // admin deactivates them; the athlete's existing session must not be able
-    // to reverse it.
+    // to reverse it. The per-request check now ends that session outright.
     const agent = await agentFor(athlete);
     await storage.updateUser(athlete.id, { isActive: false });
 
@@ -111,7 +111,7 @@ describe('Athlete management authorization', () => {
       .patch(`/api/athletes/${athlete.id}/status`)
       .send({ isActive: true });
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
     const after = await storage.getUser(athlete.id);
     expect(after?.isActive).toBe(false);
   });

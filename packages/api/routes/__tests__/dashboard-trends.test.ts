@@ -21,6 +21,9 @@ import { storage } from "../../storage";
 import { registerDashboardTrendsRoutes } from "../dashboard-trends";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
 
+// These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
+vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
+
 // Mock session data for testing
 let mockSessionUser: any = null;
 

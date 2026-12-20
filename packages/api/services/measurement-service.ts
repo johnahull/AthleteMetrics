@@ -4,6 +4,7 @@
  * This reduces coupling and improves modularity
  */
 
+import { measurementAge, recalculateMeasurementAges } from '../lib/measurement-age';
 import {
   measurements,
   teams,
@@ -138,7 +139,16 @@ export interface MeasurementWriteOptions {
    * transaction (the athlete's teams changing in between, a backdated date resolving to another team).
    */
   expectedOrganizationId?: string | null;
+  /** Store the row unverified even for a coach / org admin submitter (AI-pushed rows wait for a coach to verify them) */
+  forceUnverified?: boolean;
+  /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
+  importSource?: string;
+  /** Stored on a directly entered row (manual run entry: run id, split marker). Paired-input metrics keep their own. */
+  calculationMetadata?: Measurement['calculationMetadata'];
 }
+
+/** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
+export const AI_IMPORT_SOURCE = 'mcp';
 
 export interface MeasurementFilters {
   userId?: string;
@@ -157,6 +167,8 @@ export interface MeasurementFilters {
   gender?: string;
   position?: string;
   includeUnverified?: boolean;
+  /** Only unverified rows an AI agent pushed (importSource 'mcp'): the coach's review queue. Ignores includeUnverified. */
+  pendingAiEntries?: boolean;
   includeUnknownBirthYear?: boolean;
   limit?: number;
   offset?: number;
@@ -301,30 +313,17 @@ export class MeasurementService {
     try {
       newMeasurement = await (options.tx ?? db).transaction(async (tx) => {
       // Get user info for age calculation
+      // FOR SHARE: a concurrent birth date change waits for this insert, so its age recalculation sees the row.
       const [user] = await tx
         .select()
         .from(users)
-        .where(eq(users.id, measurement.userId));
+        .where(eq(users.id, measurement.userId))
+        .for('share');
 
       if (!user) throw new Error('User not found');
 
       const measurementDate = new Date(measurement.date);
-      let age = 0;
-
-      // Calculate age from birthDate (source of truth)
-      // Note: birthYear field is not reliably maintained
-      if (user.birthDate) {
-        const birthDate = new Date(user.birthDate);
-        age = measurementDate.getFullYear() - birthDate.getFullYear();
-        const birthdayThisYear = new Date(
-          measurementDate.getFullYear(),
-          birthDate.getMonth(),
-          birthDate.getDate()
-        );
-        if (measurementDate < birthdayThisYear) {
-          age -= 1;
-        }
-      }
+      const age = measurementAge(user.birthDate, measurement.date);
 
       // Get units AND paired-input config from siteMetrics table
       // (supports derived metrics, custom metrics, and paired-input metrics)
@@ -489,9 +488,10 @@ export class MeasurementService {
 
       // Auto-verify measurements from coaches, org admins, and site admins
       // Athletes' self-submitted measurements remain unverified
-      const isVerified = submitterRole === 'coach' ||
+      const isVerified = !options.forceUnverified && (
+                        submitterRole === 'coach' ||
                         submitterRole === 'org_admin' ||
-                        submitterRole === 'site_admin';
+                        submitterRole === 'site_admin');
 
       // One score per (athlete, metric, event): edit the existing row in place
       if (eventContext?.upsertPerEvent) {
@@ -562,11 +562,12 @@ export class MeasurementService {
           isVerified,
           // Audit trail: an auto-verified entry is verified by its submitter
           verifiedBy: isVerified ? submittedBy : null,
+          importSource: options.importSource ?? null,
           eventId: eventContext?.eventId ?? null,
           eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
           eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,
           isCalculated: isCalculatedFromPairedInput,
-          calculationMetadata: pairedInputMetadata,
+          calculationMetadata: pairedInputMetadata ?? options.calculationMetadata ?? null,
           // Paired-input metrics are computed from inline inputs (not from
           // other measurement rows), but the chk_calculated_measurements_valid
           // CHECK constraint requires this column to be non-null when
@@ -668,10 +669,32 @@ export class MeasurementService {
 
     // Event entries before results are published (and in-place score edits) do not
     // notify the athlete or award achievements.
-    if (options.suppressSideEffects || replaced) {
+    // Rows an AI agent pushes wait for a coach: their side effects run when the coach verifies (AM-FEAT-036)
+    if (options.suppressSideEffects || replaced || newMeasurement.importSource === AI_IMPORT_SOURCE) {
       return result;
     }
 
+    await this.runRecordedSideEffects(newMeasurement, submittedBy);
+
+    return result;
+  }
+
+  /**
+   * Side effects for the rows of one hand-entered run, after the caller's transaction committed: achievements for every
+   * row, one athlete notification for the run (its first row).
+   */
+  async runRunSideEffects(rows: Measurement[], submittedBy: string): Promise<void> {
+    for (const [index, row] of rows.entries()) {
+      await this.runRecordedSideEffects(row, submittedBy, index === 0);
+    }
+  }
+
+  /**
+   * Achievements and the athlete notification for a recorded measurement. Runs after the write has committed; a failure
+   * is logged and never undoes the write. createMeasurement calls it at once; an AI-pushed ('mcp') row skips it there
+   * and gets it when a coach verifies the row (verifyMeasurement / bulkVerify).
+   */
+  private async runRecordedSideEffects(newMeasurement: Measurement, submittedBy: string, notifyAthlete = true): Promise<void> {
     // ACHIEVEMENTS: Check for newly unlocked achievements AFTER transaction commits
     // This ensures measurement data is persisted before checking achievements
     // Wrapped in try/catch so achievement failures don't affect measurement creation
@@ -691,7 +714,7 @@ export class MeasurementService {
     // NOTIFICATIONS: Notify athlete when a coach/admin records their measurement
     // Fire-and-forget to avoid adding latency to the request path
     const actualSubmitter = newMeasurement.submittedBy ?? submittedBy;
-    if (actualSubmitter !== newMeasurement.userId) {
+    if (notifyAthlete && actualSubmitter !== newMeasurement.userId) {
       notifyNewMeasurement({
         measurementId: newMeasurement.id,
         userId: newMeasurement.userId,
@@ -703,8 +726,6 @@ export class MeasurementService {
         date: newMeasurement.date,
       }).catch(err => console.error('Measurement notification failed:', err));
     }
-
-    return result;
   }
 
   /**
@@ -1051,6 +1072,12 @@ export class MeasurementService {
           .where(eq(measurements.id, id))
           .returning();
 
+        if (updateData.date || updateData.userId) {
+          await recalculateMeasurementAges(tx, eq(measurements.id, id), { keepWhenUnknown: true });
+          const [{ age }] = await tx.select({ age: measurements.age }).from(measurements).where(eq(measurements.id, id));
+          updated.age = age;
+        }
+
         return { updated, previous: existing };
       });
 
@@ -1320,6 +1347,7 @@ export class MeasurementService {
       });
       if (!wasVerified) {
         await this.recalculateAfterVerificationChange([result]);
+        if (result.importSource === AI_IMPORT_SOURCE) await this.runRecordedSideEffects(result, verifiedBy);
       }
       return result;
     } catch (error) {
@@ -1348,12 +1376,15 @@ export class MeasurementService {
    * @param measurementIds Array of measurement IDs to verify
    * @param verifiedByUserId User ID of verifier
    * @param expectedOrganizationId Optional organization ID for IDOR protection (site admins pass undefined)
+   * @param allowedOrganizationIds Organizations the caller may verify in (coaches / org admins: where they are writers).
+   *   A row outside them, or with no organization, answers "Measurement not found" like a missing row. Undefined: no limit.
    * @returns Result with success count and errors
    */
   async bulkVerify(
     measurementIds: string[],
     verifiedByUserId: string,
-    expectedOrganizationId?: string
+    expectedOrganizationId?: string,
+    allowedOrganizationIds?: ReadonlySet<string>
   ): Promise<{ success: number; failed: number; errors: Array<{ id: string; message: string }> }> {
     const errors: Array<{ id: string; message: string }> = [];
 
@@ -1384,6 +1415,11 @@ export class MeasurementService {
           // Defense-in-depth: Verify organization ownership
           if (expectedOrganizationId && measurement.organizationId !== expectedOrganizationId) {
             errors.push({ id, message: 'Access denied - measurement belongs to different organization' });
+            continue;
+          }
+
+          if (allowedOrganizationIds && !(measurement.organizationId && allowedOrganizationIds.has(measurement.organizationId))) {
+            errors.push({ id, message: 'Measurement not found' });
             continue;
           }
 
@@ -1422,6 +1458,16 @@ export class MeasurementService {
         };
       });
       await this.recalculateAfterVerificationChange(changed);
+      // One notification per athlete, not one per row: a coach verifying a whole agent session must not flood them
+      const lastRowOfAthlete = new Map<string, string>();
+      const agentRows = changed.filter(row => row.importSource === AI_IMPORT_SOURCE);
+      // The row that carries the notice is one the athlete did not submit themselves (those never notify). The last such
+      // row in the caller's id order wins, so the notice is the same for the same request. Side effects run one row at a
+      // time on purpose (at most 100 rows per request); batch them only if a queue ever needs it.
+      for (const row of agentRows) if ((row.submittedBy ?? verifiedByUserId) !== row.userId) lastRowOfAthlete.set(row.userId, row.id);
+      for (const row of agentRows) {
+        await this.runRecordedSideEffects(row, verifiedByUserId, lastRowOfAthlete.get(row.userId) === row.id);
+      }
       return outcome;
     } catch (error) {
       // Transaction failed - all measurements failed
@@ -1776,7 +1822,9 @@ export class MeasurementService {
       conditions.push(lte(measurements.date, dateOnly));
     }
 
-    if (!filters?.includeUnverified) {
+    if (filters?.pendingAiEntries) {
+      conditions.push(eq(measurements.isVerified, false), eq(measurements.importSource, AI_IMPORT_SOURCE));
+    } else if (!filters?.includeUnverified) {
       conditions.push(eq(measurements.isVerified, true));
     }
 

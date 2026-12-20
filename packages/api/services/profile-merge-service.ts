@@ -13,6 +13,7 @@
  * - Comprehensive audit logging for compliance
  */
 
+import { recalculateMeasurementAges } from '../lib/measurement-age';
 import { BaseService } from "./base-service";
 import { db } from "../db";
 import { eq, and, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
@@ -39,7 +40,6 @@ import {
   notificationPreferences,
   invitations,
   membershipRequests,
-  sessions,
   emailVerificationTokens,
   accountLinkingTokens,
   auditLogs,
@@ -48,6 +48,7 @@ import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
+import { deleteUserSessions } from "../lib/session-helpers";
 
 /**
  * Result of a merge preview operation
@@ -339,6 +340,7 @@ export class ProfileMergeService extends BaseService {
         ))
         .returning({ id: measurements.id });
       summary.measurementsTransferred = measurementsResult.length;
+      await recalculateMeasurementAges(tx, eq(measurements.userId, targetUserId), { keepWhenUnknown: true });
 
       // 2. Transfer team memberships (handle duplicates)
       const targetTeamMemberships = await tx.select({ teamId: userTeams.teamId })
@@ -712,15 +714,7 @@ export class ProfileMergeService extends BaseService {
         .where(eq(notificationPreferences.userId, sourceUserId));
 
       // 16. Invalidate source user sessions
-      const sessionsBefore = await tx.select({ sid: sessions.sid })
-        .from(sessions)
-        .where(eq(sessions.userId, sourceUserId));
-      summary.sessionsInvalidated = sessionsBefore.length;
-
-      if (sessionsBefore.length > 0) {
-        await tx.delete(sessions)
-          .where(eq(sessions.userId, sourceUserId));
-      }
+      summary.sessionsInvalidated = await deleteUserSessions(sourceUserId, tx);
 
       // 17. Delete email verification and account linking tokens
       await tx.delete(emailVerificationTokens)

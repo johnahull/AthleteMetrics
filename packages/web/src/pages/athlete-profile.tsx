@@ -15,6 +15,8 @@ import { ArrowLeft, Calendar, MapPin, Trophy, TrendingUp, User, Zap, Edit, Plus,
 import { fly10SpeedMph } from "@/lib/speed-utils";
 import AthleteModal from "@/components/athlete-modal";
 import AthleteMeasurementForm from "@/components/athlete-measurement-form";
+import { canManageEvent } from "@/lib/event-permissions";
+import { AddRunButton } from "@/components/run-entry/AddRunButton";
 import { LlmExportButton } from "@/components/athletes/LlmExportButton";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
@@ -61,7 +63,7 @@ const editMeasurementSchema = z.object({
 export default function AthleteProfile() {
   const { id: athleteId } = useParams();
   const [, setLocation] = useLocation();
-  const { user, organizationContext } = useAuth();
+  const { user, organizationContext, userOrganizations } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { getLabel, getUnit, labels: metricLabels, formats: metricFormats, types: metricTypes } = useMetricLabels();
@@ -180,6 +182,10 @@ export default function AthleteProfile() {
 
   // Check if user can edit measurements (coaches and site admins)
   const canEditMeasurements = user?.role === "coach" || user?.role === "org_admin" || user?.isSiteAdmin;
+
+  // Run entry follows the role in the athlete's organization, not the session role (the server checks the same)
+  const canAddRun = user?.isSiteAdmin || (athlete as any)?.teams?.some((team: any) =>
+    canManageEvent(user, userOrganizations, { organizationId: team.organization?.id ?? team.organizationId }));
 
   // LLM export is a coaching tool — only coaches, org admins, and site admins.
   // Athletes (including self-view) do not see the button.
@@ -393,6 +399,7 @@ export default function AthleteProfile() {
               athleteName={athlete?.fullName}
             />
           )}
+          {canAddRun && athleteId && <AddRunButton athleteId={athleteId} />}
           {canEditMeasurements && (
             <Button
               onClick={() => setShowAddMeasurementModal(true)}

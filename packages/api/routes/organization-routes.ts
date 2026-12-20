@@ -16,6 +16,7 @@ import { DEFAULT_PROMPT_TEXT } from "../services/ai-insights-service";
 import { AI_PROMPT_OVERRIDE_MAX, ORG_AI_PROMPT_OVERRIDE_KEYS, orgAiPromptOverridesSchema, sanitizePromptOverride } from "@shared/ai-prompt-overrides";
 import type { OrganizationType } from "@shared/schema";
 import { isSafeLogoUrl } from "./report-branding-utils";
+import { revokeAfterWrite } from "../lib/session-helpers";
 // Session types are loaded globally
 
 const organizationService = new OrganizationService();
@@ -421,11 +422,14 @@ export function registerOrganizationRoutes(app: Express) {
       // Org-admin authorization is enforced by requireOrgAccess middleware.
 
       // Only allow updating specific org-admin fields
-      const { aiEnabled, wellnessEnabled, eventsEnabled, sprintFvEnabled, brandLogoUrl, brandPrimaryColor, brandSecondaryColor, brandTagline, aiPromptContext, aiStyleExample, aiPromptOverrides } = req.body;
+      const { aiEnabled, mcpEnabled, mcpNoticeAccepted, wellnessEnabled, eventsEnabled, sprintFvEnabled, brandLogoUrl, brandPrimaryColor, brandSecondaryColor, brandTagline, aiPromptContext, aiStyleExample, aiPromptOverrides } = req.body;
 
       // Build updates object with only the fields that were provided
       const updates: {
         aiEnabled?: boolean;
+        mcpEnabled?: boolean;
+        mcpNoticeAcceptedBy?: string;
+        mcpNoticeAcceptedAt?: Date;
         wellnessEnabled?: boolean;
         eventsEnabled?: boolean;
         sprintFvEnabled?: boolean;
@@ -452,6 +456,21 @@ export function registerOrganizationRoutes(app: Express) {
         }
 
         updates.aiEnabled = aiEnabled;
+      }
+
+      // Validate and handle mcpEnabled (AM-FEAT-036): turning it on means accepting the data notice
+      if (mcpEnabled !== undefined) {
+        if (typeof mcpEnabled !== 'boolean') {
+          return res.status(400).json({ message: "mcpEnabled must be boolean" });
+        }
+        if (mcpEnabled === true && !org.mcpEnabled) {
+          if (mcpNoticeAccepted !== true) {
+            return res.status(400).json({ message: "The AI agent access notice must be accepted to enable it" });
+          }
+          updates.mcpNoticeAcceptedBy = user.id;
+          updates.mcpNoticeAcceptedAt = new Date();
+        }
+        updates.mcpEnabled = mcpEnabled;
       }
 
       // Validate and handle wellnessEnabled
@@ -683,6 +702,23 @@ export function registerOrganizationRoutes(app: Express) {
         });
       }
 
+      // Create audit log for AI agent (MCP) access change by org admin
+      if (updates.mcpEnabled !== undefined && updates.mcpEnabled !== org.mcpEnabled) {
+        await storage.createAuditLog({
+          userId: user.id,
+          action: updates.mcpEnabled ? 'org_mcp_enabled' : 'org_mcp_disabled',
+          resourceType: 'organization',
+          resourceId: organizationId,
+          details: JSON.stringify({
+            organizationName: org.name,
+            previousValue: org.mcpEnabled,
+            newValue: updates.mcpEnabled
+          }),
+          ipAddress: context.ipAddress || null,
+          userAgent: context.userAgent || null,
+        });
+      }
+
       // Create audit log for wellness flag change by org admin
       if (updates.wellnessEnabled !== undefined && updates.wellnessEnabled !== org.wellnessEnabled) {
         await storage.createAuditLog({
@@ -792,6 +828,9 @@ export function registerOrganizationRoutes(app: Express) {
       res.json({ message: "User removed from organization successfully" });
     } catch (error) {
       console.error("Remove user from organization error:", error);
+      if (error instanceof Error && error.message === "Cannot remove the last organization administrator") {
+        return res.status(409).json({ message: error.message });
+      }
       const message = sanitizeError(error, "Failed to remove user from organization");
       const statusCode = message.includes("Unauthorized") ? 403 : 500;
       res.status(statusCode).json({ message });
@@ -931,8 +970,12 @@ export function registerOrganizationRoutes(app: Express) {
         }
       }
 
+      // Their sessions hold the old role: sign them out first, so a failed revoke changes nothing,
+      // and again after the write, for a session saved in between
+      await storage.revokeAllUserSessions(userId);
       // Update the user's role in the organization
       await storage.updateUserOrganizationRole(userId, organizationId, role);
+      await revokeAfterWrite(() => storage.revokeAllUserSessions(userId));
 
       // Create audit log
       await storage.createAuditLog({
@@ -1048,7 +1091,7 @@ export function registerOrganizationRoutes(app: Express) {
         await organizationService.reactivateOrganization(organizationId, req.session.user!.id, context);
         res.json({ message: "Organization reactivated successfully" });
       } else {
-        await organizationService.deactivateOrganization(organizationId, req.session.user!.id, context);
+        await organizationService.deactivateOrganization(organizationId, req.session.user!.id, context, req.sessionID);
         res.json({ message: "Organization deactivated successfully" });
       }
     } catch (error) {

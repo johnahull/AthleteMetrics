@@ -258,6 +258,10 @@ describe('generic report routes cannot write coachNotes', () => {
 describe('coachNotes read strip', () => {
   it('GET /api/reports/:id: writers keep coachNotes, an athlete of the same org never gets the key', async () => {
     const r = await mkReport(orgB, 'individual', u.athlete.id);
+    // Non-writers read a report only once it is shared with them
+    await db.insert(reportShares).values(['athlete', 'mixed'].map((t) => ({
+      reportId: r.id, athleteId: u[t].id, sharedBy: u.coach.id, organizationId: orgB,
+    })));
     const coach = await request(app).get(`/api/reports/${r.id}`).set('Cookie', await login(u.coach.username));
     expect(coach.status).toBe(200);
     expect(coach.body.coachNotes).toEqual(NOTES);
@@ -273,12 +277,19 @@ describe('coachNotes read strip', () => {
   });
 
   it('GET /api/reports list: writers keep coachNotes, an athlete never gets the key', async () => {
-    const r = await mkReport(orgB, 'individual', u.athlete.id);
+    // A non-writer lists only the individual reports they created about themselves
+    const r = await mkReport(orgB, 'individual', u.mixed.id);
+    await db.update(reports).set({ createdBy: u.mixed.id }).where(eq(reports.id, r.id));
     const find = (body: any) => body.reports.find((x: any) => x.id === r.id);
     const coach = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.coach.username));
     expect(find(coach.body)?.coachNotes).toEqual(NOTES);
+    // The athlete's own report (still a member of B): a real row in their list, stripped of the notes
+    const own = await mkReport(orgB, 'individual', u.athlete.id);
+    await db.update(reports).set({ createdBy: u.athlete.id }).where(eq(reports.id, own.id));
     const ath = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.athlete.username));
     expect(ath.status).toBe(200);
+    expect(ath.body.reports.find((x: any) => x.id === own.id)).toBeTruthy();
+    expect(ath.body.reports.find((x: any) => x.id === own.id)).not.toHaveProperty('coachNotes');
     expect(JSON.stringify(ath.body)).not.toContain(SECRET);
     const mixed = await request(app).get(`/api/reports?organizationId=${orgB}&limit=100`).set('Cookie', await login(u.mixed.username));
     expect(mixed.status).toBe(200);

@@ -7,6 +7,9 @@ import type { Express } from "express";
 import rateLimit, { type Options } from "express-rate-limit";
 import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
+import { runEntrySchema } from "@shared/run-entry";
+import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
+import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
 import { insertMeasurementSchema, teams, userTeams, siteMetrics, type Measurement } from "@shared/schema";
 import {
   computePairedInputMeasurement,
@@ -113,6 +116,8 @@ const measurementQuerySchema = z.object({
   dateFrom: dateStringSchema.optional(),
   dateTo: dateStringSchema.optional(),
   includeUnverified: z.enum(['true', 'false']).optional(),
+  // The coach's review queue of AI-pushed rows (AM-FEAT-036)
+  pendingAiEntries: z.enum(['true', 'false']).optional(),
   includeUnknownBirthYear: z
     .string()
     .transform(val => val === 'true')
@@ -186,6 +191,7 @@ async function roleForExistingRow(
 
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
+  const runEntryService = new RunEntryService(measurementService);
 
   /**
    * Get measurements with optional filters
@@ -202,6 +208,7 @@ export function registerMeasurementRoutes(app: Express) {
    * @param {string} [dateFrom] - Filter measurements from this date (ISO 8601 or YYYY-MM-DD)
    * @param {string} [dateTo] - Filter measurements to this date (ISO 8601 or YYYY-MM-DD)
    * @param {boolean} [includeUnverified=false] - Include unverified measurements
+   * @param {boolean} [pendingAiEntries=false] - Only unverified rows an AI agent pushed (import_source 'mcp'): the coach review queue; coaches and org admins of the organization only (403 otherwise)
    * @param {number} [birthYearFrom] - Filter by birth year range (1900-2100)
    * @param {number} [birthYearTo] - Filter by birth year range (1900-2100)
    * @param {number} [ageFrom] - Filter by age range (0-120)
@@ -238,6 +245,7 @@ export function registerMeasurementRoutes(app: Express) {
         ...(validatedParams.dateFrom && { dateFrom: validatedParams.dateFrom }),
         ...(validatedParams.dateTo && { dateTo: validatedParams.dateTo }),
         includeUnverified: validatedParams.includeUnverified === 'true',
+        ...(validatedParams.pendingAiEntries === 'true' && { pendingAiEntries: true }),
         ...(validatedParams.includeUnknownBirthYear !== undefined && { includeUnknownBirthYear: validatedParams.includeUnknownBirthYear }),
         ...(validatedParams.birthYearFrom !== undefined && { birthYearFrom: validatedParams.birthYearFrom }),
         ...(validatedParams.birthYearTo !== undefined && { birthYearTo: validatedParams.birthYearTo }),
@@ -293,6 +301,16 @@ export function registerMeasurementRoutes(app: Express) {
 
       // Site admins can query across organizations, non-admins cannot
       const allowCrossOrganization = canQueryCrossOrganization(user);
+      // The AI review queue is for the organization's coaches and org admins, not athletes (AM-FEAT-036)
+      if (validatedParams.pendingAiEntries === 'true') {
+        // One organization at a time, for site admins too: the queue is never an unbounded cross-organization scan
+        if (!filters.organizationId) {
+          return res.status(400).json({ message: "organizationId is required with pendingAiEntries" });
+        }
+        if (!allowCrossOrganization && !isMeasurementWriterRole(await getOrgRole(user, filters.organizationId))) {
+          return res.status(403).json({ message: "Only coaches and organization admins can review pending AI entries" });
+        }
+      }
       // SECURITY: personal (no-org) rows returned by filterMode queries are the requester's own
       if (filters.filterMode && !allowCrossOrganization) {
         filters.personalOwnerId = user.id;
@@ -546,117 +564,14 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY (issue #515): parent, guest and any other role cannot create measurements. Checked BEFORE the
-      // body is validated so such a session gets a 403 whatever it sends. A user with no organization
-      // membership has a session role of 'athlete' or 'parent' (there is no first organization to take it from).
-      let memberships: Array<{ organizationId: string; role: string }> = [];
-      if (!isSiteAdmin(user)) {
-        memberships = (await storage.getUserOrganizations(user.id)) ?? [];
-        const mayWrite = memberships.length === 0
-          ? user.role === 'athlete'
-          : memberships.some(m => ['athlete', 'coach', 'org_admin'].includes(m.role));
-        if (!mayWrite) {
-          return res.status(403).json({ message: "Your role cannot create measurements" });
-        }
-      }
+      // Refuses parent, guest and any other role BEFORE the body is validated (issue #515)
+      const memberships = await loadMeasurementWriterMemberships(user);
 
       // Validate request body using Zod schema
       const validatedData = insertMeasurementSchema.parse(req.body);
 
-      // SECURITY: Validate teamId exists (applies to all users)
-      if (validatedData.teamId) {
-        const [team] = await db
-          .select({ organizationId: teams.organizationId })
-          .from(teams)
-          .where(eq(teams.id, validatedData.teamId));
-
-        if (!team) {
-          return res.status(404).json({ message: "Team not found" });
-        }
-
-        // SECURITY: Validate user has access to team's organization via database membership
-        const hasTeamAccess = await hasOrganizationAccess(user, team.organizationId);
-        if (!hasTeamAccess) {
-          return res.status(403).json({
-            message: "Cannot assign measurements to teams in different organizations"
-          });
-        }
-      }
-
-      // SECURITY (issues #514, #515): what the caller may do is decided by their role in the organization the
-      // measurement will belong to, NOT by session.user.role (their role in their first organization).
-      // writerRole is passed to the service for the Movement Quality / clip rules and auto-verification.
-      let writerRole: string;
-      // The organization the write is authorized against; the service re-checks it inside its transaction.
-      // undefined: no restriction (site admin); null: a personal row.
-      let expectedOrganizationId: string | null | undefined;
-
-      if (isSiteAdmin(user)) {
-        writerRole = 'site_admin';
-      } else {
-        const isSelf = validatedData.userId === user.id;
-        const hasTeam = !!validatedData.teamId && validatedData.teamId.trim() !== '';
-
-        // Writing for someone else needs a coach / org_admin role somewhere. Refuse everyone else before any
-        // lookup that depends on the target: a 404 or 400 about the target's teams would reveal who is on one.
-        if (!isSelf && !memberships.some(m => m.role === 'coach' || m.role === 'org_admin')) {
-          return res.status(403).json({ message: "Athletes can only create measurements for themselves" });
-        }
-
-        if (isSelf && !hasTeam) {
-          // Personal self-entry: no team, no organization, the athlete's own row
-          writerRole = 'athlete';
-          expectedOrganizationId = null;
-        } else {
-          if (!isSelf) {
-            // The athlete must currently be on an active team (the same check coaches always had)
-            const targetUserTeams = await db
-              .select({ organizationId: teams.organizationId })
-              .from(userTeams)
-              .innerJoin(teams, eq(userTeams.teamId, teams.id))
-              .where(and(
-                eq(userTeams.userId, validatedData.userId),
-                eq(userTeams.isActive, true),      // SECURITY: Only current team memberships
-                eq(teams.isArchived, false)        // SECURITY: Only active teams
-              ));
-
-            if (targetUserTeams.length === 0) {
-              return res.status(404).json({ message: "User not found or not on any team" });
-            }
-
-            const target = await measurementService.resolveMeasurementOrganization(validatedData);
-            if (!target.organizationId) {
-              return res.status(400).json({
-                message: target.ambiguous
-                  ? "This athlete is on several teams: choose a team (teamId) for this measurement"
-                  : "This athlete had no team on that date: choose a team (teamId) for this measurement",
-              });
-            }
-            // SECURITY: the athlete must belong to the organization the row will be attributed to,
-            // otherwise a coach could attribute a row to their own team for any user
-            if (!targetUserTeams.some(t => t.organizationId === target.organizationId)) {
-              return res.status(403).json({
-                message: "Cannot create measurements for users in different organizations"
-              });
-            }
-            expectedOrganizationId = target.organizationId;
-          } else {
-            // Self-entry on a chosen team: the team's organization
-            expectedOrganizationId = (await measurementService.resolveMeasurementOrganization(validatedData)).organizationId;
-          }
-
-          const orgRole = await getOrgRole(user, expectedOrganizationId);
-          if (orgRole === 'athlete' && isSelf) {
-            writerRole = 'athlete';
-          } else if (orgRole === 'athlete') {
-            return res.status(403).json({ message: "Athletes can only create measurements for themselves" });
-          } else if (isMeasurementWriterRole(orgRole)) {
-            writerRole = orgRole!;
-          } else {
-            return res.status(403).json({ message: "Your role cannot create measurements in this organization" });
-          }
-        }
-      }
+      // SECURITY (issues #514, #515): the role in the organization the row will belong to decides, not session.user.role
+      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, validatedData);
 
       const measurement = await measurementService.createMeasurement(
         validatedData,
@@ -667,6 +582,9 @@ export function registerMeasurementRoutes(app: Express) {
       );
       res.status(201).json(measurement);
     } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error("Create measurement error:", error);
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
@@ -683,6 +601,50 @@ export function registerMeasurementRoutes(app: Express) {
       }
       const message = error instanceof Error ? error.message : "Failed to create measurement";
       res.status(400).json({ message });
+    }
+  });
+
+  /**
+   * Add one hand-entered sprint run (drill, gate splits), outside any event
+   * POST /api/measurements/runs
+   */
+  app.post("/api/measurements/runs", measurementLimiter, requireAuth, async (req, res) => {
+    try {
+      const user = req.session.user;
+      if (!user?.id) {
+        return res.status(401).json({ message: "User not authenticated" });
+      }
+      const memberships = await loadMeasurementWriterMemberships(user);
+      const run = runEntrySchema.parse(req.body);
+      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+        userId: run.athleteId,
+        date: run.date,
+        teamId: run.teamId,
+      });
+      const result = await runEntryService.createRun(run, {
+        submittedBy: user.id,
+        submitterRole: writerRole,
+        expectedOrganizationId,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid run", errors: error.issues });
+      }
+      if (error instanceof DuplicateRunError) {
+        return res.status(409).json({ message: error.message });
+      }
+      if (error instanceof MeasurementAccessDeniedError) {
+        return res.status(403).json({ message: error.message });
+      }
+      if (error instanceof MeasurementValueValidationError) {
+        return res.status(400).json({ message: error.message, field: error.field });
+      }
+      console.error("Create run error:", error);
+      res.status(500).json({ message: "Failed to save the run" });
     }
   });
 
@@ -949,13 +911,28 @@ export function registerMeasurementRoutes(app: Express) {
   });
 
   /**
-   * Bulk verify measurements (site admins only)
+   * Bulk verify measurements (site admins anywhere; coaches and org admins in the organizations where they are one).
+   * A row outside the caller's writer organizations fails per row as "Measurement not found".
    */
-  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireSiteAdmin, async (req, res) => {
+  app.post("/api/measurements/bulk-verify", measurementBatchLimiter, requireAuth, async (req, res) => {
     try {
       const user = req.session.user;
       if (!user?.id) {
         return res.status(401).json({ message: "User not authenticated" });
+      }
+
+      // The role that counts is the one in each row's organization (issue #514), so the caller's writer organizations
+      // are resolved once and the service checks every row against them
+      let writerOrganizations: Set<string> | undefined;
+      if (!isSiteAdmin(user)) {
+        const memberships = (await storage.getUserOrganizations(user.id)) ?? [];
+        // Same rule as writerOrgIds / getOrgRole, on the memberships just loaded (one query, not two)
+        writerOrganizations = new Set(
+          memberships.filter((m: { role: string }) => isMeasurementWriterRole(m.role)).map((m: { organizationId: string }) => m.organizationId),
+        );
+        if (writerOrganizations.size === 0) {
+          return res.status(403).json({ message: "Only coaches and administrators can verify measurements" });
+        }
       }
 
       // Validate request body
@@ -966,13 +943,8 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBody = bodySchema.parse(req.body);
       const { measurementIds } = validatedBody;
 
-      // Call bulk verify service method
-      // Site admins can verify across organizations, so pass undefined for expectedOrganizationId
-      const result = await measurementService.bulkVerify(
-        measurementIds,
-        user.id,
-        undefined // Site admins bypass org restriction
-      );
+      // No single expected organization: site admins verify anywhere, others anywhere in writerOrganizations
+      const result = await measurementService.bulkVerify(measurementIds, user.id, undefined, writerOrganizations);
 
       // Create audit log for bulk verify operation
       if (result.success > 0 || result.failed > 0) {

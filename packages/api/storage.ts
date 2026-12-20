@@ -47,10 +47,12 @@ import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNu
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
+import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
 import { verifyUserPassword } from "./auth/pending-password";
+import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "./lib/pg-error";
@@ -405,7 +407,8 @@ export interface IStorage {
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
   revokeLoginSession(token: string): Promise<void>;
-  revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean }): Promise<number>;
+  revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
+  revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
   createSecurityEvent(event: Omit<SecurityEvent, 'id' | 'createdAt'>): Promise<void>;
   getUserSecurityEvents(userId: string, limit: number): Promise<any[]>;
@@ -417,6 +420,7 @@ export interface IStorage {
   markPasswordResetTokenUsed(token: string): Promise<void>;
   updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
   updatePasswordChangedAt(userId: string): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
@@ -830,11 +834,17 @@ export class DatabaseStorage implements IStorage {
       updateData.birthYear = new Date(user.birthDate).getFullYear();
     }
 
-    const [updatedUser] = await executor.update(users)
-      .set(updateData)
-      .where(eq(users.id, id))
-      .returning();
-    return updatedUser;
+    // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). The password is written
+    // first and the revoke shares its transaction, so a token being created against the old password waits for the row
+    // lock and is then refused; and tokens are never revoked without the new password.
+    const write = async (ex: ApiTokenExecutor): Promise<User> => {
+      const [updatedUser] = await ex.update(users).set(updateData).where(eq(users.id, id)).returning();
+      if (updateData.password) await revokeAllApiTokensForUser(id, ex);
+      if ('birthDate' in updateData) await recalculateMeasurementAges(ex, eq(measurements.userId, id));
+      return updatedUser;
+    };
+    if ((updateData.password || 'birthDate' in updateData) && executor === db) return db.transaction((tx) => write(tx));
+    return write(executor);
   }
 
   /**
@@ -873,8 +883,9 @@ export class DatabaseStorage implements IStorage {
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
-      const { sessions } = await import('@shared/schema');
-      await tx.delete(sessions).where(eq(sessions.userId, id));
+      await this.revokeAllUserSessions(id, { tx });
+      // API tokens too (AM-FEAT-036): a soft-deleted user's agents must stop at once
+      await revokeAllApiTokensForUser(id, tx);
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -1735,6 +1746,9 @@ export class DatabaseStorage implements IStorage {
       if (adminCount <= 1) {
         throw new Error("Cannot remove the last organization administrator");
       }
+
+      // Sign them out in the same transaction, only once the removal is allowed
+      await this.revokeAllUserSessions(userId, { tx });
 
       // 3. Delete user from organization atomically
       await tx.delete(userOrganizations)
@@ -2627,6 +2641,7 @@ export class DatabaseStorage implements IStorage {
     await executor.update(measurements)
       .set({ userId: requesterId })
       .where(eq(measurements.userId, existingAthleteId));
+    await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
 
     // 2. Transfer team memberships from existing athlete to requester
     // First, get existing team memberships to avoid duplicates
@@ -3354,23 +3369,6 @@ export class DatabaseStorage implements IStorage {
     const athleteResults = await athleteQuery;
     const athletes = athleteResults.map((row: { users: User }) => row.users);
 
-    // Debug logging to verify database returns emails
-    if (athletes.length > 0) {
-      const sampleUser = athletes[0];
-      console.log('\n========================================');
-      console.log('[STORAGE DEBUG] Sample user from DB query:');
-      console.log('ID:', sampleUser.id);
-      console.log('Name:', sampleUser.firstName, sampleUser.lastName);
-      console.log('Has emails?:', !!sampleUser.emails);
-      console.log('Emails type:', Array.isArray(sampleUser.emails) ? 'array' : typeof sampleUser.emails);
-      console.log('Emails length:', Array.isArray(sampleUser.emails) ? sampleUser.emails.length : 'N/A');
-      console.log('Emails value:', sampleUser.emails);
-      console.log('Phone numbers:', sampleUser.phoneNumbers);
-      console.log('Sports:', sampleUser.sports);
-      console.log('All user keys:', Object.keys(sampleUser).sort());
-      console.log('========================================\n');
-    }
-
     // If no athletes found, return empty array
     if (athletes.length === 0) {
       return [];
@@ -3654,7 +3652,11 @@ export class DatabaseStorage implements IStorage {
     // teamIds below if needed).
     let updated: User | undefined;
     if (Object.keys(updateData).length > 0) {
-      [updated] = await db.update(users).set(updateData).where(eq(users.id, id)).returning();
+      updated = await db.transaction(async (tx) => {
+        const [row] = await tx.update(users).set(updateData).where(eq(users.id, id)).returning();
+        if ('birthDate' in updateData) await recalculateMeasurementAges(tx, eq(measurements.userId, id));
+        return row;
+      });
     } else {
       updated = await this.getUser(id);
     }
@@ -3694,8 +3696,7 @@ export class DatabaseStorage implements IStorage {
     await db.transaction(async (tx: any) => {
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
-      const { sessions } = await import('@shared/schema');
-      await tx.delete(sessions).where(eq(sessions.userId, id));
+      await this.revokeAllUserSessions(id, { tx });
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -4222,18 +4223,7 @@ export class DatabaseStorage implements IStorage {
     if (!user) throw new Error("User not found");
 
     const measurementDate = new Date(measurement.date);
-    let age = 0;
-
-    // Calculate age from birthDate (source of truth)
-    // Note: birthYear field is not reliably maintained
-    if (user.birthDate) {
-      const birthDate = new Date(user.birthDate);
-      age = measurementDate.getFullYear() - birthDate.getFullYear();
-      const birthdayThisYear = new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate());
-      if (measurementDate < birthdayThisYear) {
-        age -= 1;
-      }
-    }
+    const age = measurementAge(user.birthDate, measurement.date);
 
     // Units: caller-supplied (non-empty) > site_metrics.unit (non-empty) > legacy hard-coded mapping.
     // Exception: an MQ score always takes its configured unit ('score'); import
@@ -4368,8 +4358,15 @@ export class DatabaseStorage implements IStorage {
     if (measurement.mediaUrl !== undefined) updateData.mediaUrl = measurement.mediaUrl;
     if (measurement.flyInDistance !== undefined) updateData.flyInDistance = measurement.flyInDistance?.toString();
 
-    const [updated] = await db.update(measurements).set(updateData).where(eq(measurements.id, id)).returning();
-    return updated;
+    return db.transaction(async (tx) => {
+      const [updated] = await tx.update(measurements).set(updateData).where(eq(measurements.id, id)).returning();
+      if (updateData.date || updateData.userId) {
+        await recalculateMeasurementAges(tx, eq(measurements.id, id), { keepWhenUnknown: true });
+        const [{ age }] = await tx.select({ age: measurements.age }).from(measurements).where(eq(measurements.id, id));
+        updated.age = age;
+      }
+      return updated;
+    });
   }
 
   async deleteMeasurement(id: string): Promise<void> {
@@ -4636,24 +4633,15 @@ export class DatabaseStorage implements IStorage {
     console.log('Revoking login session:', token);
   }
 
-  async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any }): Promise<number> {
+  async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
     // Revoke all sessions for a user by deleting them from the session store
-    // Sessions are stored with userId in a dedicated column (not JSONB)
-    const { sessions } = await import('@shared/schema');
-    const { eq } = await import('drizzle-orm');
     // SECURITY: Default to fail-secure (throwOnError = true)
     // Critical operations like password changes MUST ensure session revocation succeeds
     const throwOnError = options?.throwOnError ?? true;
     const dbConnection = options?.tx || db; // Use transaction if provided, otherwise use global db
 
     try {
-      // Delete all sessions using the native userId column (10-100x faster than JSONB extraction)
-      // Foreign key uses SET NULL on user deletion to require explicit session revocation with audit logging
-      const result = await dbConnection.delete(sessions).where(
-        eq(sessions.userId, userId)
-      ).returning({ sid: sessions.sid });
-
-      const count = result.length;
+      const count = await this.deleteSessionsOfUsers(dbConnection, [userId], options?.exceptSid);
       console.log(`Revoked ${count} session(s) for user: ${userId}`);
       return count;
     } catch (error) {
@@ -4695,6 +4683,37 @@ export class DatabaseStorage implements IStorage {
       // For non-critical operations, session revocation is best-effort
       return 0;
     }
+  }
+
+  /** Revoke every session of several users in one statement (e.g. all members of a deactivated organization). Fail-secure: throws. */
+  async revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number> {
+    if (userIds.length === 0) return 0;
+    try {
+      const count = await this.deleteSessionsOfUsers(options?.tx || db, userIds, options?.exceptSid);
+      console.log(`Revoked ${count} session(s) for ${userIds.length} user(s)`);
+      return count;
+    } catch (error) {
+      console.error('SECURITY: Failed to revoke sessions for users:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * sessions.user_id is only synced on a session's second request (routes.ts), so a session that made one
+   * request has it NULL: match the stored session payload too. An admin who is impersonating is in
+   * sess.originalUser (sess.user is the target), so match that as well.
+   */
+  private async deleteSessionsOfUsers(dbConnection: any, userIds: string[], exceptSid?: string): Promise<number> {
+    const { sessions } = await import('@shared/schema');
+    const result = await dbConnection.delete(sessions).where(and(
+      or(
+        inArray(sessions.userId, userIds),
+        inArray(sql`${sessions.sess}->'user'->>'id'`, userIds),
+        inArray(sql`${sessions.sess}->'originalUser'->>'id'`, userIds),
+      ),
+      ...(exceptSid ? [ne(sessions.sid, exceptSid)] : []),
+    )).returning({ sid: sessions.sid });
+    return result.length;
   }
 
   async updateUserBackupCodes(userId: string, codes: string[]): Promise<void> {
@@ -4765,14 +4784,29 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    await db.update(users)
-      .set({ password: hashedPassword })
-      .where(eq(users.id, userId));
+    // One transaction: the password write takes the users row lock first, so a token being created against the old
+    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
+      await revokeAllApiTokensForUser(userId, tx);
+    });
+  }
+
+  /**
+   * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
+   * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   */
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
+    await db.transaction(async (tx: any) => {
+      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+      await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
+      await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+    });
   }
 
   async updatePasswordChangedAt(userId: string): Promise<void> {
     await db.update(users)
-      .set({ lastLoginAt: new Date() }) // Using lastLoginAt as placeholder
+      .set({ passwordChangedAt: new Date() })
       .where(eq(users.id, userId));
   }
 

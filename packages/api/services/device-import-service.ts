@@ -5,6 +5,7 @@
  * device data imports (Dashr, OVR, etc.)
  */
 
+import { measurementAge } from '../lib/measurement-age';
 import { randomUUID } from 'crypto';
 import { db } from '../db';
 import {
@@ -344,12 +345,7 @@ export class DeviceImportService {
         missingBirthDateAthletes.add(athleteId);
         return 0;
       }
-      const measurementDate = new Date(dateStr);
-      const bd = new Date(birthDate);
-      let age = measurementDate.getFullYear() - bd.getFullYear();
-      const birthdayThisYear = new Date(measurementDate.getFullYear(), bd.getMonth(), bd.getDate());
-      if (measurementDate < birthdayThisYear) age -= 1;
-      return age;
+      return measurementAge(birthDate, dateStr);
     };
 
     let created = 0;
@@ -706,7 +702,7 @@ export class DeviceImportService {
       .limit(50);
 
     // Runs per batch: drill rows with runAt. Only device rows written since every run is kept have runAt
-    // (derived flies and RSI never do); older batches cannot tell a derived fly from a run, so they get null.
+    // (derived flies, RSI and runs whose timestamp has no valid time never do); older batches cannot tell a derived fly from a run, so they get null.
     const runCounts = batches.length > 0
       ? await db
           .select({ batchId: measurements.importBatchId, runs: count() })

@@ -10,6 +10,7 @@
 
 import { useAuth } from '@/lib/auth';
 import { NotificationPreferencesCard } from '@/components/notifications/notification-preferences-card';
+import { ApiTokensCard } from '@/components/api-tokens/ApiTokensCard';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Bell, Loader2 } from 'lucide-react';
 import { Link, Redirect } from 'wouter';
@@ -59,6 +60,11 @@ export default function NotificationSettingsPage() {
 
       {/* Notification Preferences */}
       <NotificationPreferencesCard />
+
+      {/* AI agent API tokens (coaches and org admins only) */}
+      <div className="mt-6">
+        <ApiTokensCard />
+      </div>
     </div>
   );
 }

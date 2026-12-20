@@ -17,43 +17,10 @@ import type {
   ParsedDrillResult,
   ParsedSplit,
 } from './types';
+import { checkOutlier } from '@shared/outlier-ranges';
 
 // Required columns that must exist for a valid Dashr CSV
 const REQUIRED_COLUMNS = ['Date', 'First Name', 'Last Name', 'Type', 'Final Time'];
-
-// Outlier ranges: values outside these bounds are flagged
-const OUTLIER_RANGES: Record<string, { min: number; max: number; label: string; mph?: true }> = {
-  DASH_5YD: { min: 0.8, max: 2.5, label: '5yd split' },
-  DASH_10YD: { min: 1.0, max: 4.0, label: '10yd dash' },
-  DASH_20YD: { min: 2.0, max: 6.0, label: '20yd dash' },
-  DASH_30YD: { min: 3.0, max: 8.0, label: '30yd dash' },
-  DASH_40YD: { min: 4.0, max: 10.0, label: '40yd dash' },
-  DASH_50YD: { min: 5.0, max: 12.5, label: '50yd dash' },
-  DASH_60YD: { min: 6.0, max: 15.0, label: '60yd dash' },
-  DASH_10M: { min: 1.0, max: 4.0, label: '10m dash' },
-  DASH_20M: { min: 2.0, max: 6.0, label: '20m dash' },
-  DASH_30M: { min: 3.0, max: 8.0, label: '30m dash' },
-  DASH_40M: { min: 4.0, max: 10.0, label: '40m dash' },
-  FLY10_TIME: { min: 0.8, max: 3.0, label: '10yd fly' },
-  FLY10_TIME_RI5: { min: 0.8, max: 3.0, label: '10yd fly (5yd run-in)' },
-  FLY10_TIME_RI10: { min: 0.8, max: 3.0, label: '10yd fly (10yd run-in)' },
-  FLY10_TIME_RI15: { min: 0.8, max: 3.0, label: '10yd fly (15yd run-in)' },
-  FLY10_TIME_RI30: { min: 0.8, max: 3.0, label: '10yd fly (30yd run-in)' },
-  FLY10M_TIME: { min: 0.8, max: 3.0, label: '10m fly' },
-  FLY20_TIME: { min: 1.6, max: 6.0, label: '20yd fly' },
-  // 5-0-5 ranges differ by protocol: 5 yd is ~8.6% shorter than 5 m, so yard times run ~9% faster.
-  AGILITY_505_M: { min: 1.5, max: 5.0, label: '505 agility (m)' },
-  AGILITY_505_M_L: { min: 1.5, max: 5.0, label: '505 agility (m, L)' },
-  AGILITY_505_M_R: { min: 1.5, max: 5.0, label: '505 agility (m, R)' },
-  AGILITY_505_YD: { min: 1.3, max: 4.6, label: '505 agility (yd)' },
-  AGILITY_505_YD_L: { min: 1.3, max: 4.6, label: '505 agility (yd, L)' },
-  AGILITY_505_YD_R: { min: 1.3, max: 4.6, label: '505 agility (yd, R)' },
-  AGILITY_5105: { min: 3.5, max: 8.0, label: '5-10-5 agility' },
-  AGILITY_5105_L: { min: 3.5, max: 8.0, label: '5-10-5 agility (L)' },
-  AGILITY_5105_R: { min: 3.5, max: 8.0, label: '5-10-5 agility (R)' },
-  RSI: { min: 0.1, max: 4.0, label: 'RSI' },
-  TOP_SPEED_MPH: { min: 10, max: 25, label: 'top speed', mph: true },
-};
 
 // Drill types whose DashR rows may leave Final Distance blank (the course length is fixed by the drill).
 // Same type strings as mapDrillType.
@@ -191,6 +158,8 @@ function extractRunAt(timestamp: string): string | undefined {
   const match = timestamp.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!match) return undefined;
   const [, month, day, year, hour, minute, second] = match;
+  // An impossible clock time is no time: the run still imports, just without runAt
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second ?? 0) > 59) return undefined;
   return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute}:${second ?? '00'}`;
 }
 
@@ -400,29 +369,13 @@ function validateRow(row: DashrRow): string | null {
 }
 
 /**
- * Check if a measurement value is an outlier
- */
-function checkOutlier(metric: string, value: number): string | null {
-  const range = OUTLIER_RANGES[metric];
-  if (!range) return null;
-  if (range.mph) {
-    if (value < range.min) return `${range.label} ${value} mph is unusually slow (< ${range.min} mph)`;
-    if (value > range.max) return `${range.label} ${value} mph is unusually fast (> ${range.max} mph)`;
-    return null;
-  }
-  if (value < range.min) return `${range.label} time ${value}s is unusually fast (< ${range.min}s)`;
-  if (value > range.max) return `${range.label} time ${value}s is unusually slow (> ${range.max}s)`;
-  return null;
-}
-
-/**
  * Derive FLY10M_TIME from an athlete's metric dash drill splits.
  *
  * FLY10M = time at 30 m − time at 20 m, both gates of the same row; Final Time
  * stands in for the 30 m gate only when the row has none. Meters only: yard flies
  * are derived by deriveYardFly10sForAthlete. When multiple candidates exist, picks the fastest.
  */
-function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult | null {
+export function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult | null {
   const flyMetric = MetricType.FLY10M_TIME;
   const dash20 = 'DASH_20M';
   const dash30 = 'DASH_30M';
@@ -497,7 +450,7 @@ function deriveFly10MForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult 
  *
  * Top speed is not made here: the calculator derives TOP_SPEED_MPH from the FLY10_TIME (20 yd run-in) and
  * FLY10_TIME_RI30 rows written from these gates (or from a Flying 20's legs), the same way for every entry method.
- * Exported for tests only.
+ * Also used by manual run entry (run-entry-service).
  */
 export function deriveYardFly10sForAthlete(drills: ParsedDrillResult[]): ParsedDrillResult[] {
   // Direct codes: drills and their splits (a Flying 20 carries FLY10_TIME and FLY10_TIME_RI30 as splits)

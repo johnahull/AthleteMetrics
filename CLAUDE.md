@@ -515,14 +515,20 @@ The unified permission module in `packages/api/permissions/` provides consistent
 
 ```typescript
 import {
-  requirePermission,
+  hasOrgRole,
   requireRole,
   requireOrgAccess,
   requireResourceAccess,
 } from '../permissions';
 
-// Permission-based (legacy PERMISSIONS matrix)
-router.post('/teams', requireAuth, requirePermission('CREATE_TEAM'), handler);
+// Role in the ROW's organization, checked in the handler (requirePermission / requireRole only see the session's
+// primary organization, so they refuse a coach of another organization and admit an athlete there)
+router.post('/teams', requireAuth, async (req, res) => {
+  if (!(await hasOrgRole(req.session.user!, req.body.organizationId, 'coach'))) {
+    return res.status(403).json({ message: 'Access denied - you must be an org admin or coach of this organization' });
+  }
+  // ...
+});
 
 // Role-based (minimum role level)
 router.get('/coach-dashboard', requireAuth, requireRole('coach'), handler);
@@ -545,8 +551,10 @@ router.put('/athletes/:id', requireAuth, requireResourceAccess('athlete', 'updat
 - `canCreateMeasurementFor()` - Measurement creation authorization
 - `canModifyMeasurement()` - Update authorization with verified check
 - `canVerifyMeasurement()` - Verification authorization
-- `canAccessLeaderboard()` - Coach-only analytics features
+- `canAccessLeaderboard(user, orgId)` - Coach-only analytics features, by the role in that organization
 - `getOrgRole(user, orgId)` / `isMeasurementWriterRole(role)` - The caller's role in ONE organization
+- `hasOrgRole(user, orgId, minRole)` - The caller's role in that organization is at least `minRole` (site admins always); team writes use it
+- `isAthleteReader(user, athleteId)` - Coach / org admin in an organization the athlete belongs to (membership or team), or site admin; for coach reads of one athlete's data
 
 **Measurement writes use the role in the row's organization, never `session.user.role`.** The session role is the
 caller's role in their *first* organization (alphabetically by name), so for a user who is a coach in one organization
@@ -580,6 +588,8 @@ Key schema features:
 - Session management using Express sessions
 - Protected routes on frontend with automatic login redirects
 - Credentials: `ADMIN_USER` and `ADMIN_PASS` environment variables
+
+**Session revocation rule:** any path that ends or narrows a user's access (deactivate, role change, membership removal, organization deactivation, password change) must revoke their sessions via `storage.revokeAllUserSessions` / `storage.revokeSessionsForUsers`, before the write. `requireAuth` / `requireSiteAdmin` re-check the users row on every request (`packages/api/auth/live-session.ts`: inactive, deleted, or password changed after login). Revocation works only with the Postgres session store (the memory-store fallback makes it a no-op; the per-request check still applies). Any route that reads `req.session.user` without `requireAuth` must call `verifyLiveSession(req)`.
 
 ### OAuth Authentication
 AthleteMetrics supports Google and Apple OAuth authentication via Passport.js as an **alternative login method** for athletes. Username/password remains the **primary authentication method**, with OAuth buttons offered as a convenience option.
@@ -624,6 +634,9 @@ AthleteMetrics supports Google and Apple OAuth authentication via Passport.js as
 
 ### Report Templates
 Org-wide saved metrics + benchmark sets/picks + chart choices that prefill the report wizard; wizard step 6 accepts several benchmark sets. Manage page + editor at `/reports/templates`. See `docs/REPORT_TEMPLATES.md`.
+
+### Report Access
+**Rule: team and individual report reads (`GET /api/reports/:id`, generate, PDF) go through `resolveReportAccess` (`packages/api/routes/report-write-access.ts`). A writer (coach / org admin / site admin) of the report row's own organization has full access. A non-writer gets access only through a share to them, a share to their linked child, or as the creator of an individual report about themself, and only while that athlete is still a member of the report's organization; an individual report is then pinned to that athlete whatever `athleteId` is sent. Everyone else gets 404. For an individual report, a writer naming an athlete outside the report's organization gets 400, except the report's own configured athlete who has since left (team reports ignore `athleteId`). Any new route that reads reports must use it (eval rows keep `canAccessEvalRow` first).** The `GET /api/reports` list, `/api/my/reports`, its unread count and the parent's child report list follow the same rules; a non-writer creator may change or delete only their own individual report about themself. Tests: `tests/integration/report-access.test.ts`.
 
 ### Eval Report (AM-FEAT-019)
 Coach-generated, family-facing PDF for one athlete at one evaluation event. Each generation is a saved `reports` row with `reportType = 'eval'` whose `config` holds the frozen `EvalReportModel`; snapshots, shares and public links reuse the existing report plumbing. Data is event-, athlete-, organization- and verified-only; derived metrics are recomputed from per-leg bests; age-group sets are single "Average" rows, so the comparison is above/below average and the PDF never prints tier names. No wellness data; MQI is a band word only.
@@ -678,6 +691,13 @@ A status chip (Ahead / Near average / Behind) and one status sentence on each re
 **Storage and access:** eval notes are edited in the eval dialog and frozen into the saved model (`resultNotesOverride`, eval `config` stays immutable; eval reports have no AI, ADR-002). Individual notes are overrides in `reports.result_notes` (`{text, status, hidden?, editedBy, editedAt}`); an override whose stored `status` no longer matches the current band falls back to the automatic note and is flagged `stale`. `PATCH /api/reports/:id/result-notes` and `POST /api/reports/:id/result-notes/generate` (AI drafts, never saved by themselves): writer of the report row's own organization via `getOrgRole`, never `session.user.role`; everyone else 404; eval rows 400 after `canAccessEvalRow`. Public links merge saved notes live like insights. AI drafts need AI enabled and, for under-13 or unknown-DOB athletes, parental consent (fail closed); every drafted line passes `result-note-ai.ts` validation or the automatic note stays. COPPA: `result_notes` is in the data export and cleared on deletion.
 
 **Key files:** `packages/api/services/result-note.ts`, `result-note-ai.ts`, `packages/shared/result-note-copy.ts`, `result-notes.ts`, `eval-report-config.ts` (`resultNotesOverride`), `migrations/0190_add_report_result_notes.sql` (number provisional), web `components/reports/ResultNote.tsx`, `ResultNoteEditor.tsx`, `ResultNoteDraftButton.tsx`, `components/events/EvalReportDialog.tsx`. Tests: `tests/integration/result-notes.test.ts`, `result-notes-generate.test.ts`, `eval-report-routes.test.ts`.
+
+### MCP server (AM-FEAT-036)
+`POST /mcp` (MCP Streamable HTTP, stateless) lets a coach's AI agent read data and push measurements, authenticated by personal API tokens (`Authorization: Bearer am_pat_...`, table `api_tokens`, only the SHA-256 hash stored). Off unless `MCP_ENABLED=true` (404 otherwise, read per request). Guide: `docs/MCP_SERVER.md`; spec `bta-business/specs/AM-FEAT-036_mcp-server.md`.
+
+**Rules:** a token acts as its user and never as more: only organizations where `getOrgRole` says coach / org_admin AND the org admin switched `mcp_enabled` on (notice accepted, stored); never `session.user.role`; site-admin status gives nothing (the token user is built with `isSiteAdmin: false`). Athletes resolve through athlete memberships only. Org switches are respected (wellness needs `wellnessEnabled`, F-V needs `sprintFvEnabled`). Writes are plain measurements only, always unverified, `import_source = 'mcp'`, with no notification or achievements until a coach verifies them (`MeasurementService.bulkVerify` runs them then, one notice per athlete). Revoke every token of a user wherever a password is written (`revokeAllApiTokensForUser`). **Owner decisions that override earlier rules: no AI flag or parental-consent gate on MCP reads, and all coaching-note categories (injury, readiness) are readable.** Free text goes out in `untrusted*` fields.
+
+**Key files:** `packages/api/mcp/{server,tools,access}.ts`, `services/api-token-service.ts`, `middleware/api-token-auth.ts`, `routes/api-token-routes.ts`, `services/measurement-create-auth.ts` (shared with `POST /api/measurements`), `services/athlete-note-service.ts`, `lib/api-token-revocation.ts`, `migrations/0196_add_api_tokens.sql` (number provisional; renumber at merge). Web: API tokens card, MCP switch in org-admin settings, `/pending-ai-entries`. Tests: `tests/integration/{api-tokens,mcp-server,measurement-bulk-verify-coach}.test.ts`, `tests/e2e/api-tokens-crud.spec.ts` (run locally until #490).
 
 ### Data Import/Export
 - CSV import with comprehensive validation and preview
@@ -763,6 +783,9 @@ The application runs as a **single-process Node.js server** without clustering:
 - `MAX_CSV_ROWS` - Maximum number of rows in CSV import (default: 10000)
 
 **Security Note**: File upload endpoints validate both MIME types and file extensions to prevent malicious file uploads. Row limits prevent memory exhaustion from large CSV files. For production deployments, consider integrating virus scanning middleware (e.g., ClamAV).
+
+#### MCP server
+- `MCP_ENABLED` - Set to "true" to serve `POST /mcp` (default: off, 404). See `docs/MCP_SERVER.md`.
 
 #### Kinogram storage
 - `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` - Private S3-compatible bucket (Railway bucket) for form-review kinogram images. Unless all four are set, image upload answers 503 and everything else works. The bucket must stay private: images are served only through `GET /api/athlete-form-reviews/:id/image`.

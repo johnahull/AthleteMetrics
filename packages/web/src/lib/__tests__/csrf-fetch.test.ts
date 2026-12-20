@@ -120,3 +120,45 @@ describe('installCsrfFetch', () => {
     expect(bodies).toEqual(['payload', 'payload']);
   });
 });
+
+describe('installCsrfFetch reports 401s from the API (session may have ended)', () => {
+  let handler: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    const { setSessionExpiredHandler } = await import('../queryClient');
+    handler = vi.fn();
+    setSessionExpiredHandler(handler);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/csrf-token')) return tokenResponse();
+      if (url.includes('/forbidden')) return new Response('{}', { status: 403 });
+      return new Response('{"message":"Not authenticated"}', { status: 401 });
+    }) as unknown as typeof fetch;
+    installCsrfFetch();
+  });
+
+  afterEach(async () => {
+    const { setSessionExpiredHandler } = await import('../queryClient');
+    setSessionExpiredHandler(null);
+    globalThis.fetch = originalFetch;
+  });
+
+  it('a raw fetch of an /api route that answers 401 calls the session-expired handler', async () => {
+    await fetch('/api/athletes');
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('also for mutations', async () => {
+    await fetch('/api/athletes', { method: 'POST' });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('not for /api/auth/me (the re-check itself), the login endpoints, other statuses or other origins', async () => {
+    await fetch('/api/auth/me');
+    await fetch('/api/auth/login', { method: 'POST' });
+    await fetch('/api/enhanced-auth/login', { method: 'POST' });
+    await fetch('/api/forbidden');
+    await fetch('https://elsewhere.example.com/api/athletes');
+    expect(handler).not.toHaveBeenCalled();
+  });
+});

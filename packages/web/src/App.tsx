@@ -127,6 +127,7 @@ const JoinByCode = React.lazy(() => import("./pages/join-by-code"));
 const MyRequests = React.lazy(() => import("./pages/my-requests"));
 
 // Lazy load notification settings page
+const PendingAiEntries = React.lazy(() => import("./pages/pending-ai-entries"));
 const NotificationSettings = React.lazy(() => import("./pages/notification-settings"));
 
 // Lazy load event pages
@@ -291,6 +292,11 @@ function Router() {
       <Route path="/my-global-profile">
         <RouteWrapper loadingText="Loading Global Profile...">
           <MyGlobalProfile />
+        </RouteWrapper>
+      </Route>
+      <Route path="/pending-ai-entries">
+        <RouteWrapper loadingText="Loading Pending AI Entries...">
+          <PendingAiEntries />
         </RouteWrapper>
       </Route>
       <Route path="/notification-settings">

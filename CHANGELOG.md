@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-19
+
+### Added
+- MCP server: `POST /mcp` lets a coach's AI agent (Claude Code, Claude Desktop, Agent SDK) read training data and push measurements. Personal API tokens (Notifications, API tokens card; scope read or read_write; hashed at rest), an organization switch for AI agent access, and a coach review queue for AI-pushed measurements (#875, #876, #877, #878). Form review tools and token kinogram upload (#904). Off unless `MCP_ENABLED=true`. Guide: `docs/MCP_SERVER.md`.
+- Sprint runs can be added by hand: a dash with gate splits, and a 10 yd / 10 m fly (#905).
+
+### Changed
+- Reports: people who are not writers reach a report only through a share, their child's share, or their own report; share listings follow membership (#900).
+- Access changes (role removal, deactivation, password change) now end the user's sessions, and OAuth sign-in no longer re-activates a deactivated account (#901).
+- Team writes and coach reads use the role in the data's own organization (#899).
+- AI insights fail closed for athletes who are under 13 or whose age is unknown (#898).
+- Dependencies: `vite` 7.3.8 (critical advisory GHSA-p4f5-76q4-ffq7) (#902).
+
+### Fixed
+- Changing an athlete's birth date re-derives the age on their measurements (#906).
+- Device import treats an out-of-range run time as no time instead of failing (#903).
+
+### Deployment notes
+- One migration: `0196_add_api_tokens` (new `api_tokens` table and audit actions). It has a down migration.
+- New optional environment variable `MCP_ENABLED` (default off).
+
 ## [0.44.1] - 2026-12-15
 
 ### Changed
