@@ -17,7 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import MeasurementForm from "@/components/measurement-form";
-import { AddRunButton } from '@/components/run-entry/AddRunButton';
+import { RunEntryForm } from '@/components/run-entry/RunEntryForm';
 import { BatchEntryGrid } from '@/components/batch-measurement-entry/batch-entry-grid';
 import { BatchEntryCard } from '@/components/batch-measurement-entry/batch-entry-card';
 import { BatchWizard, BatchWizardConfig } from '@/components/batch-measurement-entry/batch-wizard';
@@ -59,6 +59,7 @@ export default function DataEntry() {
   const getTabFromUrl = (search: string) => {
     const params = new URLSearchParams(search);
     const tabParam = params.get('tab');
+    if (tabParam === 'run') return 'run';
     if (tabParam === 'batch') return 'batch';
     if (tabParam === 'import') return 'import';
     if (tabParam === 'device') return 'device';
@@ -162,12 +163,14 @@ export default function DataEntry() {
 
         {/* Tabs for Single, Batch, and Import/Export Entry */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="mb-6">
-          <TabsList className={`grid w-full max-w-2xl ${canDeviceImport ? 'grid-cols-4' : 'grid-cols-3'}`}>
-            <TabsTrigger value="single">Single Entry</TabsTrigger>
-            <TabsTrigger value="batch">Batch Entry</TabsTrigger>
-            <TabsTrigger value="import" data-testid="import-export-tab">Import/Export</TabsTrigger>
+          {/* Scrolls sideways on a phone, where five labels do not fit */}
+          <TabsList className={`flex w-full max-w-2xl justify-start overflow-x-auto sm:grid ${canDeviceImport ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
+            <TabsTrigger className="shrink-0" value="single">Single Entry</TabsTrigger>
+            <TabsTrigger className="shrink-0" value="run">Run Entry</TabsTrigger>
+            <TabsTrigger className="shrink-0" value="batch">Batch Entry</TabsTrigger>
+            <TabsTrigger className="shrink-0" value="import" data-testid="import-export-tab">Import/Export</TabsTrigger>
             {canDeviceImport && (
-              <TabsTrigger value="device" data-testid="device-import-tab">Device Import</TabsTrigger>
+              <TabsTrigger className="shrink-0" value="device" data-testid="device-import-tab">Device Import</TabsTrigger>
             )}
           </TabsList>
 
@@ -175,11 +178,23 @@ export default function DataEntry() {
           <TabsContent value="single">
             <Card className="bg-white mb-6">
               <CardContent className="p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
-                  <h3 className="text-lg font-semibold text-gray-900">Add New Measurement</h3>
-                  <AddRunButton />
-                </div>
+                <h3 className="text-lg font-semibold text-gray-900 mb-6">Add New Measurement</h3>
                 <MeasurementForm />
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {/* Run Entry Tab: one sprint with gate splits; fly times and top speed are worked out */}
+          <TabsContent value="run">
+            <Card className="bg-white mb-6">
+              <CardContent className="p-6">
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">Add Run</h3>
+                <p className="text-sm text-gray-600 mb-6">
+                  Enter the final time and any gate splits. Fly times and top speed are worked out for you.
+                </p>
+                <div className="max-w-md">
+                  <RunEntryForm />
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
