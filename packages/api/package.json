@@ -53,7 +53,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node-cron": "^3.0.11",
+    "@types/node-cron": "^4.6.0",
     "@types/passport-apple": "^2.0.3",
     "@types/passport-google-oauth20": "^2.0.17",
     "@types/web-push": "^3.6.4"
