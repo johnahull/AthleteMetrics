@@ -1,0 +1,245 @@
+/**
+ * Coach sessions and saved locations (AM-FEAT-038, requirements S1-S9 and M1-M12).
+ *
+ * The caller's access is checked by the routes. Every change locks the session row, so it cannot cross a booking, and
+ * writes session_history in the same transaction. Postgres derives the instants (starts_at, ends_at) from the local
+ * date and times.
+ */
+
+import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { db } from "../db";
+import { sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
+import {
+  addDays, type CoachSessionView, type CoachSessionWeek, type SessionCreateInput, type SessionLocationInput, type SessionLocationView,
+  type SessionUpdateInput,
+} from "@shared/training-sessions";
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type SessionRow = typeof trainingSessions.$inferSelect;
+
+/** A rule refused the change; nothing was written */
+export class SessionRuleError extends Error {
+  constructor(readonly status: 400 | 404 | 409, message: string, readonly code?: "stale") {
+    super(message);
+  }
+}
+const notFound = () => new SessionRuleError(404, "Not found");
+
+async function record(tx: Transaction, entry: Omit<typeof sessionHistory.$inferInsert, "actorType"> | Array<Omit<typeof sessionHistory.$inferInsert, "actorType">>) {
+  const entries = [entry].flat();
+  if (entries.length > 0) await tx.insert(sessionHistory).values(entries.map((e) => ({ ...e, actorType: "coach" as const })));
+}
+
+/** The fields of `next` that differ from `before`, with both values */
+function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
+  const keys = Object.keys(next).filter((key) => next[key] !== before[key]);
+  return {
+    earlierValues: Object.fromEntries(keys.map((key) => [key, before[key]])),
+    newValues: Object.fromEntries(keys.map((key) => [key, next[key]])),
+  };
+}
+
+// Locations
+
+const locationView = (row: typeof sessionLocations.$inferSelect): SessionLocationView =>
+  ({ id: row.id, publicArea: row.publicArea, address: row.address, retired: row.retiredAt !== null });
+
+/** The organization a location belongs to */
+export async function locationOrganizationId(id: string): Promise<string | undefined> {
+  return (await db.select({ organizationId: sessionLocations.organizationId }).from(sessionLocations).where(eq(sessionLocations.id, id)))[0]?.organizationId;
+}
+
+/** The locations a new session can use; retired ones are left out */
+export async function listLocations(organizationId: string): Promise<SessionLocationView[]> {
+  const rows = await db.select().from(sessionLocations)
+    .where(and(eq(sessionLocations.organizationId, organizationId), isNull(sessionLocations.retiredAt)))
+    .orderBy(asc(sessionLocations.publicArea), asc(sessionLocations.address));
+  return rows.map(locationView);
+}
+
+export async function createLocation(organizationId: string, actorId: string, input: SessionLocationInput): Promise<SessionLocationView> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.insert(sessionLocations).values({ ...input, organizationId }).returning();
+    await record(tx, { organizationId, entityType: "location", entityId: row.id, action: "created", newValues: input, actorId });
+    return locationView(row);
+  });
+}
+
+/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history */
+async function changeLocation(id: string, actorId: string, action: "edited" | "retired", next: Partial<typeof sessionLocations.$inferInsert>) {
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
+    if (!before) throw notFound();
+    const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
+    await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
+    return locationView(row);
+  });
+}
+
+export const updateLocation = (id: string, actorId: string, input: SessionLocationInput) => changeLocation(id, actorId, "edited", input);
+export const retireLocation = (id: string, actorId: string) => changeLocation(id, actorId, "retired", { retiredAt: new Date() });
+
+async function requireUsableLocation(tx: Transaction, organizationId: string, locationId: string) {
+  const [row] = await tx.select({ id: sessionLocations.id }).from(sessionLocations)
+    .where(and(eq(sessionLocations.id, locationId), eq(sessionLocations.organizationId, organizationId), isNull(sessionLocations.retiredAt)));
+  if (!row) throw new SessionRuleError(400, "Choose another location. This one is retired or does not exist.");
+}
+
+// Sessions
+
+const hasEnded = (row: SessionRow) => row.endsAt <= new Date();
+const hhmm = (time: string) => time.slice(0, 5); // Postgres returns seconds
+
+function refuseEndedTime(row: SessionRow) {
+  if (hasEnded(row)) throw new SessionRuleError(400, "That time has already ended. Choose a later date or time.");
+}
+
+/** The time zone in the organization's settings. Set whenever Sessions is on (a database CHECK). */
+async function organizationTimeZone(tx: Transaction | typeof db, organizationId: string): Promise<string> {
+  const [settings] = await tx.select({ timeZone: sessionSettings.timeZone }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
+  if (!settings?.timeZone) throw notFound();
+  return settings.timeZone;
+}
+
+async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof and>): Promise<CoachSessionView[]> {
+  const rows = await tx.select({
+    session: trainingSessions,
+    location: sessionLocations,
+    bookedCount: sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active')`.mapWith(Number),
+    everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`,
+  })
+    .from(trainingSessions)
+    .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
+    .leftJoin(sessionBookings, eq(sessionBookings.sessionId, trainingSessions.id))
+    .where(where)
+    .groupBy(trainingSessions.id, sessionLocations.id)
+    .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
+  return rows.map(({ session: s, location, bookedCount, everBooked }) => ({
+    id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ageGroup: s.ageGroup, location: locationView(location),
+    sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
+    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, everBooked,
+    ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
+  }));
+}
+
+/** The organization a session belongs to */
+export async function sessionOrganizationId(id: string): Promise<string | undefined> {
+  return (await db.select({ organizationId: trainingSessions.organizationId }).from(trainingSessions).where(eq(trainingSessions.id, id)))[0]?.organizationId;
+}
+
+export async function getSession(id: string, tx: Transaction | typeof db = db): Promise<CoachSessionView> {
+  const [view] = await selectViews(tx, eq(trainingSessions.id, id));
+  if (!view) throw notFound();
+  return view;
+}
+
+/** The week (Monday to Sunday) that holds `date`, or this week in the organization's time zone */
+export async function listWeek(organizationId: string, date?: string): Promise<CoachSessionWeek> {
+  const timeZone = await organizationTimeZone(db, organizationId);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const day = date ?? today;
+  const weekStart = addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const sessions = await selectViews(db, and(
+    eq(trainingSessions.organizationId, organizationId),
+    gte(trainingSessions.sessionDate, weekStart),
+    lt(trainingSessions.sessionDate, addDays(weekStart, 7)),
+  ));
+  return { timeZone, today, weekStart, sessions };
+}
+
+/** Creates one session, or one per week (S4). The copies have no link between them. */
+export async function createSessions(organizationId: string, actorId: string, { weeks, publish, ...input }: SessionCreateInput): Promise<CoachSessionView[]> {
+  return db.transaction(async (tx) => {
+    const timeZone = await organizationTimeZone(tx, organizationId);
+    await requireUsableLocation(tx, organizationId, input.locationId);
+    const values = Array.from({ length: weeks }, (_, week) => ({
+      ...input, sessionDate: addDays(input.sessionDate, 7 * week), timeZone, status: publish ? "published" as const : "draft" as const,
+    }));
+    const rows = await tx.insert(trainingSessions).values(values.map((v) => ({ ...v, organizationId, createdBy: actorId }))).returning();
+    rows.forEach(refuseEndedTime);
+    await record(tx, rows.map((row) => ({
+      organizationId, entityType: "session" as const, entityId: row.id, sessionId: row.id, action: "created",
+      newValues: { ...input, sessionDate: row.sessionDate, timeZone, status: row.status }, actorId,
+    })));
+    return selectViews(tx, sql`${trainingSessions.id} IN ${rows.map((row) => row.id)}`);
+  });
+}
+
+async function lockSession(tx: Transaction, id: string): Promise<SessionRow> {
+  const [row] = await tx.select().from(trainingSessions).where(eq(trainingSessions.id, id)).for("update");
+  if (!row) throw notFound();
+  return row;
+}
+
+/** An ended session is locked (M11), and a cancellation cannot be undone */
+function requireOpenForChanges(row: SessionRow) {
+  if (row.status === "cancelled") throw new SessionRuleError(409, "This session is cancelled.");
+  if (hasEnded(row)) throw new SessionRuleError(409, "This session has ended, so its details are locked.");
+}
+
+/** A booking of any status */
+async function wasEverBooked(tx: Transaction, sessionId: string): Promise<boolean> {
+  return (await tx.select({ id: sessionBookings.id }).from(sessionBookings).where(eq(sessionBookings.sessionId, sessionId)).limit(1)).length > 0;
+}
+
+/** Changes one date (M3). Bookings always stay, also with fewer spots (M8) or a switch to coach-assigned (M10). */
+export async function updateSession(id: string, actorId: string, { publish, updatedAt, ...input }: SessionUpdateInput): Promise<CoachSessionView> {
+  return db.transaction(async (tx) => {
+    const before = await lockSession(tx, id);
+    requireOpenForChanges(before);
+    if (before.updatedAt.getTime() !== Date.parse(updatedAt)) {
+      throw new SessionRuleError(409, "Someone else changed this session. Reload the page to see their changes, then make yours again.", "stale");
+    }
+    if (before.programId && input.bookingMode === "open") throw new SessionRuleError(409, "A program session is always coach-assigned.");
+    if (input.ageGroup !== before.ageGroup && (before.programId || (await wasEverBooked(tx, id)))) {
+      throw new SessionRuleError(409, before.programId ? "The program sets youth or adult." : "Youth or adult cannot change once an athlete was booked.");
+    }
+    if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
+
+    const next = { ...input, timeZone: await organizationTimeZone(tx, before.organizationId), status: publish ? "published" as const : before.status };
+    const [row] = await tx.update(trainingSessions)
+      // Always later than the previous save, also within one millisecond
+      .set({ ...next, updatedAt: new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1)) })
+      .where(eq(trainingSessions.id, id)).returning();
+    refuseEndedTime(row);
+    await record(tx, {
+      organizationId: row.organizationId, entityType: "session", entityId: id, sessionId: id, action: row.status === before.status ? "edited" : "published",
+      ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,
+    });
+    return getSession(id, tx);
+  });
+}
+
+/** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. */
+export async function cancelSession(id: string, actorId: string): Promise<CoachSessionView> {
+  return db.transaction(async (tx) => {
+    const before = await lockSession(tx, id);
+    requireOpenForChanges(before);
+    const now = new Date();
+    const organizationId = before.organizationId;
+    await tx.update(trainingSessions).set({ status: "cancelled", cancelledAt: now, cancelledBy: actorId, updatedAt: now }).where(eq(trainingSessions.id, id));
+    await record(tx, {
+      organizationId, entityType: "session", entityId: id, sessionId: id, action: "cancelled",
+      ...changes({ status: before.status }, { status: "cancelled" }), actorId,
+    });
+    const ended = { status: "ended", endReason: "session_cancelled" } as const;
+    const bookings = await tx.update(sessionBookings).set({ ...ended, endedAt: now, endedBy: actorId, updatedAt: now })
+      .where(and(eq(sessionBookings.sessionId, id), eq(sessionBookings.status, "active"))).returning();
+    await record(tx, bookings.map((b) => ({
+      organizationId, entityType: "booking" as const, entityId: b.id, athleteId: b.athleteId, sessionId: id, action: "ended",
+      earlierValues: { status: "active" }, newValues: ended, actorId,
+    })));
+    return getSession(id, tx);
+  });
+}
+
+/** Only a session nobody was ever booked on (M6); a program date is cancelled instead */
+export async function deleteSession(id: string, actorId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const before = await lockSession(tx, id);
+    if (before.programId) throw new SessionRuleError(409, "A program session cannot be deleted. Cancel it instead.");
+    if (await wasEverBooked(tx, id)) throw new SessionRuleError(409, "An athlete was booked on this session, so it cannot be deleted. Cancel it instead.");
+    await tx.delete(trainingSessions).where(eq(trainingSessions.id, id));
+    await record(tx, { organizationId: before.organizationId, entityType: "session", entityId: id, action: "deleted", earlierValues: before, actorId });
+  });
+}

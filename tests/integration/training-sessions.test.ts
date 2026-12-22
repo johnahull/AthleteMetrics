@@ -1,0 +1,512 @@
+/**
+ * Integration tests: coach sessions and saved locations (AM-FEAT-038, PR 5).
+ *
+ * A coach or org admin of the ROW's organization (getOrgRole, never the session role) or a site admin; everyone else,
+ * and everyone while Sessions is off, gets 404.
+ *
+ * Only Date is faked, so the 2027 dates never expire. Sessions that have ended are inserted directly.
+ *
+ * Run: npm run test:integration -- tests/integration/training-sessions.test.ts
+ */
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
+process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import crypto from 'crypto';
+import bcrypt from 'bcrypt';
+import { asc, eq, inArray } from 'drizzle-orm';
+import { db } from '../../packages/api/db';
+import {
+  organizations, sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users,
+} from '@shared/schema';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { purgeTestRows } from '../helpers/purge-test-rows';
+
+vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
+
+import { registerRoutes } from '../../packages/api/routes';
+
+const PREFIX = 'tsess_';
+const PASSWORD = 'CoachPassword1!';
+const NOW = '2027-01-04T15:00:00Z'; // a Monday, 9:00 in Chicago
+const uid = () => crypto.randomBytes(4).toString('hex');
+
+let app: Express;
+const orgIds: string[] = [];
+const userIds: string[] = [];
+let orgA: string;
+let orgB: string;
+let location: string;
+let otherLocation: string;
+const u: Record<string, any> = {};
+const cookies: Record<string, string> = {};
+
+const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
+  const id = uid();
+  const [row] = await db.insert(users).values({
+    birthDate: '1990-01-01', username: `${PREFIX}${tag}_${id}`, firstName: 'Test', lastName: tag, fullName: `Test ${tag}`,
+    emails: [`${PREFIX}${tag}_${id}@example.com`], password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS),
+    isEmailVerified: true, isSiteAdmin: false, ...extra,
+  } as any).returning();
+  userIds.push(row.id);
+  return row;
+};
+const mkOrg = async (label: string) => {
+  const [row] = await db.insert(organizations).values({ name: `${PREFIX}${label}_${uid()}`, isActive: true } as any).returning({ id: organizations.id });
+  orgIds.push(row.id);
+  await db.insert(sessionSettings).values({ organizationId: row.id, sessionsEnabled: true, timeZone: 'America/Chicago' });
+  return row.id;
+};
+const join = (userId: string, organizationId: string, role: string) =>
+  db.insert(userOrganizations).values({ userId, organizationId, role } as any);
+const mkLocation = async (organizationId: string) =>
+  (await db.insert(sessionLocations).values({ organizationId, publicArea: 'Austin', address: '1 Track Rd' }).returning())[0].id;
+
+const as = async (who: any) => {
+  if (!cookies[who.id]) {
+    const res = await request(app).post('/api/auth/login').send({ username: who.username, password: PASSWORD });
+    if (res.status !== 200) throw new Error(`login failed (${res.status})`);
+    cookies[who.id] = res.headers['set-cookie'][0] as string;
+  }
+  return cookies[who.id];
+};
+const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) =>
+  request(app)[method](url).set('Cookie', await as(who)).send(body);
+
+const fields = (over: Record<string, unknown> = {}) => ({
+  name: 'Acceleration', focus: 'First three steps', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05',
+  startTime: '17:00', endTime: '18:00', spots: 4, bookingMode: 'open', hidden: false, ...over,
+});
+const create = (over: Record<string, unknown> = {}, who = u.coach) =>
+  send(who, 'post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, weeks: 1, ...over });
+/** Creates one session and returns it */
+const made = async (over: Record<string, unknown> = {}) => {
+  const res = await create(over);
+  expect(res.status).toBe(201);
+  return res.body[0];
+};
+const edit = (session: any, over: Record<string, unknown> = {}, who = u.coach) =>
+  send(who, 'put', `/api/sessions/${session.id}`, { ...fields(), publish: false, updatedAt: session.updatedAt, ...over });
+/** Straight into the table: the API refuses a session that has already ended */
+const insert = async (over: Record<string, unknown> = {}) =>
+  (await db.insert(trainingSessions).values({ ...fields(), organizationId: orgB, timeZone: 'America/Chicago', status: 'published', ...over } as any).returning())[0];
+const ENDED = { sessionDate: '2027-01-04', startTime: '07:00', endTime: '08:59' };
+const book = async (sessionId: string, athleteId = u.athlete.id, over: Record<string, unknown> = {}) =>
+  (await db.insert(sessionBookings).values({ organizationId: orgB, sessionId, athleteId, bookedBy: u.coach.id, ...over } as any).returning())[0];
+const stored = async (id: string) => (await db.select().from(trainingSessions).where(eq(trainingSessions.id, id)))[0];
+const history = (entityId: string) =>
+  db.select().from(sessionHistory).where(eq(sessionHistory.entityId, entityId)).orderBy(asc(sessionHistory.createdAt));
+const week = async (date?: string, who = u.coach) =>
+  (await send(who, 'get', `/api/organizations/${orgB}/sessions${date ? `?week=${date}` : ''}`)).body;
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+  app = express();
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+  await registerRoutes(app);
+
+  orgA = await mkOrg('a_org');
+  orgB = await mkOrg('b_org');
+  for (const tag of ['coach', 'orgadmin', 'athlete', 'athlete2', 'outsider', 'mixed', 'mixedReverse']) u[tag] = await mkUser(tag);
+  u.siteadmin = await mkUser('siteadmin', { isSiteAdmin: true });
+  await join(u.coach.id, orgB, 'coach');
+  await join(u.orgadmin.id, orgB, 'org_admin');
+  await join(u.athlete.id, orgB, 'athlete');
+  await join(u.athlete2.id, orgB, 'athlete');
+  await join(u.outsider.id, orgA, 'org_admin');
+  // The session role is the role in the first organization by name (a_org), so these two prove it is not used
+  await join(u.mixed.id, orgA, 'coach');
+  await join(u.mixed.id, orgB, 'athlete');
+  await join(u.mixedReverse.id, orgA, 'athlete');
+  await join(u.mixedReverse.id, orgB, 'coach');
+  otherLocation = await mkLocation(orgA);
+});
+
+beforeEach(async () => {
+  vi.setSystemTime(new Date(NOW));
+  await db.delete(sessionBookings).where(inArray(sessionBookings.organizationId, orgIds));
+  await db.delete(trainingSessions).where(inArray(trainingSessions.organizationId, orgIds));
+  await db.delete(sessionHistory).where(inArray(sessionHistory.organizationId, orgIds));
+  await db.delete(sessionLocations).where(eq(sessionLocations.organizationId, orgB));
+  await db.update(sessionSettings).set({ sessionsEnabled: true, timeZone: 'America/Chicago' }).where(eq(sessionSettings.organizationId, orgB));
+  location = await mkLocation(orgB);
+});
+
+afterAll(async () => {
+  vi.useRealTimers();
+  await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds });
+});
+
+describe('access', () => {
+  const everyRoute = async (session: any): Promise<Array<['get' | 'post' | 'put' | 'delete', string, object?]>> => [
+    ['get', `/api/organizations/${orgB}/session-locations`],
+    ['post', `/api/organizations/${orgB}/session-locations`, { publicArea: 'Austin', address: '2 Track Rd' }],
+    ['put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd' }],
+    ['get', `/api/organizations/${orgB}/sessions`],
+    ['post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, weeks: 1 }],
+    ['get', `/api/sessions/${session.id}`],
+    ['put', `/api/sessions/${session.id}`, { ...fields({ name: 'Changed' }), publish: false, updatedAt: session.updatedAt }],
+    ['post', `/api/sessions/${session.id}/cancel`],
+    ['delete', `/api/sessions/${session.id}`],
+    ['post', `/api/session-locations/${location}/retire`],
+  ];
+  const counts = async () => [
+    (await db.select().from(trainingSessions).where(eq(trainingSessions.organizationId, orgB))).length,
+    (await db.select().from(sessionLocations).where(eq(sessionLocations.organizationId, orgB))).length,
+    (await db.select().from(sessionHistory).where(eq(sessionHistory.organizationId, orgB))).length,
+  ];
+  const refusesAll = async (tag: string) => {
+    const session = await made();
+    const before = await counts();
+    for (const [method, url, body] of await everyRoute(session)) {
+      expect([method, url, (await send(u[tag], method, url, body)).status]).toEqual([method, url, 404]);
+    }
+    expect(await counts()).toEqual(before);
+    expect(await stored(session.id)).toMatchObject({ name: 'Acceleration', status: 'published' });
+  };
+
+  it('401 when signed out', async () => {
+    for (const [method, url, body] of await everyRoute(await made())) {
+      expect((await request(app)[method](url).send(body)).status).toBe(401);
+    }
+  });
+
+  it.each(['athlete', 'outsider', 'mixed'])('404 for %s on every route, and nothing is written', refusesAll);
+
+  it.each(['coach', 'orgadmin', 'mixedReverse', 'siteadmin'])('%s can use every route', async (tag) => {
+    const session = await made();
+    for (const [method, url, body] of await everyRoute(session)) {
+      expect([method, url, (await send(u[tag], method, url, body)).status]).toEqual([method, url, expect.toSatisfy((s: number) => s < 300)]);
+    }
+  });
+
+  it('404 for everyone while Sessions is off', async () => {
+    const session = await made();
+    await db.update(sessionSettings).set({ sessionsEnabled: false }).where(eq(sessionSettings.organizationId, orgB));
+    for (const who of [u.coach, u.siteadmin]) {
+      for (const [method, url, body] of await everyRoute(session)) expect((await send(who, method, url, body)).status).toBe(404);
+    }
+  });
+
+  it('404 for a row that does not exist or a malformed id', async () => {
+    for (const id of [crypto.randomUUID(), 'nope', '%00']) {
+      expect((await send(u.siteadmin, 'get', `/api/sessions/${id}`)).status).toBe(404);
+      expect((await send(u.siteadmin, 'post', `/api/session-locations/${id}/retire`)).status).toBe(404);
+    }
+  });
+});
+
+describe('the organization tells its members whether Sessions is on', () => {
+  it('for the menu', async () => {
+    expect((await send(u.coach, 'get', `/api/organizations/${orgB}`)).body.sessionsEnabled).toBe(true);
+    await db.update(sessionSettings).set({ sessionsEnabled: false }).where(eq(sessionSettings.organizationId, orgB));
+    expect((await send(u.coach, 'get', `/api/organizations/${orgB}`)).body.sessionsEnabled).toBe(false);
+  });
+});
+
+describe('locations (S8, M12)', () => {
+  const url = () => `/api/organizations/${orgB}/session-locations`;
+
+  it('creates, lists and edits; every change is recorded', async () => {
+    const created = await send(u.coach, 'post', url(), { publicArea: ' Round Rock ', address: '9 Field Ln' });
+    expect(created.status).toBe(201);
+    expect(created.body).toEqual({ id: expect.any(String), publicArea: 'Round Rock', address: '9 Field Ln', retired: false });
+    const id = created.body.id;
+    const edited = await send(u.orgadmin, 'put', `/api/session-locations/${id}`, { publicArea: 'Round Rock', address: '10 Field Ln' });
+    expect(edited.body.address).toBe('10 Field Ln');
+    expect((await send(u.coach, 'get', url())).body.map((l: any) => l.address)).toEqual(['1 Track Rd', '10 Field Ln']);
+    expect(await history(id)).toMatchObject([
+      { entityType: 'location', action: 'created', actorId: u.coach.id, organizationId: orgB },
+      { action: 'edited', actorId: u.orgadmin.id, earlierValues: { address: '9 Field Ln' }, newValues: { address: '10 Field Ln' } },
+    ]);
+    expect((await send(u.coach, 'post', url(), { publicArea: 'Austin', address: '' })).status).toBe(400);
+  });
+
+  it('a retired location leaves the list, stays on its sessions, and cannot be chosen for another one', async () => {
+    const session = await made();
+    expect((await send(u.coach, 'post', `/api/session-locations/${location}/retire`)).body.retired).toBe(true);
+    expect((await send(u.coach, 'get', url())).body).toEqual([]);
+    expect((await week()).sessions[0].location).toEqual({ id: location, publicArea: 'Austin', address: '1 Track Rd', retired: true });
+
+    expect((await create()).body.message).toMatch(/location/i);
+    // An edit that keeps it is fine; moving another session to it is not
+    expect((await edit(session, { name: 'Renamed' })).status).toBe(200);
+    const other = await insert({ locationId: await mkLocation(orgB) });
+    expect((await edit({ id: other.id, updatedAt: other.updatedAt.toISOString() })).status).toBe(400);
+  });
+
+  it("refuses another organization's location", async () => {
+    expect((await create({ locationId: otherLocation })).status).toBe(400);
+    expect((await edit(await made(), { locationId: otherLocation })).status).toBe(400);
+  });
+});
+
+describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
+  it('saves a draft or publishes, and returns what the coach needs', async () => {
+    const res = await create({ publish: false, focus: ' ' });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual([{
+      id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, ageGroup: 'youth',
+      location: { id: location, publicArea: 'Austin', address: '1 Track Rd', retired: false },
+      sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
+      hidden: false, status: 'draft', programId: null, bookedCount: 0, everBooked: false, ended: false, updatedAt: expect.any(String),
+    }]);
+    expect((await made()).status).toBe('published');
+    expect(await stored(res.body[0].id)).toMatchObject({ createdBy: u.coach.id });
+    expect(await history(res.body[0].id)).toMatchObject([{ entityType: 'session', action: 'created', actorType: 'coach', actorId: u.coach.id, sessionId: res.body[0].id }]);
+  });
+
+  it('publishes eight Tuesdays in one step, as separate sessions', async () => {
+    const res = await create({ weeks: 8 });
+    expect(res.body.map((s: any) => [s.sessionDate, s.status])).toEqual([
+      '2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26', '2027-02-02', '2027-02-09', '2027-02-16', '2027-02-23',
+    ].map((date) => [date, 'published']));
+    expect(new Set(res.body.map((s: any) => s.id)).size).toBe(8);
+
+    // No link: changing one leaves the others alone
+    expect((await edit(res.body[1], { sessionDate: '2027-01-13', name: 'Moved' })).status).toBe(200);
+    expect(await stored(res.body[2].id)).toMatchObject({ sessionDate: '2027-01-19', name: 'Acceleration' });
+  });
+
+  it('a hidden session is always coach-assigned', async () => {
+    expect((await create({ hidden: true })).status).toBe(400);
+    expect(await made({ hidden: true, bookingMode: 'coach_assigned' })).toMatchObject({ hidden: true, bookingMode: 'coach_assigned' });
+  });
+
+  it('refuses a session that has already ended, and writes no copy of it', async () => {
+    const res = await create({ ...ENDED, weeks: 3 });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/already ended/i);
+    expect((await week()).sessions).toEqual([]);
+    // One that is running now is fine
+    expect((await create({ sessionDate: '2027-01-04', startTime: '08:30', endTime: '09:30' })).status).toBe(201);
+  });
+
+  it('refuses bad input', async () => {
+    expect((await create({ endTime: '16:00' })).status).toBe(400);
+    expect((await create({ organizationId: orgA })).status).toBe(400);
+    expect((await create({ status: 'cancelled' })).status).toBe(400);
+  });
+});
+
+describe('times (S9)', () => {
+  const instants = async (body: any[]) => {
+    const rows = await Promise.all(body.map((s) => stored(s.id)));
+    return rows.map((r) => [r.sessionDate, r.startsAt.toISOString(), r.endsAt.toISOString()]);
+  };
+
+  it('weekly copies keep the local time over the 2027-03-14 clock change', async () => {
+    const early = await create({ sessionDate: '2027-03-07', startTime: '06:00', endTime: '07:00', weeks: 3 });
+    expect(await instants(early.body)).toEqual([
+      ['2027-03-07', '2027-03-07T12:00:00.000Z', '2027-03-07T13:00:00.000Z'],
+      ['2027-03-14', '2027-03-14T11:00:00.000Z', '2027-03-14T12:00:00.000Z'],
+      ['2027-03-21', '2027-03-21T11:00:00.000Z', '2027-03-21T12:00:00.000Z'],
+    ]);
+    // Before the change on the day itself: still standard time
+    expect(await instants((await create({ sessionDate: '2027-03-14', startTime: '00:30', endTime: '01:30' })).body))
+      .toEqual([['2027-03-14', '2027-03-14T06:30:00.000Z', '2027-03-14T07:30:00.000Z']]);
+  });
+
+  it('and over the 2027-11-07 clock change', async () => {
+    const early = await create({ sessionDate: '2027-10-31', startTime: '06:00', endTime: '07:00', weeks: 3 });
+    expect(await instants(early.body)).toEqual([
+      ['2027-10-31', '2027-10-31T11:00:00.000Z', '2027-10-31T12:00:00.000Z'],
+      ['2027-11-07', '2027-11-07T12:00:00.000Z', '2027-11-07T13:00:00.000Z'],
+      ['2027-11-14', '2027-11-14T12:00:00.000Z', '2027-11-14T13:00:00.000Z'],
+    ]);
+    expect(await instants((await create({ sessionDate: '2027-11-07', startTime: '00:15', endTime: '00:45' })).body))
+      .toEqual([['2027-11-07', '2027-11-07T05:15:00.000Z', '2027-11-07T05:45:00.000Z']]);
+  });
+
+  it('an edit uses the time zone the organization has now', async () => {
+    const session = await made();
+    await db.update(sessionSettings).set({ timeZone: 'America/New_York' }).where(eq(sessionSettings.organizationId, orgB));
+    expect((await edit(session)).body).toMatchObject({ timeZone: 'America/New_York', startTime: '17:00' });
+    expect((await stored(session.id)).startsAt.toISOString()).toBe('2027-01-05T22:00:00.000Z');
+  });
+});
+
+describe('the week (R1)', () => {
+  it("defaults to this week in the organization's time zone, Monday to Sunday, in time order", async () => {
+    await made({ name: 'Sunday', sessionDate: '2027-01-10' });
+    await made({ name: 'Late', startTime: '19:00', endTime: '20:00' });
+    await made({ name: 'Early' });
+    await made({ name: 'Next week', sessionDate: '2027-01-11' });
+    const body = await week();
+    expect(body).toMatchObject({ timeZone: 'America/Chicago', today: '2027-01-04', weekStart: '2027-01-04' });
+    expect(body.sessions.map((s: any) => s.name)).toEqual(['Early', 'Late', 'Sunday']);
+    expect((await week('2027-01-17')).sessions.map((s: any) => s.name)).toEqual(['Next week']);
+
+    // Monday 03:00 UTC is still Sunday evening in Chicago
+    vi.setSystemTime(new Date('2027-01-04T03:00:00Z'));
+    expect(await week()).toMatchObject({ today: '2027-01-03', weekStart: '2026-12-28', sessions: [] });
+  });
+
+  it('counts only active bookings of each session, shows cancelled ones, and leaves out other organizations', async () => {
+    const [a, b] = [await made({ name: 'A' }), await made({ name: 'B' })];
+    await book(a.id);
+    await book(a.id, u.athlete2.id, { status: 'ended', endedAt: new Date(), endReason: 'removed_by_coach' });
+    await book(b.id);
+    await book(b.id, u.athlete2.id);
+    await insert({ name: 'C', status: 'cancelled', cancelledAt: new Date() });
+    await insert({ name: 'Other', organizationId: orgA, locationId: otherLocation });
+    expect((await week()).sessions.map((s: any) => [s.name, s.bookedCount, s.everBooked, s.status])).toEqual([
+      ['A', 1, true, 'published'], ['B', 2, true, 'published'], ['C', 0, false, 'cancelled'],
+    ]);
+  });
+
+  it('400 for a date that is not one', async () => {
+    for (const bad of ['2027-02-30', 'x', '2027-01-04&week=2027-01-11']) {
+      expect((await send(u.coach, 'get', `/api/organizations/${orgB}/sessions?week=${bad}`)).status).toBe(400);
+    }
+  });
+});
+
+describe('edit and publish (M1, M2, M3, M7-M11)', () => {
+  it('another coach edits one session, and only what changed is recorded', async () => {
+    const session = await made();
+    const res = await edit(session, { sessionDate: '2027-01-06', spots: 5 }, u.mixedReverse);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ sessionDate: '2027-01-06', spots: 5, status: 'published' });
+    expect((await history(session.id))[1]).toMatchObject({
+      action: 'edited', actorId: u.mixedReverse.id, earlierValues: { sessionDate: '2027-01-05', spots: 4 }, newValues: { sessionDate: '2027-01-06', spots: 5 },
+    });
+    expect(Object.keys((await history(session.id))[1].newValues as object).sort()).toEqual(['sessionDate', 'spots']);
+  });
+
+  it('publishes a draft; an edit never turns a published session back into a draft', async () => {
+    const draft = await made({ publish: false });
+    expect((await edit(draft)).body.status).toBe('draft');
+    const published = await edit(await (await send(u.coach, 'get', `/api/sessions/${draft.id}`)).body, { publish: true });
+    expect(published.body.status).toBe('published');
+    expect((await history(draft.id)).at(-1)).toMatchObject({ action: 'published', newValues: { status: 'published' } });
+    expect((await edit(published.body)).body.status).toBe('published');
+  });
+
+  it('409 when someone else saved since the form was opened', async () => {
+    const session = await made();
+    expect((await edit(session, { name: 'First' })).status).toBe(200);
+    const res = await edit(session, { name: 'Second' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('stale');
+    expect((await stored(session.id)).name).toBe('First');
+  });
+
+  it('two saves at the same moment: one wins', async () => {
+    const session = await made();
+    const results = await Promise.all([edit(session, { name: 'One' }), edit(session, { name: 'Two' })]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  });
+
+  it('M8: fewer spots than booked removes no one', async () => {
+    const session = await made();
+    await book(session.id);
+    await book(session.id, u.athlete2.id);
+    expect((await edit(session, { spots: 1 })).body).toMatchObject({ spots: 1, bookedCount: 2 });
+  });
+
+  it('M9: youth or adult is fixed once an athlete was booked, also after the booking ended', async () => {
+    const session = await made();
+    const changed = await edit(session, { ageGroup: 'adult' });
+    expect(changed.body.ageGroup).toBe('adult');
+    await book(session.id, u.athlete.id, { status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' });
+    expect((await edit(changed.body, { ageGroup: 'youth' })).status).toBe(409);
+    expect((await edit(changed.body, { ageGroup: 'adult', name: 'Renamed' })).status).toBe(200);
+  });
+
+  it('M10: open to coach-assigned keeps the bookings', async () => {
+    const session = await made();
+    const booking = await book(session.id);
+    expect((await edit(session, { bookingMode: 'coach_assigned', hidden: true })).body).toMatchObject({ bookingMode: 'coach_assigned', hidden: true, bookedCount: 1 });
+    expect((await db.select().from(sessionBookings).where(eq(sessionBookings.id, booking.id)))[0].status).toBe('active');
+  });
+
+  it('M11: an ended session cannot be edited or cancelled; one that is running can', async () => {
+    const ended = await insert(ENDED);
+    expect((await send(u.coach, 'get', `/api/sessions/${ended.id}`)).body.ended).toBe(true);
+    const res = await edit({ id: ended.id, updatedAt: ended.updatedAt.toISOString() });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/ended/i);
+    expect((await send(u.coach, 'post', `/api/sessions/${ended.id}/cancel`)).status).toBe(409);
+    expect(await stored(ended.id)).toMatchObject({ status: 'published', sessionDate: '2027-01-04' });
+
+    const running = await insert({ ...ENDED, endTime: '09:01' });
+    expect((await edit({ id: running.id, updatedAt: running.updatedAt.toISOString() }, { ...ENDED, endTime: '09:30' })).status).toBe(200);
+  });
+
+  it('a session cannot be moved to a time that has passed', async () => {
+    const session = await made();
+    expect((await edit(session, ENDED)).status).toBe(400);
+    expect((await stored(session.id)).sessionDate).toBe('2027-01-05');
+  });
+
+  it('a cancelled session cannot be edited or published', async () => {
+    const session = await made();
+    await send(u.coach, 'post', `/api/sessions/${session.id}/cancel`);
+    const now = (await send(u.coach, 'get', `/api/sessions/${session.id}`)).body;
+    expect((await edit(now, { publish: true })).status).toBe(409);
+  });
+
+  it('G12: a program date stays coach-assigned and in its age group', async () => {
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: orgB, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+    const row = await insert({ programId: program.id, bookingMode: 'coach_assigned' });
+    const session = { id: row.id, updatedAt: row.updatedAt.toISOString() };
+    expect((await edit(session)).status).toBe(409);
+    expect((await edit(session, { bookingMode: 'coach_assigned', ageGroup: 'adult' })).status).toBe(409);
+    expect((await edit(session, { bookingMode: 'coach_assigned', sessionDate: '2027-01-06' })).status).toBe(200);
+    expect((await send(u.coach, 'delete', `/api/sessions/${row.id}`)).status).toBe(409);
+    expect((await send(u.coach, 'post', `/api/sessions/${row.id}/cancel`)).status).toBe(200);
+  });
+});
+
+describe('cancel and delete (M5, M6)', () => {
+  it('cancelling keeps the session and ends its active bookings, with the reason and who did it', async () => {
+    const session = await made();
+    const active = await book(session.id);
+    const earlier = await book(session.id, u.athlete2.id, { status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' });
+    const res = await send(u.orgadmin, 'post', `/api/sessions/${session.id}/cancel`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'cancelled', bookedCount: 0, everBooked: true });
+    expect(await stored(session.id)).toMatchObject({ cancelledBy: u.orgadmin.id, cancelledAt: new Date(NOW) });
+
+    const bookings = await db.select().from(sessionBookings).where(eq(sessionBookings.sessionId, session.id));
+    expect(bookings.find((b) => b.id === active.id)).toMatchObject({ status: 'ended', endReason: 'session_cancelled', endedBy: u.orgadmin.id });
+    expect(bookings.find((b) => b.id === earlier.id)).toMatchObject({ endReason: 'cancelled_by_family' });
+    expect((await history(session.id)).at(-1)).toMatchObject({ action: 'cancelled', actorId: u.orgadmin.id, earlierValues: { status: 'published' } });
+    expect(await history(active.id)).toMatchObject([{ entityType: 'booking', action: 'ended', athleteId: u.athlete.id, sessionId: session.id, newValues: { endReason: 'session_cancelled' } }]);
+    expect(await history(earlier.id)).toEqual([]);
+
+    expect((await send(u.coach, 'post', `/api/sessions/${session.id}/cancel`)).status).toBe(409);
+  });
+
+  it('deletes a session nobody was ever booked on, whatever its status; the record of it stays', async () => {
+    for (const over of [{ status: 'draft' }, {}, { status: 'cancelled', cancelledAt: new Date() }, ENDED]) {
+      const row = await insert(over);
+      expect((await send(u.coach, 'delete', `/api/sessions/${row.id}`)).status).toBe(200);
+      expect(await stored(row.id)).toBeUndefined();
+      expect(await history(row.id)).toMatchObject([{ action: 'deleted', sessionId: null, actorId: u.coach.id, earlierValues: { name: 'Acceleration', sessionDate: row.sessionDate } }]);
+    }
+  });
+
+  it('refuses to delete one with a booking, also when the booking ended', async () => {
+    const session = await made({ publish: false });
+    await book(session.id, u.athlete.id, { status: 'ended', endedAt: new Date(), endReason: 'removed_by_coach' });
+    const res = await send(u.coach, 'delete', `/api/sessions/${session.id}`);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/cancel/i);
+    expect(await stored(session.id)).toBeDefined();
+  });
+});
+
+it('M13: sessions do not appear among events', async () => {
+  await made({ name: 'Not an event' });
+  expect(JSON.stringify((await send(u.coach, 'get', `/api/events?organizationId=${orgB}`)).body)).not.toContain('Not an event');
+});

@@ -1,0 +1,130 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import "@testing-library/jest-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { CoachSessionView } from "@shared/training-sessions";
+import Sessions from "../sessions";
+
+const toast = vi.fn();
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
+vi.mock("@/lib/api", () => ({ apiClient: api }));
+const auth = vi.hoisted(() => ({ role: "coach" }));
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ user: { id: "u1" }, organizationContext: "o1", userOrganizations: [{ organizationId: "o1", role: auth.role }] }),
+}));
+
+const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
+  id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
+  location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false },
+  sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
+  status: "published", programId: null, bookedCount: 4, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
+});
+const week = (sessions: CoachSessionView[]) => ({ timeZone: "America/Chicago", today: "2027-01-05", weekStart: "2027-01-04", sessions });
+let weekResponse: (date?: string) => Promise<unknown>;
+const renderPage = (sessions: CoachSessionView[]) => {
+  weekResponse = async (date) => ({ ...week(sessions), weekStart: date ?? "2027-01-04" });
+  api.get.mockImplementation(async (url: string, params?: { week?: string }) => (url.endsWith("/session-locations") ? [] : weekResponse(params?.week)));
+  window.history.replaceState(null, "", "/sessions");
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Sessions /></QueryClientProvider>);
+};
+const row = async (name: string) => (await screen.findByText(name)).closest("li")!;
+const openMenu = async (name: string) => userEvent.click(within(await row(name)).getByRole("button", { name: `Actions for ${name}` }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  auth.role = "coach";
+  api.post.mockResolvedValue({});
+  api.delete.mockResolvedValue({});
+});
+
+describe("Sessions page", () => {
+  it("groups the week by day, with time, place and how many are booked", async () => {
+    renderPage([session(), session({ id: "s2", name: "Speed", sessionDate: "2027-01-07", startTime: "09:00", endTime: "10:00", bookedCount: 0 })]);
+    expect(await row("Acceleration")).toHaveTextContent("5:00 PM – 6:15 PM");
+    expect(await row("Acceleration")).toHaveTextContent("Austin");
+    expect(await row("Acceleration")).toHaveTextContent("4 of 6 booked");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Tuesday, January 5 (today)", "Thursday, January 7"]);
+    expect(screen.getByText(/Jan 4 – Jan 10, 2027/)).toBeInTheDocument();
+    expect(screen.getByText(/Central Time/)).toBeInTheDocument();
+  });
+
+  it("says in words what is a draft, cancelled, full, hidden or coach-assigned", async () => {
+    renderPage([
+      session({ id: "a", name: "A", status: "draft" }),
+      session({ id: "b", name: "B", status: "cancelled", bookedCount: 0 }),
+      session({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, ageGroup: "adult" }),
+    ]);
+    expect(within(await row("A")).getByText("Draft")).toBeInTheDocument();
+    expect(within(await row("B")).getByText("Cancelled")).toBeInTheDocument();
+    expect(await row("B")).not.toHaveTextContent("booked");
+    for (const label of ["Full", "Coach-assigned", "Hidden", "Adult"]) expect(within(await row("C")).getByText(label)).toBeInTheDocument();
+    expect(await row("C")).toHaveTextContent("4 of 3 booked");
+    expect(within(await row("A")).queryByText("Full")).toBeNull();
+  });
+
+  it("moves between weeks", async () => {
+    renderPage([]);
+    expect(await screen.findByText(/no sessions this week/i)).toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith("/organizations/o1/sessions", { week: undefined });
+    await userEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith("/organizations/o1/sessions", { week: "2027-01-11" }));
+    expect(await screen.findByText("Jan 11 – Jan 17, 2027")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Previous week" }));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith("/organizations/o1/sessions", { week: "2027-01-04" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "This week" })).toBeNull());
+    await userEvent.click(screen.getByRole("button", { name: "Next week" }));
+    await userEvent.click(await screen.findByRole("button", { name: "This week" }));
+    await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("cancels a booked session after a confirmation; it cannot be deleted", async () => {
+    renderPage([session()]);
+    await openMenu("Acceleration");
+    expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(/4 athletes are booked/i);
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel session" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/cancel", {}));
+  });
+
+  it("deletes a session nobody was ever booked on, and shows why when the server refuses", async () => {
+    renderPage([session({ bookedCount: 0, everBooked: false })]);
+    api.delete.mockRejectedValue(new Error("An athlete was booked on this session"));
+    await openMenu("Acceleration");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete session" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete session" }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/sessions/s1"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "An athlete was booked on this session", variant: "destructive" })));
+  });
+
+  it("offers no action on an ended session with bookings, and no edit on a cancelled one", async () => {
+    renderPage([session({ id: "a", name: "A", ended: true }), session({ id: "b", name: "B", status: "cancelled", everBooked: false, bookedCount: 0 })]);
+    expect(within(await row("A")).queryByRole("button")).toBeNull();
+    expect(within(await row("A")).queryByRole("link")).toBeNull();
+    await openMenu("B");
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Delete session"]);
+  });
+
+  it("a program date can be cancelled, never deleted", async () => {
+    renderPage([session({ programId: "p1", everBooked: false, bookedCount: 0 })]);
+    await openMenu("Acceleration");
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Edit", "Cancel session"]);
+  });
+
+  it("explains a 404: Sessions is off", async () => {
+    renderPage([]);
+    weekResponse = async () => { throw Object.assign(new Error("Not found"), { status: 404 }); };
+    await userEvent.click(await screen.findByRole("button", { name: "Next week" }));
+    expect(await screen.findByText(/sessions is off/i)).toBeInTheDocument();
+  });
+
+  it("does not load anything for an athlete", () => {
+    auth.role = "athlete";
+    renderPage([]);
+    expect(api.get).not.toHaveBeenCalled();
+  });
+});

@@ -25,6 +25,7 @@ import {
   Link,
   UserPlus,
   Calendar,
+  CalendarClock,
   Ruler,
   Zap,
   Bot,
@@ -74,6 +75,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: athletesLabel, href: "/athletes", icon: UsersRound, tourId: "athletes" },
     { name: "Data Entry", href: "/data-entry", icon: PlusCircle, tourId: "data-entry" },
     { name: "Events", href: "/events", icon: Calendar, tourId: "events" },
+    { name: "Sessions", href: "/sessions", icon: CalendarClock, tourId: "sessions" },
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
@@ -91,6 +93,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: athletesLabel, href: "/athletes", icon: UsersRound, tourId: "athletes" },
     { name: "Data Entry", href: "/data-entry", icon: PlusCircle, tourId: "data-entry" },
     { name: "Events", href: "/events", icon: Calendar, tourId: "events" },
+    { name: "Sessions", href: "/sessions", icon: CalendarClock, tourId: "sessions" },
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
@@ -215,7 +218,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Fetch organization to check org-level wellness status
   const organizationId = userOrganizations?.[0]?.organizationId;
-  const { data: organization } = useQuery<Organization>({
+  const { data: organization } = useQuery<Organization & { sessionsEnabled?: boolean }>({
     queryKey: [`/api/organizations/${organizationId}`],
     enabled: !!organizationId && !userData?.isSiteAdmin,
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
@@ -268,6 +271,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     navigation = navigation.filter(item =>
       item.name !== "Events" && item.name !== "My Events"
     );
+  }
+
+  // Sessions are separate from Events: their own switch
+  if (organization?.sessionsEnabled !== true) {
+    navigation = navigation.filter(item => item.name !== "Sessions");
   }
 
   // Filter out Sprint F-V link if disabled at site or org level

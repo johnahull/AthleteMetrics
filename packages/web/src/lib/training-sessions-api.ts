@@ -1,0 +1,71 @@
+/** Coach sessions and locations (AM-FEAT-038): React Query hooks. Coaches and admins only; others, and everyone while Sessions is off, get 404. */
+
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  CoachSessionView, CoachSessionWeek, SessionCreateInput, SessionLocationInput, SessionLocationView, SessionUpdateInput,
+} from "@shared/training-sessions";
+import { apiClient } from "@/lib/api";
+
+const SESSIONS = "training-sessions";
+const LOCATIONS = "session-locations";
+
+/** week: any date in it; undefined is this week. Always reloaded: other coaches change the same sessions. */
+export function useSessionWeek(organizationId: string | null, week: string | undefined) {
+  return useQuery({
+    queryKey: [SESSIONS, organizationId, week],
+    queryFn: () => apiClient.get<CoachSessionWeek>(`/organizations/${organizationId}/sessions`, { week }),
+    enabled: !!organizationId,
+    staleTime: 0,
+    placeholderData: keepPreviousData, // the week buttons keep their place and the focus
+  });
+}
+
+/** For the edit form, which is filled once: never from the cache */
+export function useSession(id: string | undefined) {
+  return useQuery({
+    queryKey: ["training-session", id],
+    queryFn: () => apiClient.get<CoachSessionView>(`/sessions/${id}`),
+    enabled: !!id,
+    gcTime: 0,
+  });
+}
+
+function useSessionMutation<Input, Output>(mutationFn: (input: Input) => Promise<Output>) {
+  const queryClient = useQueryClient();
+  // Also after a refusal: the list may show a session as it was before someone else changed it
+  return useMutation({ mutationFn, onSettled: () => queryClient.invalidateQueries({ queryKey: [SESSIONS] }) });
+}
+
+export const useCreateSessions = (organizationId: string) =>
+  useSessionMutation((input: SessionCreateInput) => apiClient.post<CoachSessionView[]>(`/organizations/${organizationId}/sessions`, input));
+export const useUpdateSession = () =>
+  useSessionMutation(({ id, ...input }: SessionUpdateInput & { id: string }) => apiClient.put<CoachSessionView>(`/sessions/${id}`, input));
+export const useCancelSession = () => useSessionMutation((id: string) => apiClient.post<CoachSessionView>(`/sessions/${id}/cancel`, {}));
+export const useDeleteSession = () => useSessionMutation((id: string) => apiClient.delete<{ id: string }>(`/sessions/${id}`));
+
+export function useSessionLocations(organizationId: string) {
+  return useQuery({
+    queryKey: [LOCATIONS, organizationId],
+    queryFn: () => apiClient.get<SessionLocationView[]>(`/organizations/${organizationId}/session-locations`),
+  });
+}
+
+/** Adds a location, or changes the one with this id */
+export function useSaveLocation(organizationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: SessionLocationInput & { id?: string }) =>
+      id ? apiClient.put<SessionLocationView>(`/session-locations/${id}`, input)
+        : apiClient.post<SessionLocationView>(`/organizations/${organizationId}/session-locations`, input),
+    // Awaited, so the new location is in the list before it is chosen
+    onSuccess: () => Promise.all([[LOCATIONS], [SESSIONS]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+  });
+}
+
+export function useRetireLocation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<SessionLocationView>(`/session-locations/${id}/retire`, {}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [LOCATIONS] }),
+  });
+}

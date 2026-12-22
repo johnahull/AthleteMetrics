@@ -21,7 +21,11 @@ export function useSaveSessionSettings(organizationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (settings: SessionSettingsInput & { updatedAt: string }) => apiClient.put<SessionSettingsView>(endpoint(organizationId), settings),
-    onSuccess: (saved) => queryClient.setQueryData(queryKey(organizationId), saved),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(queryKey(organizationId), saved);
+      // The menu shows Sessions from the organization's sessionsEnabled
+      queryClient.invalidateQueries({ queryKey: [`/api/organizations/${organizationId}`] });
+    },
   });
 }
 

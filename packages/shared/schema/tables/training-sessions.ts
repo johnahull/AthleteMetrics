@@ -164,7 +164,7 @@ export const trainingSessions = pgTable("training_sessions", {
   ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
   locationId: varchar("location_id", { length: 36 }).notNull(),
   // Local date and times; Postgres derives the instants. The zone is copied from session_settings when the session is
-  // created, so past sessions keep the zone they ran in.
+  // created or edited, so past sessions keep the zone they ran in.
   sessionDate: date("session_date").notNull(),
   startTime: time("start_time").notNull(),
   endTime: time("end_time").notNull(),

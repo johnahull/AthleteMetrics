@@ -135,6 +135,8 @@ const Events = React.lazy(() => import("./pages/events"));
 const EvalTemplates = React.lazy(() => import("./pages/eval-templates"));
 const EvalTemplateEdit = React.lazy(() => import("./pages/eval-template-edit"));
 const MyEvents = React.lazy(() => import("./pages/my-events"));
+const Sessions = React.lazy(() => import("./pages/sessions"));
+const SessionEdit = React.lazy(() => import("./pages/session-edit"));
 const EventNew = React.lazy(() => import("./pages/event-new"));
 const EventEdit = React.lazy(() => import("./pages/event-edit"));
 const EventDetail = React.lazy(() => import("./pages/event-detail"));
@@ -605,6 +607,22 @@ function Router() {
       <Route path="/my-events">
         <RouteWrapper loadingText="Loading My Events...">
           <MyEvents />
+        </RouteWrapper>
+      </Route>
+      {/* Coach sessions (AM-FEAT-038) */}
+      <Route path="/sessions/new">
+        <RouteWrapper loadingText="Loading Session...">
+          <SessionEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/sessions/:id/edit">
+        <RouteWrapper loadingText="Loading Session...">
+          <SessionEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/sessions">
+        <RouteWrapper loadingText="Loading Sessions...">
+          <Sessions />
         </RouteWrapper>
       </Route>
       {/* Component test pages (development) */}

@@ -8,6 +8,7 @@ import { OrganizationService } from "../services/organization-service";
 import { OrganizationTypeService } from "../services/organization-type-service";
 import { profileMergeService } from "../services/profile-merge-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
+import { areSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { requireOrgAccess } from "../permissions/middleware";
 import { storage } from "../storage";
 import { STYLE_EXAMPLE_MAX_CHARS, memberNamesIn, sanitizeStyleExample } from "../services/ai-style-example";
@@ -282,7 +283,8 @@ export function registerOrganizationRoutes(app: Express) {
         return res.status(404).json({ message: "Organization not found or access denied" });
       }
 
-      res.json(organization);
+      // The menu shows Sessions to coaches; its settings are for org admins only
+      res.json({ ...organization, sessionsEnabled: await areSessionsEnabled(organizationId) });
     } catch (error) {
       console.error("Get organization error:", error);
       res.status(500).json({ message: sanitizeError(error, "Failed to fetch organization") });

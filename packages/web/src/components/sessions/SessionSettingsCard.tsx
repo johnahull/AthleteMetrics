@@ -194,7 +194,7 @@ export function SessionSettingsCard({ organizationId }: { organizationId: string
           Session schedule
         </CardTitle>
         <CardDescription>
-          Coming soon: a schedule where athletes sign up for sessions. You can prepare the settings now. Nothing is shown to families yet.
+          Turn Sessions on to plan sessions as a coach. Nothing is shown to families yet.
         </CardDescription>
       </CardHeader>
       <CardContent>
