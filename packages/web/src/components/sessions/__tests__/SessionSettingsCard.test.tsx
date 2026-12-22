@@ -83,13 +83,24 @@ describe("SessionSettingsCard", () => {
   });
 
   it("puts a taken link name on the link name field", async () => {
-    api.put.mockRejectedValue(Object.assign(new Error("That link name is already in use"), { status: 409, details: {} }));
+    let fail!: (error: Error) => void;
+    api.put.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
     renderCard();
     await screen.findByRole("switch", { name: "Sessions" });
     type(/link name/i, "taken");
+    const input = screen.getByLabelText(/link name/i) as HTMLInputElement;
+    const focusedWhileDisabled: boolean[] = [];
+    const focus = input.focus.bind(input);
+    input.focus = () => { focusedWhileDisabled.push(input.matches("fieldset[disabled] *")); focus(); };
     save();
+    await waitFor(() => expect(input).toBeDisabled());
+    fail(Object.assign(new Error("That link name is already in use"), { status: 409, details: {} }));
     expect(await screen.findByText("That link name is already in use")).toBeInTheDocument();
     expect(screen.getByLabelText(/link name/i)).toHaveAttribute("aria-invalid", "true");
+    await waitFor(() => expect(screen.getByLabelText(/link name/i)).toBeEnabled());
+    // Browsers ignore focus() on a disabled field, so it has to come after the fields are enabled again
+    expect(focusedWhileDisabled).toEqual([false]);
+    expect(screen.getByLabelText(/link name/i)).toHaveFocus();
   });
 
   it("publishes a waiver version only after the sign-again choice, and keeps unsaved edits", async () => {

@@ -1,4 +1,4 @@
-import { useState, type HTMLInputTypeAttribute } from "react";
+import { useEffect, useState, type HTMLInputTypeAttribute } from "react";
 import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
@@ -81,6 +81,12 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
   // would overwrite changes this form never showed.
   const [loaded, setLoaded] = useState(settings);
 
+  // Not setError's shouldFocus: the fields are still disabled then, and a disabled field cannot take focus
+  const slugError = form.formState.errors.publicSlug;
+  useEffect(() => {
+    if (!save.isPending && slugError?.type === "taken") form.setFocus("publicSlug");
+  }, [save.isPending, slugError, form]);
+
   const onSubmit = async (values: SessionSettingsInput) => {
     try {
       const saved = await save.mutateAsync({ ...values, updatedAt: loaded.updatedAt });
@@ -94,7 +100,7 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
         return;
       }
       if (error.status === 409) {
-        form.setError("publicSlug", { message: error.message }, { shouldFocus: true });
+        form.setError("publicSlug", { type: "taken", message: error.message });
         return;
       }
       toast({ title: "Session settings not saved", description: error.message, variant: "destructive" });
