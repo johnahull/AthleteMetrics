@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-21
+
+### Added
+- Data Entry has a **Run Entry** tab (`/data-entry?tab=run`) with the run form inline. After a save it clears the times, keeps athlete, date, run type and team, and focuses the final time for the next run. The Add Run button is gone from the Single Entry tab; the athlete profile, event Results tab and athlete self-entry are unchanged (#913).
+
+### Changed
+- Dependencies: `react-chartjs-2` 6.0.1, `@hookform/resolvers` 7.0.22, `ws` 8.23.3 (#915, #916, #918).
+
+### Deployment notes
+- No migrations and no new environment variables.
+
 ## [0.45.1] - 2026-12-20
 
 ### Changed
