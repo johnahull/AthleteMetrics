@@ -1,7 +1,7 @@
 /**
  * Parent Dashboard (C9)
  *
- * Shown to users with role='parent'. Lists all linked children
+ * Shown to parents, and to anyone else with a linked child. Lists all linked children
  * with their latest measurement date and a "View Progress" link.
  *
  * Route: /parent-dashboard
@@ -25,9 +25,12 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
+  MailCheck,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { canUseParentPages } from '@/lib/types/user';
 import { useToast } from '@/hooks/use-toast';
+import { apiRequest } from '@/lib/queryClient';
 
 interface ParentLinkRequest {
   id: string;
@@ -73,11 +76,11 @@ export default function ParentDashboard() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  // Role guard — only parents can access this page
+  // Only parents can access this page
   useEffect(() => {
     if (!user) {
       setLocation('/login');
-    } else if (user.role !== 'parent') {
+    } else if (!canUseParentPages(user)) {
       setLocation('/dashboard');
     }
   }, [user, setLocation]);
@@ -88,7 +91,7 @@ export default function ParentDashboard() {
     error,
   } = useQuery<LinkedChildLink[]>({
     queryKey: ['/api/parent/children'],
-    enabled: !!user && user.role === 'parent',
+    enabled: canUseParentPages(user),
   });
 
   const {
@@ -97,6 +100,15 @@ export default function ParentDashboard() {
   } = useQuery<ParentLinkRequest[]>({
     queryKey: ['/api/parent/link-requests'],
     enabled: !!user,
+  });
+
+  const verifyEmailMutation = useMutation({
+    mutationFn: () => apiRequest('POST', '/api/enhanced-auth/request-email-verification', {}),
+    onSuccess: () => toast({
+      title: 'Verification email sent',
+      description: 'Open the link in that email, then reload this page.',
+    }),
+    onError: () => toast({ title: 'Could not send the verification email', variant: 'destructive' }),
   });
 
   const cancelMutation = useMutation({
@@ -135,6 +147,28 @@ export default function ParentDashboard() {
             </CardContent>
           </Card>
         ))}
+      </div>
+    );
+  }
+
+  if (error?.message.includes('email_verification_required')) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto space-y-4">
+        <h1 className="text-2xl font-bold text-foreground">My Children</h1>
+        <Card>
+          <CardContent className="py-8 text-center space-y-4">
+            <MailCheck className="h-12 w-12 text-muted-foreground/50 mx-auto" aria-hidden="true" />
+            <p className="text-muted-foreground">
+              Verify your email address to see your children's information.
+            </p>
+            <Button
+              onClick={() => verifyEmailMutation.mutate()}
+              disabled={verifyEmailMutation.isPending || verifyEmailMutation.isSuccess}
+            >
+              {verifyEmailMutation.isSuccess ? 'Email sent' : 'Send verification email'}
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }

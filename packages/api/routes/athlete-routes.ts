@@ -39,7 +39,7 @@ import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { MeasurementService } from "../services/measurement-service";
 import { dateStringSchema } from "@shared/date-utils";
 import { z } from "zod";
-import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, isParentEmailLocked } from "../services/parent-link-helper";
 import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user";
 // Session types are loaded globally
 
@@ -452,6 +452,10 @@ export function registerAthleteRoutes(app: Express) {
         if (submitted === stored) {
           delete validatedData.birthDate;
         } else {
+          // The birth date decides whether a minor's parent email is locked, so it is locked with it
+          if (!userIsSiteAdmin && isSelf && authority?.target && isParentEmailLocked(authority.target)) {
+            return res.status(403).json({ message: "Ask your organization admin to change your birth date" });
+          }
           if (!userIsSiteAdmin && !isSelf && !(authority && managesWholeAccount(authority))) {
             return res.status(403).json({
               message: "This user also belongs to organizations you do not manage, so you cannot change their birth date",

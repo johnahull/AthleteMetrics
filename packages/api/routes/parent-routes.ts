@@ -14,8 +14,8 @@
  *   GET /api/parent/children/:athleteId/reports      — available reports
  *
  * Security note: parentUserId (FK) must be set on the link — email-only links
- * created before account registration do NOT grant access until the parent
- * calls POST /api/auth/register/parent which triggers linkParentAccount().
+ * do NOT grant access until the parent registers (POST /api/auth/register/parent)
+ * or accepts a parent invitation.
  */
 
 import type { Express } from "express";
@@ -23,7 +23,7 @@ import { eq, and, isNull } from "drizzle-orm";
 import rateLimit from "express-rate-limit";
 import { db } from "../db";
 import { requireAuth } from "../middleware";
-import { requireParentAccess } from "../permissions/parent-middleware";
+import { EMAIL_VERIFICATION_REQUIRED, linkedChildAmong, requireParentAccess } from "../permissions/parent-middleware";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { storage } from "../storage";
 import { omitMediaUrlFromRows } from "../utils/measurement-redaction";
@@ -53,24 +53,6 @@ export function registerParentRoutes(app: Express) {
         return res.status(401).json({ message: "Authentication required" });
       }
 
-      // Role guard: only parent accounts (and site admins) should call this endpoint.
-      // Non-parents always receive an empty array (no data leak), but an explicit
-      // role check prevents unnecessary DB queries and is consistent with the
-      // defense-in-depth posture of all sibling routes.
-      if (user.role !== 'parent' && !isSiteAdmin(user)) {
-        return res.status(403).json({ message: 'Access denied: parent role required' });
-      }
-
-      // Email verification guard: linkParentAccount() runs at registration time
-      // (before verification), so an unverified parent could otherwise enumerate
-      // their linked children before confirming email ownership.
-      if (!user.emailVerified && !isSiteAdmin(user)) {
-        return res.status(403).json({
-          message: 'Email verification required. Please verify your email before accessing child data.',
-          code: 'email_verification_required',
-        });
-      }
-
       // Find all active links for this parent user
       const links = await db.select()
         .from(parentAthleteLinks)
@@ -80,7 +62,14 @@ export function registerParentRoutes(app: Express) {
         ));
 
       if (links.length === 0) {
-        return res.json([]);
+        // A parent whose links have all ended, or a site admin, has an empty list; anyone else is not a parent
+        return user.role === 'parent' || isSiteAdmin(user)
+          ? res.json([])
+          : res.status(403).json({ message: 'Access denied: no linked children' });
+      }
+
+      if (!isSiteAdmin(user) && !(await linkedChildAmong(user, links.map(l => l.athleteUserId)))) {
+        return res.status(403).json(EMAIL_VERIFICATION_REQUIRED);
       }
 
       // Batch load athlete profiles

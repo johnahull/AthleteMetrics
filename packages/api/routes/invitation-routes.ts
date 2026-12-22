@@ -32,6 +32,7 @@ import { deleteUserSessions } from "../lib/session-helpers";
 import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
+import { sendNewEmailVerification } from "./profile-routes";
 
 // Rate limiting for invitation endpoints
 const invitationLimiter = rateLimit({
@@ -487,7 +488,8 @@ export function registerInvitationRoutes(app: Express) {
         userAgent: req.get('user-agent')
       });
 
-      const withholdLink = await linkIsWithheld(invitation);
+      // An emailed parent invitation proves the address when it is accepted, so its link goes to the mailbox only
+      const withholdLink = (role === 'parent' && emailSent) || await linkIsWithheld(invitation);
       return res.status(201).json({
         id: invitation.id,
         email: invitation.email,
@@ -1078,10 +1080,11 @@ export function registerInvitationRoutes(app: Express) {
         });
       }
 
-      // Parent email: the form value wins (fresher), falling back to the
-      // coach-provided value stored on the invitation.
+      // Parent email: the one already on the account stays (only an org admin or site admin changes it). Without
+      // one, the form value wins (fresher), falling back to the coach-provided value stored on the invitation.
       const effectiveParentEmail: string | undefined =
-        normalizedParentEmail
+        acceptingUser?.parentEmail?.toLowerCase()
+        ?? normalizedParentEmail
         ?? (invitation.parentEmail ? String(invitation.parentEmail).toLowerCase() : undefined);
 
       if (invitation.role === 'athlete' && !effectiveBirthDate) {
@@ -1144,21 +1147,10 @@ export function registerInvitationRoutes(app: Express) {
       // Note: Audit logs (legal acceptance + invitation accepted) are created inside
       // the acceptInvitation transaction for atomicity. No need to create them here.
 
-      // For parent invitations: create parentAthleteLinks row linking parent to athlete
-      if (invitation.role === 'parent' && invitation.playerId) {
-        try {
-          await db.insert(parentAthleteLinks).values({
-            parentEmail: invitation.email,
-            parentUserId: result.user.id,
-            athleteUserId: invitation.playerId,
-            organizationId: invitation.organizationId,
-          }).onConflictDoNothing();
-
-          console.log(`[InvitationAcceptance] Parent link created: ${result.user.id} -> athlete ${invitation.playerId}`);
-        } catch (linkError) {
-          console.error('[InvitationAcceptance] Failed to create parent athlete link:', linkError);
-          // Non-fatal: user account and org membership already created
-        }
+      // A parent whose address the invitation does not prove must verify it before seeing the child's data
+      if (invitation.role === 'parent' && result.user.isEmailVerified !== true && result.user.emails?.[0]) {
+        await sendNewEmailVerification(result.user.id, result.user.firstName, result.user.emails[0])
+          .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
       }
 
       // ── COPPA session gate ──────────────────────────────────────────────
@@ -1266,13 +1258,14 @@ export function registerInvitationRoutes(app: Express) {
           role: roleContext.role,
           primaryOrganizationId: roleContext.primaryOrganizationId,
           athleteId: roleContext.role === 'athlete' ? result.user.id : undefined,
+          emailVerified: result.user.isEmailVerified === true,
         };
         await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
         return res.json({
           success: true,
           user: req.session.user,
           message: "Invitation accepted.",
-          redirectUrl: userRole === "athlete" ? `/athletes/${result.user.id}` : userRole === "parent" ? "/parent/children" : "/",
+          redirectUrl: userRole === "athlete" ? `/athletes/${result.user.id}` : userRole === "parent" ? "/parent-dashboard" : "/",
         });
       }
 
@@ -1291,7 +1284,8 @@ export function registerInvitationRoutes(app: Express) {
           firstName: result.user.firstName,
           lastName: result.user.lastName,
           role: userRole,
-          isSiteAdmin: result.user.isSiteAdmin === true
+          isSiteAdmin: result.user.isSiteAdmin === true,
+          emailVerified: result.user.isEmailVerified === true,
         };
 
         req.session.save((saveErr) => {
@@ -1305,7 +1299,7 @@ export function registerInvitationRoutes(app: Express) {
           if (userRole === "athlete") {
             redirectUrl = `/athletes/${result.user.id}`;
           } else if (userRole === "parent") {
-            redirectUrl = "/parent/children";
+            redirectUrl = "/parent-dashboard";
           }
 
           res.json({

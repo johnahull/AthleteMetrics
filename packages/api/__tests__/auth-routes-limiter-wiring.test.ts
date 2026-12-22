@@ -31,7 +31,7 @@ vi.mock('../auth/password-reset', () => ({
 }));
 vi.mock('../services/coppa-service', () => ({ coppaService: { writeCoppaAudit: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock('../services/coppa-email-token-store', () => ({ generateParentEmailToken: vi.fn().mockReturnValue('tok') }));
-vi.mock('../storage', () => ({ storage: {} }));
+vi.mock('../storage', () => ({ storage: { isParentAccount: async () => false } }));
 vi.mock('../middleware', () => ({
   requireAuth: (_req: any, _res: any, next: any) => next(),
   requireSiteAdmin: (_req: any, _res: any, next: any) => next(),

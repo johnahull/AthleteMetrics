@@ -2114,19 +2114,23 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
-      // Add user to organization with the invitation role
-      // Note: addUserToOrganization will automatically replace any existing role for this user in this org
-      // Parent role is a user-level role, not an org-level role. Map parent → athlete for org membership.
-      // Parents access child data through parentAthleteLinks, not org roles.
-      const orgRole = invitation.role === 'parent' ? 'athlete' : invitation.role;
-      console.log("[Invitation] Adding user to organization:", {
-        userId: user.id,
-        organizationId: invitation.organizationId,
-        role: orgRole
-      });
-      // A parent invitation leaves an existing membership (and its role) as it is
-      if (!(invitation.role === 'parent' && account?.organizationIds.includes(invitation.organizationId))) {
-        await this.addUserToOrganization(user.id, invitation.organizationId, orgRole, tx);
+      if (invitation.role === 'parent') {
+        // A parent gets a link to the child and never an organization membership; memberships the account
+        // already has stay as they are.
+        await this.linkInvitedParent(user.id, invitation, tx);
+        // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address
+        if (invitation.emailSent && user.emails?.[0]?.toLowerCase() === invitation.email.toLowerCase()) {
+          user = await this.updateUser(user.id, { isEmailVerified: true }, tx);
+        }
+      } else {
+        // Add user to organization with the invitation role
+        // Note: addUserToOrganization will automatically replace any existing role for this user in this org
+        console.log("[Invitation] Adding user to organization:", {
+          userId: user.id,
+          organizationId: invitation.organizationId,
+          role: invitation.role
+        });
+        await this.addUserToOrganization(user.id, invitation.organizationId, invitation.role, tx);
       }
 
       // NOTE: team membership is added AFTER the transaction commits (see below).
@@ -2186,7 +2190,8 @@ export class DatabaseStorage implements IStorage {
     // Best-effort team membership, AFTER the transaction has committed so the
     // user row is visible on a fresh connection and a failure here cannot roll
     // back the accepted invitation (it is intentionally non-critical).
-    if (invitation.teamIds && invitation.teamIds.length > 0) {
+    // A parent never joins a team.
+    if (invitation.role !== 'parent' && invitation.teamIds && invitation.teamIds.length > 0) {
       // Sequential (not Promise.all): addUserToTeam is a non-atomic
       // check-then-insert, so concurrent calls for a duplicated team id would
       // race and create duplicate roster rows. De-duplicate and process one at a
@@ -2207,6 +2212,34 @@ export class DatabaseStorage implements IStorage {
     }
 
     return { user, invitation };
+  }
+
+  /**
+   * Link the accepting parent to the invited child: an email-only link for the invited address becomes theirs,
+   * otherwise a new link is created. A link that was ended (consent revoked, parent unlinked, address cleared) is
+   * not brought back, and one that belongs to another account is not taken over: the acceptance is refused.
+   */
+  private async linkInvitedParent(parentUserId: string, invitation: Invitation, tx: any): Promise<void> {
+    if (!invitation.playerId) throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE"); // the child was deleted
+    const ofAddress = and(
+      eq(parentAthleteLinks.athleteUserId, invitation.playerId),
+      sql`lower(${parentAthleteLinks.parentEmail}) = lower(${invitation.email})`,
+    );
+    await tx.update(parentAthleteLinks)
+      .set({ parentUserId })
+      .where(and(ofAddress, eq(parentAthleteLinks.isActive, true), isNull(parentAthleteLinks.parentUserId)));
+    const existing = await tx.select({ parentUserId: parentAthleteLinks.parentUserId, isActive: parentAthleteLinks.isActive })
+      .from(parentAthleteLinks).where(ofAddress);
+    if (existing.length === 0) {
+      await tx.insert(parentAthleteLinks).values({
+        parentEmail: invitation.email.toLowerCase(),
+        parentUserId,
+        athleteUserId: invitation.playerId,
+        organizationId: invitation.organizationId,
+      });
+    } else if (!existing.some((l: { parentUserId: string | null; isActive: boolean }) => l.isActive && l.parentUserId === parentUserId)) {
+      throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
+    }
   }
 
   // Email Verification
@@ -2264,9 +2297,21 @@ export class DatabaseStorage implements IStorage {
         .where(eq(emailVerificationTokens.token, hashToken(token)));
 
       // Mark user's email as verified (within same transaction)
-      await tx.update(users)
+      const [firstVerification] = await tx.update(users)
         .set({ isEmailVerified: true })
-        .where(eq(users.id, verificationToken.userId));
+        .where(and(eq(users.id, verificationToken.userId), eq(users.isEmailVerified, false)))
+        .returning({ id: users.id });
+
+      // An unverified account can hold parent links made for the address it signed up with, and can change its
+      // address. Verifying another address does not prove those links, so they go back to waiting for their address.
+      if (firstVerification) {
+        await tx.update(parentAthleteLinks)
+          .set({ parentUserId: null })
+          .where(and(
+            eq(parentAthleteLinks.parentUserId, verificationToken.userId),
+            sql`lower(${parentAthleteLinks.parentEmail}) <> ${tokenEmail}`,
+          ));
+      }
 
       return {
         success: true,

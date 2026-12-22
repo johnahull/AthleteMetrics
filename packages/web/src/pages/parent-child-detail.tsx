@@ -58,6 +58,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { canUseParentPages } from '@/lib/types/user';
 import { apiRequest } from '@/lib/queryClient';
 
 interface ChildProfile {
@@ -111,11 +112,11 @@ export default function ParentChildDetail() {
   const [, setLocation] = useLocation();
   const { user, logout } = useAuth();
 
-  // Role guard — only parents can access this page
+  // Only parents can access this page
   useEffect(() => {
     if (!user) {
       setLocation('/login');
-    } else if (user.role !== 'parent') {
+    } else if (!canUseParentPages(user)) {
       setLocation('/dashboard');
     }
   }, [user, setLocation]);

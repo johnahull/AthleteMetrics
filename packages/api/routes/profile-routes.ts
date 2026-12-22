@@ -25,7 +25,7 @@ import { emailService } from "../services/email-service";
 import { availabilityCheckLimiter } from "./registration-routes";
 import type { OnboardingStatusResponse } from "@shared/schema/types";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
-import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 
 // Rate limiting for username check endpoint to prevent enumeration attacks
 const usernameCheckLimiter = rateLimit({
@@ -37,7 +37,7 @@ const usernameCheckLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'general'),
 });
 
-async function sendNewEmailVerification(userId: string, firstName: string, email: string) {
+export async function sendNewEmailVerification(userId: string, firstName: string, email: string) {
   const { token } = await storage.createEmailVerificationToken(userId, email);
   emailService.sendEmailVerification(email, {
     userName: firstName,
@@ -286,6 +286,8 @@ export function registerProfileRoutes(app: Express) {
       }
 
       const profileData = updateProfileSchema.parse(req.body);
+      const refusal = await refuseOwnParentEmailChange(currentUser.id, profileData);
+      if (refusal) return res.status(refusal.status).json({ message: refusal.message });
       const updatedUser = await storage.updateUser(currentUser.id, profileData);
 
       // Handle parentEmail: create parentAthleteLinks row for minor athletes
@@ -463,7 +465,8 @@ export function registerProfileRoutes(app: Express) {
             if (needDob) return fail(400, "Invalid date format or future date.", "birthDate");
           }
           const athleteEmail = updates.emails?.[0] ?? user.emails?.find((e) => !isPlaceholderEmail(e));
-          parentEmail = body.parentEmail;
+          // One already on file stays: only an org admin or site admin changes it
+          parentEmail = user.parentEmail?.toLowerCase() ?? body.parentEmail;
           if (under13 && !parentEmail) return fail(400, "Parent or guardian email is required for athletes under 13.", "parentEmail");
           if (parentEmail && (parentEmail === athleteEmail?.toLowerCase() || (user.emails ?? []).some((e) => e.toLowerCase() === parentEmail))) return fail(400, "Parent email must differ from the athlete's email.", "parentEmail");
           if (needDob) {

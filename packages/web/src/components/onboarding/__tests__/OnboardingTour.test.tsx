@@ -14,8 +14,9 @@ vi.mock('react-joyride', async (importOriginal) => ({
   },
 }));
 
+let role = 'coach';
 vi.mock('@/lib/auth', () => ({
-  useAuth: () => ({ user: { id: 'u1', role: 'coach', isSiteAdmin: false } }),
+  useAuth: () => ({ user: { id: 'u1', role, isSiteAdmin: false } }),
 }));
 
 const stopOnboarding = vi.fn();
@@ -49,5 +50,13 @@ describe('OnboardingTour', () => {
 
   it('does not pass options that the custom tooltip ignores', () => {
     expect(capturedProps.options).not.toHaveProperty('showProgress');
+  });
+
+  it('shows no tour to a parent, who has none of the athlete links', () => {
+    capturedProps = undefined;
+    role = 'parent';
+    render(<OnboardingTour />);
+    role = 'coach';
+    expect(capturedProps).toBeUndefined();
   });
 });
