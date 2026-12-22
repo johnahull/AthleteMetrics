@@ -165,6 +165,13 @@ describe('training_sessions', () => {
     // A make-up belongs to the program but to no weekly time
     const makeUp = await programSession(orgA, p, { seriesId: null, seriesWeek: null, makeupForSessionId: first.id, sessionDate: '2027-01-07' });
     expect(makeUp.makeupForSessionId).toBe(first.id);
+    await expect(programSession(orgA, p, { seriesId: null, seriesWeek: null, makeupForSessionId: first.id, sessionDate: '2027-01-08' }))
+      .rejects.toEqual(violates('training_sessions_makeup_uniq'));
+  });
+
+  it('keys a program date by the Monday of its week', async () => {
+    const p = await mkProgram(orgA);
+    await expect(programSession(orgA, p, { seriesWeek: '2027-01-05' })).rejects.toEqual(violates('training_sessions_series_week_monday'));
   });
 });
 
@@ -188,6 +195,7 @@ describe('session_bookings', () => {
     }
     await expect(book(orgA, session.id, athlete, { overrides: ['age_group'] })).rejects.toEqual(violates('session_bookings_overrides_valid'));
     await book(orgA, session.id, athlete, { overrides: ['over_capacity', 'paused'] });
+    await book(orgA, session.id, athlete, { status: 'ended', endedAt: new Date(), endReason: 'times_changed' });
   });
 
   it('a session that was ever booked cannot be deleted', async () => {
@@ -198,6 +206,16 @@ describe('session_bookings', () => {
 });
 
 describe('programs', () => {
+  it('a weekly time changed from a chosen week is a new row that replaces the old one from that date', async () => {
+    const { series: { id: oldId, createdAt: _c, updatedAt: _u, ...old } } = await mkProgram(orgA);
+    const change = (extra: Record<string, unknown>) => db.insert(sessionSeries).values({ ...old, startTime: '18:00', endTime: '19:00', ...extra } as any).returning();
+    const [next] = await change({ startsOn: '2027-01-25', replacesSeriesId: oldId });
+    expect(next).toMatchObject({ startsOn: '2027-01-25', replacesSeriesId: oldId });
+    await expect(change({ replacesSeriesId: oldId })).rejects.toEqual(violates('session_series_replacement_has_start'));
+    await expect(change({ startsOn: '2027-01-25', endsOn: '2027-01-18' })).rejects.toEqual(violates('session_series_date_order'));
+    await db.delete(trainingPrograms).where(eq(trainingPrograms.id, old.programId)); // the chain does not block the cascade
+  });
+
   it('allows one open standing spot per athlete and weekly time', async () => {
     const athlete = await mkUser('spot');
     const p = await mkProgram(orgA);
@@ -227,7 +245,48 @@ describe('programs', () => {
   });
 });
 
+describe('references stay inside one organization', () => {
+  it('refuses every reference to a row of another organization', async () => {
+    const athlete = await mkUser('xorg');
+    const a = await mkProgram(orgA);
+    const b = await mkProgram(orgB);
+    const sessionB = await mkSession(orgB);
+    const enrolledA = await enroll(orgA, a, athlete);
+    const enrolledB = await enroll(orgB, b, athlete);
+    const locationB = (await mkLocation(orgB)).id;
+    const series = { organizationId: orgA, programId: a.program.id, dayOfWeek: 2, startTime: '17:00', endTime: '18:00', locationId: a.series.locationId, spots: 2 };
+    const spot = { organizationId: orgA, enrollmentId: enrolledA.enrollment.id, seriesId: a.series.id, athleteId: athlete, fromDate: '2027-01-04', toDate: '2027-01-11' };
+    const refused: Array<[string, () => Promise<unknown>]> = [
+      ['session_series_program_org_fk', async () => db.insert(sessionSeries).values({ ...series, programId: b.program.id })],
+      ['session_series_location_org_fk', async () => db.insert(sessionSeries).values({ ...series, locationId: locationB })],
+      ['session_series_replaces_org_fk', async () => db.insert(sessionSeries).values({ ...series, startsOn: '2027-02-01', replacesSeriesId: b.series.id })],
+      ['program_enrollments_program_org_fk', async () => db.insert(programEnrollments).values({
+        organizationId: orgA, programId: b.program.id, athleteId: athlete, startDate: '2028-01-03', endDate: '2028-02-28' })],
+      ['session_standing_spots_enrollment_org_fk', async () => db.insert(sessionStandingSpots).values({ ...spot, enrollmentId: enrolledB.enrollment.id })],
+      ['session_standing_spots_series_org_fk', async () => db.insert(sessionStandingSpots).values({ ...spot, seriesId: b.series.id })],
+      ['training_sessions_location_org_fk', () => mkSession(orgA, { locationId: locationB })],
+      ['training_sessions_program_org_fk', () => mkSession(orgA, { programId: b.program.id, bookingMode: 'coach_assigned' })],
+      ['training_sessions_series_org_fk', () => programSession(orgA, a, { seriesId: b.series.id })],
+      ['training_sessions_makeup_org_fk', () => mkSession(orgA, { programId: a.program.id, bookingMode: 'coach_assigned', makeupForSessionId: sessionB.id })],
+      ['session_bookings_session_org_fk', () => book(orgA, sessionB.id, athlete)],
+      ['session_bookings_enrollment_org_fk', async () => book(orgA, (await mkSession(orgA)).id, athlete, { enrollmentId: enrolledB.enrollment.id })],
+      ['session_email_outbox_session_org_fk', async () => db.insert(sessionEmailOutbox).values({
+        organizationId: orgA, athleteId: athlete, sessionId: sessionB.id, recipientEmail: 'a@example.com', kind: 'x', sendAt: new Date(), dedupeKey: `${PREFIX}${uid()}` })],
+    ];
+    for (const [constraint, write] of refused) await expect(write(), constraint).rejects.toEqual(violates(constraint));
+  });
+});
+
 describe('session_history, settings, safety info and outbox', () => {
+  it('an email is sent or given up, never both', async () => {
+    const athlete = await mkUser('gaveup');
+    const session = await mkSession(orgA);
+    const mail = { organizationId: orgA, athleteId: athlete, sessionId: session.id, recipientEmail: 'a@example.com', kind: 'x', sendAt: new Date() };
+    await db.insert(sessionEmailOutbox).values({ ...mail, dedupeKey: `${PREFIX}${uid()}`, gaveUpAt: new Date() });
+    await expect(db.insert(sessionEmailOutbox).values({ ...mail, dedupeKey: `${PREFIX}${uid()}`, gaveUpAt: new Date(), sentAt: new Date() }))
+      .rejects.toEqual(violates('session_email_outbox_sent_or_gave_up'));
+  });
+
   it('history about an athlete must name the athlete, so deletion and export can find it', async () => {
     const row = { organizationId: orgA, entityId: crypto.randomUUID(), action: 'updated', actorType: 'coach' as const };
     for (const entityType of ['booking', 'enrollment', 'standing_spot', 'athlete_settings', 'waiver'] as const) {
@@ -390,11 +449,83 @@ describe('profile merge', () => {
       organizationId: orgA, programId: p.program.id, athleteId: src, startDate: '2027-03-08', endDate: '2027-05-03',
     }).returning();
     await merge();
-    expect((await rows(programEnrollments, dst)).map((r) => r.id).sort()).toEqual([t.enrollment.id, renewal[0].id].sort());
+    const enrollments = await rows(programEnrollments, dst);
+    expect(enrollments.map((r) => r.id).sort()).toEqual([t.enrollment.id, renewal[0].id].sort());
+    // Two live enrollments: the earlier start and the later end
+    expect(enrollments.find((r) => r.id === t.enrollment.id)).toMatchObject({ startDate: '2027-01-04', endDate: '2027-03-08', endedOn: null });
     expect((await rows(sessionBookings, dst))[0]).toMatchObject({ id: booking.id, enrollmentId: t.enrollment.id });
     const spots = await rows(sessionStandingSpots, dst);
-    expect(spots.map((r) => r.id).sort()).toEqual([t.spot.id, closed.id].sort());
+    expect(spots.map((r) => r.id).sort()).toEqual([t.spot.id, s.spot.id, closed.id].sort());
+    // The target's place ran to its own earlier end; the source's stays open to the later one
+    expect(spots.find((r) => r.id === t.spot.id).toDate).toBe('2027-03-01');
+    expect(spots.find((r) => r.id === s.spot.id).toDate).toBeNull();
     expect(spots.every((r) => r.enrollmentId === t.enrollment.id)).toBe(true);
+  });
+
+  const removed = { endedOn: '2027-01-18', endReason: 'removed_by_coach' };
+
+  it.each([
+    ['source', {}, removed],
+    ['target', removed, {}],
+  ])('stays enrolled when only the %s enrollment is live, without reviving the ended weekly time', async (_live, sourceEnd, targetEnd) => {
+    // "source" row: source live, target ended; and the reverse
+    const { src, dst, merge } = await pair();
+    const p = await mkProgram(orgA);
+    const { id: _i, createdAt: _c, updatedAt: _u, ...first } = p.series;
+    const [thursday] = await db.insert(sessionSeries).values({ ...first, dayOfWeek: 4 }).returning();
+    const s = await enroll(orgA, p, src, sourceEnd);
+    const t = await enroll(orgA, { program: p.program, series: thursday }, dst, targetEnd);
+    const booking = await book(orgA, (await programSession(orgA, p)).id, src, { enrollmentId: s.enrollment.id });
+    await merge();
+    const [enrollment, ...more] = await rows(programEnrollments, dst);
+    expect(more).toEqual([]);
+    expect(enrollment).toMatchObject({ id: t.enrollment.id, startDate: '2027-01-04', endDate: '2027-03-01', endedOn: null, endReason: null });
+    expect((await rows(sessionBookings, dst))[0]).toMatchObject({ id: booking.id, enrollmentId: t.enrollment.id });
+    const [ended, live] = 'endedOn' in sourceEnd ? [s, t] : [t, s];
+    const spots = await rows(sessionStandingSpots, dst);
+    expect(spots.find((r) => r.id === ended.spot.id).toDate).toBe('2027-01-18');
+    expect(spots.find((r) => r.id === live.spot.id).toDate).toBeNull();
+  });
+
+  it('when both enrollments ended early, keeps the later end and its reason', async () => {
+    const { src, dst, merge } = await pair();
+    const p = await mkProgram(orgA);
+    await enroll(orgA, p, src, { endedOn: '2027-02-01', endReason: 'consent_revoked', overrides: ['paused'] });
+    await enroll(orgA, p, dst, { ...removed, overrides: ['over_capacity'] });
+    await merge();
+    const [enrollment] = await rows(programEnrollments, dst);
+    expect(enrollment).toMatchObject({ endDate: '2027-03-01', endedOn: '2027-02-01', endReason: 'consent_revoked' });
+    expect(enrollment.overrides.sort()).toEqual(['over_capacity', 'paused']);
+  });
+
+  it('a source enrollment across two target enrollments goes to the live one and never overlaps the other', async () => {
+    const { src, dst, merge } = await pair();
+    const p = await mkProgram(orgA);
+    const s = await enroll(orgA, p, src, { startDate: '2027-01-11', endDate: '2027-03-08' });
+    const endedT = await enroll(orgA, p, dst, removed);
+    await db.update(sessionStandingSpots).set({ toDate: '2027-01-18' }).where(eq(sessionStandingSpots.id, endedT.spot.id));
+    const [liveT] = await db.insert(programEnrollments).values({
+      organizationId: orgA, programId: p.program.id, athleteId: dst, startDate: '2027-02-01', endDate: '2027-03-29' }).returning();
+    await merge();
+    const after = await rows(programEnrollments, dst);
+    expect(after).toHaveLength(2);
+    expect(after.find((r) => r.id === endedT.enrollment.id)).toMatchObject({ startDate: '2027-01-04', endedOn: '2027-01-18' });
+    expect(after.find((r) => r.id === liveT.id)).toMatchObject({ startDate: '2027-01-18', endDate: '2027-03-29', endedOn: null });
+    expect((await rows(sessionStandingSpots, dst)).find((r) => r.id === s.spot.id)).toMatchObject({ enrollmentId: liveT.id, toDate: '2027-03-08' });
+  });
+
+  it('extends a live target only up to its own renewal', async () => {
+    const { src, dst, merge } = await pair();
+    const p = await mkProgram(orgA);
+    await enroll(orgA, p, src, { startDate: '2027-01-11', endDate: '2027-03-22' });
+    const t = await enroll(orgA, p, dst);
+    const [renewal] = await db.insert(programEnrollments).values({
+      organizationId: orgA, programId: p.program.id, athleteId: dst, startDate: '2027-03-08', endDate: '2027-05-03' }).returning();
+    await merge();
+    const after = await rows(programEnrollments, dst);
+    expect(after).toHaveLength(2);
+    expect(after.find((r) => r.id === t.enrollment.id)).toMatchObject({ startDate: '2027-01-04', endDate: '2027-03-08' });
+    expect(after.find((r) => r.id === renewal.id)).toMatchObject({ startDate: '2027-03-08', endDate: '2027-05-03' });
   });
 
   it('keeps a renewal held by the other profile: its open spot gets the end date it already implied', async () => {

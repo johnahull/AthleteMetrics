@@ -10,10 +10,12 @@
  * - Who did something is ON DELETE SET NULL: the record outlives the coach or parent.
  * - Other references have no delete action, so a session that was ever booked and a program that ever had an
  *   enrollment cannot be deleted (M6).
+ * - References between these tables include organization_id, so a row cannot point into another organization. The one
+ *   exception is session_history.session_id: it is ON DELETE SET NULL, which on a composite key would clear organization_id.
  */
 
 import { sql, type AnyColumn } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, foreignKey } from "drizzle-orm/pg-core";
 import {
   bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
   sessionBookingModeEnum, sessionHistoryEntityEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
@@ -43,6 +45,7 @@ export const sessionLocations = pgTable("session_locations", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  idOrgUnique: unique("session_locations_id_org_unique").on(table.id, table.organizationId),
   orgIdx: index("session_locations_org_idx").on(table.organizationId),
 }));
 
@@ -58,6 +61,7 @@ export const trainingPrograms = pgTable("training_programs", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  idOrgUnique: unique("training_programs_id_org_unique").on(table.id, table.organizationId),
   orgIdx: index("training_programs_org_idx").on(table.organizationId),
   weeksPositive: check("training_programs_weeks_positive", sql`${table.weeks} > 0`),
   ageGroupValid: check("training_programs_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
@@ -65,15 +69,15 @@ export const trainingPrograms = pgTable("training_programs", {
 }));
 
 /**
- * One athlete in one program. end_date is exclusive (start + N weeks) and never changes; ended_on is the first day the
- * athlete no longer attends when the enrollment stops early. Enrollments of one athlete in one program cannot overlap (G13):
+ * One athlete in one program. end_date is exclusive (start + N weeks); only a profile merge that joins two overlapping
+ * enrollments changes the dates. ended_on is the first day the athlete no longer attends when it stops early. Enrollments of one athlete in one program cannot overlap (G13):
  * the exclusion constraint program_enrollments_no_overlap, which Drizzle cannot declare, is in migration 0199 and in
  * scripts/apply-cascade-triggers.sh (CI).
  */
 export const programEnrollments = pgTable("program_enrollments", {
   id: id(),
   organizationId: organizationId(),
-  programId: varchar("program_id", { length: 36 }).notNull().references(() => trainingPrograms.id),
+  programId: varchar("program_id", { length: 36 }).notNull(),
   athleteId: athleteId(),
   startDate: date("start_date").notNull(),
   endDate: date("end_date").notNull(),
@@ -84,6 +88,8 @@ export const programEnrollments = pgTable("program_enrollments", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  idOrgUnique: unique("program_enrollments_id_org_unique").on(table.id, table.organizationId),
+  programOrgFk: foreignKey({ name: "program_enrollments_program_org_fk", columns: [table.programId, table.organizationId], foreignColumns: [trainingPrograms.id, trainingPrograms.organizationId] }),
   programIdx: index("program_enrollments_program_idx").on(table.programId),
   athleteIdx: index("program_enrollments_athlete_idx").on(table.athleteId),
   dateOrder: check("program_enrollments_date_order", sql`${table.endDate} > ${table.startDate}`),
@@ -93,25 +99,37 @@ export const programEnrollments = pgTable("program_enrollments", {
   overridesValid: check("program_enrollments_overrides_valid", overridesValid(table.overrides)),
 }));
 
-/** One weekly time of a program (local time in the organization's zone). ends_on is the first week-day it no longer runs (G14). */
+/**
+ * One weekly time of a program (local time in the organization's zone). It runs from starts_on (NULL = from the start of
+ * the program) up to, not including, ends_on (NULL = open). A change from a chosen week (G14) sets ends_on on this row and adds
+ * one with that starts_on and replaces_series_id, so a removed or cancelled week can be followed to the new time.
+ */
 export const sessionSeries = pgTable("session_series", {
   id: id(),
   organizationId: organizationId(),
-  programId: varchar("program_id", { length: 36 }).notNull().references(() => trainingPrograms.id, { onDelete: "cascade" }),
+  programId: varchar("program_id", { length: 36 }).notNull(),
   // 0 = Sunday, as JavaScript getDay() and Postgres EXTRACT(DOW)
   dayOfWeek: integer("day_of_week").notNull(),
   startTime: time("start_time").notNull(),
   endTime: time("end_time").notNull(),
-  locationId: varchar("location_id", { length: 36 }).notNull().references(() => sessionLocations.id),
+  locationId: varchar("location_id", { length: 36 }).notNull(),
   spots: integer("spots").notNull(),
+  startsOn: date("starts_on"),
   endsOn: date("ends_on"),
+  replacesSeriesId: varchar("replaces_series_id", { length: 36 }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  idOrgUnique: unique("session_series_id_org_unique").on(table.id, table.organizationId),
+  programOrgFk: foreignKey({ name: "session_series_program_org_fk", columns: [table.programId, table.organizationId], foreignColumns: [trainingPrograms.id, trainingPrograms.organizationId] }).onDelete("cascade"),
+  locationOrgFk: foreignKey({ name: "session_series_location_org_fk", columns: [table.locationId, table.organizationId], foreignColumns: [sessionLocations.id, sessionLocations.organizationId] }),
+  replacesOrgFk: foreignKey({ name: "session_series_replaces_org_fk", columns: [table.replacesSeriesId, table.organizationId], foreignColumns: [table.id, table.organizationId] }),
   programIdx: index("session_series_program_idx").on(table.programId),
   dayValid: check("session_series_day_valid", sql`${table.dayOfWeek} BETWEEN 0 AND 6`),
   timeOrder: check("session_series_time_order", sql`${table.endTime} > ${table.startTime}`),
   spotsPositive: check("session_series_spots_positive", sql`${table.spots} > 0`),
+  dateOrder: check("session_series_date_order", sql`${table.endsOn} >= ${table.startsOn}`),
+  replacementHasStart: check("session_series_replacement_has_start", sql`${table.replacesSeriesId} IS NULL OR ${table.startsOn} IS NOT NULL`),
 }));
 
 /**
@@ -121,14 +139,16 @@ export const sessionSeries = pgTable("session_series", {
 export const sessionStandingSpots = pgTable("session_standing_spots", {
   id: id(),
   organizationId: organizationId(),
-  enrollmentId: varchar("enrollment_id", { length: 36 }).notNull().references(() => programEnrollments.id, { onDelete: "cascade" }),
-  seriesId: varchar("series_id", { length: 36 }).notNull().references(() => sessionSeries.id),
+  enrollmentId: varchar("enrollment_id", { length: 36 }).notNull(),
+  seriesId: varchar("series_id", { length: 36 }).notNull(),
   athleteId: athleteId(),
   fromDate: date("from_date").notNull(),
   toDate: date("to_date"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  enrollmentOrgFk: foreignKey({ name: "session_standing_spots_enrollment_org_fk", columns: [table.enrollmentId, table.organizationId], foreignColumns: [programEnrollments.id, programEnrollments.organizationId] }).onDelete("cascade"),
+  seriesOrgFk: foreignKey({ name: "session_standing_spots_series_org_fk", columns: [table.seriesId, table.organizationId], foreignColumns: [sessionSeries.id, sessionSeries.organizationId] }),
   oneOpen: uniqueIndex("session_standing_spots_one_open_uniq").on(table.athleteId, table.seriesId).where(sql`${table.toDate} IS NULL`),
   enrollmentIdx: index("session_standing_spots_enrollment_idx").on(table.enrollmentId),
   seriesIdx: index("session_standing_spots_series_idx").on(table.seriesId),
@@ -142,7 +162,7 @@ export const trainingSessions = pgTable("training_sessions", {
   name: text("name").notNull(),
   focus: text("focus"),
   ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
-  locationId: varchar("location_id", { length: 36 }).notNull().references(() => sessionLocations.id),
+  locationId: varchar("location_id", { length: 36 }).notNull(),
   // Local date and times; Postgres derives the instants. The zone is copied from session_settings when the session is
   // created, so past sessions keep the zone they ran in.
   sessionDate: date("session_date").notNull(),
@@ -157,11 +177,11 @@ export const trainingSessions = pgTable("training_sessions", {
   status: text("status", { enum: trainingSessionStatusEnum }).default("draft").notNull(),
   cancelledAt: instant("cancelled_at"),
   cancelledBy: actor("cancelled_by"),
-  programId: varchar("program_id", { length: 36 }).references(() => trainingPrograms.id),
+  programId: varchar("program_id", { length: 36 }),
   // A program date is keyed by weekly time and week (the Monday), so a moved or cancelled date is never created again
-  seriesId: varchar("series_id", { length: 36 }).references(() => sessionSeries.id),
+  seriesId: varchar("series_id", { length: 36 }),
   seriesWeek: date("series_week"),
-  makeupForSessionId: varchar("makeup_for_session_id", { length: 36 }).references((): AnyPgColumn => trainingSessions.id),
+  makeupForSessionId: varchar("makeup_for_session_id", { length: 36 }),
   // Set when the coach marks attendance done; nobody checked in and NULL here = "attendance not taken" (A5)
   attendanceDoneAt: instant("attendance_done_at"),
   attendanceDoneBy: actor("attendance_done_by"),
@@ -169,9 +189,16 @@ export const trainingSessions = pgTable("training_sessions", {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
+  idOrgUnique: unique("training_sessions_id_org_unique").on(table.id, table.organizationId),
+  locationOrgFk: foreignKey({ name: "training_sessions_location_org_fk", columns: [table.locationId, table.organizationId], foreignColumns: [sessionLocations.id, sessionLocations.organizationId] }),
+  programOrgFk: foreignKey({ name: "training_sessions_program_org_fk", columns: [table.programId, table.organizationId], foreignColumns: [trainingPrograms.id, trainingPrograms.organizationId] }),
+  seriesOrgFk: foreignKey({ name: "training_sessions_series_org_fk", columns: [table.seriesId, table.organizationId], foreignColumns: [sessionSeries.id, sessionSeries.organizationId] }),
+  makeupOrgFk: foreignKey({ name: "training_sessions_makeup_org_fk", columns: [table.makeupForSessionId, table.organizationId], foreignColumns: [table.id, table.organizationId] }),
   orgStartsIdx: index("training_sessions_org_starts_idx").on(table.organizationId, table.startsAt),
   programIdx: index("training_sessions_program_idx").on(table.programId),
   seriesWeekUnique: uniqueIndex("training_sessions_series_week_uniq").on(table.seriesId, table.seriesWeek),
+  // One make-up per cancelled date (G9)
+  makeupUnique: uniqueIndex("training_sessions_makeup_uniq").on(table.makeupForSessionId),
   timeOrder: check("training_sessions_time_order", sql`${table.endTime} > ${table.startTime}`),
   spotsPositive: check("training_sessions_spots_positive", sql`${table.spots} > 0`),
   ageGroupValid: check("training_sessions_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
@@ -181,6 +208,7 @@ export const trainingSessions = pgTable("training_sessions", {
   hiddenIsAssigned: check("training_sessions_hidden_is_assigned", sql`NOT ${table.hidden} OR ${table.bookingMode} = 'coach_assigned'`),
   programIsAssigned: check("training_sessions_program_is_assigned", sql`${table.programId} IS NULL OR ${table.bookingMode} = 'coach_assigned'`),
   seriesWeekPair: check("training_sessions_series_week_pair", sql`(${table.seriesId} IS NULL) = (${table.seriesWeek} IS NULL)`),
+  seriesWeekMonday: check("training_sessions_series_week_monday", sql`EXTRACT(ISODOW FROM ${table.seriesWeek}) = 1`),
   programOnly: check("training_sessions_series_needs_program", sql`${table.programId} IS NOT NULL OR (${table.seriesId} IS NULL AND ${table.makeupForSessionId} IS NULL)`),
 }));
 
@@ -188,10 +216,10 @@ export const trainingSessions = pgTable("training_sessions", {
 export const sessionBookings = pgTable("session_bookings", {
   id: id(),
   organizationId: organizationId(),
-  sessionId: varchar("session_id", { length: 36 }).notNull().references(() => trainingSessions.id),
+  sessionId: varchar("session_id", { length: 36 }).notNull(),
   athleteId: athleteId(),
   // Set when the place comes from a program, make-up dates included
-  enrollmentId: varchar("enrollment_id", { length: 36 }).references(() => programEnrollments.id, { onDelete: "set null" }),
+  enrollmentId: varchar("enrollment_id", { length: 36 }),
   status: text("status", { enum: bookingStatusEnum }).default("active").notNull(),
   bookedBy: actor("booked_by"),
   bookedAt: instant("booked_at").defaultNow().notNull(),
@@ -204,6 +232,9 @@ export const sessionBookings = pgTable("session_bookings", {
   checkedInBy: actor("checked_in_by"),
   updatedAt: updatedAt(),
 }, (table) => ({
+  sessionOrgFk: foreignKey({ name: "session_bookings_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }),
+  // No SET NULL: it would clear organization_id too. An enrollment is ended, never deleted, except with its athlete.
+  enrollmentOrgFk: foreignKey({ name: "session_bookings_enrollment_org_fk", columns: [table.enrollmentId, table.organizationId], foreignColumns: [programEnrollments.id, programEnrollments.organizationId] }),
   oneActive: uniqueIndex("session_bookings_one_active_uniq").on(table.sessionId, table.athleteId).where(sql`${table.status} = 'active'`),
   sessionIdx: index("session_bookings_session_idx").on(table.sessionId),
   athleteIdx: index("session_bookings_athlete_idx").on(table.athleteId),
@@ -292,11 +323,12 @@ export const waiverRecords = pgTable("waiver_records", {
   versionPositive: check("waiver_records_version_positive", sql`${table.waiverVersion} >= 1`),
 }));
 
-/** Queued emails, written in the transaction of the change they report and sent by a job at send_at. Every email is about one athlete. */
+/** Queued emails, written in the transaction of the change they report and sent by a job at send_at. Every email is about one athlete. gave_up_at stops the retries. */
 export const sessionEmailOutbox = pgTable("session_email_outbox", {
   id: id(),
   organizationId: organizationId(),
   athleteId: athleteId(),
+  sessionId: varchar("session_id", { length: 36 }),
   recipientEmail: text("recipient_email").notNull(),
   kind: text("kind").notNull(),
   payload: jsonb("payload"),
@@ -304,10 +336,14 @@ export const sessionEmailOutbox = pgTable("session_email_outbox", {
   attempts: integer("attempts").default(0).notNull(),
   lastError: text("last_error"),
   sentAt: instant("sent_at"),
+  gaveUpAt: instant("gave_up_at"),
   dedupeKey: text("dedupe_key").notNull(),
   createdAt: createdAt(),
 }, (table) => ({
   dedupeKeyUnique: unique("session_email_outbox_dedupe_key_unique").on(table.dedupeKey),
-  dueIdx: index("session_email_outbox_due_idx").on(table.sendAt).where(sql`${table.sentAt} IS NULL`),
+  dueIdx: index("session_email_outbox_due_idx").on(table.sendAt).where(sql`${table.sentAt} IS NULL AND ${table.gaveUpAt} IS NULL`),
+  sessionIdx: index("session_email_outbox_session_idx").on(table.sessionId),
+  sessionOrgFk: foreignKey({ name: "session_email_outbox_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }),
+  sentOrGaveUp: check("session_email_outbox_sent_or_gave_up", sql`${table.sentAt} IS NULL OR ${table.gaveUpAt} IS NULL`),
   athleteIdx: index("session_email_outbox_athlete_idx").on(table.athleteId),
 }));

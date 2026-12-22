@@ -5,7 +5,8 @@
 --   organization_id and athlete_id  ON DELETE CASCADE (deleteOrganization, deleteAthlete, hardDeleteUser)
 --   who did it (created_by, ...)    ON DELETE SET NULL (the record outlives the actor)
 --   other references                no action: a session that was ever booked, a program that ever had an enrollment
---                                   and a location in use cannot be deleted
+--                                   and a location in use cannot be deleted. They include organization_id, so a row
+--                                   cannot point into another organization (except session_history.session_id, SET NULL)
 --
 -- program_enrollments_no_overlap is an exclusion constraint, which Drizzle cannot declare. It is created here and in
 -- scripts/apply-cascade-triggers.sh (CI, after db:push). It needs btree_gist, a trusted extension (no superuser needed).
@@ -24,7 +25,8 @@ CREATE TABLE IF NOT EXISTS session_locations (
   address TEXT NOT NULL,
   retired_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT session_locations_id_org_unique UNIQUE (id, organization_id)
 );
 CREATE INDEX IF NOT EXISTS session_locations_org_idx ON session_locations (organization_id);
 
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS training_programs (
   created_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT training_programs_id_org_unique UNIQUE (id, organization_id),
   CONSTRAINT training_programs_weeks_positive CHECK (weeks > 0),
   CONSTRAINT training_programs_age_group_valid CHECK (age_group IN ('youth', 'adult')),
   CONSTRAINT training_programs_status_valid CHECK (status IN ('draft', 'published', 'retired'))
@@ -48,7 +51,7 @@ CREATE INDEX IF NOT EXISTS training_programs_org_idx ON training_programs (organ
 CREATE TABLE IF NOT EXISTS program_enrollments (
   id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  program_id VARCHAR(36) NOT NULL REFERENCES training_programs(id),
+  program_id VARCHAR(36) NOT NULL,
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   start_date DATE NOT NULL,
   end_date DATE NOT NULL,
@@ -58,6 +61,8 @@ CREATE TABLE IF NOT EXISTS program_enrollments (
   enrolled_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT program_enrollments_id_org_unique UNIQUE (id, organization_id),
+  CONSTRAINT program_enrollments_program_org_fk FOREIGN KEY (program_id, organization_id) REFERENCES training_programs(id, organization_id),
   CONSTRAINT program_enrollments_date_order CHECK (end_date > start_date),
   CONSTRAINT program_enrollments_ended_in_range CHECK (ended_on >= start_date AND ended_on <= end_date),
   CONSTRAINT program_enrollments_ended_complete CHECK ((ended_on IS NULL) = (end_reason IS NULL)),
@@ -78,31 +83,41 @@ END $$;
 CREATE TABLE IF NOT EXISTS session_series (
   id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  program_id VARCHAR(36) NOT NULL REFERENCES training_programs(id) ON DELETE CASCADE,
+  program_id VARCHAR(36) NOT NULL,
   day_of_week INTEGER NOT NULL,
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
-  location_id VARCHAR(36) NOT NULL REFERENCES session_locations(id),
+  location_id VARCHAR(36) NOT NULL,
   spots INTEGER NOT NULL,
+  starts_on DATE,
   ends_on DATE,
+  replaces_series_id VARCHAR(36),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT session_series_id_org_unique UNIQUE (id, organization_id),
+  CONSTRAINT session_series_program_org_fk FOREIGN KEY (program_id, organization_id) REFERENCES training_programs(id, organization_id) ON DELETE CASCADE,
+  CONSTRAINT session_series_location_org_fk FOREIGN KEY (location_id, organization_id) REFERENCES session_locations(id, organization_id),
+  CONSTRAINT session_series_replaces_org_fk FOREIGN KEY (replaces_series_id, organization_id) REFERENCES session_series(id, organization_id),
   CONSTRAINT session_series_day_valid CHECK (day_of_week BETWEEN 0 AND 6),
   CONSTRAINT session_series_time_order CHECK (end_time > start_time),
-  CONSTRAINT session_series_spots_positive CHECK (spots > 0)
+  CONSTRAINT session_series_spots_positive CHECK (spots > 0),
+  CONSTRAINT session_series_date_order CHECK (ends_on >= starts_on),
+  CONSTRAINT session_series_replacement_has_start CHECK (replaces_series_id IS NULL OR starts_on IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS session_series_program_idx ON session_series (program_id);
 
 CREATE TABLE IF NOT EXISTS session_standing_spots (
   id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  enrollment_id VARCHAR(36) NOT NULL REFERENCES program_enrollments(id) ON DELETE CASCADE,
-  series_id VARCHAR(36) NOT NULL REFERENCES session_series(id),
+  enrollment_id VARCHAR(36) NOT NULL,
+  series_id VARCHAR(36) NOT NULL,
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   from_date DATE NOT NULL,
   to_date DATE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT session_standing_spots_enrollment_org_fk FOREIGN KEY (enrollment_id, organization_id) REFERENCES program_enrollments(id, organization_id) ON DELETE CASCADE,
+  CONSTRAINT session_standing_spots_series_org_fk FOREIGN KEY (series_id, organization_id) REFERENCES session_series(id, organization_id),
   CONSTRAINT session_standing_spots_date_order CHECK (to_date >= from_date)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS session_standing_spots_one_open_uniq ON session_standing_spots (athlete_id, series_id) WHERE to_date IS NULL;
@@ -115,7 +130,7 @@ CREATE TABLE IF NOT EXISTS training_sessions (
   name TEXT NOT NULL,
   focus TEXT,
   age_group TEXT NOT NULL,
-  location_id VARCHAR(36) NOT NULL REFERENCES session_locations(id),
+  location_id VARCHAR(36) NOT NULL,
   session_date DATE NOT NULL,
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
@@ -128,15 +143,20 @@ CREATE TABLE IF NOT EXISTS training_sessions (
   status TEXT NOT NULL DEFAULT 'draft',
   cancelled_at TIMESTAMPTZ,
   cancelled_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
-  program_id VARCHAR(36) REFERENCES training_programs(id),
-  series_id VARCHAR(36) REFERENCES session_series(id),
+  program_id VARCHAR(36),
+  series_id VARCHAR(36),
   series_week DATE,
-  makeup_for_session_id VARCHAR(36) REFERENCES training_sessions(id),
+  makeup_for_session_id VARCHAR(36),
   attendance_done_at TIMESTAMPTZ,
   attendance_done_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT training_sessions_id_org_unique UNIQUE (id, organization_id),
+  CONSTRAINT training_sessions_location_org_fk FOREIGN KEY (location_id, organization_id) REFERENCES session_locations(id, organization_id),
+  CONSTRAINT training_sessions_program_org_fk FOREIGN KEY (program_id, organization_id) REFERENCES training_programs(id, organization_id),
+  CONSTRAINT training_sessions_series_org_fk FOREIGN KEY (series_id, organization_id) REFERENCES session_series(id, organization_id),
+  CONSTRAINT training_sessions_makeup_org_fk FOREIGN KEY (makeup_for_session_id, organization_id) REFERENCES training_sessions(id, organization_id),
   CONSTRAINT training_sessions_time_order CHECK (end_time > start_time),
   CONSTRAINT training_sessions_spots_positive CHECK (spots > 0),
   CONSTRAINT training_sessions_age_group_valid CHECK (age_group IN ('youth', 'adult')),
@@ -146,18 +166,20 @@ CREATE TABLE IF NOT EXISTS training_sessions (
   CONSTRAINT training_sessions_hidden_is_assigned CHECK (NOT hidden OR booking_mode = 'coach_assigned'),
   CONSTRAINT training_sessions_program_is_assigned CHECK (program_id IS NULL OR booking_mode = 'coach_assigned'),
   CONSTRAINT training_sessions_series_week_pair CHECK ((series_id IS NULL) = (series_week IS NULL)),
+  CONSTRAINT training_sessions_series_week_monday CHECK (EXTRACT(ISODOW FROM series_week) = 1),
   CONSTRAINT training_sessions_series_needs_program CHECK (program_id IS NOT NULL OR (series_id IS NULL AND makeup_for_session_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS training_sessions_org_starts_idx ON training_sessions (organization_id, starts_at);
 CREATE INDEX IF NOT EXISTS training_sessions_program_idx ON training_sessions (program_id);
 CREATE UNIQUE INDEX IF NOT EXISTS training_sessions_series_week_uniq ON training_sessions (series_id, series_week);
+CREATE UNIQUE INDEX IF NOT EXISTS training_sessions_makeup_uniq ON training_sessions (makeup_for_session_id);
 
 CREATE TABLE IF NOT EXISTS session_bookings (
   id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-  session_id VARCHAR(36) NOT NULL REFERENCES training_sessions(id),
+  session_id VARCHAR(36) NOT NULL,
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  enrollment_id VARCHAR(36) REFERENCES program_enrollments(id) ON DELETE SET NULL,
+  enrollment_id VARCHAR(36),
   status TEXT NOT NULL DEFAULT 'active',
   booked_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   booked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -168,9 +190,11 @@ CREATE TABLE IF NOT EXISTS session_bookings (
   checked_in_at TIMESTAMPTZ,
   checked_in_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT session_bookings_session_org_fk FOREIGN KEY (session_id, organization_id) REFERENCES training_sessions(id, organization_id),
+  CONSTRAINT session_bookings_enrollment_org_fk FOREIGN KEY (enrollment_id, organization_id) REFERENCES program_enrollments(id, organization_id),
   CONSTRAINT session_bookings_status_valid CHECK (status IN ('active', 'ended')),
   CONSTRAINT session_bookings_ended_complete CHECK ((status = 'ended') = (ended_at IS NOT NULL) AND (status = 'ended') = (end_reason IS NOT NULL)),
-  CONSTRAINT session_bookings_end_reason_valid CHECK (end_reason IN ('cancelled_by_family', 'session_cancelled', 'removed_by_coach', 'left_organization', 'consent_revoked')),
+  CONSTRAINT session_bookings_end_reason_valid CHECK (end_reason IN ('cancelled_by_family', 'session_cancelled', 'removed_by_coach', 'times_changed', 'left_organization', 'consent_revoked')),
   CONSTRAINT session_bookings_overrides_valid CHECK (overrides <@ ARRAY['over_capacity', 'paused', 'no_parent_email']::text[])
 );
 CREATE UNIQUE INDEX IF NOT EXISTS session_bookings_one_active_uniq ON session_bookings (session_id, athlete_id) WHERE status = 'active';
@@ -245,6 +269,7 @@ CREATE TABLE IF NOT EXISTS session_email_outbox (
   id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_id VARCHAR(36) NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id VARCHAR(36),
   recipient_email TEXT NOT NULL,
   kind TEXT NOT NULL,
   payload JSONB,
@@ -252,9 +277,13 @@ CREATE TABLE IF NOT EXISTS session_email_outbox (
   attempts INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   sent_at TIMESTAMPTZ,
+  gave_up_at TIMESTAMPTZ,
   dedupe_key TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT session_email_outbox_session_org_fk FOREIGN KEY (session_id, organization_id) REFERENCES training_sessions(id, organization_id),
+  CONSTRAINT session_email_outbox_sent_or_gave_up CHECK (sent_at IS NULL OR gave_up_at IS NULL),
   CONSTRAINT session_email_outbox_dedupe_key_unique UNIQUE (dedupe_key)
 );
-CREATE INDEX IF NOT EXISTS session_email_outbox_due_idx ON session_email_outbox (send_at) WHERE sent_at IS NULL;
+CREATE INDEX IF NOT EXISTS session_email_outbox_due_idx ON session_email_outbox (send_at) WHERE sent_at IS NULL AND gave_up_at IS NULL;
+CREATE INDEX IF NOT EXISTS session_email_outbox_session_idx ON session_email_outbox (session_id);
 CREATE INDEX IF NOT EXISTS session_email_outbox_athlete_idx ON session_email_outbox (athlete_id);

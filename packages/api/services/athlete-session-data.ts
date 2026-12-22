@@ -94,9 +94,11 @@ export async function exportAthleteSessionData(athleteId: string) {
   const emails = await db.select({
     id: sessionEmailOutbox.id,
     organizationId: sessionEmailOutbox.organizationId,
+    sessionId: sessionEmailOutbox.sessionId,
     kind: sessionEmailOutbox.kind,
     sendAt: sessionEmailOutbox.sendAt,
     sentAt: sessionEmailOutbox.sentAt,
+    gaveUpAt: sessionEmailOutbox.gaveUpAt,
   })
     .from(sessionEmailOutbox)
     .where(eq(sessionEmailOutbox.athleteId, athleteId));
@@ -111,6 +113,70 @@ export async function exportAthleteSessionData(athleteId: string) {
     waivers: await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, athleteId)),
     emails,
   };
+}
+
+/**
+ * Overlapping enrollments of the two profiles in one program become one: the target's row, a live one if it has a choice.
+ * It is live if either was, and runs from the earlier start to the later end, but never into another enrollment of the
+ * target. If both ended early, the later end and its reason stay. An open weekly time of the enrollment that ended first
+ * gets that end, so joining it to a longer one does not bring it back.
+ */
+async function foldOverlappingEnrollments(tx: Tx, sourceId: string, targetId: string): Promise<void> {
+  const effectiveEnd = (alias: string) => sql.raw(`COALESCE(${alias}.ended_on, ${alias}.end_date)`);
+  for (;;) {
+    const [pair] = await tx.execute<{ source: string; target: string }>(sql`
+      SELECT s.id AS source, t.id AS target
+      FROM program_enrollments s JOIN program_enrollments t ON t.program_id = s.program_id
+        AND daterange(t.start_date, ${effectiveEnd('t')}) && daterange(s.start_date, ${effectiveEnd('s')})
+      WHERE s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}
+      ORDER BY s.start_date, (t.ended_on IS NULL) DESC, t.start_date LIMIT 1`);
+    if (!pair) return;
+    const { source, target } = pair;
+
+    await tx.execute(sql`
+      UPDATE session_standing_spots p SET to_date = GREATEST(p.from_date, ${effectiveEnd('e')})
+      FROM program_enrollments e, program_enrollments o
+      WHERE p.enrollment_id = e.id AND p.to_date IS NULL AND ${effectiveEnd('e')} < ${effectiveEnd('o')}
+        AND ((e.id = ${source} AND o.id = ${target}) OR (e.id = ${target} AND o.id = ${source}))`);
+    // Still both open: they end together, so one row from the earlier date says the same
+    await tx.execute(sql`
+      UPDATE session_standing_spots t SET from_date = LEAST(t.from_date, s.from_date) FROM session_standing_spots s
+      WHERE s.enrollment_id = ${source} AND t.enrollment_id = ${target} AND t.series_id = s.series_id
+        AND s.to_date IS NULL AND t.to_date IS NULL`);
+    await tx.execute(sql`
+      DELETE FROM session_standing_spots s USING session_standing_spots t
+      WHERE s.enrollment_id = ${source} AND t.enrollment_id = ${target} AND t.series_id = s.series_id
+        AND s.to_date IS NULL AND t.to_date IS NULL`);
+
+    // before_end / after_start: the target's neighbouring enrollments in this program, the limits of the joined range
+    await tx.execute(sql`
+      WITH joined AS (
+        SELECT GREATEST(LEAST(s.start_date, t.start_date), n.before_end) AS start_date,
+          LEAST(GREATEST(${effectiveEnd('s')}, ${effectiveEnd('t')}), n.after_start) AS last_day,
+          GREATEST(s.end_date, t.end_date) AS planned_end,
+          s.ended_on IS NULL OR t.ended_on IS NULL AS live,
+          CASE WHEN s.ended_on > t.ended_on THEN s.end_reason ELSE t.end_reason END AS end_reason,
+          ARRAY(SELECT DISTINCT unnest(s.overrides || t.overrides)) AS overrides
+        FROM program_enrollments s, program_enrollments t, LATERAL (
+          SELECT MAX(${effectiveEnd('o')}) FILTER (WHERE o.start_date < t.start_date) AS before_end,
+            MIN(o.start_date) FILTER (WHERE o.start_date > t.start_date) AS after_start
+          FROM program_enrollments o
+          WHERE o.athlete_id = ${targetId} AND o.program_id = t.program_id AND o.id <> t.id AND ${effectiveEnd('o')} > o.start_date
+        ) n
+        WHERE s.id = ${source} AND t.id = ${target}
+      )
+      UPDATE program_enrollments e SET
+        start_date = j.start_date,
+        end_date = CASE WHEN j.live THEN j.last_day ELSE j.planned_end END,
+        ended_on = CASE WHEN j.live THEN NULL ELSE j.last_day END,
+        end_reason = CASE WHEN j.live THEN NULL ELSE j.end_reason END,
+        overrides = j.overrides
+      FROM joined j WHERE e.id = ${target}`);
+
+    await tx.update(sessionStandingSpots).set({ enrollmentId: target }).where(eq(sessionStandingSpots.enrollmentId, source));
+    await tx.update(sessionBookings).set({ enrollmentId: target }).where(eq(sessionBookings.enrollmentId, source));
+    await tx.delete(programEnrollments).where(eq(programEnrollments.id, source));
+  }
 }
 
 /**
@@ -134,22 +200,7 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
   const moved = await tx.update(sessionBookings).set({ athleteId: targetId })
     .where(eq(sessionBookings.athleteId, sourceId)).returning({ id: sessionBookings.id });
 
-  // Overlapping enrollments in one program: fold the source's into the target's, bookings and weekly times included
-  const overlaps = await tx.execute<{ source: string; target: string }>(sql`
-    SELECT DISTINCT ON (s.id) s.id AS source, t.id AS target
-    FROM program_enrollments s JOIN program_enrollments t ON t.program_id = s.program_id
-      AND daterange(t.start_date, COALESCE(t.ended_on, t.end_date)) && daterange(s.start_date, COALESCE(s.ended_on, s.end_date))
-    WHERE s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}
-    ORDER BY s.id, t.start_date`);
-  for (const { source, target } of overlaps) {
-    await tx.execute(sql`
-      DELETE FROM session_standing_spots s USING session_standing_spots t
-      WHERE s.enrollment_id = ${source} AND t.athlete_id = ${targetId} AND t.series_id = s.series_id
-        AND s.to_date IS NULL AND t.to_date IS NULL`);
-    await tx.update(sessionStandingSpots).set({ enrollmentId: target }).where(eq(sessionStandingSpots.enrollmentId, source));
-    await tx.update(sessionBookings).set({ enrollmentId: target }).where(eq(sessionBookings.enrollmentId, source));
-    await tx.delete(programEnrollments).where(eq(programEnrollments.id, source));
-  }
+  await foldOverlappingEnrollments(tx, sourceId, targetId);
   await tx.update(programEnrollments).set({ athleteId: targetId }).where(eq(programEnrollments.athleteId, sourceId));
 
   // Enrollments that do not overlap may both have an open spot in one weekly time: an explicit end date means the same
