@@ -25,3 +25,4 @@ export * from "./eval-reports";
 export * from "./athlete-notes";
 export * from "./athlete-form-reviews";
 export * from "./api-tokens";
+export * from "./session-settings";

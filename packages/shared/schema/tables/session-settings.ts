@@ -1,0 +1,41 @@
+/**
+ * Organization session settings (AM-FEAT-038)
+ *
+ * One row per organization, created on the first save; no row means the defaults (everything off).
+ * CASCADE on organization delete. The SQL migration (0198) must match this definition exactly.
+ */
+
+import { sql } from "drizzle-orm";
+import { pgTable, text, varchar, timestamp, boolean, integer, check } from "drizzle-orm/pg-core";
+import { organizations } from "./core";
+import { SESSION_MESSAGE_DEFAULTS } from "../../session-settings";
+
+export const sessionSettings = pgTable("session_settings", {
+  organizationId: varchar("organization_id", { length: 36 }).primaryKey().references(() => organizations.id, { onDelete: "cascade" }),
+  sessionsEnabled: boolean("sessions_enabled").default(false).notNull(),
+  publicPageEnabled: boolean("public_page_enabled").default(false).notNull(),
+  // Always lowercase (the API lowercases it), so the unique constraint ignores case
+  publicSlug: varchar("public_slug", { length: 60 }).unique(),
+  // IANA name. No default: a guessed zone would shift every session time
+  timeZone: varchar("time_zone", { length: 64 }),
+  websiteUrl: text("website_url"),
+  contactNumber: varchar("contact_number", { length: 30 }),
+  introSentence: varchar("intro_sentence", { length: 200 }),
+  messageNewVisitor: varchar("message_new_visitor", { length: 200 }).default(SESSION_MESSAGE_DEFAULTS.messageNewVisitor).notNull(),
+  messageFull: varchar("message_full", { length: 200 }).default(SESSION_MESSAGE_DEFAULTS.messageFull).notNull(),
+  messageEmpty: varchar("message_empty", { length: 200 }).default(SESSION_MESSAGE_DEFAULTS.messageEmpty).notNull(),
+  evaluationUrl: text("evaluation_url"),
+  waiverUrl: text("waiver_url"),
+  waiverRequired: boolean("waiver_required").default(false).notNull(),
+  waiverCurrentVersion: integer("waiver_current_version").default(1).notNull(),
+  waiverOldestAcceptedVersion: integer("waiver_oldest_accepted_version").default(1).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  waiverVersionsValid: check("session_settings_waiver_versions_valid", sql`${table.waiverOldestAcceptedVersion} >= 1 AND ${table.waiverOldestAcceptedVersion} <= ${table.waiverCurrentVersion}`),
+  enabledNeedsTimeZone: check("session_settings_enabled_needs_time_zone", sql`NOT ${table.sessionsEnabled} OR ${table.timeZone} IS NOT NULL`),
+  publicNeedsSlug: check("session_settings_public_needs_slug", sql`NOT ${table.publicPageEnabled} OR ${table.publicSlug} IS NOT NULL`),
+}));
+
+export type SessionSettings = typeof sessionSettings.$inferSelect;
+export type InsertSessionSettings = typeof sessionSettings.$inferInsert;

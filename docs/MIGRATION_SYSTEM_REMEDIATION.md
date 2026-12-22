@@ -69,6 +69,8 @@
 
 > 0196 (`api_tokens` table for personal API tokens, SHA-256 hash only, CASCADE on user delete; `mcp_enabled`, `mcp_notice_accepted_by`, `mcp_notice_accepted_at` on `organizations`, AM-FEAT-036 MCP server; also re-defines the `audit_logs_action_valid` CHECK as the 0183 list plus `org_mcp_enabled`, `org_mcp_disabled`, `mcp_tool_call`; idempotent; `_down` drops the table and the columns, restores the 0183 list NOT VALID and forgets the tracking row; needs 0183 first) is provisional: renumber at merge if another branch lands 0196 first (file, `_down`, tracking row, this line).
 
+> 0198 (`session_settings`, one row per organization, AM-FEAT-038 session schedule: the Sessions and public page switches, unique public link name, time zone, contact details, messages, waiver link and versions; CASCADE on organization delete; idempotent; `_down` drops the table and forgets the tracking row) is provisional: renumber at merge if another branch lands 0198 first (file, `_down`, test `0198-session-settings`, tracking row, this line). 0197 is reserved for another AM-FEAT-038 PR.
+
 ## Current State (2025-10-30)
 
 ### Overview

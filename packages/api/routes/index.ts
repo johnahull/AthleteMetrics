@@ -45,6 +45,7 @@ import { registerEventResultsRoutes } from "./event-results-routes";
 import { registerEventReportRoutes } from "./event-report-routes";
 import { registerAthleteNoteRoutes } from "./athlete-note-routes";
 import { registerApiTokenRoutes } from "./api-token-routes";
+import { registerSessionSettingsRoutes } from "./session-settings-routes";
 import { registerMcpRoutes } from "../mcp/server";
 import { registerAthleteFormReviewRoutes } from "./athlete-form-review-routes";
 import { registerEvalTemplateRoutes } from "./eval-template-routes";
@@ -235,6 +236,9 @@ export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimit
   registerApiTokenRoutes(app);
   registerMcpRoutes(app);
   registerAthleteFormReviewRoutes(app, { uploadLimiter });
+
+  // Session schedule: organization settings (AM-FEAT-038)
+  registerSessionSettingsRoutes(app);
 
   // LLM export route (athlete → Markdown/JSON for paste-into-LLM program design)
   registerLlmExportRoutes(app);

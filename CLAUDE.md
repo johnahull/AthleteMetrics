@@ -699,6 +699,15 @@ A status chip (Ahead / Near average / Behind) and one status sentence on each re
 
 **Key files:** `packages/api/mcp/{server,tools,access}.ts`, `services/api-token-service.ts`, `middleware/api-token-auth.ts`, `routes/api-token-routes.ts`, `services/measurement-create-auth.ts` (shared with `POST /api/measurements`), `services/athlete-note-service.ts`, `lib/api-token-revocation.ts`, `migrations/0196_add_api_tokens.sql` (number provisional; renumber at merge). Web: API tokens card, MCP switch in org-admin settings, `/pending-ai-entries`. Tests: `tests/integration/{api-tokens,mcp-server,measurement-bulk-verify-coach}.test.ts`, `tests/e2e/api-tokens-crud.spec.ts` (run locally until #490).
 
+### Session Schedule (AM-FEAT-038)
+Sessions that athletes sign up for, separate from Events. Built so far: the organization settings and the API gate (no session routes or public page yet). Spec: `bta-business/specs/AM-FEAT-038_session-schedule-signup.md`.
+
+**Rule: every session route must use `requireSessionsEnabled((req) => organizationId)` (`packages/api/middleware/require-sessions-enabled.ts`) with the organization of the ROW, plus its own role check.** It answers 404 when the row is unknown, Sessions is off, or the organization is deactivated. The public page must also check `publicPageEnabled`.
+
+**Settings (`session_settings`, one row per organization, no row = defaults, everything off):** `GET` / `PUT /api/organizations/:id/session-settings`, org admin of that organization (`hasOrgRole`) or site admin, otherwise 404. `PUT` replaces every setting; Sessions needs a time zone and the public page needs a link name (also DB CHECKs). Waiver versions change only through `POST .../waiver-versions` (`everyoneMustSignAgain`); a signed waiver counts when its version is at least `waiverOldestAcceptedVersion`.
+
+**Key files:** `packages/shared/session-settings.ts` (Zod, used by form and API), `schema/tables/session-settings.ts`, `migrations/0198_add_session_settings.sql` (number provisional; renumber at merge), `packages/api/routes/session-settings-routes.ts`, web `components/sessions/SessionSettingsCard.tsx`. Tests: `tests/integration/session-settings.test.ts`, `tests/e2e/session-settings.spec.ts` (run locally until #490).
+
 ### Data Import/Export
 - CSV import with comprehensive validation and preview
 - Support for matching existing players or creating new ones

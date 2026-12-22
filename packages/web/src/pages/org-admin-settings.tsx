@@ -6,6 +6,7 @@
  * - Membership Settings (join codes, public directory)
  * - Coaches & Administrators management
  * - User invitations and role management
+ * - Session schedule settings (AM-FEAT-038)
  * - Push Notification Settings
  *
  * Note: Metrics Configuration has been moved to the dedicated Metrics page
@@ -34,6 +35,7 @@ import {
   Globe, CheckCircle, Pencil, X, Dices, Bell, Palette
 } from "lucide-react";
 import { McpAccessCard } from "@/components/api-tokens/McpAccessCard";
+import { SessionSettingsCard } from "@/components/sessions/SessionSettingsCard";
 import { OrgNotificationSettingsCard } from "@/components/notifications/org-notification-settings-card";
 import { Link } from "wouter";
 import { useForm } from "react-hook-form";
@@ -1337,6 +1339,8 @@ export default function OrgAdminSettings() {
           </div>
         </CardContent>
       </Card>
+
+      <SessionSettingsCard organizationId={organizationId!} />
 
       <McpAccessCard organizationId={organizationId!} mcpEnabled={organization.mcpEnabled ?? false} />
 
