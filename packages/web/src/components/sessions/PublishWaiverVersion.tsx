@@ -4,7 +4,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
-import { usePublishWaiverVersion } from "@/lib/session-settings-api";
+import type { ApiError } from "@/lib/api";
+import { isStale, usePublishWaiverVersion } from "@/lib/session-settings-api";
 
 /** Publishes the next waiver version; the admin must choose whether earlier signatures still count (AM-FEAT-038, O3) */
 export function PublishWaiverVersion({ organizationId, currentVersion, oldestAcceptedVersion }: {
@@ -14,18 +15,22 @@ export function PublishWaiverVersion({ organizationId, currentVersion, oldestAcc
   const publish = usePublishWaiverVersion(organizationId);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
+  // The version the admin saw when opening the dialog, also if a newer one loads behind it
+  const [seenVersion, setSeenVersion] = useState(currentVersion);
 
   const start = () => {
     setChoice("");
+    setSeenVersion(currentVersion);
     setOpen(true);
   };
 
   const confirm = async () => {
     try {
-      const saved = await publish.mutateAsync(choice === "everyone");
+      const saved = await publish.mutateAsync({ everyoneMustSignAgain: choice === "everyone", expectedCurrentVersion: seenVersion });
       setOpen(false);
       toast({ title: `Waiver version ${saved.waiverCurrentVersion} published` });
     } catch (err) {
+      if (isStale(err as ApiError)) setOpen(false);
       toast({ title: "Waiver version not published", description: (err as Error).message, variant: "destructive" });
     }
   };
@@ -45,7 +50,7 @@ export function PublishWaiverVersion({ organizationId, currentVersion, oldestAcc
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Publish waiver version {currentVersion + 1}?</DialogTitle>
+            <DialogTitle>Publish waiver version {seenVersion + 1}?</DialogTitle>
             <DialogDescription>
               Do this after you change the waiver text. If the waiver link changed, save it first. This cannot be undone.
             </DialogDescription>
@@ -62,7 +67,7 @@ export function PublishWaiverVersion({ organizationId, currentVersion, oldestAcc
           </RadioGroup>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="button" onClick={confirm} disabled={!choice || publish.isPending}>Publish version {currentVersion + 1}</Button>
+            <Button type="button" onClick={confirm} disabled={!choice || publish.isPending}>Publish version {seenVersion + 1}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

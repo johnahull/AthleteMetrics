@@ -19,12 +19,12 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { requireSessionsEnabled } from '../../packages/api/middleware/require-sessions-enabled';
 import { auditLogs, organizations, sessionSettings, userOrganizations, users } from '@shared/schema';
-import { DEFAULT_SESSION_SETTINGS } from '@shared/session-settings';
+import { DEFAULT_SESSION_SETTINGS, SETTINGS_NEVER_SAVED } from '@shared/session-settings';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -69,13 +69,21 @@ const as = async (who: any) => {
   }
   return cookies[who.id];
 };
+const UUID = /^[0-9a-f-]{36}$/;
 const url = (org: string) => `/api/organizations/${org}/session-settings`;
 const get = async (who: any, org: string) => request(app).get(url(org)).set('Cookie', await as(who));
-const put = async (who: any, org: string, over: Record<string, unknown> = {}) =>
-  request(app).put(url(org)).set('Cookie', await as(who)).send({ ...DEFAULT_SESSION_SETTINGS, ...over });
-const publish = async (who: any, org: string, body: Record<string, unknown>) =>
-  request(app).post(`${url(org)}/waiver-versions`).set('Cookie', await as(who)).send(body);
 const stored = async (org: string) => (await db.select().from(sessionSettings).where(eq(sessionSettings.organizationId, org)))[0];
+// Both send what a client that has just loaded the page would send; a test passes updatedAt / expectedCurrentVersion to be stale
+const put = async (who: any, org: string, over: Record<string, unknown> = {}) => {
+  const updatedAt = (UUID.test(org) && (await stored(org))?.updatedAt.toISOString()) || SETTINGS_NEVER_SAVED;
+  return request(app).put(url(org)).set('Cookie', await as(who)).send({ ...DEFAULT_SESSION_SETTINGS, updatedAt, ...over });
+};
+const publish = async (who: any, org: string, body: Record<string, unknown>) => {
+  const expectedCurrentVersion = (UUID.test(org) && (await stored(org))?.waiverCurrentVersion) || 1;
+  return request(app).post(`${url(org)}/waiver-versions`).set('Cookie', await as(who)).send({ expectedCurrentVersion, ...body });
+};
+const audits = async (org: string) =>
+  (await db.select().from(auditLogs).where(eq(auditLogs.resourceId, org))).map((r) => ({ action: r.action, userId: r.userId, ...JSON.parse(r.details!) }));
 
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
@@ -104,6 +112,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await db.delete(sessionSettings).where(inArray(sessionSettings.organizationId, orgIds));
+  await db.delete(auditLogs).where(inArray(auditLogs.resourceId, orgIds));
 });
 
 afterAll(async () => {
@@ -137,12 +146,27 @@ describe('access', () => {
       expect((await publish(u.siteadmin, id, { everyoneMustSignAgain: true })).status).toBe(404);
     }
   });
+
+  it('a deactivated organization: 404 for its org admin, still open to a site admin', async () => {
+    await storage.deactivateOrganization(orgB);
+    try {
+      expect((await get(u.orgadmin, orgB)).status).toBe(404);
+      expect((await put(u.orgadmin, orgB)).status).toBe(404);
+      expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: true })).status).toBe(404);
+      expect(await stored(orgB)).toBeUndefined();
+      expect((await get(u.siteadmin, orgB)).status).toBe(200);
+      expect((await put(u.siteadmin, orgB)).status).toBe(200);
+      expect((await publish(u.siteadmin, orgB, { everyoneMustSignAgain: true })).status).toBe(200);
+    } finally {
+      await storage.reactivateOrganization(orgB);
+    }
+  });
 });
 
 describe('read and save', () => {
   it('returns the defaults, everything off, before anything is saved', async () => {
     const res = await get(u.orgadmin, orgB);
-    expect(res.body).toEqual({ ...DEFAULT_SESSION_SETTINGS, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1 });
+    expect(res.body).toEqual({ ...DEFAULT_SESSION_SETTINGS, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1, updatedAt: SETTINGS_NEVER_SAVED });
     expect(await stored(orgB)).toBeUndefined();
   });
 
@@ -153,7 +177,7 @@ describe('read and save', () => {
       messageNewVisitor: 'New?', messageFull: 'Full.', messageEmpty: 'None yet.',
       evaluationUrl: 'https://example.com/eval', waiverUrl: 'https://example.com/waiver', waiverRequired: true,
     };
-    expect((await put(u.orgadmin, orgB, values)).body).toEqual({ ...values, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1 });
+    expect((await put(u.orgadmin, orgB, values)).body).toEqual({ ...values, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1, updatedAt: expect.any(String) });
     expect((await put(u.orgadmin, orgB, { ...values, messageFull: 'No room.' })).status).toBe(200);
     expect((await get(u.orgadmin, orgB)).body).toMatchObject({ ...values, messageFull: 'No room.' });
     expect(await db.select().from(sessionSettings).where(eq(sessionSettings.organizationId, orgB))).toHaveLength(1);
@@ -178,14 +202,96 @@ describe('read and save', () => {
 
   it('audits which settings changed, without their values', async () => {
     await put(u.orgadmin, orgB, { sessionsEnabled: true, timeZone: 'America/Chicago' });
-    const rows = await db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.orgadmin.id), eq(auditLogs.resourceId, orgB)));
-    const details = rows.map((r) => JSON.parse(r.details!));
-    expect(rows.every((r) => r.action === 'organization_updated')).toBe(true);
-    expect(details).toContainEqual({ section: 'session_settings', changedFields: ['sessionsEnabled', 'timeZone'], sessionsEnabled: true, publicPageEnabled: false });
+    expect(await audits(orgB)).toEqual([{
+      action: 'organization_updated', userId: u.orgadmin.id, section: 'session_settings',
+      changedFields: ['sessionsEnabled', 'timeZone'], sessionsEnabled: true, publicPageEnabled: false,
+    }]);
+  });
+});
+
+describe('a stale save', () => {
+  it('409 and no change when someone else saved after the page was loaded', async () => {
+    const loaded = (await get(u.orgadmin, orgB)).body.updatedAt;
+    const first = await put(u.siteadmin, orgB, { updatedAt: loaded, introSentence: 'Theirs' });
+    expect(first.status).toBe(200);
+    const stale = await put(u.orgadmin, orgB, { updatedAt: loaded, introSentence: 'Mine' });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ code: 'stale', message: expect.stringMatching(/reload/i) });
+    expect((await stored(orgB)).introSentence).toBe('Theirs');
+    expect(await audits(orgB)).toHaveLength(1);
+
+    // The value a save returns is good for the next save
+    const second = await put(u.siteadmin, orgB, { updatedAt: first.body.updatedAt, introSentence: 'Again' });
+    expect(second.status).toBe(200);
+    expect(second.body.updatedAt).not.toBe(first.body.updatedAt);
+  });
+
+  it('of several saves at once from the same page load, exactly one wins, with and without a stored row', async () => {
+    for (let round = 0; round < 2; round++) {
+      const { updatedAt } = (await get(u.orgadmin, orgB)).body;
+      const results = await Promise.all(['a', 'b', 'c', 'd'].map((introSentence) => put(u.orgadmin, orgB, { updatedAt, introSentence: `${introSentence}${round}` })));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409, 409]);
+    }
+  });
+
+  it('works on a row whose time the database set, with microseconds', async () => {
+    await db.insert(sessionSettings).values({ organizationId: orgB });
+    const { updatedAt } = (await get(u.orgadmin, orgB)).body;
+    expect((await put(u.orgadmin, orgB, { updatedAt })).status).toBe(200);
+  });
+
+  it('400 without updatedAt or with something that is not a time', async () => {
+    for (const updatedAt of [undefined, null, 'yesterday']) expect((await put(u.orgadmin, orgB, { updatedAt })).status).toBe(400);
   });
 });
 
 describe('waiver versions', () => {
+  it('a repeated publish is refused: one version, one audit row', async () => {
+    const body = { everyoneMustSignAgain: true, expectedCurrentVersion: 1 };
+    expect((await publish(u.orgadmin, orgB, body)).status).toBe(200);
+    const again = await publish(u.orgadmin, orgB, body);
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ code: 'stale' });
+    expect(await stored(orgB)).toMatchObject({ waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 });
+    expect(await audits(orgB)).toEqual([{
+      action: 'organization_updated', userId: u.orgadmin.id, section: 'session_settings', waiverCurrentVersion: 2, everyoneMustSignAgain: true,
+    }]);
+  });
+
+  it('of several publishes at once, exactly one wins, with and without a stored row', async () => {
+    for (const expectedCurrentVersion of [1, 2]) {
+      const results = await Promise.all([1, 2, 3, 4].map(() => publish(u.orgadmin, orgB, { everyoneMustSignAgain: false, expectedCurrentVersion })));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409, 409]);
+      expect((await stored(orgB)).waiverCurrentVersion).toBe(expectedCurrentVersion + 1);
+    }
+    expect(await audits(orgB)).toHaveLength(2);
+  });
+
+  it('409 for a wrong version before anything is stored, and nothing is written', async () => {
+    expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: true, expectedCurrentVersion: 5 })).status).toBe(409);
+    expect(await stored(orgB)).toBeUndefined();
+  });
+
+  it('nothing is published when the audit row cannot be written', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await db.execute(sql`ALTER TABLE audit_logs ADD CONSTRAINT sset_no_audit CHECK (resource_id <> ${sql.raw(`'${orgB}'`)}) NOT VALID`);
+    try {
+      expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: true })).status).toBe(500);
+      expect(await stored(orgB)).toBeUndefined();
+    } finally {
+      await db.execute(sql`ALTER TABLE audit_logs DROP CONSTRAINT sset_no_audit`);
+      spy.mockRestore();
+    }
+  });
+
+  it('publishing does not make an open settings form stale', async () => {
+    const { updatedAt } = (await get(u.orgadmin, orgB)).body;
+    expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: false })).body.updatedAt).toBe(updatedAt);
+    const save = await put(u.orgadmin, orgB, { updatedAt });
+    expect(save.status).toBe(200);
+    expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: false })).body.updatedAt).toBe(save.body.updatedAt);
+  });
+
   it('publishing without re-signing keeps the oldest accepted version; with re-signing raises it', async () => {
     expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: false })).body).toMatchObject({ waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 1 });
     expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: true })).body).toMatchObject({ waiverCurrentVersion: 3, waiverOldestAcceptedVersion: 3 });

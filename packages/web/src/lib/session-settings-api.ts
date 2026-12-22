@@ -2,10 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SessionSettingsInput, SessionSettingsView } from "@shared/session-settings";
-import { apiClient } from "@/lib/api";
+import { apiClient, type ApiError } from "@/lib/api";
 
 const endpoint = (organizationId: string) => `/organizations/${organizationId}/session-settings`;
 const queryKey = (organizationId: string) => [`/api${endpoint(organizationId)}`];
+
+/** 409 because the settings or waiver version changed after they were loaded, not because of a taken link name */
+export const isStale = (error: ApiError) => error.status === 409 && error.details?.code === "stale";
 
 export function useSessionSettings(organizationId: string) {
   return useQuery({
@@ -17,7 +20,7 @@ export function useSessionSettings(organizationId: string) {
 export function useSaveSessionSettings(organizationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (settings: SessionSettingsInput) => apiClient.put<SessionSettingsView>(endpoint(organizationId), settings),
+    mutationFn: (settings: SessionSettingsInput & { updatedAt: string }) => apiClient.put<SessionSettingsView>(endpoint(organizationId), settings),
     onSuccess: (saved) => queryClient.setQueryData(queryKey(organizationId), saved),
   });
 }
@@ -25,8 +28,10 @@ export function useSaveSessionSettings(organizationId: string) {
 export function usePublishWaiverVersion(organizationId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (everyoneMustSignAgain: boolean) =>
-      apiClient.post<SessionSettingsView>(`${endpoint(organizationId)}/waiver-versions`, { everyoneMustSignAgain }),
+    mutationFn: (body: { everyoneMustSignAgain: boolean; expectedCurrentVersion: number }) =>
+      apiClient.post<SessionSettingsView>(`${endpoint(organizationId)}/waiver-versions`, body),
     onSuccess: (saved) => queryClient.setQueryData(queryKey(organizationId), saved),
+    // Someone else may have published: show the version that is current now
+    onError: () => queryClient.invalidateQueries({ queryKey: queryKey(organizationId) }),
   });
 }

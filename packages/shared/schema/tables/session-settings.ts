@@ -30,6 +30,7 @@ export const sessionSettings = pgTable("session_settings", {
   waiverCurrentVersion: integer("waiver_current_version").default(1).notNull(),
   waiverOldestAcceptedVersion: integer("waiver_oldest_accepted_version").default(1).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Last save of the settings, used to refuse a stale save; publishing a waiver version leaves it alone
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ({
   waiverVersionsValid: check("session_settings_waiver_versions_valid", sql`${table.waiverOldestAcceptedVersion} >= 1 AND ${table.waiverOldestAcceptedVersion} <= ${table.waiverCurrentVersion}`),

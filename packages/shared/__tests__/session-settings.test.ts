@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   DEFAULT_SESSION_SETTINGS,
   SESSION_MESSAGE_DEFAULTS,
@@ -40,6 +40,13 @@ describe("sessionSettingsSchema", () => {
     }
   });
 
+  it("checks links without URL.canParse, which older phones lack", () => {
+    const spy = vi.spyOn(URL, "canParse").mockImplementation(() => { throw new TypeError("URL.canParse is not a function"); });
+    expect(errorPaths({ websiteUrl: "https://example.com" })).toEqual([]);
+    expect(errorPaths({ websiteUrl: "https://" })).toContain("websiteUrl");
+    spy.mockRestore();
+  });
+
   it("the link name is lowercase letters, digits and single hyphens, 3 to 60 characters", () => {
     expect(parse({ publicSlug: "Big-Time-Athletes" }).data!.publicSlug).toBe("big-time-athletes");
     for (const bad of ["ab", "a".repeat(61), "-abc", "abc-", "a--b", "a b c", "a/b/c", "a_b_c", "ünique", "a.b.c"]) {
@@ -72,9 +79,13 @@ describe("sessionSettingsSchema", () => {
 });
 
 describe("publishWaiverVersionSchema", () => {
-  it("the sign-again choice is required and nothing else is accepted", () => {
-    expect(publishWaiverVersionSchema.safeParse({ everyoneMustSignAgain: false }).success).toBe(true);
-    for (const bad of [{}, { everyoneMustSignAgain: "yes" }, { everyoneMustSignAgain: true, version: 7 }]) {
+  it("the sign-again choice and the expected version are required and nothing else is accepted", () => {
+    const ok = { everyoneMustSignAgain: false, expectedCurrentVersion: 1 };
+    expect(publishWaiverVersionSchema.safeParse(ok).success).toBe(true);
+    for (const bad of [
+      {}, { everyoneMustSignAgain: true }, { expectedCurrentVersion: 1 }, { ...ok, everyoneMustSignAgain: "yes" }, { ...ok, version: 7 },
+      { ...ok, expectedCurrentVersion: 0 }, { ...ok, expectedCurrentVersion: 1.5 }, { ...ok, expectedCurrentVersion: 2 ** 31 },
+    ]) {
       expect(publishWaiverVersionSchema.safeParse(bad).success).toBe(false);
     }
   });

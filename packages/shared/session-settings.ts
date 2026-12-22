@@ -16,7 +16,13 @@ export const SESSION_MESSAGE_DEFAULTS = {
 
 function isHttpUrl(value: string): boolean {
   // The "//" is checked too: "https:example.com" parses, but a browser treats it as a relative link
-  return /^https?:\/\//i.test(value) && URL.canParse(value);
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    new URL(value); // not URL.canParse: older phones lack it
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** An IANA name. Intl also takes offsets ("+05:00") and abbreviations ("EST"), which do not follow clock changes. */
@@ -80,12 +86,21 @@ export const DEFAULT_SESSION_SETTINGS: SessionSettingsInput = {
   waiverRequired: false,
 };
 
+/** updatedAt of settings nobody has saved yet, also when only a waiver version was published */
+export const SETTINGS_NEVER_SAVED = "1970-01-01T00:00:00.000Z";
+
 /** A new waiver version is published on its own, never by saving the settings */
-export const publishWaiverVersionSchema = z.object({ everyoneMustSignAgain: z.boolean() }).strict();
+export const publishWaiverVersionSchema = z.object({
+  everyoneMustSignAgain: z.boolean(),
+  /** The version the admin saw: a retry or a second admin is refused instead of publishing twice */
+  expectedCurrentVersion: z.number().int().min(1).max(2 ** 31 - 2),
+}).strict();
 
 /** The settings as the API returns them */
 export interface SessionSettingsView extends SessionSettingsInput {
   waiverCurrentVersion: number;
   /** A signed waiver counts when its version is this or later */
   waiverOldestAcceptedVersion: number;
+  /** When the settings were last saved; publishing a waiver version does not change it. A save must send it back. */
+  updatedAt: string;
 }

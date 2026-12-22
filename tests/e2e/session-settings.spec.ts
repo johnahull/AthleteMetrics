@@ -58,6 +58,6 @@ test('an admin saves the session settings and publishes a waiver version', async
     await expect(card.getByText('Only this version counts as signed.')).toBeVisible();
   } finally {
     // Waiver versions only go up, so that one change stays
-    await page.request.put(api, { data: original });
+    await page.request.put(api, { data: { ...original, updatedAt: (await (await page.request.get(api)).json()).updatedAt } });
   }
 });

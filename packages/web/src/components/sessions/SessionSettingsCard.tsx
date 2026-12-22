@@ -1,4 +1,4 @@
-import type { HTMLInputTypeAttribute } from "react";
+import { useState, type HTMLInputTypeAttribute } from "react";
 import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { useSaveSessionSettings, useSessionSettings } from "@/lib/session-settings-api";
+import { isStale, useSaveSessionSettings, useSessionSettings } from "@/lib/session-settings-api";
 import { TIMEZONES } from "@/lib/timezones";
 import { PublishWaiverVersion } from "./PublishWaiverVersion";
 
@@ -25,8 +25,8 @@ type FormControlType = Control<FormInput, unknown, SessionSettingsInput>;
 type SwitchName = "sessionsEnabled" | "publicPageEnabled" | "waiverRequired";
 type TextName = Exclude<keyof FormInput, SwitchName | "timeZone">;
 
-/** The settings the form edits: everything the API returns except the waiver versions */
-const formValues = ({ waiverCurrentVersion, waiverOldestAcceptedVersion, ...values }: SessionSettingsView): FormInput => values;
+/** The settings the form edits: everything the API returns except the waiver versions and the time of the last save */
+const formValues = ({ waiverCurrentVersion, waiverOldestAcceptedVersion, updatedAt, ...values }: SessionSettingsView): FormInput => values;
 
 function SwitchField({ control, name, label, description }: { control: FormControlType; name: SwitchName; label: string; description: string }) {
   return (
@@ -77,13 +77,22 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
     defaultValues: formValues(settings),
   });
   const { control } = form;
+  // What the form was filled from. settings can be newer (a refetch or a publish), and saving with its updatedAt
+  // would overwrite changes this form never showed.
+  const [loaded, setLoaded] = useState(settings);
 
   const onSubmit = async (values: SessionSettingsInput) => {
     try {
-      form.reset(formValues(await save.mutateAsync(values)));
+      const saved = await save.mutateAsync({ ...values, updatedAt: loaded.updatedAt });
+      setLoaded(saved);
+      form.reset(formValues(saved));
       toast({ title: "Session settings saved" });
     } catch (err) {
       const error = err as ApiError;
+      if (isStale(error)) {
+        form.setError("root", { message: error.message });
+        return;
+      }
       if (error.status === 409) {
         form.setError("publicSlug", { message: error.message }, { shouldFocus: true });
         return;
@@ -94,66 +103,74 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="space-y-8">
-        <div className="space-y-4">
-          <SwitchField control={control} name="sessionsEnabled" label="Sessions" description="Publish sessions and let athletes sign up. Separate from Events." />
-          <FormField
-            control={control}
-            name="timeZone"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Time zone</FormLabel>
-                <Select value={field.value ?? ""} onValueChange={field.onChange}>
-                  <FormControl>
-                    <SelectTrigger ref={field.ref} onBlur={field.onBlur}>
-                      <SelectValue placeholder="Choose a time zone" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {TIMEZONES.map((tz) => <SelectItem key={tz.value} value={tz.value}>{tz.label}</SelectItem>)}
-                    {/* A zone set through the API stays visible */}
-                    {settings.timeZone && !TIMEZONES.some((tz) => tz.value === settings.timeZone) && (
-                      <SelectItem value={settings.timeZone}>{settings.timeZone}</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-                <FormDescription>Session times are shown in this time zone.</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <fieldset className="space-y-4">
-          <legend className="text-base font-semibold">Public page</legend>
-          <SwitchField control={control} name="publicPageEnabled" label="Public page" description="Show the schedule to people without an account. It needs Sessions on." />
-          <TextField control={control} name="publicSlug" label="Link name" maxLength={SESSION_SLUG_MAX} description="The last part of your public link, for example big-time-athletes. Changing it breaks links you already shared." />
-          <TextField control={control} name="introSentence" label="One sentence about you" maxLength={SESSION_TEXT_MAX} />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <TextField control={control} name="websiteUrl" label="Website" type="url" maxLength={SESSION_URL_MAX} />
-            <TextField control={control} name="contactNumber" label="Contact number" type="tel" maxLength={SESSION_PHONE_MAX} />
+      <form onSubmit={form.handleSubmit(onSubmit)} noValidate>
+        <fieldset disabled={save.isPending} className="min-w-0 space-y-8">
+          <div className="space-y-4">
+            <SwitchField control={control} name="sessionsEnabled" label="Sessions" description="Publish sessions and let athletes sign up. Separate from Events." />
+            <FormField
+              control={control}
+              name="timeZone"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Time zone</FormLabel>
+                  <Select value={field.value ?? ""} onValueChange={field.onChange} disabled={save.isPending}>
+                    <FormControl>
+                      <SelectTrigger ref={field.ref} onBlur={field.onBlur}>
+                        <SelectValue placeholder="Choose a time zone" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {TIMEZONES.map((tz) => <SelectItem key={tz.value} value={tz.value}>{tz.label}</SelectItem>)}
+                      {/* A zone set through the API stays visible */}
+                      {loaded.timeZone && !TIMEZONES.some((tz) => tz.value === loaded.timeZone) && (
+                        <SelectItem value={loaded.timeZone}>{loaded.timeZone}</SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                  <FormDescription>Session times are shown in this time zone.</FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </div>
-        </fieldset>
 
-        <fieldset className="space-y-4">
-          <legend className="text-base font-semibold">Messages</legend>
-          <TextField control={control} name="messageNewVisitor" label="For new visitors" maxLength={SESSION_TEXT_MAX} />
-          <TextField control={control} name="evaluationUrl" label="Evaluation link" type="url" maxLength={SESSION_URL_MAX} description="Where new visitors go to start." />
-          <TextField control={control} name="messageFull" label="When a session is full" maxLength={SESSION_TEXT_MAX} />
-          <TextField control={control} name="messageEmpty" label="When nothing is scheduled" maxLength={SESSION_TEXT_MAX} />
-        </fieldset>
+          <fieldset className="space-y-4">
+            <legend className="text-base font-semibold">Public page</legend>
+            <SwitchField control={control} name="publicPageEnabled" label="Public page" description="Show the schedule to people without an account. It needs Sessions on." />
+            <TextField control={control} name="publicSlug" label="Link name" maxLength={SESSION_SLUG_MAX} description="The last part of your public link, for example big-time-athletes. Changing it breaks links you already shared." />
+            <TextField control={control} name="introSentence" label="One sentence about you" maxLength={SESSION_TEXT_MAX} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <TextField control={control} name="websiteUrl" label="Website" type="url" maxLength={SESSION_URL_MAX} />
+              <TextField control={control} name="contactNumber" label="Contact number" type="tel" maxLength={SESSION_PHONE_MAX} />
+            </div>
+          </fieldset>
 
-        <fieldset className="space-y-4">
-          <legend className="text-base font-semibold">Waiver</legend>
-          <SwitchField control={control} name="waiverRequired" label="Waiver required for check-in" description="An athlete without a waiver on file cannot be checked in." />
-          <TextField control={control} name="waiverUrl" label="Waiver link" type="url" maxLength={SESSION_URL_MAX} />
-          <PublishWaiverVersion organizationId={organizationId} currentVersion={settings.waiverCurrentVersion} oldestAcceptedVersion={settings.waiverOldestAcceptedVersion} />
-        </fieldset>
+          <fieldset className="space-y-4">
+            <legend className="text-base font-semibold">Messages</legend>
+            <TextField control={control} name="messageNewVisitor" label="For new visitors" maxLength={SESSION_TEXT_MAX} />
+            <TextField control={control} name="evaluationUrl" label="Evaluation link" type="url" maxLength={SESSION_URL_MAX} description="Where new visitors go to start." />
+            <TextField control={control} name="messageFull" label="When a session is full" maxLength={SESSION_TEXT_MAX} />
+            <TextField control={control} name="messageEmpty" label="When nothing is scheduled" maxLength={SESSION_TEXT_MAX} />
+          </fieldset>
 
-        <Button type="submit" className="w-full sm:w-auto" disabled={save.isPending}>
-          {save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-          Save session settings
-        </Button>
+          <fieldset className="space-y-4">
+            <legend className="text-base font-semibold">Waiver</legend>
+            <SwitchField control={control} name="waiverRequired" label="Waiver required for check-in" description="An athlete without a waiver on file cannot be checked in." />
+            <TextField control={control} name="waiverUrl" label="Waiver link" type="url" maxLength={SESSION_URL_MAX} />
+            <PublishWaiverVersion organizationId={organizationId} currentVersion={settings.waiverCurrentVersion} oldestAcceptedVersion={settings.waiverOldestAcceptedVersion} />
+          </fieldset>
+
+          {form.formState.errors.root && (
+            <Alert variant="destructive">
+              <AlertDescription>{form.formState.errors.root.message}</AlertDescription>
+            </Alert>
+          )}
+
+          <Button type="submit" className="w-full sm:w-auto" disabled={save.isPending}>
+            {save.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+            Save session settings
+          </Button>
+        </fieldset>
       </form>
     </Form>
   );
