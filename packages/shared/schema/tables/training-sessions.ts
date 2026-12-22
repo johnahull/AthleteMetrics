@@ -319,6 +319,8 @@ export const waiverRecords = pgTable("waiver_records", {
   signedOn: date("signed_on").notNull(),
   waiverVersion: integer("waiver_version").notNull(),
   copyLocation: text("copy_location").notNull(),
+  // A parent or guardian signed. False: the athlete did, which counts only if they were an adult on signed_on
+  signedByGuardian: boolean("signed_by_guardian").default(false).notNull(),
   markedBy: actor("marked_by"),
   createdAt: createdAt(),
   voidedAt: instant("voided_at"),

@@ -20,6 +20,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
 import {
   athleteSafetyInfo, auditLogs, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory,
   sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
@@ -236,7 +237,7 @@ describe('pause and group', () => {
     const res = await list(u.coach);
     expect(res.status).toBe(200);
     const byId = Object.fromEntries(res.body.athletes.map((a: any) => [a.athleteId, a.status]));
-    expect(byId).toEqual({ [u.minor.id]: 'paused', [u.adult.id]: 'cleared', [u.nodob.id]: 'cleared', [u.teammate.id]: 'cleared', [u.mixed.id]: 'cleared' });
+    expect(byId).toEqual({ [u.minor.id]: 'paused', [u.adult.id]: 'cleared', [u.nodob.id]: 'needs_age_group', [u.teammate.id]: 'cleared', [u.mixed.id]: 'cleared' });
     for (const tag of ['minor', 'parent']) expect((await list(u[tag])).status).toBe(404);
   });
 });
@@ -248,7 +249,7 @@ describe('waivers', () => {
     const { waiver } = (await view(u.orgadmin, u.minor)).coach;
     expect(waiver.onFile).toBe(true);
     expect(waiver.records).toEqual([{
-      id: expect.any(String), signerName: 'Pat Parent', signedOn: '2026-01-10', waiverVersion: 1, copyLocation: 'Drive/Pat',
+      id: expect.any(String), signerName: 'Pat Parent', signedOn: '2026-01-10', waiverVersion: 1, copyLocation: 'Drive/Pat', signedByGuardian: true,
       markedByName: 'Test coach', createdAt: expect.any(String), voidedAt: null, voidedByName: null,
     }]);
     const [row] = await history(u.minor);
@@ -280,10 +281,30 @@ describe('waivers', () => {
 
   it('400 on a missing field, an impossible date or a date in the future', async () => {
     const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-    for (const bad of [{ signerName: ' ' }, { copyLocation: '' }, { signedOn: '2026-02-30' }, { signedOn: future }, { waiverVersion: 0 }, { extra: 1 }]) {
+    for (const bad of [{ signerName: ' ' }, { copyLocation: '' }, { signedOn: '2026-02-30' }, { signedOn: future }, { signedOn: '2011-04-30' }, { signedOn: '0202-01-10' }, { waiverVersion: 0 }, { extra: 1 }]) {
       expect((await mark(u.coach, u.minor, bad)).status).toBe(400);
     }
     expect(await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, u.minor.id))).toEqual([]);
+  });
+
+  it('refuses the same waiver twice, also at once; a different or voided one is no duplicate', async () => {
+    const both = await Promise.all([mark(u.coach, u.minor), mark(u.orgadmin, u.minor)]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await mark(u.coach, u.minor)).status).toBe(409);
+    expect((await mark(u.coach, u.minor, { signedOn: '2026-01-11' })).status).toBe(201);
+    await voidWaiver(u.coach, u.minor, both.find((r) => r.status === 201)!.body.id);
+    expect((await mark(u.coach, u.minor)).status).toBe(201);
+  });
+
+  it('an own signature stops counting when the birth date turns out to be a minor\'s', async () => {
+    await mark(u.coach, u.adult, { signedByGuardian: false });
+    expect((await view(u.coach, u.adult)).coach.waiver.onFile).toBe(true);
+    await db.update(users).set({ birthDate: '2012-01-01' }).where(eq(users.id, u.adult.id));
+    try {
+      expect((await view(u.coach, u.adult)).coach.waiver.onFile).toBe(false);
+    } finally {
+      await db.update(users).set({ birthDate: '1990-01-01' }).where(eq(users.id, u.adult.id));
+    }
   });
 
   it('voids once, keeps the record, and refuses the record of another athlete', async () => {
@@ -359,10 +380,33 @@ describe('safety info', () => {
     expect(statuses.sort()).toEqual([200, 409]);
   });
 
-  it('writes nothing to the session history or the audit log', async () => {
-    await saveSafety(u.coach, u.minor);
+  it('audits who edited it and when, without values, and only when it was saved', async () => {
+    const audits = () => db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.parent.id), eq(auditLogs.resourceId, u.minor.id)));
+    await db.delete(auditLogs).where(eq(auditLogs.resourceId, u.minor.id));
+    await saveSafety(u.parent, u.minor);
+    await saveSafety(u.parent, u.minor); // stale
+    const [row, ...rest] = await audits();
+    expect(rest).toEqual([]);
+    // An action the audit_logs CHECK already allows
+    expect(row).toMatchObject({ action: 'user_updated', resourceType: 'user', createdAt: expect.any(Date) });
+    expect(JSON.parse(row.details!)).toEqual({ section: 'safety_info', organizationId: orgB });
     expect(await history(u.minor)).toEqual([]);
-    expect(await db.select().from(auditLogs).where(and(eq(auditLogs.userId, u.coach.id), eq(auditLogs.resourceId, u.minor.id)))).toEqual([]);
+  });
+
+  it('403 for every writer once consent is revoked or denied; it can still be read', async () => {
+    await saveSafety(u.coach, u.minor);
+    await db.update(users).set({ coppaStatus: 'consent_revoked' }).where(eq(users.id, u.minor.id));
+    try {
+      for (const who of [u.coach, u.parent]) {
+        const { safety } = await view(who, u.minor);
+        expect(safety).toMatchObject({ ...SAFETY, canEdit: false });
+        expect((await saveSafety(who, u.minor, { medicalNotes: 'New', updatedAt: safety.updatedAt })).status).toBe(403);
+      }
+      expect((await saveSafety(u.outsider, u.minor)).status).toBe(404);
+    } finally {
+      await db.update(users).set({ coppaStatus: 'not_applicable' }).where(eq(users.id, u.minor.id));
+    }
+    expect((await view(u.coach, u.minor)).safety.medicalNotes).toBe('Peanut allergy');
   });
 
   it('a failed save never logs what was entered', async () => {
@@ -378,5 +422,49 @@ describe('safety info', () => {
       failing.mockRestore();
       logged.mockRestore();
     }
+  });
+});
+
+describe('an athlete who is deleted or leaves while a write is under way', () => {
+  const writes = {
+    status: (a: any) => patchStatus(u.coach, a, { paused: true }),
+    waiver: (a: any) => mark(u.coach, a, { signedByGuardian: false }),
+    safety: (a: any) => saveSafety(u.coach, a),
+  };
+  const removals = {
+    deleted: (tx: any, id: string) => tx.update(users).set({ deletedAt: new Date() }).where(eq(users.id, id)),
+    removed: (tx: any, id: string) => tx.delete(userOrganizations).where(eq(userOrganizations.userId, id)),
+  };
+  const pause = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each(Object.keys(writes).flatMap((w) => Object.keys(removals).map((r) => [w, r])) as Array<[keyof typeof writes, keyof typeof removals]>)(
+    '%s, %s: 404 and nothing is written', async (write, removal) => {
+      const athlete = await mkUser('leaving');
+      await join(athlete.id, orgB, 'athlete');
+      await as(u.coach);
+      let response!: Promise<any>;
+      await db.transaction(async (tx) => {
+        await removals[removal](tx, athlete.id);
+        response = writes[write](athlete).then((r) => r); // starts now, before the removal commits
+        await pause();
+      });
+      expect((await response).status).toBe(404);
+      for (const table of [sessionAthleteSettings, waiverRecords, athleteSafetyInfo, sessionHistory]) {
+        expect(await db.select().from(table).where(eq(table.athleteId, athlete.id))).toEqual([]);
+      }
+    });
+
+  it('a safety save that commits during deleteUser does not outlive it', async () => {
+    const athlete = await mkUser('deleting');
+    await join(athlete.id, orgB, 'athlete');
+    let deletion!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, athlete.id)).for('share');
+      await tx.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: athlete.id, medicalNotes: 'Asthma' });
+      deletion = storage.deleteUser(athlete.id);
+      await pause();
+    });
+    await deletion;
+    expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athlete.id))).toEqual([]);
   });
 });

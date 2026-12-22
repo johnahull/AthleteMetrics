@@ -1,9 +1,11 @@
 import type { SessionAgeGroup, SessionAthleteView, SessionStatusInput } from "@shared/session-athletes";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import type { ApiError } from "@/lib/api";
 import { useSessionAthleteMutations, useSessionInfo } from "@/lib/session-athletes-api";
 import { ClearanceLabel } from "./ClearanceBadge";
 import { SafetyInfoSection } from "./SafetyInfoSection";
@@ -60,11 +62,18 @@ function StatusSection({ organizationId, athleteId, coach }: {
 /**
  * An athlete's session status, waivers and safety info, one block per organization with Sessions on (AM-FEAT-038).
  * The server decides what the viewer gets: a coach everything, the athlete and a linked parent only the safety info.
- * Shows nothing when it refuses.
+ * Shows nothing when it refuses (404), and an error when loading fails, so a missing allergy is never overlooked.
  */
 export function AthleteSessionCard({ athleteId, className }: { athleteId: string; className?: string }) {
-  const { data } = useSessionInfo(athleteId);
+  const { data, error } = useSessionInfo(athleteId);
   const organizations = data?.organizations;
+  if (!data && error && (error as ApiError).status !== 404) {
+    return (
+      <Alert variant="destructive" className={className}>
+        <AlertDescription>The session and safety information could not be loaded. Reload the page to try again.</AlertDescription>
+      </Alert>
+    );
+  }
   if (!organizations?.length) return null;
 
   return (

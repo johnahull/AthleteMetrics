@@ -2,7 +2,7 @@ import { Badge } from "@/components/ui/badge";
 import { useSessionClearance } from "@/lib/session-athletes-api";
 import type { SessionClearance } from "@shared/session-athletes";
 
-const LABEL: Record<SessionClearance, string> = { cleared: "Cleared", paused: "Paused", needs_consent: "Needs parental consent" };
+const LABEL: Record<SessionClearance, string> = { cleared: "Cleared", paused: "Paused", needs_consent: "Needs parental consent", needs_age_group: "Needs age group" };
 
 export function ClearanceLabel({ status }: { status: SessionClearance }) {
   return <Badge variant={status === "cleared" ? "outline" : "secondary"} className="whitespace-nowrap">{LABEL[status]}</Badge>;

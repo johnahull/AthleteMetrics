@@ -24,7 +24,7 @@ describe("isAdultOn", () => {
 });
 
 describe("sessionClearance", () => {
-  const athlete = { pausedAt: null, birthDate: "2010-01-01", coppaStatus: "not_applicable" };
+  const athlete = { pausedAt: null, birthDate: "2010-01-01", birthYear: null, coachSetGroup: null, coppaStatus: "not_applicable" };
   it.each([
     [{}, "cleared"],
     [{ pausedAt: new Date() }, "paused"],
@@ -33,19 +33,41 @@ describe("sessionClearance", () => {
     [{ birthDate: "2016-01-01", coppaStatus: "consented" }, "cleared"],
     [{ birthDate: "2016-01-01", coppaStatus: "consented", pausedAt: new Date() }, "paused"],
     [{ coppaStatus: "consent_revoked" }, "needs_consent"],
-    [{ birthDate: null }, "cleared"],
+    // No date of birth: only a birth year that proves 13 in the worst case does without consent
+    [{ birthDate: null }, "needs_age_group"],
+    [{ birthDate: null, birthYear: 2012 }, "needs_age_group"],
+    [{ birthDate: null, birthYear: 2012, coachSetGroup: "youth" }, "cleared"],
+    [{ birthDate: null, birthYear: 2013 }, "needs_consent"],
+    [{ birthDate: null, birthYear: 2016, coachSetGroup: "adult" }, "needs_consent"],
+    [{ birthDate: null, birthYear: 1850, coachSetGroup: "youth" }, "needs_consent"],
+    [{ birthDate: null, coachSetGroup: "youth" }, "needs_consent"],
+    [{ birthDate: null, coachSetGroup: "adult" }, "cleared"],
+    [{ birthDate: null, coppaStatus: "consented" }, "needs_age_group"],
+    [{ birthDate: null, coppaStatus: "consented", coachSetGroup: "youth" }, "cleared"],
+    [{ birthDate: "2016-01-01", birthYear: 1990 }, "needs_consent"],
     [{ birthDate: null, coppaStatus: "pending_consent" }, "needs_consent"],
   ])("%j is %s", (over, expected) => {
-    expect(sessionClearance({ ...athlete, ...over })).toBe(expected);
+    expect(sessionClearance({ ...athlete, ...over } as Parameters<typeof sessionClearance>[0])).toBe(expected);
   });
 });
 
 describe("isWaiverOnFile", () => {
+  const minor = { birthDate: "2011-05-01", coachSetGroup: null };
+  const record = { waiverVersion: 2, voidedAt: null, signedOn: "2026-01-10", signedByGuardian: true };
+
   it("needs a record that is not voided and not older than the oldest accepted version", () => {
-    expect(isWaiverOnFile([], 1)).toBe(false);
-    expect(isWaiverOnFile([{ waiverVersion: 2, voidedAt: null }], 2)).toBe(true);
-    expect(isWaiverOnFile([{ waiverVersion: 1, voidedAt: null }], 2)).toBe(false);
-    expect(isWaiverOnFile([{ waiverVersion: 2, voidedAt: "2026-12-01T00:00:00Z" }], 2)).toBe(false);
+    expect(isWaiverOnFile([], 1, minor)).toBe(false);
+    expect(isWaiverOnFile([record], 2, minor)).toBe(true);
+    expect(isWaiverOnFile([{ ...record, waiverVersion: 1 }], 2, minor)).toBe(false);
+    expect(isWaiverOnFile([{ ...record, voidedAt: "2026-12-01T00:00:00Z" }], 2, minor)).toBe(false);
+  });
+
+  it("never counts one an athlete signed as a minor, also when the birth date was corrected later", () => {
+    const own = { ...record, signedByGuardian: false };
+    expect(isWaiverOnFile([own], 2, minor)).toBe(false);
+    expect(isWaiverOnFile([own], 2, { birthDate: null, coachSetGroup: null })).toBe(false);
+    expect(isWaiverOnFile([own], 2, { birthDate: "2008-01-10", coachSetGroup: null })).toBe(true);
+    expect(isWaiverOnFile([own], 2, { birthDate: "2008-01-11", coachSetGroup: null })).toBe(false);
   });
 });
 

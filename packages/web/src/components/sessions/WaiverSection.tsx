@@ -146,6 +146,9 @@ export function WaiverSection({ organizationId, athleteId, coach }: Props) {
                     Voided by {r.voidedByName ?? "a former coach"} on {format(new Date(r.voidedAt), "MMM d, yyyy")}
                   </p>
                 )}
+                {!r.voidedAt && !r.signedByGuardian && !isAdultOn(coach, r.signedOn) && (
+                  <p className="text-xs text-muted-foreground">Signed by the athlete as a minor, so it does not count. A parent or guardian must sign.</p>
+                )}
                 {!r.voidedAt && r.waiverVersion < waiver.oldestAcceptedVersion && (
                   <p className="text-xs text-muted-foreground">This version is no longer accepted. The waiver must be signed again.</p>
                 )}

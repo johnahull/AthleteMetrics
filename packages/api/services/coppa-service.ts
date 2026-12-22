@@ -27,7 +27,7 @@ import { users } from '@shared/schema/tables/core';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
-  isUnderAgeOrUnknownDob,
+  birthYearProvesAge, isUnderAgeOrUnknownDob,
   COPPA_AGE_THRESHOLD,
   getConsentTokenExpiry,
   getAuditRetentionDate,
@@ -658,7 +658,6 @@ export class CoppaService extends BaseService {
       }
     }
 
-    const year = new Date().getFullYear();
     const blocked: BlockedFromAI[] = [];
     for (const id of ids) {
       const u = byId.get(id);
@@ -670,7 +669,7 @@ export class CoppaService extends BaseService {
           if (isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)) blocked.push({ id, name: u.name, reason: 'consent_required' });
         } else if (u.birthDate != null) {
           blocked.push({ id, name: u.name, reason: 'age_unknown' }); // a bad stored date is never overridden by the year
-        } else if (u.birthYear == null || u.birthYear < 1900 || year - u.birthYear - 1 < COPPA_AGE_THRESHOLD) {
+        } else if (!birthYearProvesAge(u.birthYear, COPPA_AGE_THRESHOLD)) {
           // No date and no birth year that proves 13+ even in the worst case
           blocked.push({ id, name: u.name, reason: 'age_unknown' });
         }

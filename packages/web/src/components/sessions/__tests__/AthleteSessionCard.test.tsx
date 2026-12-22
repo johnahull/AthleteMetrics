@@ -15,7 +15,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const safety = { emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", medicalNotes: "Peanut allergy", updatedAt: "2026-12-01T10:00:00.000Z", canEdit: true };
 const record = {
-  id: "w1", signerName: "Pat Parent", signedOn: "2026-01-10", waiverVersion: 2, copyLocation: "Drive", markedByName: "Coach K",
+  id: "w1", signerName: "Pat Parent", signedOn: "2026-01-10", waiverVersion: 2, copyLocation: "Drive", markedByName: "Coach K", signedByGuardian: true,
   createdAt: "2026-01-11T10:00:00.000Z", voidedAt: null, voidedByName: null,
 };
 const coach: NonNullable<SessionAthleteView["coach"]> = {
@@ -39,8 +39,14 @@ beforeEach(() => {
 });
 
 describe("AthleteSessionCard", () => {
+  it("says so when loading fails for another reason than a refusal", async () => {
+    api.get.mockRejectedValue(Object.assign(new Error("boom"), { status: 500 }));
+    wrap(<AthleteSessionCard athleteId="a1" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+
   it("shows nothing when the server refuses", async () => {
-    api.get.mockRejectedValue(new Error("Not found"));
+    api.get.mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }));
     const { container } = wrap(<AthleteSessionCard athleteId="a1" />);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith("/athletes/a1/session-info"));
     expect(container).toBeEmptyDOMElement();
@@ -138,6 +144,11 @@ describe("waiver", () => {
     expect(api.post).not.toHaveBeenCalled();
     click("Void waiver", within(await screen.findByRole("dialog")));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/athletes/a1/waivers/w1/void", {}));
+  });
+
+  it("says when a record does not count because the athlete signed as a minor", async () => {
+    renderCard(org({ coach: { ...coach, waiver: { ...coach.waiver, records: [{ ...record, signedByGuardian: false }] } } }));
+    expect(await screen.findByText(/a parent or guardian must sign/i)).toBeVisible();
   });
 
   it("says when a record is too old to count", async () => {

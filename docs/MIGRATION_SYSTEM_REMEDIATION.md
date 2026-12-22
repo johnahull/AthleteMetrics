@@ -73,7 +73,7 @@
 
 > 0199 (12 session and program tables, AM-FEAT-038 PR 4: `session_locations`, `training_programs`, `program_enrollments`, `session_series`, `session_standing_spots`, `training_sessions`, `session_bookings`, `session_history`, `session_athlete_settings`, `athlete_safety_info`, `waiver_records`, `session_email_outbox`; organization_id and athlete_id ON DELETE CASCADE, actor columns ON DELETE SET NULL; installs the trusted extension `btree_gist` for the exclusion constraint `program_enrollments_no_overlap`, which Drizzle cannot declare, so `scripts/apply-cascade-triggers.sh` also creates it after `db:push`; idempotent; `_down` drops the tables, keeps the extension and forgets the tracking row) is provisional: renumber at merge if another branch lands 0199 first (file, `_down`, test `0199-session-tables`, tracking row, this line). Needs `users` and `organizations`.
 
-> 0200 (`voided_at`, `voided_by` on `waiver_records`, AM-FEAT-038 PR 6; idempotent; `_down` drops both columns, so voided waivers would count again, and forgets the tracking row) is provisional: renumber at merge if another branch lands 0200 first (file, `_down`, tests `0199-session-tables` and `0200-waiver-void`, tracking row, this line). Needs 0199.
+> 0200 (`signed_by_guardian`, `voided_at`, `voided_by` on `waiver_records`, AM-FEAT-038 PR 6; idempotent; `_down` drops the columns, so voided waivers would count again, and forgets the tracking row) is provisional: renumber at merge if another branch lands 0200 first (file, `_down`, tests `0199-session-tables` and `0200-waiver-void`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 

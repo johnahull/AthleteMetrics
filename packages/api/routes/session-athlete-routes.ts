@@ -8,7 +8,7 @@
  * - Safety info (emergency contact, medical notes): coach / org admin who is a member of the organization, the linked
  *   parent, and the athlete, who may write it only as an adult. NOT a site admin without a role there (R3).
  * - Medical notes and contacts never go into a log, an email, AI, MCP or session_history. Drizzle errors contain the
- *   query parameters, so a failure here logs its code only.
+ *   query parameters, so a failure here logs its code only. An edit is audited with who and when, never what.
  */
 
 import type { Express, Response } from "express";
@@ -23,7 +23,8 @@ import { hasOrgRole } from "../permissions/measurement-helpers";
 import { organizations, parentAthleteLinks, users } from "@shared/schema";
 import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverMarkSchema, type SessionAthleteView } from "@shared/session-athletes";
 import {
-  InvalidChangeError, StaleSafetyInfoError, getCoachView, getSafetyInfo, getSessionAthlete, listClearance, markWaiver,
+  AthleteGoneError, ConsentRevokedError, DuplicateWaiverError, InvalidChangeError, StaleSafetyInfoError, getCoachView,
+  getSafetyInfo, getSessionAthlete, isConsentRevoked, listClearance, markWaiver,
   saveSafetyInfo, updateSessionStatus, voidWaiver, type SessionAthlete,
 } from "../services/session-athlete-service";
 
@@ -75,6 +76,11 @@ async function athleteFor(req: AuthenticatedRequest, res: Response, right: "coac
 function sendError(res: Response, error: unknown, what: string) {
   if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues[0].message, errors: error.issues });
   if (error instanceof InvalidChangeError) return res.status(400).json({ message: error.message });
+  if (error instanceof AthleteGoneError) return res.status(404).json(NOT_FOUND);
+  if (error instanceof ConsentRevokedError) {
+    return res.status(403).json({ message: "Parental consent was revoked or denied, so this information cannot be changed" });
+  }
+  if (error instanceof DuplicateWaiverError) return res.status(409).json({ code: "duplicate", message: "This waiver is already marked on file" });
   if (error instanceof StaleSafetyInfoError) {
     return res.status(409).json({ code: "stale", message: "Someone else changed this information. Close this window to see their changes, then make yours again." });
   }
@@ -103,7 +109,7 @@ export function registerSessionAthleteRoutes(app: Express) {
           organizationId,
           organizationName: organization.name,
           coach: rights.coach ? await getCoachView(athlete) : null,
-          safety: rights.readSafety ? { ...(await getSafetyInfo(athlete)), canEdit: rights.writeSafety } : null,
+          safety: rights.readSafety ? { ...(await getSafetyInfo(athlete)), canEdit: rights.writeSafety && !isConsentRevoked(athlete) } : null,
         });
       }
       if (views.length === 0) return res.status(404).json(NOT_FOUND);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isRealDate } from "./coach-notes";
-import { isUnder13OrUnknownDob } from "./coppa-utils";
+import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "./coppa-utils";
 import { stripControlChars } from "./eval-report-config";
 import { sessionAgeGroupEnum } from "./schema/enums";
 import { SESSION_PHONE_MAX, SESSION_TEXT_MAX, isPhoneNumber, optionalText } from "./session-settings";
@@ -10,7 +10,9 @@ import { SESSION_PHONE_MAX, SESSION_TEXT_MAX, isPhoneNumber, optionalText } from
 export const MEDICAL_NOTES_MAX = 2000;
 
 export type SessionAgeGroup = (typeof sessionAgeGroupEnum)[number];
-export type SessionClearance = "cleared" | "paused" | "needs_consent";
+export type SessionClearance = "cleared" | "paused" | "needs_consent" | "needs_age_group";
+/** What decides whether an athlete was an adult on a date */
+export interface AgeFacts { birthDate: string | null; coachSetGroup: SessionAgeGroup | null }
 
 /** Today (YYYY-MM-DD) in an IANA time zone */
 export const todayIn = (timeZone: string): string => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
@@ -19,24 +21,38 @@ export const todayIn = (timeZone: string): string => new Intl.DateTimeFormat("en
  * 18 or over on that date (B2); dates are YYYY-MM-DD. The group the coach set counts only without a date of birth
  * (B10). An unknown age is not adult.
  */
-export function isAdultOn(athlete: { birthDate: string | null; coachSetGroup: SessionAgeGroup | null }, date: string): boolean {
+export function isAdultOn(athlete: AgeFacts, date: string): boolean {
   if (!athlete.birthDate) return athlete.coachSetGroup === "adult";
   const [year, ...monthDay] = athlete.birthDate.split("-");
   return [Number(year) + 18, ...monthDay].join("-") <= date;
 }
 
-/** C1-C3 for an athlete member of the organization. An athlete under 13 needs confirmed parental consent. */
-export function sessionClearance(athlete: { pausedAt: Date | null; birthDate: string | null; coppaStatus: string }): SessionClearance {
+/**
+ * C1-C3 and B10 for an athlete member of the organization. An athlete who is or may be under 13 needs confirmed parental
+ * consent. Without a date of birth the birth year must prove 13 (the rule of CoppaService.getAthletesBlockedFromAI) or
+ * the coach must have said adult, and the coach must set the group.
+ */
+export function sessionClearance(
+  athlete: AgeFacts & { pausedAt: Date | null; birthYear: number | null; coppaStatus: string },
+): SessionClearance {
+  const { birthDate, birthYear, coachSetGroup, coppaStatus } = athlete;
   if (athlete.pausedAt) return "paused";
-  const { birthDate, coppaStatus } = athlete;
-  if (coppaStatus === "consented") return "cleared";
-  const needsConsent = coppaStatus === "consent_revoked" || (birthDate ? isUnder13OrUnknownDob(birthDate) : coppaStatus !== "not_applicable");
-  return needsConsent ? "needs_consent" : "cleared";
+  if (coppaStatus === "consent_revoked") return "needs_consent";
+  const needsGroup = !birthDate && !coachSetGroup;
+  if (coppaStatus !== "consented") {
+    if (birthDate ? isUnder13OrUnknownDob(birthDate) : coppaStatus !== "not_applicable") return "needs_consent";
+    if (!birthDate && !birthYearProvesAge(birthYear, COPPA_AGE_THRESHOLD) && (birthYear !== null || coachSetGroup === "youth")) return "needs_consent";
+  }
+  return needsGroup ? "needs_age_group" : "cleared";
 }
 
-/** O3: a record counts unless it is voided or older than the oldest accepted version */
-export const isWaiverOnFile = (records: Array<{ waiverVersion: number; voidedAt: Date | string | null }>, oldestAcceptedVersion: number): boolean =>
-  records.some((r) => !r.voidedAt && r.waiverVersion >= oldestAcceptedVersion);
+/** O3: not voided, not older than the oldest accepted version, and signed by a parent or guardian or by an adult athlete */
+export const isWaiverOnFile = (
+  records: Array<{ waiverVersion: number; voidedAt: Date | string | null; signedOn: string; signedByGuardian: boolean }>,
+  oldestAcceptedVersion: number,
+  athlete: AgeFacts,
+): boolean =>
+  records.some((r) => !r.voidedAt && r.waiverVersion >= oldestAcceptedVersion && (r.signedByGuardian || isAdultOn(athlete, r.signedOn)));
 
 export const sessionStatusSchema = z.object({
   paused: z.boolean().optional(),
@@ -47,7 +63,8 @@ const requiredText = (message: string) => z.string().transform(stripControlChars
 
 export const waiverMarkSchema = z.object({
   signerName: requiredText("Enter the signer's name"),
-  signedOn: z.string().refine((v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDate(v), "Enter the date signed"),
+  signedOn: z.string().refine((v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDate(v), "Enter the date signed")
+    .refine((v) => v >= "2000-01-01", "Check the year of the date signed"),
   waiverVersion: z.number().int().min(1),
   copyLocation: requiredText("Enter where the copy is kept"),
   /** The coach confirms a parent or guardian signed; required when the athlete was a minor on the date signed (A3) */
@@ -73,6 +90,7 @@ export interface WaiverRecordView {
   signedOn: string;
   waiverVersion: number;
   copyLocation: string;
+  signedByGuardian: boolean;
   markedByName: string | null;
   createdAt: string;
   voidedAt: string | null;

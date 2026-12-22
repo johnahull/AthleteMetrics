@@ -954,6 +954,9 @@ export class DatabaseStorage implements IStorage {
         })
         .where(eq(users.id, id));
     });
+    // The snapshot above misses a save that committed while the last update waited for its lock. Now the user is
+    // deleted, so no further save gets through (lockAthlete in session-athlete-service.ts).
+    await db.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
   }
 
   /**
