@@ -307,7 +307,10 @@ export const athleteSafetyInfo = pgTable("athlete_safety_info", {
   athleteIdx: index("athlete_safety_info_athlete_idx").on(table.athleteId),
 }));
 
-/** A waiver the coach marked as on file by hand (A3). Separate from waiver_submissions, the Jotform intake. */
+/**
+ * A waiver the coach marked as on file by hand (A3). Separate from waiver_submissions, the Jotform intake. A record is
+ * never edited: a mistake is voided and marked again (A8). A voided record does not count as on file.
+ */
 export const waiverRecords = pgTable("waiver_records", {
   id: id(),
   organizationId: organizationId(),
@@ -318,6 +321,8 @@ export const waiverRecords = pgTable("waiver_records", {
   copyLocation: text("copy_location").notNull(),
   markedBy: actor("marked_by"),
   createdAt: createdAt(),
+  voidedAt: instant("voided_at"),
+  voidedBy: actor("voided_by"),
 }, (table) => ({
   athleteOrgIdx: index("waiver_records_athlete_org_idx").on(table.athleteId, table.organizationId),
   versionPositive: check("waiver_records_version_positive", sql`${table.waiverVersion} >= 1`),

@@ -1,0 +1,173 @@
+/**
+ * Pause, coach-set group, waiver marks and safety info of one athlete (AM-FEAT-038)
+ *
+ * SECURITY MODEL
+ * - Every row belongs to one organization. The caller's rights come from their role in THAT organization (getOrgRole),
+ *   an active parent link with a verified email, or being the athlete; never from session.user.role. Others get 404.
+ * - Pause, group and waivers: coach / org admin of the organization, site admin. The family never sees them (C4).
+ * - Safety info (emergency contact, medical notes): coach / org admin who is a member of the organization, the linked
+ *   parent, and the athlete, who may write it only as an adult. NOT a site admin without a role there (R3).
+ * - Medical notes and contacts never go into a log, an email, AI, MCP or session_history. Drizzle errors contain the
+ *   query parameters, so a failure here logs its code only.
+ */
+
+import type { Express, Response } from "express";
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "../db";
+import { storage } from "../storage";
+import { requireAuth, type AuthenticatedRequest } from "../middleware";
+import { areSessionsEnabled, requireSessionsEnabled } from "../middleware/require-sessions-enabled";
+import { getPgErrorCode } from "../lib/pg-error";
+import { hasOrgRole } from "../permissions/measurement-helpers";
+import { organizations, parentAthleteLinks, users } from "@shared/schema";
+import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverMarkSchema, type SessionAthleteView } from "@shared/session-athletes";
+import {
+  InvalidChangeError, StaleSafetyInfoError, getCoachView, getSafetyInfo, getSessionAthlete, listClearance, markWaiver,
+  saveSafetyInfo, updateSessionStatus, voidWaiver, type SessionAthlete,
+} from "../services/session-athlete-service";
+
+const NOT_FOUND = { message: "Not found" };
+const uuid = z.string().uuid();
+const updatedAtSchema = z.string().datetime().nullable();
+const base = "/api/organizations/:organizationId/athletes/:athleteId";
+
+const sessionsEnabled = requireSessionsEnabled((req) => uuid.safeParse(req.params.organizationId).data);
+
+/** An active link that names the user, and a verified email; both read from the database on every request */
+async function isLinkedParent(userId: string, athleteId: string): Promise<boolean> {
+  const [link] = await db.select({ id: parentAthleteLinks.id })
+    .from(parentAthleteLinks)
+    .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
+    .where(and(
+      eq(parentAthleteLinks.parentUserId, userId),
+      eq(parentAthleteLinks.athleteUserId, athleteId),
+      eq(parentAthleteLinks.isActive, true),
+      eq(users.isEmailVerified, true),
+    ))
+    .limit(1);
+  return !!link;
+}
+
+async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdmin?: boolean; role?: string }) {
+  const coach = await hasOrgRole(user, athlete.organizationId, "coach");
+  // Without the site admin flag: the role this user holds as a member of the organization
+  const staff = coach && (await hasOrgRole({ id: user.id }, athlete.organizationId, "coach"));
+  const editor = staff || (await isLinkedParent(user.id, athlete.id));
+  const self = user.id === athlete.id;
+  return {
+    coach,
+    readSafety: editor || self,
+    // UTC is close enough for a birthday
+    writeSafety: editor || (self && isAdultOn(athlete, todayIn("UTC"))),
+  };
+}
+
+/** The athlete in the URL when the caller has the right; otherwise answers 404 */
+async function athleteFor(req: AuthenticatedRequest, res: Response, right: "coach" | "writeSafety"): Promise<SessionAthlete | undefined> {
+  const athleteId = uuid.safeParse(req.params.athleteId);
+  const athlete = athleteId.success ? await getSessionAthlete(req.params.organizationId, athleteId.data) : undefined;
+  if (athlete && (await rightsOver(athlete, req.session.user!))[right]) return athlete;
+  res.status(404).json(NOT_FOUND);
+  return undefined;
+}
+
+function sendError(res: Response, error: unknown, what: string) {
+  if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues[0].message, errors: error.issues });
+  if (error instanceof InvalidChangeError) return res.status(400).json({ message: error.message });
+  if (error instanceof StaleSafetyInfoError) {
+    return res.status(409).json({ code: "stale", message: "Someone else changed this information. Close this window to see their changes, then make yours again." });
+  }
+  // Not the error itself: its message holds the query parameters (see the top of the file)
+  console.error(`Session athlete error while ${what}:`, getPgErrorCode(error) ?? (error as Error)?.name);
+  return res.status(500).json({ message: `An error occurred while ${what}` });
+}
+
+export function registerSessionAthleteRoutes(app: Express) {
+  // Every organization with Sessions on where the viewer may see something about this athlete. requireSessionsEnabled
+  // takes one organization, so each one is checked here.
+  app.get("/api/athletes/:athleteId/session-info", requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const athleteId = uuid.safeParse(req.params.athleteId);
+      if (!athleteId.success) return res.status(404).json(NOT_FOUND);
+      const user = req.session.user!;
+
+      const views: SessionAthleteView[] = [];
+      for (const { organizationId } of await storage.getUserOrganizations(athleteId.data)) {
+        const athlete = (await areSessionsEnabled(organizationId)) ? await getSessionAthlete(organizationId, athleteId.data) : undefined;
+        if (!athlete) continue;
+        const rights = await rightsOver(athlete, user);
+        if (!rights.coach && !rights.readSafety) continue;
+        const [organization] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
+        views.push({
+          organizationId,
+          organizationName: organization.name,
+          coach: rights.coach ? await getCoachView(athlete) : null,
+          safety: rights.readSafety ? { ...(await getSafetyInfo(athlete)), canEdit: rights.writeSafety } : null,
+        });
+      }
+      if (views.length === 0) return res.status(404).json(NOT_FOUND);
+      res.set("Cache-Control", "private, no-store").json({ organizations: views });
+    } catch (error) {
+      sendError(res, error, "loading the athlete's session information");
+    }
+  });
+
+  app.get("/api/organizations/:organizationId/session-clearance", requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { organizationId } = req.params;
+      if (!(await hasOrgRole(req.session.user!, organizationId, "coach"))) return res.status(404).json(NOT_FOUND);
+      res.json({ athletes: await listClearance(organizationId) });
+    } catch (error) {
+      sendError(res, error, "loading the athletes' status");
+    }
+  });
+
+  app.patch(`${base}/session-status`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+    try {
+      const athlete = await athleteFor(req, res, "coach");
+      if (!athlete) return;
+      await updateSessionStatus(athlete, sessionStatusSchema.parse(req.body), req.session.user!.id);
+      res.json({ success: true });
+    } catch (error) {
+      sendError(res, error, "saving the athlete's status");
+    }
+  });
+
+  app.post(`${base}/waivers`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+    try {
+      const athlete = await athleteFor(req, res, "coach");
+      if (!athlete) return;
+      const id = await markWaiver(athlete, waiverMarkSchema.parse(req.body), req.session.user!.id);
+      res.status(201).json({ id });
+    } catch (error) {
+      sendError(res, error, "marking the waiver");
+    }
+  });
+
+  app.post(`${base}/waivers/:waiverId/void`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+    try {
+      const athlete = await athleteFor(req, res, "coach");
+      if (!athlete) return;
+      const waiverId = uuid.safeParse(req.params.waiverId);
+      if (!waiverId.success || !(await voidWaiver(athlete, waiverId.data, req.session.user!.id))) {
+        return res.status(404).json({ message: "This waiver record was not found or is already voided" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      sendError(res, error, "voiding the waiver");
+    }
+  });
+
+  app.put(`${base}/safety-info`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+    try {
+      const athlete = await athleteFor(req, res, "writeSafety");
+      if (!athlete) return;
+      const { updatedAt, ...info } = req.body ?? {};
+      await saveSafetyInfo(athlete, safetyInfoSchema.parse(info), updatedAtSchema.parse(updatedAt), req.session.user!.id);
+      res.json({ success: true });
+    } catch (error) {
+      sendError(res, error, "saving the safety information");
+    }
+  });
+}

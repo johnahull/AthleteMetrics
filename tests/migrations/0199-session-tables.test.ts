@@ -64,6 +64,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
       expect((await catalog(tx)).columns).toEqual([]);
       await tx.unsafe(up);
       await tx.unsafe(up);
+      await tx.unsafe(read('0200_add_waiver_void.sql')); // adds columns to waiver_records
       expect(await catalog(tx)).toEqual(declared);
       await tx.unsafe(down);
       expect((await catalog(tx)).columns).toEqual([]);

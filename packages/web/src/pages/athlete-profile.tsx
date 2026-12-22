@@ -35,6 +35,7 @@ import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
 import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { CoachingNotesCard } from "@/components/athlete/CoachingNotesCard";
 import { FormReviewsCard } from "@/components/athlete/FormReviewsCard";
+import { AthleteSessionCard } from "@/components/sessions/AthleteSessionCard";
 import {
   calculateMonthlyMeasurementCount,
   getLastMeasurementDate,
@@ -458,6 +459,8 @@ export default function AthleteProfile() {
       )}
 
       <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} measurements={measurements} canAdd />
+
+      {athleteId && <AthleteSessionCard key={`sessions-${athleteId}`} athleteId={athleteId} className="bg-white mb-8" />}
 
       {athleteId && <FormReviewsCard key={`reviews-${athleteId}`} athleteId={athleteId} athleteName={athlete?.fullName ?? "this athlete"} mode="coach" />}
 
