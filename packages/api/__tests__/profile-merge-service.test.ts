@@ -62,6 +62,7 @@ vi.mock('../db', () => ({
         }),
         update: vi.fn().mockImplementation(() => createChainableMock([])),
         delete: vi.fn().mockImplementation(() => createChainableMock([])),
+        execute: vi.fn().mockResolvedValue([]), // raw SQL of mergeAthleteSessionData
         insert: vi.fn().mockImplementation(() => ({
           values: vi.fn().mockReturnValue({
             returning: vi.fn().mockResolvedValue([{ id: 'audit-123' }]),

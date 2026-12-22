@@ -71,6 +71,8 @@
 
 > 0198 (`session_settings`, one row per organization, AM-FEAT-038 session schedule: the Sessions and public page switches, unique public link name, time zone, contact details, messages, waiver link and versions; CASCADE on organization delete; idempotent; `_down` drops the table and forgets the tracking row) is provisional: renumber at merge if another branch lands 0198 first (file, `_down`, test `0198-session-settings`, tracking row, this line). 0197 is reserved for another AM-FEAT-038 PR.
 
+> 0199 (12 session and program tables, AM-FEAT-038 PR 4: `session_locations`, `training_programs`, `program_enrollments`, `session_series`, `session_standing_spots`, `training_sessions`, `session_bookings`, `session_history`, `session_athlete_settings`, `athlete_safety_info`, `waiver_records`, `session_email_outbox`; organization_id and athlete_id ON DELETE CASCADE, actor columns ON DELETE SET NULL; installs the trusted extension `btree_gist` for the exclusion constraint `program_enrollments_no_overlap`, which Drizzle cannot declare, so `scripts/apply-cascade-triggers.sh` also creates it after `db:push`; idempotent; `_down` drops the tables, keeps the extension and forgets the tracking row) is provisional: renumber at merge if another branch lands 0199 first (file, `_down`, test `0199-session-tables`, tracking row, this line). Needs `users` and `organizations`.
+
 ## Current State (2025-10-30)
 
 ### Overview

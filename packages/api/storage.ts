@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import {
-  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews,
+  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox,
   siteMetrics, organizationMetrics,
   siteBenchmarks, customBenchmarks, organizationBenchmarks,
   siteSettings, reports,
@@ -862,6 +862,7 @@ export class DatabaseStorage implements IStorage {
    * - Sessions (security requirement - explicit revocation)
    * - Email verification tokens (no longer needed)
    * - Athlete profiles (personal metadata)
+   * - Emergency contact and medical notes, and session emails not sent yet (AM-FEAT-038)
    *
    * PRESERVED DATA (nullified foreign keys):
    * - User record (soft deleted with deletedAt timestamp)
@@ -892,6 +893,9 @@ export class DatabaseStorage implements IStorage {
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
+      // Emergency contact and medical notes likewise, and emails still queued; bookings and attendance are kept (AM-FEAT-038)
+      await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
+      await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt)));
 
       // SOFT DELETE user-team relationships instead of hard delete
       // This preserves historical team membership for audit trail

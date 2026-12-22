@@ -48,6 +48,7 @@ import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
+import { mergeAthleteSessionData } from "./athlete-session-data";
 import { deleteUserSessions } from "../lib/session-helpers";
 
 /**
@@ -117,6 +118,7 @@ export interface MergeResult {
     individualReportsTransferred?: number;
     athleteNotesTransferred?: number;
     formReviewsTransferred?: number;
+    sessionBookingsTransferred?: number;
     emailsMerged: number;
     sessionsInvalidated: number;
   };
@@ -327,6 +329,7 @@ export class ProfileMergeService extends BaseService {
         individualReportsTransferred: 0,
         athleteNotesTransferred: 0,
         formReviewsTransferred: 0,
+        sessionBookingsTransferred: 0,
         emailsMerged: 0,
         sessionsInvalidated: 0,
       };
@@ -569,6 +572,9 @@ export class ProfileMergeService extends BaseService {
         .where(eq(athleteFormReviews.athleteId, sourceUserId))
         .returning({ id: athleteFormReviews.id });
       summary.formReviewsTransferred = formReviewsResult.length;
+
+      // 8d3. Session and program data in EVERY organization (AM-FEAT-038), like step 8d
+      summary.sessionBookingsTransferred = await mergeAthleteSessionData(tx, sourceUserId, targetUserId);
 
       // 8e. Re-point wellness request and schedule targets in EVERY organization and status, like step 8d: the
       // source's responses moved in step 5, so targets must name the surviving athlete for completion rates and

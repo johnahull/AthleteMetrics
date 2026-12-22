@@ -1,0 +1,313 @@
+/**
+ * Session schedule and programs (AM-FEAT-038)
+ *
+ * Tables only; the events tables are separate and unchanged. The SQL migration (0199) must match this file exactly.
+ *
+ * - Every table has organization_id ON DELETE CASCADE, so deleteOrganization removes everything in one statement.
+ * - Every table about an athlete has athlete_id ON DELETE CASCADE (deleteAthlete, hardDeleteUser). A COPPA deletion only
+ *   soft-deletes the user, so services/athlete-session-data.ts deletes, exports and merges these tables. A new table
+ *   with an athlete_id must be added there.
+ * - Who did something is ON DELETE SET NULL: the record outlives the coach or parent.
+ * - Other references have no delete action, so a session that was ever booked and a program that ever had an
+ *   enrollment cannot be deleted (M6).
+ */
+
+import { sql, type AnyColumn } from "drizzle-orm";
+import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
+  sessionBookingModeEnum, sessionHistoryEntityEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
+} from "../enums";
+import { organizations, users } from "./core";
+
+const id = () => varchar("id", { length: 36 }).primaryKey().default(sql`gen_random_uuid()`);
+const organizationId = () => varchar("organization_id", { length: 36 }).notNull().references(() => organizations.id, { onDelete: "cascade" });
+const athleteId = () => varchar("athlete_id", { length: 36 }).notNull().references(() => users.id, { onDelete: "cascade" });
+const actor = (name: string) => varchar(name, { length: 36 }).references(() => users.id, { onDelete: "set null" });
+const instant = (name: string) => timestamp(name, { withTimezone: true });
+const createdAt = () => instant("created_at").defaultNow().notNull();
+const updatedAt = () => instant("updated_at").defaultNow().notNull();
+
+const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+const oneOf = (column: AnyColumn, values: readonly string[]) => sql`${column} IN (${list(values)})`;
+const overridesValid = (column: AnyColumn) => sql`${column} <@ ARRAY[${list(bookingOverrideEnum)}]::text[]`;
+
+export const sessionLocations = pgTable("session_locations", {
+  id: id(),
+  organizationId: organizationId(),
+  // Shown to everyone; no more exact than a city (P4)
+  publicArea: text("public_area").notNull(),
+  // Shown only after booking (B8)
+  address: text("address").notNull(),
+  retiredAt: instant("retired_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  orgIdx: index("session_locations_org_idx").on(table.organizationId),
+}));
+
+export const trainingPrograms = pgTable("training_programs", {
+  id: id(),
+  organizationId: organizationId(),
+  name: text("name").notNull(),
+  weeks: integer("weeks").notNull(),
+  ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
+  shownPublicly: boolean("shown_publicly").default(false).notNull(),
+  status: text("status", { enum: trainingProgramStatusEnum }).default("draft").notNull(),
+  createdBy: actor("created_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  orgIdx: index("training_programs_org_idx").on(table.organizationId),
+  weeksPositive: check("training_programs_weeks_positive", sql`${table.weeks} > 0`),
+  ageGroupValid: check("training_programs_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
+  statusValid: check("training_programs_status_valid", oneOf(table.status, trainingProgramStatusEnum)),
+}));
+
+/**
+ * One athlete in one program. end_date is exclusive (start + N weeks) and never changes; ended_on is the first day the
+ * athlete no longer attends when the enrollment stops early. Enrollments of one athlete in one program cannot overlap (G13):
+ * the exclusion constraint program_enrollments_no_overlap, which Drizzle cannot declare, is in migration 0199 and in
+ * scripts/apply-cascade-triggers.sh (CI).
+ */
+export const programEnrollments = pgTable("program_enrollments", {
+  id: id(),
+  organizationId: organizationId(),
+  programId: varchar("program_id", { length: 36 }).notNull().references(() => trainingPrograms.id),
+  athleteId: athleteId(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  endedOn: date("ended_on"),
+  endReason: text("end_reason", { enum: enrollmentEndReasonEnum }),
+  overrides: text("overrides", { enum: bookingOverrideEnum }).array().default(sql`'{}'::text[]`).notNull(),
+  enrolledBy: actor("enrolled_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  programIdx: index("program_enrollments_program_idx").on(table.programId),
+  athleteIdx: index("program_enrollments_athlete_idx").on(table.athleteId),
+  dateOrder: check("program_enrollments_date_order", sql`${table.endDate} > ${table.startDate}`),
+  endedInRange: check("program_enrollments_ended_in_range", sql`${table.endedOn} >= ${table.startDate} AND ${table.endedOn} <= ${table.endDate}`),
+  endedComplete: check("program_enrollments_ended_complete", sql`(${table.endedOn} IS NULL) = (${table.endReason} IS NULL)`),
+  endReasonValid: check("program_enrollments_end_reason_valid", oneOf(table.endReason, enrollmentEndReasonEnum)),
+  overridesValid: check("program_enrollments_overrides_valid", overridesValid(table.overrides)),
+}));
+
+/** One weekly time of a program (local time in the organization's zone). ends_on is the first week-day it no longer runs (G14). */
+export const sessionSeries = pgTable("session_series", {
+  id: id(),
+  organizationId: organizationId(),
+  programId: varchar("program_id", { length: 36 }).notNull().references(() => trainingPrograms.id, { onDelete: "cascade" }),
+  // 0 = Sunday, as JavaScript getDay() and Postgres EXTRACT(DOW)
+  dayOfWeek: integer("day_of_week").notNull(),
+  startTime: time("start_time").notNull(),
+  endTime: time("end_time").notNull(),
+  locationId: varchar("location_id", { length: 36 }).notNull().references(() => sessionLocations.id),
+  spots: integer("spots").notNull(),
+  endsOn: date("ends_on"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  programIdx: index("session_series_program_idx").on(table.programId),
+  dayValid: check("session_series_day_valid", sql`${table.dayOfWeek} BETWEEN 0 AND 6`),
+  timeOrder: check("session_series_time_order", sql`${table.endTime} > ${table.startTime}`),
+  spotsPositive: check("session_series_spots_positive", sql`${table.spots} > 0`),
+}));
+
+/**
+ * An enrolled athlete's place in a weekly time. to_date is exclusive; NULL means until the enrollment ends. A renewal
+ * first sets to_date on the earlier spot, so at most one spot per athlete and weekly time is open.
+ */
+export const sessionStandingSpots = pgTable("session_standing_spots", {
+  id: id(),
+  organizationId: organizationId(),
+  enrollmentId: varchar("enrollment_id", { length: 36 }).notNull().references(() => programEnrollments.id, { onDelete: "cascade" }),
+  seriesId: varchar("series_id", { length: 36 }).notNull().references(() => sessionSeries.id),
+  athleteId: athleteId(),
+  fromDate: date("from_date").notNull(),
+  toDate: date("to_date"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  oneOpen: uniqueIndex("session_standing_spots_one_open_uniq").on(table.athleteId, table.seriesId).where(sql`${table.toDate} IS NULL`),
+  enrollmentIdx: index("session_standing_spots_enrollment_idx").on(table.enrollmentId),
+  seriesIdx: index("session_standing_spots_series_idx").on(table.seriesId),
+  dateOrder: check("session_standing_spots_date_order", sql`${table.toDate} >= ${table.fromDate}`),
+}));
+
+/** One dated session: an open session, one date of a program weekly time, or a program make-up date. */
+export const trainingSessions = pgTable("training_sessions", {
+  id: id(),
+  organizationId: organizationId(),
+  name: text("name").notNull(),
+  focus: text("focus"),
+  ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
+  locationId: varchar("location_id", { length: 36 }).notNull().references(() => sessionLocations.id),
+  // Local date and times; Postgres derives the instants. The zone is copied from session_settings when the session is
+  // created, so past sessions keep the zone they ran in.
+  sessionDate: date("session_date").notNull(),
+  startTime: time("start_time").notNull(),
+  endTime: time("end_time").notNull(),
+  timeZone: varchar("time_zone", { length: 64 }).notNull(),
+  startsAt: instant("starts_at").generatedAlwaysAs(sql`((session_date + start_time) AT TIME ZONE time_zone)`).notNull(),
+  endsAt: instant("ends_at").generatedAlwaysAs(sql`((session_date + end_time) AT TIME ZONE time_zone)`).notNull(),
+  spots: integer("spots").notNull(),
+  bookingMode: text("booking_mode", { enum: sessionBookingModeEnum }).notNull(),
+  hidden: boolean("hidden").default(false).notNull(),
+  status: text("status", { enum: trainingSessionStatusEnum }).default("draft").notNull(),
+  cancelledAt: instant("cancelled_at"),
+  cancelledBy: actor("cancelled_by"),
+  programId: varchar("program_id", { length: 36 }).references(() => trainingPrograms.id),
+  // A program date is keyed by weekly time and week (the Monday), so a moved or cancelled date is never created again
+  seriesId: varchar("series_id", { length: 36 }).references(() => sessionSeries.id),
+  seriesWeek: date("series_week"),
+  makeupForSessionId: varchar("makeup_for_session_id", { length: 36 }).references((): AnyPgColumn => trainingSessions.id),
+  // Set when the coach marks attendance done; nobody checked in and NULL here = "attendance not taken" (A5)
+  attendanceDoneAt: instant("attendance_done_at"),
+  attendanceDoneBy: actor("attendance_done_by"),
+  createdBy: actor("created_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  orgStartsIdx: index("training_sessions_org_starts_idx").on(table.organizationId, table.startsAt),
+  programIdx: index("training_sessions_program_idx").on(table.programId),
+  seriesWeekUnique: uniqueIndex("training_sessions_series_week_uniq").on(table.seriesId, table.seriesWeek),
+  timeOrder: check("training_sessions_time_order", sql`${table.endTime} > ${table.startTime}`),
+  spotsPositive: check("training_sessions_spots_positive", sql`${table.spots} > 0`),
+  ageGroupValid: check("training_sessions_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
+  bookingModeValid: check("training_sessions_booking_mode_valid", oneOf(table.bookingMode, sessionBookingModeEnum)),
+  statusValid: check("training_sessions_status_valid", oneOf(table.status, trainingSessionStatusEnum)),
+  cancelledAtSet: check("training_sessions_cancelled_at", sql`(${table.status} = 'cancelled') = (${table.cancelledAt} IS NOT NULL)`),
+  hiddenIsAssigned: check("training_sessions_hidden_is_assigned", sql`NOT ${table.hidden} OR ${table.bookingMode} = 'coach_assigned'`),
+  programIsAssigned: check("training_sessions_program_is_assigned", sql`${table.programId} IS NULL OR ${table.bookingMode} = 'coach_assigned'`),
+  seriesWeekPair: check("training_sessions_series_week_pair", sql`(${table.seriesId} IS NULL) = (${table.seriesWeek} IS NULL)`),
+  programOnly: check("training_sessions_series_needs_program", sql`${table.programId} IS NOT NULL OR (${table.seriesId} IS NULL AND ${table.makeupForSessionId} IS NULL)`),
+}));
+
+/** One athlete on one session. An ended booking keeps its row; booking again adds a new one. */
+export const sessionBookings = pgTable("session_bookings", {
+  id: id(),
+  organizationId: organizationId(),
+  sessionId: varchar("session_id", { length: 36 }).notNull().references(() => trainingSessions.id),
+  athleteId: athleteId(),
+  // Set when the place comes from a program, make-up dates included
+  enrollmentId: varchar("enrollment_id", { length: 36 }).references(() => programEnrollments.id, { onDelete: "set null" }),
+  status: text("status", { enum: bookingStatusEnum }).default("active").notNull(),
+  bookedBy: actor("booked_by"),
+  bookedAt: instant("booked_at").defaultNow().notNull(),
+  // What the coach was warned about and accepted (B13)
+  overrides: text("overrides", { enum: bookingOverrideEnum }).array().default(sql`'{}'::text[]`).notNull(),
+  endedAt: instant("ended_at"),
+  endedBy: actor("ended_by"),
+  endReason: text("end_reason", { enum: bookingEndReasonEnum }),
+  checkedInAt: instant("checked_in_at"),
+  checkedInBy: actor("checked_in_by"),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  oneActive: uniqueIndex("session_bookings_one_active_uniq").on(table.sessionId, table.athleteId).where(sql`${table.status} = 'active'`),
+  sessionIdx: index("session_bookings_session_idx").on(table.sessionId),
+  athleteIdx: index("session_bookings_athlete_idx").on(table.athleteId),
+  enrollmentIdx: index("session_bookings_enrollment_idx").on(table.enrollmentId),
+  statusValid: check("session_bookings_status_valid", oneOf(table.status, bookingStatusEnum)),
+  endedComplete: check("session_bookings_ended_complete", sql`(${table.status} = 'ended') = (${table.endedAt} IS NOT NULL) AND (${table.status} = 'ended') = (${table.endReason} IS NOT NULL)`),
+  endReasonValid: check("session_bookings_end_reason_valid", oneOf(table.endReason, bookingEndReasonEnum)),
+  overridesValid: check("session_bookings_overrides_valid", overridesValid(table.overrides)),
+}));
+
+/**
+ * Who changed what and when, with the earlier values (A7, A8). Append only: the application never updates a row, except
+ * that a profile merge moves athlete_id. Never put an athlete's name in a row without athlete_id, and never put medical
+ * notes or an emergency contact in any row.
+ */
+export const sessionHistory = pgTable("session_history", {
+  id: id(),
+  organizationId: organizationId(),
+  entityType: text("entity_type", { enum: sessionHistoryEntityEnum }).notNull(),
+  // No foreign key: the row outlives a deleted draft session
+  entityId: varchar("entity_id", { length: 36 }).notNull(),
+  athleteId: varchar("athlete_id", { length: 36 }).references(() => users.id, { onDelete: "cascade" }),
+  sessionId: varchar("session_id", { length: 36 }).references(() => trainingSessions.id, { onDelete: "set null" }),
+  action: text("action").notNull(),
+  earlierValues: jsonb("earlier_values"),
+  newValues: jsonb("new_values"),
+  // actor_id is NULL for the email cancel link, for the system, and after the actor's account is deleted
+  actorType: text("actor_type", { enum: sessionActorTypeEnum }).notNull(),
+  actorId: actor("actor_id"),
+  createdAt: createdAt(),
+}, (table) => ({
+  entityIdx: index("session_history_entity_idx").on(table.entityId),
+  athleteIdx: index("session_history_athlete_idx").on(table.athleteId),
+  sessionIdx: index("session_history_session_idx").on(table.sessionId),
+  entityTypeValid: check("session_history_entity_type_valid", oneOf(table.entityType, sessionHistoryEntityEnum)),
+  actorTypeValid: check("session_history_actor_type_valid", oneOf(table.actorType, sessionActorTypeEnum)),
+  // Deletion and export find history by athlete_id
+  athleteNamed: check("session_history_athlete_named", sql`${table.entityType} IN ('location', 'program', 'weekly_time', 'session') OR ${table.athleteId} IS NOT NULL`),
+}));
+
+export const sessionAthleteSettings = pgTable("session_athlete_settings", {
+  id: id(),
+  organizationId: organizationId(),
+  athleteId: athleteId(),
+  pausedAt: instant("paused_at"),
+  pausedBy: actor("paused_by"),
+  // Used only while the athlete has no date of birth (B10)
+  coachSetGroup: text("coach_set_group", { enum: sessionAgeGroupEnum }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  orgAthleteUnique: uniqueIndex("session_athlete_settings_org_athlete_uniq").on(table.organizationId, table.athleteId),
+  athleteIdx: index("session_athlete_settings_athlete_idx").on(table.athleteId),
+  groupValid: check("session_athlete_settings_group_valid", oneOf(table.coachSetGroup, sessionAgeGroupEnum)),
+}));
+
+/** Coaches and admins of this organization only (R3). Medical notes never go into emails, AI features or exports to AI (R8). */
+export const athleteSafetyInfo = pgTable("athlete_safety_info", {
+  id: id(),
+  organizationId: organizationId(),
+  athleteId: athleteId(),
+  emergencyContactName: text("emergency_contact_name"),
+  emergencyContactPhone: varchar("emergency_contact_phone", { length: 30 }),
+  medicalNotes: text("medical_notes"),
+  updatedBy: actor("updated_by"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  orgAthleteUnique: uniqueIndex("athlete_safety_info_org_athlete_uniq").on(table.organizationId, table.athleteId),
+  athleteIdx: index("athlete_safety_info_athlete_idx").on(table.athleteId),
+}));
+
+/** A waiver the coach marked as on file by hand (A3). Separate from waiver_submissions, the Jotform intake. */
+export const waiverRecords = pgTable("waiver_records", {
+  id: id(),
+  organizationId: organizationId(),
+  athleteId: athleteId(),
+  signerName: text("signer_name").notNull(),
+  signedOn: date("signed_on").notNull(),
+  waiverVersion: integer("waiver_version").notNull(),
+  copyLocation: text("copy_location").notNull(),
+  markedBy: actor("marked_by"),
+  createdAt: createdAt(),
+}, (table) => ({
+  athleteOrgIdx: index("waiver_records_athlete_org_idx").on(table.athleteId, table.organizationId),
+  versionPositive: check("waiver_records_version_positive", sql`${table.waiverVersion} >= 1`),
+}));
+
+/** Queued emails, written in the transaction of the change they report and sent by a job at send_at. Every email is about one athlete. */
+export const sessionEmailOutbox = pgTable("session_email_outbox", {
+  id: id(),
+  organizationId: organizationId(),
+  athleteId: athleteId(),
+  recipientEmail: text("recipient_email").notNull(),
+  kind: text("kind").notNull(),
+  payload: jsonb("payload"),
+  sendAt: instant("send_at").notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  lastError: text("last_error"),
+  sentAt: instant("sent_at"),
+  dedupeKey: text("dedupe_key").notNull(),
+  createdAt: createdAt(),
+}, (table) => ({
+  dedupeKeyUnique: unique("session_email_outbox_dedupe_key_unique").on(table.dedupeKey),
+  dueIdx: index("session_email_outbox_due_idx").on(table.sendAt).where(sql`${table.sentAt} IS NULL`),
+  athleteIdx: index("session_email_outbox_athlete_idx").on(table.athleteId),
+}));
