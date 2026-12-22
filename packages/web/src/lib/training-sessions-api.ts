@@ -1,6 +1,6 @@
 /** Coach sessions and locations (AM-FEAT-038): React Query hooks. Coaches and admins only; others, and everyone while Sessions is off, get 404. */
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CoachSessionView, CoachSessionWeek, SessionCreateInput, SessionLocationInput, SessionLocationView, SessionUpdateInput,
 } from "@shared/training-sessions";
@@ -16,7 +16,8 @@ export function useSessionWeek(organizationId: string | null, week: string | und
     queryFn: () => apiClient.get<CoachSessionWeek>(`/organizations/${organizationId}/sessions`, { week }),
     enabled: !!organizationId,
     staleTime: 0,
-    placeholderData: keepPreviousData, // the week buttons keep their place and the focus
+    // The week buttons keep their place and the focus; never another organization's sessions
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === organizationId ? previous : undefined),
   });
 }
 

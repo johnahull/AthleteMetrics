@@ -75,6 +75,9 @@ export function SessionForm({ organizationId, session, onSaved }: {
   const create = useCreateSessions(organizationId);
   const update = useUpdateSession();
   const [error, setError] = useState<string | null>(null);
+  // What the form was filled from. A refetch can bring a newer session, and saving with its updatedAt would overwrite
+  // changes this form never showed.
+  const [loadedUpdatedAt] = useState(session?.updatedAt ?? "");
   const pending = create.isPending || update.isPending;
   const form = useForm<FormInput, unknown, SessionFormInput>({
     resolver: zodResolver(sessionFormSchema),
@@ -98,7 +101,7 @@ export function SessionForm({ organizationId, session, onSaved }: {
     setError(null);
     try {
       const saved = session
-        ? await update.mutateAsync({ ...values, id: session.id, updatedAt: session.updatedAt, publish })
+        ? await update.mutateAsync({ ...values, id: session.id, updatedAt: loadedUpdatedAt, publish })
         : (await create.mutateAsync({ ...values, weeks: count, publish }))[0];
       toast({ title: publish ? `Published${copies}` : draft ? "Draft saved" : "Session saved" });
       onSaved(saved);

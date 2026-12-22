@@ -243,6 +243,14 @@ describe('locations (S8, M12)', () => {
     expect((await edit({ id: other.id, updatedAt: other.updatedAt.toISOString() })).status).toBe(400);
   });
 
+  it('409 for editing or retiring a retired location; nothing more is recorded', async () => {
+    await send(u.coach, 'post', `/api/session-locations/${location}/retire`);
+    expect((await send(u.coach, 'post', `/api/session-locations/${location}/retire`)).status).toBe(409);
+    expect((await send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd' })).status).toBe(409);
+    expect((await db.select().from(sessionLocations).where(eq(sessionLocations.id, location)))[0].address).toBe('1 Track Rd');
+    expect((await history(location)).map((h) => h.action)).toEqual(['retired']);
+  });
+
   it("refuses another organization's location", async () => {
     expect((await create({ locationId: otherLocation })).status).toBe(400);
     expect((await edit(await made(), { locationId: otherLocation })).status).toBe(400);
@@ -326,11 +334,34 @@ describe('times (S9)', () => {
       .toEqual([['2027-11-07', '2027-11-07T05:15:00.000Z', '2027-11-07T05:45:00.000Z']]);
   });
 
-  it('an edit uses the time zone the organization has now', async () => {
+  it('after the organization changes its time zone, only an edit of the date or a time uses the new one', async () => {
     const session = await made();
     await db.update(sessionSettings).set({ timeZone: 'America/New_York' }).where(eq(sessionSettings.organizationId, orgB));
-    expect((await edit(session)).body).toMatchObject({ timeZone: 'America/New_York', startTime: '17:00' });
-    expect((await stored(session.id)).startsAt.toISOString()).toBe('2027-01-05T22:00:00.000Z');
+    const renamed = await edit(session, { name: 'Renamed', spots: 9 });
+    expect(renamed.body).toMatchObject({ name: 'Renamed', timeZone: 'America/Chicago' });
+    expect((await stored(session.id)).startsAt.toISOString()).toBe('2027-01-05T23:00:00.000Z');
+
+    let last = renamed.body;
+    for (const over of [{ endTime: '18:30' }, { startTime: '16:30' }, { sessionDate: '2027-01-06' }]) {
+      await db.update(trainingSessions).set({ timeZone: 'America/Chicago' }).where(eq(trainingSessions.id, session.id));
+      const { sessionDate, startTime, endTime } = last;
+      last = (await edit(last, { sessionDate, startTime, endTime, ...over })).body;
+      expect(last).toMatchObject({ ...over, timeZone: 'America/New_York' });
+    }
+    expect((await stored(session.id)).startsAt.toISOString()).toBe('2027-01-06T21:30:00.000Z');
+  });
+
+  it('refuses times that the clock change turns around, and writes nothing', async () => {
+    // 2:30 does not exist on that day and becomes 3:30, after the end
+    const gap = { sessionDate: '2027-03-14', startTime: '02:30', endTime: '03:15' };
+    const res = await create({ ...gap, sessionDate: '2027-03-07', weeks: 2 });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/2027-03-14/);
+    expect((await week('2027-03-07')).sessions).toEqual([]);
+    expect((await create({ ...gap, startTime: '02:00', endTime: '03:00' })).status).toBe(400);
+    const session = await made();
+    expect((await edit(session, gap)).status).toBe(400);
+    expect((await stored(session.id)).sessionDate).toBe('2027-01-05');
   });
 });
 

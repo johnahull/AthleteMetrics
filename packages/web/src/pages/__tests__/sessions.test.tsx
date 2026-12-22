@@ -10,9 +10,9 @@ const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
-const auth = vi.hoisted(() => ({ role: "coach" }));
+const auth = vi.hoisted(() => ({ role: "coach", organizationId: "o1" }));
 vi.mock("@/lib/auth", () => ({
-  useAuth: () => ({ user: { id: "u1" }, organizationContext: "o1", userOrganizations: [{ organizationId: "o1", role: auth.role }] }),
+  useAuth: () => ({ user: { id: "u1" }, organizationContext: auth.organizationId, userOrganizations: [{ organizationId: auth.organizationId, role: auth.role }] }),
 }));
 
 const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
@@ -27,7 +27,10 @@ const renderPage = (sessions: CoachSessionView[]) => {
   weekResponse = async (date) => ({ ...week(sessions), weekStart: date ?? "2027-01-04" });
   api.get.mockImplementation(async (url: string, params?: { week?: string }) => (url.endsWith("/session-locations") ? [] : weekResponse(params?.week)));
   window.history.replaceState(null, "", "/sessions");
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Sessions /></QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => <QueryClientProvider client={client}><Sessions /></QueryClientProvider>;
+  const { rerender } = render(page());
+  return { rerender: () => rerender(page()) };
 };
 const row = async (name: string) => (await screen.findByText(name)).closest("li")!;
 const openMenu = async (name: string) => userEvent.click(within(await row(name)).getByRole("button", { name: `Actions for ${name}` }));
@@ -35,6 +38,7 @@ const openMenu = async (name: string) => userEvent.click(within(await row(name))
 beforeEach(() => {
   vi.clearAllMocks();
   auth.role = "coach";
+  auth.organizationId = "o1";
   api.post.mockResolvedValue({});
   api.delete.mockResolvedValue({});
 });
@@ -120,6 +124,16 @@ describe("Sessions page", () => {
     weekResponse = async () => { throw Object.assign(new Error("Not found"), { status: 404 }); };
     await userEvent.click(await screen.findByRole("button", { name: "Next week" }));
     expect(await screen.findByText(/sessions is off/i)).toBeInTheDocument();
+  });
+
+  it("never shows another organization's sessions while the chosen one loads", async () => {
+    const { rerender } = renderPage([session()]);
+    await row("Acceleration");
+    weekResponse = () => new Promise(() => {});
+    auth.organizationId = "o2";
+    rerender();
+    expect(await screen.findByText("Loading sessions...")).toBeInTheDocument();
+    expect(screen.queryByText("Acceleration")).toBeNull();
   });
 
   it("does not load anything for an athlete", () => {

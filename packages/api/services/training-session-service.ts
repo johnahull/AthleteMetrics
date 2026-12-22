@@ -70,6 +70,7 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
     if (!before) throw notFound();
+    if (before.retiredAt) throw new SessionRuleError(409, "This location is retired.");
     const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
     await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
     return locationView(row);
@@ -90,7 +91,12 @@ async function requireUsableLocation(tx: Transaction, organizationId: string, lo
 const hasEnded = (row: SessionRow) => row.endsAt <= new Date();
 const hhmm = (time: string) => time.slice(0, 5); // Postgres returns seconds
 
-function refuseEndedTime(row: SessionRow) {
+/** Checks the instants Postgres derived, so after the write and inside its transaction */
+function refuseBadTimes(row: SessionRow) {
+  // A local time in the spring clock change does not exist and moves an hour later, which can pass the end time
+  if (row.endsAt <= row.startsAt) {
+    throw new SessionRuleError(400, `The clocks change during these times on ${row.sessionDate}. Choose other times.`);
+  }
   if (hasEnded(row)) throw new SessionRuleError(400, "That time has already ended. Choose a later date or time.");
 }
 
@@ -156,7 +162,7 @@ export async function createSessions(organizationId: string, actorId: string, { 
       ...input, sessionDate: addDays(input.sessionDate, 7 * week), timeZone, status: publish ? "published" as const : "draft" as const,
     }));
     const rows = await tx.insert(trainingSessions).values(values.map((v) => ({ ...v, organizationId, createdBy: actorId }))).returning();
-    rows.forEach(refuseEndedTime);
+    rows.forEach(refuseBadTimes);
     await record(tx, rows.map((row) => ({
       organizationId, entityType: "session" as const, entityId: row.id, sessionId: row.id, action: "created",
       newValues: { ...input, sessionDate: row.sessionDate, timeZone, status: row.status }, actorId,
@@ -196,12 +202,15 @@ export async function updateSession(id: string, actorId: string, { publish, upda
     }
     if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
 
-    const next = { ...input, timeZone: await organizationTimeZone(tx, before.organizationId), status: publish ? "published" as const : before.status };
+    const moved = input.sessionDate !== before.sessionDate || input.startTime !== hhmm(before.startTime) || input.endTime !== hhmm(before.endTime);
+    // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
+    const timeZone = moved ? await organizationTimeZone(tx, before.organizationId) : before.timeZone;
+    const next = { ...input, timeZone, status: publish ? "published" as const : before.status };
     const [row] = await tx.update(trainingSessions)
       // Always later than the previous save, also within one millisecond
       .set({ ...next, updatedAt: new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1)) })
       .where(eq(trainingSessions.id, id)).returning();
-    refuseEndedTime(row);
+    refuseBadTimes(row);
     await record(tx, {
       organizationId: row.organizationId, entityType: "session", entityId: id, sessionId: id, action: row.status === before.status ? "edited" : "published",
       ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,

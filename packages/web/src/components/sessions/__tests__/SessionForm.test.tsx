@@ -136,6 +136,15 @@ describe("edit session", () => {
     expect(onSaved).toHaveBeenCalledWith(session);
   });
 
+  it("a refetch behind the form does not hide that someone else saved", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const form = (s: CoachSessionView) => <QueryClientProvider client={client}><SessionForm organizationId="o1" session={s} onSaved={onSaved} /></QueryClientProvider>;
+    const { rerender } = render(form(session));
+    rerender(form({ ...session, name: "Changed elsewhere", updatedAt: "2027-01-02T00:00:00.000Z" }));
+    await click("Save changes");
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", expect.objectContaining({ name: "Acceleration", updatedAt: session.updatedAt })));
+  });
+
   it("a draft can be published", async () => {
     await renderForm({ status: "draft" });
     await click("Publish");
