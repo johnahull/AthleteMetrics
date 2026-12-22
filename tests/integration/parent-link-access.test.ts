@@ -20,7 +20,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations, teams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { parentAthleteLinks } from '@shared/schema/tables/coppa';
+import { parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
 import { invitations, reports, reportShares, userTeams } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -396,5 +396,141 @@ describe('parent rights come from an active link, whatever role the account hold
     const { token } = await storage.createEmailVerificationToken(user.id, user.emails[0]);
     await storage.verifyEmailToken(token);
     expect((await agent.get(`/api/parent/children/${child.id}/profile`)).status).toBe(200);
+  });
+});
+
+describe('a parent link is attached to an account only by proof of the linked address', () => {
+  const victimLink = async () => {
+    const email = `${PREFIX}${id()}@example.com`;
+    const [row] = await link(null, child.id, { parentEmail: email });
+    return { email, row };
+  };
+  const linkRow = async (rowId: string) => (await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.id, rowId)))[0];
+  const register = async (email: string) => {
+    const username = `${PREFIX}reg${id()}`;
+    const res = await request(app).post('/api/auth/register/parent').send({
+      firstName: 'Reg', lastName: 'Istered', email, username, password: PASSWORD, legalAcceptedAt: new Date().toISOString(),
+    });
+    expect(res.status).toBe(201);
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user;
+  };
+  const childStatus = async (agent: Awaited<ReturnType<typeof signedIn>>) =>
+    (await agent.get(`/api/parent/children/${child.id}/profile`)).status;
+  /** The attacker moves the account to an address of their own */
+  const moveTo = async (agent: Awaited<ReturnType<typeof signedIn>>, email: string) =>
+    expect((await agent.put('/api/profile').send({ emails: [email] })).status).toBe(200);
+
+  it('registering does not attach the child; the parent is asked to verify, and verifying attaches it', async () => {
+    const { email, row } = await victimLink();
+    const user = await register(email);
+    expect((await linkRow(row.id)).parentUserId).toBeNull();
+
+    const agent = await signedIn(user);
+    const me = (await agent.get('/api/auth/me')).body.user;
+    expect(me).toMatchObject({ role: 'parent', hasLinkedChildren: true, missingProfileFields: [] });
+    const waiting = await agent.get('/api/parent/children');
+    expect([waiting.status, waiting.body.code]).toEqual([403, 'email_verification_required']);
+    expect(await childStatus(agent)).toBe(403);
+
+    const { token } = await storage.createEmailVerificationToken(user.id, email);
+    await storage.verifyEmailToken(token);
+    expect((await linkRow(row.id)).parentUserId).toBe(user.id);
+    expect(await childStatus(agent)).toBe(200);
+  });
+
+  // Links attached before this rule existed are the ones an unverified account can still hold
+  it.each(['registered now', 'attached earlier'])('accepting an emailed parent invitation to another address opens only the invited child (%s)', async (kind) => {
+    const { email, row } = await victimLink();
+    const attacker = await register(email);
+    if (kind === 'attached earlier') await db.update(parentAthleteLinks).set({ parentUserId: attacker.id }).where(eq(parentAthleteLinks.id, row.id));
+    const agent = await signedIn(attacker);
+    const own = `${PREFIX}${id()}@example.com`;
+    await moveTo(agent, own);
+    const ownChild = await makeUser({ role: 'athlete', birthDate: exactlyAge(14) });
+    const token = await seedInvitation({ email: own, playerId: ownChild.id });
+    expect((await agent.post(`/api/invitations/${token}/accept`).send({ legalAcceptedAt: new Date().toISOString() })).status).toBe(200);
+
+    expect((await agent.get(`/api/parent/children/${ownChild.id}/profile`)).status).toBe(200);
+    expect(await childStatus(agent)).toBe(403);
+    expect((await linkRow(row.id)).parentUserId).toBeNull();
+  });
+
+  it('a parental consent verifies an account without opening children linked to it', async () => {
+    const { email, row } = await victimLink();
+    const attacker = await register(email);
+    await db.update(parentAthleteLinks).set({ parentUserId: attacker.id }).where(eq(parentAthleteLinks.id, row.id));
+    const agent = await signedIn(attacker);
+    const { coppaService } = await import('../../packages/api/services/coppa-service');
+    const [consent] = await db.insert(parentalConsents).values({
+      athleteUserId: attacker.id, parentEmail: `${PREFIX}${id()}@example.com`, tokenHash: id() + id(), status: 'pending',
+      expiresAt: new Date(Date.now() + 3600_000),
+    }).returning();
+    expect((await coppaService.confirmConsent({ consentId: consent.id, aiConsentGranted: false })).success).toBe(true);
+
+    expect((await reload(attacker.id)).isEmailVerified).toBe(true);
+    expect((await linkRow(row.id)).parentUserId).toBeNull();
+    expect(await childStatus(agent)).toBe(403);
+  });
+
+  it('an unverified squatter does not keep the link from the parent who proves the address', async () => {
+    const { email, row } = await victimLink();
+    const squatter = await register(email);
+    await db.update(parentAthleteLinks).set({ parentUserId: squatter.id }).where(eq(parentAthleteLinks.id, row.id));
+    await moveTo(await signedIn(squatter), `${PREFIX}${id()}@example.com`);
+    const token = await seedInvitation({ email });
+    const parent = request.agent(app);
+    const res = await parent.post(`/api/invitations/${token}/accept`).send(acceptBody());
+    expect(res.status).toBe(200);
+    expect((await linkRow(row.id)).parentUserId).toBe(res.body.user.id);
+    expect(await childStatus(parent)).toBe(200);
+  });
+
+  it('does not take the link from a verified parent', async () => {
+    const holder = await makeUser();
+    const email = `${PREFIX}${id()}@example.com`;
+    const [row] = await link(holder.id, child.id, { parentEmail: email });
+    const other = await makeUser({ verified: false, email });
+    const { token } = await storage.createEmailVerificationToken(other.id, email);
+    await storage.verifyEmailToken(token);
+    expect((await linkRow(row.id)).parentUserId).toBe(holder.id);
+  });
+
+  it('a child who shares the family address does not become a parent by verifying it', async () => {
+    const { email, row } = await victimLink();
+    const sibling = await makeUser({ role: 'athlete', birthDate: exactlyAge(15), verified: false, email });
+    const unknownAge = await makeUser({ role: 'athlete', verified: false, email });
+    await db.update(users).set({ birthDate: null }).where(eq(users.id, unknownAge.id));
+    for (const user of [sibling, unknownAge]) {
+      const { token } = await storage.createEmailVerificationToken(user.id, email);
+      expect((await storage.verifyEmailToken(token)).success).toBe(true);
+      expect((await linkRow(row.id)).parentUserId).toBeNull();
+    }
+  });
+
+  it('refuses a parent invitation accepted by the person who sent it', async () => {
+    const coach = await makeUser({ role: 'coach' });
+    const token = await seedInvitation({ email: coach.emails[0] });
+    await db.update(invitations).set({ invitedBy: coach.id }).where(eq(invitations.token, hashToken(token)));
+    const agent = await signedIn(coach);
+    const res = await agent.post(`/api/invitations/${token}/accept`).send({ legalAcceptedAt: new Date().toISOString() });
+    expect([res.status, res.body.code]).toEqual([403, 'ACCOUNT_NOT_ELIGIBLE']);
+    expect(await childStatus(agent)).toBe(403);
+    const [invitation] = await db.select().from(invitations).where(eq(invitations.token, hashToken(token)));
+    expect(invitation.isUsed).toBe(false);
+  });
+
+  it('asking for consent again sends it only to the parent address on file', async () => {
+    const onFile = `${PREFIX}${id()}@example.com`;
+    const kid = await makeUser({ birthDate: exactlyAge(12) });
+    await db.update(users).set({ parentEmail: onFile }).where(eq(users.id, kid.id));
+    const agent = await signedIn(kid);
+    await db.update(users).set({ coppaStatus: 'pending_consent' }).where(eq(users.id, kid.id));
+    const initiate = (parentEmail: string) => agent.post('/api/coppa/consent/initiate').send({ parentEmail });
+
+    expect((await initiate(`${PREFIX}${id()}@example.com`)).body.code).toBe('parent_email_on_file');
+    expect((await reload(kid.id)).parentEmail).toBe(onFile);
+    expect(await linksOf(kid.id)).toEqual([]);
+    expect((await initiate(onFile.toUpperCase())).status).toBe(200);
   });
 });

@@ -8,7 +8,7 @@
  * Design notes:
  * - Uses parentUserId FK (not parentEmail) so the session userId is the single
  *   source of truth. Email-only links (parentUserId IS NULL) do NOT grant access
- *   until the parent registers an account or accepts a parent invitation.
+ *   until the parent verifies that address or accepts a parent invitation.
  * - Site admins bypass requireParentAccess (full system access).
  * - Returns 403 (not 404) when link exists but is inactive to prevent enumeration.
  */
@@ -102,7 +102,7 @@ export function requireParentAccess(athleteIdParam = 'athleteId') {
         return res.status(403).json({ message: 'Access denied: parent link is inactive' });
       }
 
-      // An account can be linked before its email is verified (registration), so verification is required here
+      // An account can be linked before its email is verified (an invitation that was not emailed), so verification is required here
       if (!links[0].emailVerified) {
         return res.status(403).json(EMAIL_VERIFICATION_REQUIRED);
       }

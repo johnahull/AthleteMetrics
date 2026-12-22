@@ -8,10 +8,12 @@
  *     organization (an older or newer membership came from something else);
  *   - the account has an active link to a child (without one, send a new parent invitation first, then run again);
  *   - the account holds no athlete data: no row in any table that refers to it, apart from the account-level tables
- *     in ACCOUNT_COLUMNS, no athlete profile fields, and no birth date of a minor.
+ *     in ACCOUNT_COLUMNS, no athlete profile fields, and a birth date that shows an adult.
  *
  * Applying also signs the account out everywhere and writes one audit_logs row (user_role_changed, source
  * repair-parent-memberships).
+ * It also lists verified accounts that hold a parent link for an address that is not one of theirs. These are never
+ * changed: check each one by hand (the parent may have changed address, or the account may not be the parent's).
  * Output has no names or emails.
  *
  * Usage, after the code change is deployed:
@@ -67,6 +69,7 @@ async function userColumns(executor: Executor): Promise<Array<{ table: string; c
 async function dataReasons(executor: Executor, userId: string, columns: Array<{ table: string; column: string }>): Promise<string[]> {
   const reasons: string[] = [];
   const [user] = await executor.select().from(users).where(eq(users.id, userId));
+  if (!user.birthDate) reasons.push('birth date is unknown, may be a minor');
   try {
     if (user.birthDate && isMinorAge(user.birthDate)) reasons.push('birth date of a minor');
   } catch {
@@ -145,6 +148,16 @@ export async function removeParentMemberships(memberships: ParentMembership[]): 
   return removed;
 }
 
+/** Links held by a verified account whose own addresses do not include the linked one. Listed only, never changed. */
+export async function findForeignAddressLinks(): Promise<Array<{ linkId: string; userId: string; athleteId: string; isActive: boolean }>> {
+  return [...await db.execute(sql`
+    SELECT l.id AS "linkId", u.id AS "userId", l.athlete_user_id AS "athleteId", l.is_active AS "isActive"
+    FROM parent_athlete_links l JOIN users u ON u.id = l.parent_user_id
+    WHERE u.is_email_verified
+      AND NOT EXISTS (SELECT 1 FROM unnest(u.emails) AS e WHERE lower(e) = lower(l.parent_email))
+    ORDER BY l.id`) as unknown as Array<{ linkId: string; userId: string; athleteId: string; isActive: boolean }>];
+}
+
 async function main() {
   const apply = process.argv.includes('--apply');
   const memberships = await findParentMemberships();
@@ -157,6 +170,10 @@ async function main() {
   console.table(toRemove.map(row));
   console.log(`Memberships skipped: ${skipped.length}`);
   for (const m of skipped) console.log(`  user ${m.userId}, organization ${m.organizationId}: ${m.skip.join('; ')}`);
+
+  const foreign = await findForeignAddressLinks();
+  console.log(`Verified accounts holding a link for an address that is not theirs (listed only, check by hand): ${foreign.length}`);
+  console.table(foreign);
 
   if (!apply) {
     console.log('Dry run: nothing changed. Re-run with --apply to remove the memberships and sign these accounts out.');

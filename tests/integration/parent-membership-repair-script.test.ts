@@ -16,7 +16,7 @@ import {
 } from '@shared/schema';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
 import { purgeTestRows } from '../helpers/purge-test-rows';
-import { findParentMemberships, removeParentMemberships } from '../../scripts/repair-parent-memberships';
+import { findForeignAddressLinks, findParentMemberships, removeParentMemberships } from '../../scripts/repair-parent-memberships';
 
 const PREFIX = 'parentrepair_';
 const id = () => crypto.randomBytes(5).toString('hex');
@@ -110,6 +110,7 @@ describe('parent membership repair script', () => {
     ['a linked parent who was never invited as one', { invitation: false }, /not created by/],
     ['an account with no active link', { link: false }, /no active link/],
     ['an account whose birth date shows a minor', { user: { birthDate: '2012-01-01' } }, /minor/],
+    ['an account with no birth date', { user: { birthDate: null } }, /birth date is unknown/],
     ['an account with an athlete profile', { user: { sports: ['SOCCER'] } }, /athlete profile/],
   ])('skips %s, and says why', async (_label, opts, reason) => {
     const user = await invitedParent(opts);
@@ -138,5 +139,22 @@ describe('parent membership repair script', () => {
     await db.insert(userTeams).values({ userId: later.id, teamId: team.id });
     expect(await removeParentMemberships(listed)).toBe(0);
     expect(await memberships(later.id)).toHaveLength(1);
+  });
+
+  it('lists verified accounts holding a link for an address that is not theirs, without changing them', async () => {
+    const moved = await makeUser({ isEmailVerified: true });
+    const own = await makeUser({ isEmailVerified: true });
+    const unverified = await makeUser({ isEmailVerified: false });
+    const linkFor = async (parentUserId: string, parentEmail: string) => (await db.insert(parentAthleteLinks).values({
+      parentEmail, parentUserId, athleteUserId: childId, organizationId: orgId,
+    }).returning())[0].id;
+    const suspect = await linkFor(moved.id, `${PREFIX}${id()}@test.com`);
+    await linkFor(own.id, own.emails[0].toUpperCase());
+    await linkFor(unverified.id, `${PREFIX}${id()}@test.com`);
+
+    const found = (await findForeignAddressLinks()).filter((l) => userIds.includes(l.userId));
+    expect(found).toEqual([{ linkId: suspect, userId: moved.id, athleteId: childId, isActive: true }]);
+    const [after] = await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.id, suspect));
+    expect(after.parentUserId).toBe(moved.id);
   });
 });

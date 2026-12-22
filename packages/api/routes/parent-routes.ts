@@ -14,8 +14,8 @@
  *   GET /api/parent/children/:athleteId/reports      — available reports
  *
  * Security note: parentUserId (FK) must be set on the link — email-only links
- * do NOT grant access until the parent registers (POST /api/auth/register/parent)
- * or accepts a parent invitation.
+ * do NOT grant access until the parent verifies that address or accepts a parent
+ * invitation (storage.markEmailVerified, storage.acceptInvitation).
  */
 
 import type { Express } from "express";
@@ -62,6 +62,9 @@ export function registerParentRoutes(app: Express) {
         ));
 
       if (links.length === 0) {
+        if (!isSiteAdmin(user) && await storage.isParentAccount(userId)) {
+          return res.status(403).json(EMAIL_VERIFICATION_REQUIRED); // a link is waiting for this address
+        }
         // A parent whose links have all ended, or a site admin, has an empty list; anyone else is not a parent
         return user.role === 'parent' || isSiteAdmin(user)
           ? res.json([])
