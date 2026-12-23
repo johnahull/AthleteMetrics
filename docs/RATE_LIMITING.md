@@ -310,6 +310,7 @@ MAX_CSV_ROWS=10000
 
 // Rate limiting (prevent storage exhaustion)
 UPLOAD_RATE_LIMIT=20  # per 15 minutes
+ATHLETE_RATE_LIMIT=100  # /api/athletes routes, per IP per 15 minutes; CI raises it for the E2E suite
 ```
 
 **Production Recommendation:** Integrate virus scanning middleware (e.g., ClamAV) for uploaded files.
