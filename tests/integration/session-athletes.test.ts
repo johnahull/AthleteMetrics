@@ -18,7 +18,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
@@ -466,5 +466,48 @@ describe('an athlete who is deleted or leaves while a write is under way', () =>
     });
     await deletion;
     expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athlete.id))).toEqual([]);
+  });
+});
+
+describe('Sessions settings or the organization change while a request is under way', () => {
+  const pause = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each([
+    ['everyone must sign a new version', { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 }, 400],
+    ['Sessions is turned off', { sessionsEnabled: false, timeZone: null }, 404],
+  ])('a waiver mark is checked again: %s', async (_, change, status) => {
+    await as(u.coach);
+    let response!: Promise<any>;
+    await db.transaction(async (tx) => {
+      await tx.update(sessionSettings).set(change).where(eq(sessionSettings.organizationId, orgB));
+      response = mark(u.coach, u.minor).then((r) => r);
+      await pause();
+    });
+    expect((await response).status).toBe(status);
+    expect(await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, u.minor.id))).toEqual([]);
+  });
+
+  // Reading the parent link comes after the first checks, so locking that table holds the request between them
+  it.each([
+    ['the organization is deleted', 'self', async (tx: any, org: string) => {
+      await tx.delete(userOrganizations).where(eq(userOrganizations.organizationId, org));
+      await tx.delete(organizations).where(eq(organizations.id, org));
+    }],
+    ['the settings are deleted', 'siteadmin', (tx: any, org: string) => tx.delete(sessionSettings).where(eq(sessionSettings.organizationId, org))],
+  ])('session-info skips the organization when %s', async (_, viewer, remove) => {
+    const org = await mkOrg('gone');
+    const athlete = await mkUser('gone', { birthDate: '1990-01-01' });
+    await join(athlete.id, org, 'athlete');
+    await setSettings(org);
+    const who = viewer === 'self' ? athlete : u.siteadmin;
+    await as(who);
+    let response!: Promise<any>;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`LOCK TABLE parent_athlete_links IN ACCESS EXCLUSIVE MODE`);
+      response = read(who, athlete).then((r) => r);
+      await pause();
+      await remove(tx, org);
+    });
+    expect((await response).status).toBe(404);
   });
 });

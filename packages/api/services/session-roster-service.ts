@@ -19,6 +19,8 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
   const [row] = await db.select().from(trainingSessions).where(eq(trainingSessions.id, sessionId));
   if (!row) throw notFound();
   const booked = await activeBookings(db, eq(sessionBookings.sessionId, sessionId));
+  const [settings] = await settingsOf(db, organizationId);
+  if (!settings) throw notFound();
   const onFile = await waiversOnFile(db, organizationId, booked);
   // Whether there is one, never what it says
   const contacts = await db.select({ athleteId: athleteSafetyInfo.athleteId }).from(athleteSafetyInfo).where(and(
@@ -30,7 +32,7 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
     session,
     checkInOpensAt: opensAt.toISOString(),
     checkInOpen: opensAt <= new Date(),
-    waiverRequired: (await settingsOf(organizationId)).waiverRequired,
+    waiverRequired: settings.waiverRequired,
     attendanceDoneAt: row.attendanceDoneAt?.toISOString() ?? null,
     athletes: booked.map((b) => {
       const member = b.role === "athlete" && !b.deletedAt;
@@ -62,7 +64,9 @@ export async function setCheckIn(sessionId: string, bookingId: string, checkedIn
     const [booking] = await activeBookings(tx, which);
     if (!booking) throw new SessionRuleError(404, "The athlete is not booked on this session any more.");
     if (checkedIn === !!booking.checkedInAt) return;
-    if (checkedIn && (await settingsOf(organizationId, tx)).waiverRequired && !(await waiversOnFile(tx, organizationId, [booking])).has(booking.id)) {
+    const [settings] = await settingsOf(tx, organizationId);
+    if (!settings) throw notFound();
+    if (checkedIn && settings.waiverRequired && !(await waiversOnFile(tx, organizationId, [booking])).has(booking.id)) {
       throw new SessionRuleError(409, "No waiver on file. Mark the signed waiver first.", "no_waiver");
     }
     // The history row needs the athlete; locked before the booking, like a deletion does

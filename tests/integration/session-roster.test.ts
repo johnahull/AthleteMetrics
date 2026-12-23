@@ -30,6 +30,7 @@ import {
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/services/session-booking-service';
+import { getRoster, setCheckIn } from '../../packages/api/services/session-roster-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { coppaService } from '../../packages/api/services/coppa-service';
 
@@ -211,6 +212,20 @@ describe('access', () => {
     expect((await checkIn(await mkSession(RUNNING), id)).status).toBe(404);
     await db.update(sessionSettings).set({ sessionsEnabled: false }).where(eq(sessionSettings.organizationId, orgB));
     for (const [method, url, body] of calls(session, id)) expect((await send(u.coach, method, url, body)).status).toBe(404);
+  });
+
+  it('gives 404, not 500, when Sessions is turned off after the route checked it', async () => {
+    const session = await mkSession(RUNNING);
+    const id = await added(session, await mkAthlete('offrace'));
+    const setEnabled = (sessionsEnabled: boolean) => db.update(sessionSettings).set({ sessionsEnabled }).where(eq(sessionSettings.organizationId, orgB));
+    await setEnabled(false);
+    try {
+      await expect(getRoster(session.id)).rejects.toMatchObject({ status: 404 });
+      await expect(setCheckIn(session.id, id, true, u.coach.id)).rejects.toMatchObject({ status: 404 });
+      expect((await booking(id)).checkedInAt).toBeNull();
+    } finally {
+      await setEnabled(true);
+    }
   });
 });
 
