@@ -393,6 +393,20 @@ describe('safety info', () => {
     expect(await history(u.minor)).toEqual([]);
   });
 
+  it('saving the same values again changes nothing and is not audited; an old form is still refused', async () => {
+    const stored = async () => (await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, u.minor.id)))[0];
+    const audits = async () => (await db.select().from(auditLogs).where(eq(auditLogs.resourceId, u.minor.id))).length;
+    await saveSafety(u.coach, u.minor);
+    const [before, count] = [await stored(), await audits()];
+    const { updatedAt } = (await view(u.parent, u.minor)).safety;
+    expect((await saveSafety(u.parent, u.minor, { updatedAt })).status).toBe(200);
+    expect(await stored()).toEqual(before);
+    expect(await audits()).toBe(count);
+    expect((await saveSafety(u.parent, u.minor, { updatedAt: new Date(0).toISOString() })).status).toBe(409);
+    expect((await saveSafety(u.parent, u.minor, { medicalNotes: 'Asthma', updatedAt })).status).toBe(200);
+    expect(await audits()).toBe(count + 1);
+  });
+
   it('403 for every writer once consent is revoked or denied; it can still be read', async () => {
     await saveSafety(u.coach, u.minor);
     await db.update(users).set({ coppaStatus: 'consent_revoked' }).where(eq(users.id, u.minor.id));

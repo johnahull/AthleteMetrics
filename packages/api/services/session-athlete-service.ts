@@ -263,24 +263,25 @@ export async function saveSafetyInfo(member: SessionAthlete, input: SafetyInfoIn
   await db.transaction(async (tx) => {
     const athlete = await lockAthlete(tx, member);
     if (isConsentRevoked(athlete)) throw new ConsentRevokedError();
-    // Who and when, never what. "user_updated" is in the audit_logs CHECK, which db:push databases lack.
-    await tx.insert(auditLogs).values({
-      userId: actorId, action: "user_updated", resourceType: "user", resourceId: athlete.id,
-      details: JSON.stringify({ section: "safety_info", organizationId: athlete.organizationId }),
-    });
     const now = new Date();
     if (expectedUpdatedAt === null) {
       const inserted = await tx.insert(athleteSafetyInfo)
         .values({ ...input, organizationId: athlete.organizationId, athleteId: athlete.id, updatedBy: actorId, updatedAt: now })
         .onConflictDoNothing().returning({ id: athleteSafetyInfo.id });
       if (inserted.length === 0) throw new StaleSafetyInfoError();
-      return;
+    } else {
+      const [before] = await tx.select().from(athleteSafetyInfo).where(safetyInfoOf(athlete)).for("update");
+      const expected = new Date(expectedUpdatedAt).getTime();
+      if (before?.updatedAt.getTime() !== expected) throw new StaleSafetyInfoError();
+      if ((Object.keys(input) as Array<keyof SafetyInfoInput>).every((key) => input[key] === before[key])) return;
+      // Always later than the previous save, also within one millisecond
+      const updatedAt = new Date(Math.max(now.getTime(), expected + 1));
+      await tx.update(athleteSafetyInfo).set({ ...input, updatedBy: actorId, updatedAt }).where(safetyInfoOf(athlete));
     }
-    const [before] = await tx.select({ updatedAt: athleteSafetyInfo.updatedAt }).from(athleteSafetyInfo).where(safetyInfoOf(athlete)).for("update");
-    const expected = new Date(expectedUpdatedAt).getTime();
-    if (before?.updatedAt.getTime() !== expected) throw new StaleSafetyInfoError();
-    // Always later than the previous save, also within one millisecond
-    const updatedAt = new Date(Math.max(now.getTime(), expected + 1));
-    await tx.update(athleteSafetyInfo).set({ ...input, updatedBy: actorId, updatedAt }).where(safetyInfoOf(athlete));
+    // Who and when, never what. "user_updated" is in the audit_logs CHECK, which db:push databases lack.
+    await tx.insert(auditLogs).values({
+      userId: actorId, action: "user_updated", resourceType: "user", resourceId: athlete.id,
+      details: JSON.stringify({ section: "safety_info", organizationId: athlete.organizationId }),
+    });
   });
 }
