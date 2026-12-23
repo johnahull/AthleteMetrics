@@ -156,6 +156,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
     // Get user's organization data first for session setup
     let userRole = 'guest';
     let primaryOrganizationId: string | undefined;
+    const hasLinkedChildren = await storage.isParentAccount(user.id);
 
     if (user.isSiteAdmin === true) {
       userRole = 'site_admin';
@@ -165,7 +166,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
       if (userOrgs.length > 0) {
         userRole = userOrgs[0].role;
         primaryOrganizationId = userOrgs[0].organizationId;
-      } else if (await storage.isParentAccount(user.id)) {
+      } else if (hasLinkedChildren) {
         userRole = 'parent';
       }
     }
@@ -204,7 +205,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
 
     return res.status(200).json({
       success: true,
-      user: { ...req.session.user, missingProfileFields: missing, hasLinkedChildren: await storage.isParentAccount(user.id) },
+      user: { ...req.session.user, missingProfileFields: missing, hasLinkedChildren },
       redirectUrl,
       message: 'Login successful'
     });
