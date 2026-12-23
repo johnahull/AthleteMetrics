@@ -189,7 +189,8 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
     UPDATE session_bookings t SET
       checked_in_at = COALESCE(t.checked_in_at, s.checked_in_at),
       checked_in_by = CASE WHEN t.checked_in_at IS NULL THEN s.checked_in_by ELSE t.checked_in_by END,
-      enrollment_id = COALESCE(t.enrollment_id, s.enrollment_id)
+      enrollment_id = COALESCE(t.enrollment_id, s.enrollment_id),
+      overrides = ARRAY(SELECT DISTINCT unnest(s.overrides || t.overrides))
     FROM session_bookings s
     WHERE s.session_id = t.session_id AND s.status = 'active' AND t.status = 'active'
       AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);

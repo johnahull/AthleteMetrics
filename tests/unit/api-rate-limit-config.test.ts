@@ -14,4 +14,10 @@ describe('getApiRateLimit', () => {
   it.each(['', 'abc', '0', '-5', '1.5x'])('falls back to the default for %j', (value) => {
     expect(getApiRateLimit(value)).toBe(600);
   });
+
+  it('uses the given default for a route limiter', () => {
+    expect(getApiRateLimit(undefined, 100)).toBe(100);
+    expect(getApiRateLimit('abc', 100)).toBe(100);
+    expect(getApiRateLimit('1000', 100)).toBe(1000);
+  });
 });
