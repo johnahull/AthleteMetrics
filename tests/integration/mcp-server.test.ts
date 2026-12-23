@@ -592,15 +592,17 @@ describe('review hardening', () => {
   });
 
   it('the site-wide wellness switch cuts wellness off even when the organization switch is on', async () => {
-    const [settings] = await db.select().from(siteSettings).limit(1);
-    if (!settings) return; // no site_settings row on this database: the app treats wellness as on
+    // No row means wellness is on, so create one: whether another file left one behind depends on file order and sharding
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const settings = existing ?? (await db.insert(siteSettings).values({}).returning())[0];
     await db.update(siteSettings).set({ wellnessModuleEnabled: false } as any).where(eq(siteSettings.id, settings.id));
     try {
       const client = await connect(tokens['coach:read']);
       expect((await call(client, 'get_wellness', { athleteId: u.athlete.id })).isError).toBe(true);
       expect((await call(client, 'get_athlete_profile', { athleteId: u.athlete.id })).json.recentWellness).toEqual([]);
     } finally {
-      await db.update(siteSettings).set({ wellnessModuleEnabled: settings.wellnessModuleEnabled } as any).where(eq(siteSettings.id, settings.id));
+      if (existing) await db.update(siteSettings).set({ wellnessModuleEnabled: settings.wellnessModuleEnabled } as any).where(eq(siteSettings.id, settings.id));
+      else await db.delete(siteSettings).where(eq(siteSettings.id, settings.id));
     }
   });
 

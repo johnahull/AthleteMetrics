@@ -78,7 +78,7 @@ const isDisposableTestDb =
 
 // The DB-backed block only runs under vitest.integration.config.ts (npm run test:integration) with NODE_ENV=test and either
 // a localhost DATABASE_URL or CI=true; under the default config (tests/migrations is excluded) it is not collected at all.
-// In CI it is run by the "Integration Tests" job (integration-tests) in .github/workflows/pr-checks.yml.
+// In CI it is run by the integration shards (.github/workflows/integration-tests.yml), required through "Integration Tests".
 describe.skipIf(!isDisposableTestDb)('Migration 0172: against a disposable DB (rolled back)', () => {
   let sql: ReturnType<typeof postgres>;
   beforeAll(() => {

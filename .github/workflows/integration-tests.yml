@@ -1,0 +1,60 @@
+name: Integration Test Shards
+
+# Called by pr-checks.yml and the deploy workflows. Each shard has its own throwaway Postgres and runs its files
+# one at a time, so test isolation is the same as in a single serial run.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    name: Shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    services:
+      postgres:
+        image: postgres:15
+        # Ephemeral, job-local database: no secrets needed, and none are passed to this workflow
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_db
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test_db
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup project
+        uses: ./.github/actions/setup
+
+      - name: Run database migrations
+        run: npm run db:push
+
+      - name: Seed default metrics
+        run: npx tsx scripts/seed-default-metrics.ts
+
+      - name: Apply cascade delete triggers
+        run: ./scripts/apply-cascade-triggers.sh
+
+      # Admin credentials are left unset: tests/setup/integration-setup.ts supplies the defaults
+      - name: Run integration tests
+        run: npm run test:integration -- --shard=${{ matrix.shard }}/4
+        env:
+          NODE_ENV: test
+          SESSION_SECRET: test-secret-key-for-ci
