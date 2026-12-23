@@ -705,17 +705,40 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "Only coaches and administrators can change this report" });
       }
 
+      const changes: Record<string, unknown> = { ...validatedData };
+      const conditions = [eq(reports.id, reportId)];
+      if ("config" in validatedData && validatedData.config) {
+        const { timeframe } = validatedData.config;
+        // generate and PDF throw on a custom range with a missing or unreadable date
+        if (timeframe.type === "custom" && !(Date.parse(timeframe.customStart ?? "") <= Date.parse(timeframe.customEnd ?? ""))) {
+          return res.status(400).json({ message: "A custom timeframe needs a start date on or before the end date" });
+        }
+        // An individual report keeps its athlete: create checks membership, and resolveReportAccess trusts the
+        // configured athlete, so retargeting would expose any user's details
+        if (report.reportType === "individual") {
+          const target = configuredAthlete(report.config);
+          if (configuredAthlete(validatedData.config) !== target) {
+            return res.status(400).json({ message: "The athlete of a report cannot be changed" });
+          }
+          const { athleteIds, ...config } = validatedData.config;
+          changes.config = { ...config, athleteId: target };
+          // A profile merge rewrites athleteId; don't write the old one back over it
+          const storedId = (report.config as IndividualReportConfig).athleteId ?? null;
+          conditions.push(sql`(${reports.config}::jsonb->>'athleteId') is not distinct from ${storedId}`);
+        }
+      }
+
       // Update report
       const [updated] = await db
         .update(reports)
         .set({
-          ...validatedData,
+          ...changes,
           updatedAt: new Date(),
         })
-        .where(eq(reports.id, reportId))
+        .where(and(...conditions))
         .returning();
 
-      if (!updated) return res.status(404).json({ message: "Report not found" });
+      if (!updated) return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
       res.json(await forViewer(user, updated));
     } catch (error) {
       if (error instanceof ZodError) {
