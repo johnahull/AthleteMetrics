@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route } from "wouter";
+import { todayIn } from "@shared/session-athletes";
 import type { EnrollmentView, ProgramDetail } from "@shared/training-programs";
 import ProgramPage from "../program-detail";
 import Programs from "../programs";
@@ -124,7 +125,7 @@ describe("changes to a program (G8-G10, G14)", () => {
     serve(program({ enrollments: [enrollment({ startDate: "2099-01-05", endDate: "2099-03-02" }), enrollment({ id: "e2", name: "Ben Bow", current: false })] }));
     const dialog = await choose("Ana Ace", "Remove from program");
     expect(screen.queryByRole("button", { name: "Actions for Ben Bow" })).toBeNull();
-    expect(dialog.getByLabelText("First day without the athlete")).toHaveValue("2099-01-05");
+    expect(dialog.getByLabelText("First day without the athlete")).toHaveValue(todayIn("America/Chicago")); // not the start: a date can lie before it (G14)
     fireEvent.change(dialog.getByLabelText("First day without the athlete"), { target: { value: "2099-01-12" } });
     api.post.mockRejectedValueOnce(new Error("This enrollment is over."));
     await userEvent.click(dialog.getByRole("button", { name: "Remove athlete" }));

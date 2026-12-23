@@ -51,7 +51,7 @@ function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; 
   const coming = comingTimes(program);
   const choices = coming.filter((t, i) => coming.findIndex((o) => o.groupId === t.groupId) === i).map((t) => ({ id: t.id, all: coming.filter((o) => o.groupId === t.groupId) }));
   const [athlete, setAthlete] = useState<ChosenAthlete | null>(enrollment ?? null);
-  const [startDate, setStartDate] = useState(enrollment ? [todayIn(program.timeZone), enrollment.startDate].sort()[1] : "");
+  const [startDate, setStartDate] = useState(enrollment ? todayIn(program.timeZone) : "");
   const [timeIds, setTimeIds] = useState<string[]>(() => (enrollment
     ? choices.filter((c) => c.all.some((t) => enrollment.weeklyTimes.some((w) => w.id === t.id && !w.until))) : choices.length === 1 ? choices : []).map((c) => c.id));
   const [plan, setPlan] = useState<EnrollmentPlan | TimesPlan | null>(null);
@@ -123,7 +123,7 @@ function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; 
   const warnings = [...plan.warnings.map((w) => WARNING[w]), ...plan.otherPrograms.map((name) => `The athlete is also in ${name} during these weeks.`)];
   return (
     <div className="space-y-4">
-      <p><span className="font-medium">{athlete.name}</span>, {day(startDate, "MMM d")} to {day(addDays(plan.endDate, -1), "MMM d, yyyy")}</p>
+      <p><span className="font-medium">{athlete.name}</span>, {day(enrollment && enrollment.startDate > startDate ? enrollment.startDate : startDate, "MMM d")} to {day(addDays(plan.endDate, -1), "MMM d, yyyy")}</p>
       {alert}
       {warnings.length > 0 && <Alert><AlertDescription>{warnings.map((w) => <p key={w}>{w}</p>)}</AlertDescription></Alert>}
       {full.length > 0 && (

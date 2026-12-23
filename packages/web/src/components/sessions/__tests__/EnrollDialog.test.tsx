@@ -3,6 +3,7 @@ import { render, screen, within, waitFor, fireEvent } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { todayIn } from "@shared/session-athletes";
 import type { EnrollmentPlan, EnrollmentView, PlannedDate, ProgramDetail, TimesPlan } from "@shared/training-programs";
 import { ChangeTimesDialog, EnrollDialog } from "../EnrollDialog";
 
@@ -130,12 +131,12 @@ describe("ChangeTimesDialog (G8)", () => {
     api.post.mockImplementation(async (url: string) => (url.endsWith("/preview") ? answer : { id: "e1" }));
     render(<QueryClientProvider client={new QueryClient()}><ChangeTimesDialog program={program} enrollment={enrollment} onClose={onClose} /></QueryClientProvider>);
     expect(screen.queryByRole("button", { name: "Change athlete" })).toBeNull();
-    expect(screen.getByLabelText("First day of the change")).toHaveValue("2099-01-05");
+    expect(screen.getByLabelText("First day of the change")).toHaveValue(todayIn(program.timeZone));
     expect(screen.getByRole("checkbox", { name: /tuesday/i })).toBeChecked();
     await userEvent.click(screen.getByRole("checkbox", { name: /tuesday/i }));
     await userEvent.click(screen.getByRole("checkbox", { name: /thursday/i }));
     await userEvent.click(screen.getByRole("button", { name: "Check dates" }));
-    const body = { fromDate: "2099-01-05", weeklyTimeIds: ["thu"] };
+    const body = { fromDate: todayIn(program.timeZone), weeklyTimeIds: ["thu"] };
     expect(await screen.findByText("No longer booked (1)")).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith("/programs/p1/enrollments/e1/weekly-times/preview", body);
     expect(screen.getByText("Dates from then (2)")).toBeInTheDocument();

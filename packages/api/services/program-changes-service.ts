@@ -7,7 +7,8 @@
  * same code, and planId tells whether the answer is still the one the coach saw.
  */
 
-import { and, asc, eq, gt, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { programEnrollments, sessionBookings, sessionSeries, sessionStandingSpots, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
@@ -79,25 +80,33 @@ async function requireUnchanged(tx: Transaction, enrollment: Enrollment) {
 export async function removeFromProgram(programId: string, enrollmentId: string, actorId: string, fromDate: string): Promise<void> {
   await db.transaction(async (tx) => {
     const program = await lockProgram(tx, programId);
-    const { enrollment, from, until } = await currentEnrollment(tx, program, enrollmentId, fromDate);
+    const { enrollment, from } = await currentEnrollment(tx, program, enrollmentId, fromDate);
     const { athleteId } = enrollment;
+    // From the requested day, not the start: a change of the weekly time can move a date before it (G14). Every one of
+    // the program, booked or not, so this waits for a booking in progress.
     const sessions = await tx.select({ id: trainingSessions.id }).from(trainingSessions).where(and(
-      eq(trainingSessions.programId, programId), gte(trainingSessions.sessionDate, from), gt(trainingSessions.startsAt, new Date()),
-      inArray(trainingSessions.id, tx.select({ id: sessionBookings.sessionId }).from(sessionBookings).where(and(
-        eq(sessionBookings.athleteId, athleteId), eq(sessionBookings.status, "active"),
-        // Without an enrollment: a date the coach gave back or added alone. After the end it belongs to a renewal.
-        or(eq(sessionBookings.enrollmentId, enrollmentId), and(isNull(sessionBookings.enrollmentId), sql`${trainingSessions.sessionDate} < ${until}`)),
-      ))),
+      eq(trainingSessions.programId, programId), gte(trainingSessions.sessionDate, fromDate), gt(trainingSessions.startsAt, new Date()),
     )).orderBy(trainingSessions.id).for("no key update");
     await lockMember(tx, program.organizationId, athleteId);
     await requireUnchanged(tx, enrollment);
 
+    // Except the dates of another enrollment that still runs then. Without an enrollment: a date the coach gave back or added alone.
+    const other = alias(programEnrollments, "other");
+    const otherEnd = sql`COALESCE(${other.endedOn}, ${other.endDate})`;
+    const bookings = await tx.select({ id: sessionBookings.id }).from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId)).where(and(
+      inArray(trainingSessions.id, sessions.map((s) => s.id)), eq(sessionBookings.athleteId, athleteId),
+      notExists(tx.select({ id: other.id }).from(other).where(and(
+        eq(other.programId, programId), eq(other.athleteId, athleteId), ne(other.id, enrollmentId), sql`${otherEnd} > ${fromDate}::date`,
+        or(eq(other.id, sessionBookings.enrollmentId), and(
+          isNull(sessionBookings.enrollmentId), lte(other.startDate, trainingSessions.sessionDate), sql`${trainingSessions.sessionDate} < ${otherEnd}`,
+        )),
+      ))),
+    ));
+
     const actor = { type: "coach" as const, id: actorId };
     await endEnrollment(tx, enrollment, from, "removed_by_coach", actor);
     // A checked-in athlete is there: that date stays
-    const ended = await endBookings(tx, and(
-      inArray(sessionBookings.sessionId, sessions.map((s) => s.id)), eq(sessionBookings.athleteId, athleteId), isNull(sessionBookings.checkedInAt),
-    ), "removed_by_coach", actor);
+    const ended = await endBookings(tx, and(inArray(sessionBookings.id, bookings.map((b) => b.id)), isNull(sessionBookings.checkedInAt)), "removed_by_coach", actor);
     await queueFamilyEmails(tx, "removed", program.organizationId, ended);
   });
 }
@@ -115,23 +124,30 @@ async function planTimes(tx: Transaction, programId: string, enrollmentId: strin
 
   const spots = await tx.select().from(sessionStandingSpots).where(eq(sessionStandingSpots.enrollmentId, enrollmentId));
   const dayOf = new Map(dates.weeklyTimes.map((t) => [t.id, t.dayOfWeek]));
-  /** The athlete already has this weekly time in that week, whether or not they are booked */
+  const own = dates.own.filter((b) => !b.enrollmentId || b.enrollmentId === enrollmentId);
+  /**
+   * The athlete already has this weekly time in that week, whether or not they are booked. A change of the weekly time
+   * (G14) can move a date out of their period within its week; then their booking tells.
+   */
   const hasTime = (weeklyTimeId: string, week: string) => {
     const date = dateInWeek(dayOf.get(weeklyTimeId)!, week);
-    return spots.some((s) => s.seriesId === weeklyTimeId && s.fromDate <= date && date < (s.toDate ?? until));
+    const booked = own.some((b) => b.endReason !== "times_changed" && b.sessionId === dates.sessionIds.get(`${weeklyTimeId}:${week}`));
+    return spots.some((s) => s.seriesId === weeklyTimeId && ((s.fromDate <= date && date < (s.toDate ?? until))
+      || (booked && mondayOf(s.fromDate) <= week && (!s.toDate || week < s.toDate))));
   };
-  const own = dates.own.filter((b) => !b.enrollmentId || b.enrollmentId === enrollmentId);
   const all = dates.all.map((d) => {
     const last = own.filter((b) => b.sessionId === dates.sessionIds.get(d.key)).pop();
     return (d.status === "book" || d.status === "full") && (last?.endReason === "cancelled_by_family" || last?.endReason === "removed_by_coach") ? { ...d, status: last.endReason } : d;
   });
   const chosen = all.filter((d) => isChosen(d.weeklyTimeId));
-  const keptWeeks = new Set(chosen.filter((d) => hasTime(d.weeklyTimeId, d.week)).map((d) => d.week));
+  const keptWeeks = new Set([
+    ...chosen, ...dates.sessions.filter(({ session: s }) => isChosen(s.seriesId!)).map(({ session: s }) => ({ weeklyTimeId: s.seriesId!, week: s.seriesWeek! })),
+  ].filter((d) => hasTime(d.weeklyTimeId, d.week)).map((d) => d.week));
 
   const now = new Date();
   const removed = dates.sessions.flatMap(({ session: s, location }) => {
     const booking = own.find((b) => b.sessionId === s.id && b.status === "active" && !b.checkedInAt);
-    if (!booking || isChosen(s.seriesId!) || s.sessionDate < from || s.startsAt <= now) return [];
+    if (!booking || isChosen(s.seriesId!) || s.sessionDate < fromDate || s.startsAt <= now) return [];
     // A date that stood in for a full one goes, unless the athlete keeps a weekly time in that week
     const had = hasTime(s.seriesId!, s.seriesWeek!);
     if (!had && (!booking.enrollmentId || keptWeeks.has(s.seriesWeek!))) return [];
@@ -202,8 +218,11 @@ export const addMakeup = (programId: string, actorId: string, { planId, ...input
     try {
       await lockMember(tx, organizationId, athleteId);
       const enrollments = await tx.select().from(programEnrollments).where(and(eq(programEnrollments.programId, programId), eq(programEnrollments.athleteId, athleteId)));
-      const enrollment = enrollments.find((e) => e.id === enrollmentId) ?? enrollments.find((e) => e.startDate <= source.sessionDate && source.sessionDate < (e.endedOn ?? e.endDate));
-      if (!enrollment || (enrollment.endedOn && enrollment.endedOn <= session.sessionDate)) throw new SessionRuleError(409, "Not enrolled in the program on that date.");
+      // One that reached its last day still counts; one that was stopped does not, but the athlete may be enrolled again
+      const running = enrollments.filter((e) => !e.endedOn || e.endedOn > session.sessionDate);
+      const covering = (date: string) => running.find((e) => e.startDate <= date && date < (e.endedOn ?? e.endDate));
+      const enrollment = running.find((e) => e.id === enrollmentId) ?? covering(source.sessionDate) ?? covering(session.sessionDate);
+      if (!enrollment) throw new SessionRuleError(409, "Not enrolled in the program on that date.");
       const booking = await bookAthlete(tx, {
         sessionId: session.id, athleteId, actor: { type: "coach", id: actorId }, enrollmentId: enrollment.id, accept: ["over_capacity", "paused", "no_parent_email"],
       });

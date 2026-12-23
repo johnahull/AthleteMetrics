@@ -131,7 +131,8 @@ export async function getProgram(id: string): Promise<ProgramDetail> {
     .leftJoin(makeup, eq(makeup.makeupForSessionId, trainingSessions.id))
     .where(and(
       eq(trainingSessions.programId, id), eq(trainingSessions.status, "cancelled"), isNull(makeup.id),
-      or(isNull(sessionSeries.endsOn), lt(trainingSessions.seriesWeek, sessionSeries.endsOn)),
+      // Not the ones that ending the weekly time cancelled itself: it sets updatedAt first, and nothing changes the row after that
+      or(isNull(sessionSeries.endsOn), lt(trainingSessions.seriesWeek, sessionSeries.endsOn), lt(trainingSessions.cancelledAt, sessionSeries.updatedAt)),
     )).orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
   return {
     ...program, enrollments: [...enrollments.filter((e) => e.current), ...enrollments.filter((e) => !e.current)],
@@ -301,14 +302,14 @@ export async function programDates(tx: Transaction, { id: programId, organizatio
 }
 export type ProgramDates = Awaited<ReturnType<typeof programDates>>;
 
-/** What the coach confirms for the chosen dates; refuses when none of them can be booked. input: goes into the planId. */
+/** What the coach confirms for the chosen dates; refuses when none of them can be booked and none is removed (G8). input: goes into the planId. */
 export async function describePlan<T extends object>(
-  tx: Transaction, { organizationId }: ProgramRow, { athlete, timeZone, all }: ProgramDates, chosen: ProgramDate[], isChosen: (weeklyTimeId: string) => boolean, input: unknown, more: T,
+  tx: Transaction, { organizationId }: ProgramRow, { athlete, timeZone, all }: ProgramDates, chosen: ProgramDate[], isChosen: (weeklyTimeId: string) => boolean, input: unknown, more: T & { removed?: unknown[] },
 ) {
   if (chosen.length > 0 && chosen.every((d) => d.status === "wrong_age_group")) {
     throw new SessionRuleError(409, "This program is for a different age group than the athlete is in on these dates.", "wrong_age_group");
   }
-  if (!chosen.some((d) => ["book", "full", "already_booked"].includes(d.status))) {
+  if (!more.removed?.length && !chosen.some((d) => ["book", "full", "already_booked"].includes(d.status))) {
     throw new SessionRuleError(409, "No date in this period can be booked: each one is past, cancelled, moved or for the other age group. Choose a later start date.", "no_dates");
   }
   const content = {
@@ -409,7 +410,7 @@ export async function addSpots(tx: Transaction, e: typeof programEnrollments.$in
 }
 
 /** The dates to book after the coach's answers for the full ones (G4) */
-export function resolveDates({ dates, warnings }: Pick<EnrollmentPlan, "dates" | "warnings">, fullDates: EnrollmentCreateInput["fullDates"]) {
+export function resolveDates({ dates, warnings, removed }: Pick<EnrollmentPlan, "dates" | "warnings"> & { removed?: unknown[] }, fullDates: EnrollmentCreateInput["fullDates"]) {
   const toBook = new Map<string, { over: boolean }>();
   for (const date of dates) {
     if (date.status === "book") toBook.set(date.key, { over: false });
@@ -423,7 +424,7 @@ export function resolveDates({ dates, warnings }: Pick<EnrollmentPlan, "dates" |
       toBook.set(other.key, { over: false });
     }
   }
-  if (toBook.size === 0 && !dates.some((d) => d.status === "already_booked")) throw new SessionRuleError(409, "Every date is skipped, so there is nothing to book.", "no_dates");
+  if (toBook.size === 0 && !removed?.length && !dates.some((d) => d.status === "already_booked")) throw new SessionRuleError(409, "Every date is skipped, so there is nothing to book.", "no_dates");
   const overrides: BookingOverride[] = [...warnings, ...([...toBook.values()].some((d) => d.over) ? ["over_capacity" as const] : [])];
   return { toBook, overrides, notBooked: dates.filter((d) => !toBook.has(d.key) && d.status !== "already_booked").map((d) => d.sessionDate) };
 }

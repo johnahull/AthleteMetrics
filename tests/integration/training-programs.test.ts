@@ -771,6 +771,13 @@ const familyCancels = (booking: any) => db.transaction((tx) => endBooking(tx, { 
 const coachRemoves = (booking: any) => ok(send(u.coach, 'post', `/api/sessions/${booking.sessionId}/bookings/${booking.id}/remove`, {}));
 const outcomes = async (athlete: any) => (await bookingsOf(athlete)).map((b) => `${b.date} ${b.endReason ?? 'active'}`);
 
+const moveTime = async (program: any, id: string, fromWeek: string, weeklyTime: object | null) => {
+  const body = { fromWeek, weeklyTime: weeklyTime && { ...weeklyTime, locationId: location } };
+  const p = await ok(post(program, `weekly-times/${id}`, body));
+  await ok(post(program, `weekly-times/${id}`, { ...body, planId: p.planId }));
+  return p;
+};
+
 describe('remove from a program (G10)', () => {
   const remove = (program: any, id: string, fromDate: string, who = u.coach) => post(program, `enrollments/${id}/remove`, { fromDate }, who);
 
@@ -834,6 +841,54 @@ describe('remove from a program (G10)', () => {
     expect((await remove(other, id, '2027-01-10')).status).toBe(404);
     await ok(remove(program, id, '2027-01-06'));
     expect((await remove(program, id, '2027-01-06')).status).toBe(409);
+  });
+
+  it('a date that a weekly time change moved before the start goes too, from the requested day', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('early');
+    const id = await enroll(program, athlete, { startDate: '2027-01-14', weeklyTimeIds: [program.thu] });
+    await moveTime(program, program.thu, '2027-01-11', { ...TUE, startTime: '07:00', endTime: '08:00' });
+    expect(await activeDates(athlete)).toEqual(['2027-01-12', '2027-01-19', '2027-01-26']);
+    await ok(remove(program, id, '2027-01-04'));
+    expect(await activeDates(athlete)).toEqual([]);
+    expect((await enrollmentsOf(athlete))[0].endedOn).toBe('2027-01-14');
+  });
+
+  it('a make-up of an earlier enrollment that is over by that day goes too; one that still runs keeps its dates', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('earlier');
+    await enroll(program, athlete);
+    const id = await enroll(program, athlete, { startDate: '2027-01-25' });
+    const [first] = await sessionsOf(program);
+    await cancel(first);
+    const makeup = { sessionId: first.id, sessionDate: '2027-02-04', startTime: '17:00', endTime: '18:00', locationId: location, spots: 2 };
+    await ok(post(program, 'make-ups', { ...makeup, planId: (await ok(post(program, 'make-ups', makeup))).planId }));
+    const restored = (await bookingsOf(athlete)).find((b) => b.date === '2027-01-12')!;
+    await familyCancels(restored);
+    await ok(send(u.coach, 'post', `/api/sessions/${restored.sessionId}/bookings`, { athleteId: athlete.id, accept: [] }));
+
+    await ok(remove(program, id, '2027-01-04')); // the first enrollment runs until January 25
+    expect(await activeDates(athlete)).toEqual(['2027-01-12', '2027-01-19', '2027-02-04']);
+    const again = await enroll(program, athlete, { startDate: '2027-01-25' });
+    await ok(remove(program, again, '2027-01-28'));
+    expect(await activeDates(athlete)).toEqual(['2027-01-12', '2027-01-19', '2027-01-26']);
+  });
+
+  it('a booking saved during the removal does not survive it', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('during');
+    const id = await enroll(program, athlete);
+    await enroll(program, await mkAthlete('host'), { weeklyTimeIds: [program.thu] });
+    const thursday = (await sessionsOf(program)).find((s) => s.sessionDate === '2027-01-14')!;
+    let removal!: Promise<any>;
+    await db.transaction(async (tx) => {
+      await bookAthlete(tx, { sessionId: thursday.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } });
+      removal = ok(remove(program, id, '2027-01-04'));
+      removal.catch(() => undefined);
+      await settle();
+    });
+    await removal;
+    expect(await activeDates(athlete)).toEqual([]);
   });
 
   it('a removal while the athlete leaves the organization does not deadlock', async () => {
@@ -954,6 +1009,54 @@ describe("change an athlete's weekly times (G8)", () => {
     await change(program, id, { fromDate: '2027-01-11', weeklyTimeIds: [program.thu] });
     expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-14', '2027-01-21', '2027-01-28', '2027-02-04', '2027-02-11']);
   });
+
+  it('dates that a weekly time change moved out of the period belong to the time the athlete has', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('outside');
+    const FRI = { ...TUE, dayOfWeek: 5 };
+    // Wednesday January 13 to Tuesday February 2: the time becomes Monday from the first week, and Friday in the last
+    const id = await enroll(program, athlete, { startDate: '2027-01-13', weeklyTimeIds: [program.thu] });
+    await moveTime(program, program.thu, '2027-01-11', { ...TUE, dayOfWeek: 1 });
+    expect(await activeDates(athlete)).toEqual(['2027-01-11', '2027-01-18', '2027-01-25']);
+    const p = await change(program, id, { fromDate: '2027-01-04', weeklyTimeIds: [program.tue] });
+    expect(p.removed.map((d: any) => d.sessionDate)).toEqual(['2027-01-11', '2027-01-18', '2027-01-25']);
+    expect(await activeDates(athlete)).toEqual(['2027-01-19', '2027-01-26', '2027-02-02']);
+
+    await moveTime(program, program.tue, '2027-02-01', FRI);
+    expect(await activeDates(athlete)).toEqual(['2027-01-19', '2027-01-26', '2027-02-05']);
+    expect((await post(program, `enrollments/${id}/weekly-times/preview`, { fromDate: '2027-01-04', weeklyTimeIds: [program.tue] })).body.code).toBe('no_change');
+    await change(program, id, { fromDate: '2027-01-04', weeklyTimeIds: [program.thu] });
+    expect(await activeDates(athlete)).toEqual(['2027-01-18', '2027-01-25', '2027-02-01']);
+  });
+
+  it('a change in the middle of a week: a date that was not theirs before is booked on the way back', async () => {
+    const program = await mkProgram({ weeklyTimes: [TUE, { ...TUE, dayOfWeek: 5 }].map((t) => ({ ...t, locationId: location })) });
+    const [tue, fri] = program.weeklyTimes.map((t: any) => t.id);
+    const athlete = await mkAthlete('midweek');
+    const id = await enroll(program, athlete, { weeklyTimeIds: [fri] });
+    await change(program, id, { fromDate: '2027-01-13', weeklyTimeIds: [tue] });
+    expect(await activeDates(athlete)).toEqual(['2027-01-08', '2027-01-19']);
+    await change(program, id, { fromDate: '2027-01-14', weeklyTimeIds: [fri] });
+    expect(await activeDates(athlete)).toEqual(['2027-01-08', '2027-01-15', '2027-01-22']);
+  });
+
+  it('a weekly time can be dropped when no date of the others can be booked', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('drops');
+    const id = await enroll(program, athlete, { weeklyTimeIds: [program.tue, program.thu] });
+    for (const s of (await sessionsOf(program)).filter((s) => s.seriesId === program.thu)) await cancel(s);
+    await change(program, id, { fromDate: '2027-01-04', weeklyTimeIds: [program.thu] });
+    expect(await activeDates(athlete)).toEqual([]);
+
+    // Also when each new date is full and skipped
+    const other = await mkProgram({ name: 'Full' });
+    await fillTuesdays(other);
+    const skips = await mkAthlete('skips');
+    const second = await enroll(other, skips, { weeklyTimeIds: [other.thu] });
+    const p = await timesPlan(other, second, { fromDate: '2027-01-04', weeklyTimeIds: [other.tue] });
+    await change(other, second, { fromDate: '2027-01-04', weeklyTimeIds: [other.tue] }, Object.fromEntries(p.dates.map((d: any) => [d.key, 'skip'])));
+    expect(await activeDates(skips)).toEqual([]);
+  });
 });
 
 describe('make-up dates (G9)', () => {
@@ -1008,6 +1111,23 @@ describe('make-up dates (G9)', () => {
     expect(p.notPlaced.every((n: any) => n.reason)).toBe(true);
   });
 
+  it('places an athlete who was removed and enrolled again', async () => {
+    const { program, athletes: [back, later], first } = await cancelledFirst(['back', 'later']);
+    await cancel(first);
+    for (const [athlete, startDate] of [[back, '2027-01-04'], [later, '2027-01-11']] as const) {
+      await ok(post(program, `enrollments/${(await enrollmentsOf(athlete))[0].id}/remove`, { fromDate: '2027-01-04' }));
+      await enroll(program, athlete, { startDate });
+    }
+    const input = makeupInput(first.id, { sessionDate: '2027-01-14' });
+    const p = await ok(post(program, 'make-ups', input));
+    expect(p.notPlaced).toEqual([]);
+    await ok(post(program, 'make-ups', { ...input, planId: p.planId }));
+    for (const athlete of [back, later]) {
+      const running = (await enrollmentsOf(athlete)).find((e) => !e.endedOn)!;
+      expect((await bookingsOf(athlete)).find((b) => b.date === '2027-01-14')).toMatchObject({ status: 'active', enrollmentId: running.id });
+    }
+  });
+
   it('refuses a date that is not cancelled, is of another program, or lies in the past, and a stale list', async () => {
     const { program, athletes: [a], first } = await cancelledFirst(['picky']);
     expect((await post(program, 'make-ups', makeupInput(first.id))).status).toBe(409);
@@ -1026,12 +1146,6 @@ describe('make-up dates (G9)', () => {
 describe('change or end a weekly time (G14)', () => {
   const url = (id: string) => `weekly-times/${id}`;
   const WED = { ...TUE, dayOfWeek: 3, startTime: '18:00', endTime: '19:00' };
-  const changeTime = async (program: any, id: string, fromWeek: string, weeklyTime: object | null) => {
-    const body = { fromWeek, weeklyTime: weeklyTime && { ...weeklyTime, locationId: location } };
-    const p = await ok(post(program, url(id), body));
-    await ok(post(program, url(id), { ...body, planId: p.planId }));
-    return p;
-  };
   const newest = async (program: any) => (await get(program)).weeklyTimes.find((t: any) => t.startsOn && !t.endsOn);
 
   it('moves the dates of enrolled athletes from the chosen week; cancelled and removed weeks stay; one email', async () => {
@@ -1067,7 +1181,7 @@ describe('change or end a weekly time (G14)', () => {
     const program = await mkProgram({ weeks: 4 });
     await enroll(program, await mkAthlete('first'));
     await cancel((await sessionsOf(program))[2]);
-    await changeTime(program, program.tue, '2027-01-11', WED);
+    await moveTime(program, program.tue, '2027-01-11', WED);
     const athlete = await mkAthlete('late');
     const wed = await newest(program);
     for (const id of [program.tue, wed.id]) {
@@ -1084,8 +1198,8 @@ describe('change or end a weekly time (G14)', () => {
     await enroll(program, athlete);
     const third = (await sessionsOf(program))[2];
     await db.update(trainingSessions).set({ sessionDate: '2027-01-22' }).where(eq(trainingSessions.id, third.id));
-    await changeTime(program, program.tue, '2027-01-18', WED);
-    const p = await changeTime(program, program.tue, '2027-01-11', { ...TUE, dayOfWeek: 1 });
+    await moveTime(program, program.tue, '2027-01-18', WED);
+    const p = await moveTime(program, program.tue, '2027-01-11', { ...TUE, dayOfWeek: 1 });
     expect(p.stays).toEqual(['2027-01-22']);
     expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-11', '2027-01-22', '2027-01-25']);
     const { weeklyTimes, enrollments } = await get(program);
@@ -1098,7 +1212,7 @@ describe('change or end a weekly time (G14)', () => {
     const program = await mkProgram();
     for (const tag of ['s1', 's2']) await enroll(program, await mkAthlete(tag));
     await clearMail();
-    await changeTime(program, program.tue, '2027-01-11', { ...TUE, spots: 1 });
+    await moveTime(program, program.tue, '2027-01-11', { ...TUE, spots: 1 });
     expect((await sessionsOf(program)).map((s) => s.spots)).toEqual([2, 1, 1]);
     expect(await queued()).toEqual([]);
   });
@@ -1107,7 +1221,7 @@ describe('change or end a weekly time (G14)', () => {
     const program = await mkProgram();
     const athlete = await mkAthlete('bday', { birthDate: '2009-01-20' }); // a Wednesday; Tuesday the 19th still counts
     await enroll(program, athlete);
-    const p = await changeTime(program, program.tue, '2027-01-18', WED);
+    const p = await moveTime(program, program.tue, '2027-01-18', WED);
     expect(p.notMoved).toEqual([{ name: 'Firstbday Lastbday', sessionDate: '2027-01-20' }]);
     expect(await outcomes(athlete)).toEqual(['2027-01-05 active', '2027-01-12 active', '2027-01-20 times_changed']);
   });
@@ -1117,7 +1231,7 @@ describe('change or end a weekly time (G14)', () => {
     const athlete = await mkAthlete('ends');
     await enroll(program, athlete);
     await clearMail();
-    const p = await changeTime(program, program.tue, '2027-01-11', null);
+    const p = await moveTime(program, program.tue, '2027-01-11', null);
     expect(p.dates).toEqual([{ from: '2027-01-12', to: null }, { from: '2027-01-19', to: null }]);
     expect(await outcomes(athlete)).toEqual(['2027-01-05 active', '2027-01-12 session_cancelled', '2027-01-19 session_cancelled']);
     const mails = (await deliver()).filter((m) => m.to === PARENT);
@@ -1128,6 +1242,16 @@ describe('change or end a weekly time (G14)', () => {
     expect((await preview(program, late, { startDate: '2027-01-11' })).body.code).toBe('no_dates');
     expect((await get(program)).cancelledDates).toEqual([]);
     expect((await post(program, url(program.tue), { fromWeek: '2027-01-11', weeklyTime: null })).status).toBe(409);
+  });
+
+  it('a date the coach had cancelled before the weekly time ended can still get a make-up', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('rain'));
+    const rained = (await sessionsOf(program))[2];
+    await cancel(rained);
+    travel('2027-01-05T15:00:00Z');
+    await moveTime(program, program.tue, '2027-01-11', null);
+    expect((await get(program)).cancelledDates.map((d: any) => d.sessionId)).toEqual([rained.id]);
   });
 
   it('refuses a past week, a week whose date started, an overlap, the same time, and a program nobody was in', async () => {
@@ -1146,7 +1270,7 @@ describe('change or end a weekly time (G14)', () => {
   it('after a change the name can still be edited, without the weekly times', async () => {
     const program = await mkProgram();
     await enroll(program, await mkAthlete('named'));
-    await changeTime(program, program.tue, '2027-01-11', { ...TUE, startTime: '17:30', endTime: '18:30' });
+    await moveTime(program, program.tue, '2027-01-11', { ...TUE, startTime: '17:30', endTime: '18:30' });
     const { weeklyTimes: _, ...input } = programInput({ name: 'Renamed', publish: false }) as any;
     const saved = await ok(send(u.coach, 'put', `/api/programs/${program.id}`, { ...input, updatedAt: (await get(program)).updatedAt }));
     expect(saved).toMatchObject({ name: 'Renamed' });

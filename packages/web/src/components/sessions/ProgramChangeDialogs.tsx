@@ -63,7 +63,7 @@ function FormSteps<T extends FieldValues>({ form, onSubmit, isPending, children 
 export function RemoveFromProgramDialog({ program, enrollment: e, onClose }: { program: ProgramDetail; enrollment: EnrollmentView; onClose: () => void }) {
   const { toast } = useToast();
   const remove = useRemoveFromProgram(program.id, e.id);
-  const [fromDate, setFromDate] = useState([todayIn(program.timeZone), e.startDate].sort()[1]);
+  const [fromDate, setFromDate] = useState(todayIn(program.timeZone));
   return (
     <ChangeDialog title={`Remove ${e.name} from ${program.name}?`} description="Their program dates from this day are removed, make-up dates too. Past dates and other sessions stay. It does not count as an absence." onClose={onClose}>
       <form className="space-y-4" onSubmit={(event) => {
@@ -124,7 +124,7 @@ function NameList({ title, rows }: { title: string; rows: Array<{ name: string; 
   return (
     <section>
       <h3 className="mb-1 text-sm font-semibold">{title} ({rows.length})</h3>
-      <ul className="space-y-1 text-sm">{rows.map((r) => <li key={`${r.name} ${r.note}`} className="break-words">{r.name}{r.note && <span className="text-muted-foreground">: {r.note}</span>}</li>)}</ul>
+      <ul className="space-y-1 text-sm">{rows.map((r, i) => <li key={i} className="break-words">{r.name}{r.note && <span className="text-muted-foreground">: {r.note}</span>}</li>)}</ul>
     </section>
   );
 }
