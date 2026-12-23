@@ -12,6 +12,8 @@ jobs:
   shard:
     name: Shard ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    # A hung shard would otherwise hold the deploy concurrency group for GitHub's default of 6 hours
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

@@ -475,9 +475,12 @@ describe('form reviews (AM-FEAT-037)', () => {
     }
     expect(fakeBucket.objects.size).toBe(0);
     // Refused uploads are audited too, naming an athlete only once the caller passed the gate
-    const uploads = (await db.select().from(auditLogs).where(eq(auditLogs.userId, u.coach.id)))
-      .map((r) => JSON.parse(r.details as string)).filter((d) => d.tool === 'upload_form_review_image' && d.athleteId !== u.athlete.id);
-    expect(uploads).toContainEqual(expect.objectContaining({ athleteId: null, organizationId: null }));
+    // This route writes its audit row after it has answered, so wait for the row
+    await vi.waitFor(async () => {
+      const uploads = (await db.select().from(auditLogs).where(eq(auditLogs.userId, u.coach.id)))
+        .map((r) => JSON.parse(r.details as string)).filter((d) => d.tool === 'upload_form_review_image' && d.athleteId !== u.athlete.id);
+      expect(uploads).toContainEqual(expect.objectContaining({ athleteId: null, organizationId: null }));
+    });
     // The suite runs with CSRF off; a token upload must also pass with it on (there is no session to ride)
     process.env.DISABLE_CSRF = 'false';
     const ok = await upload(tokens['coach:rw'], mine.id).finally(() => { process.env.DISABLE_CSRF = 'true'; });
