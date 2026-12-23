@@ -1106,6 +1106,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(users.id, userId), eq(users.isEmailVerified, false)))
       .returning({ id: users.id });
     if (first) {
+      // With no proven address every link goes: none was proved, and the account now counts as verified
       await tx.update(parentAthleteLinks)
         .set({ parentUserId: null })
         .where(and(

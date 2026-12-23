@@ -473,6 +473,14 @@ describe('a parent link is attached to an account only by proof of the linked ad
     expect(await childStatus(agent)).toBe(403);
   });
 
+  it('a parental consent leaves the links of an account that was already verified', async () => {
+    const parent = await makeUser();
+    const kid = await makeUser({ role: 'athlete', birthDate: exactlyAge(12) });
+    const [row] = await link(parent.id, kid.id);
+    await db.transaction((tx) => storage.markEmailVerified(parent.id, null, tx));
+    expect((await linkRow(row.id)).parentUserId).toBe(parent.id);
+  });
+
   it('an unverified squatter does not keep the link from the parent who proves the address', async () => {
     const { email, row } = await victimLink();
     const squatter = await register(email);
