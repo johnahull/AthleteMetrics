@@ -46,6 +46,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { linkedChildAmong, linkedChildren } from '../../packages/api/permissions/parent-middleware';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { exactlyAge } from '../shared/age-helpers';
 
@@ -359,6 +360,14 @@ describe('parent rights come from an active link, whatever role the account hold
     await link(parent.id, child.id, { isActive: false });
     await link(parent.id, child.id);
     expect((await (await signedIn(parent)).get(`/api/parent/children/${child.id}/profile`)).status).toBe(200);
+  });
+
+  it('gives a deleted parent account no children', async () => {
+    const parent = await makeUser();
+    await link(parent.id, child.id);
+    expect([await linkedChildAmong(parent, [child.id]), await linkedChildren(parent)]).toEqual([child.id, [child.id]]);
+    await db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, parent.id));
+    expect([await linkedChildAmong(parent, [child.id]), await linkedChildren(parent)]).toEqual([undefined, []]);
   });
 
   it('refuses a linked user whose email is not verified, on the parent pages and the data requests', async () => {
