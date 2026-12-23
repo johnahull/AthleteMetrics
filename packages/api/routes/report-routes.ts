@@ -744,8 +744,9 @@ export function registerReportRoutes(app: Express) {
         .returning();
 
       if (!updated) {
-        // Only the individual guard adds a second condition; without it, no row means the report was deleted
-        if (conditions.length === 1) return res.status(404).json(REPORT_NOT_FOUND);
+        // No row: either the report was deleted, or the athlete guard above no longer matches
+        const [still] = await db.select({ id: reports.id }).from(reports).where(eq(reports.id, reportId)).limit(1);
+        if (!still) return res.status(404).json(REPORT_NOT_FOUND);
         return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
       }
       res.json(await forViewer(user, updated));

@@ -150,6 +150,15 @@ export function useGenerateReport(reportId: string) {
   });
 }
 
+/** apiRequest errors read `409: {"message":"..."}`; show only the message. */
+function serverMessage(error: Error): string {
+  try {
+    return JSON.parse(error.message.replace(/^\d{3}: /, "")).message ?? error.message;
+  } catch {
+    return error.message;
+  }
+}
+
 export function useUpdateReport(reportId: string) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -164,7 +173,7 @@ export function useUpdateReport(reportId: string) {
       toast({ title: "Report saved" });
     },
     onError: (error: Error) => {
-      toast({ title: "Could not save the report", description: error.message, variant: "destructive" });
+      toast({ title: "Could not save the report", description: serverMessage(error), variant: "destructive" });
     },
   });
 }

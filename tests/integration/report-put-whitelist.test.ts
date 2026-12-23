@@ -210,6 +210,19 @@ describe('PUT /api/reports/:id individual report target and timeframe', () => {
     expect(res.status).toBe(404);
   });
 
+  it('answers 404 when an individual report is deleted during the save', async () => {
+    const [gone] = await db.insert(reports).values({
+      name: 'Gone', organizationId: org.id, reportType: 'individual', config: config(), createdBy: athlete.id,
+    }).returning();
+    const spy = vi.spyOn(ReportService.prototype as any, 'validateOrganizationAccess').mockImplementationOnce(async () => {
+      await db.delete(reports).where(eq(reports.id, gone.id));
+      return true;
+    });
+    const res = await request(app).put(`/api/reports/${gone.id}`).set('Cookie', cookie).send({ config: config() });
+    spy.mockRestore();
+    expect(res.status).toBe(404);
+  });
+
   it('keeps the stored athlete and drops athleteIds on a same-athlete edit', async () => {
     const res = await putIndividual({ config: { ...config(), athleteIds: [other.id], metrics: ['VERTICAL_JUMP'] } });
     expect(res.status).toBe(200);
