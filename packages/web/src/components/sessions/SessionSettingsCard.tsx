@@ -194,7 +194,7 @@ export function SessionSettingsCard({ organizationId }: { organizationId: string
           Session schedule
         </CardTitle>
         <CardDescription>
-          Turn Sessions on to plan sessions as a coach. Nothing is shown to families yet.
+          Turn Sessions on to plan sessions, take attendance, pause athletes and mark waivers as a coach. Families can enter an emergency contact and medical notes; they do not see the sessions yet.
         </CardDescription>
       </CardHeader>
       <CardContent>

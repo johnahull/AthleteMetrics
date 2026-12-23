@@ -560,4 +560,16 @@ describe('profile merge', () => {
     expect(safety.medicalNotes).toContain('Peanut allergy');
     expect(safety.medicalNotes).toContain('Asthma');
   });
+
+  it('a form opened on either profile before the merge is stale after it', async () => {
+    const { src, dst, merge } = await pair();
+    const later = new Date(Date.now() + 60_000);
+    await db.insert(athleteSafetyInfo).values([
+      { organizationId: orgA, athleteId: src, medicalNotes: 'Asthma', updatedAt: later },
+      { organizationId: orgA, athleteId: dst, medicalNotes: 'Peanut allergy' },
+    ]);
+    await merge();
+    const [safety] = await rows(athleteSafetyInfo, dst);
+    expect(safety.updatedAt.getTime()).toBeGreaterThan(later.getTime());
+  });
 });

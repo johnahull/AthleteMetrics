@@ -219,13 +219,15 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       coach_set_group = COALESCE(t.coach_set_group, s.coach_set_group)
     FROM session_athlete_settings s
     WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
-  // The contact's name and phone move together; both medical notes are kept
+  // The contact's name and phone move together; both medical notes are kept. updated_at moves past both rows, so saving
+  // a form opened before the merge is refused instead of erasing the combined notes.
   await tx.execute(sql`
     UPDATE athlete_safety_info t SET
       emergency_contact_name = CASE WHEN t.emergency_contact_name IS NULL AND t.emergency_contact_phone IS NULL THEN s.emergency_contact_name ELSE t.emergency_contact_name END,
       emergency_contact_phone = CASE WHEN t.emergency_contact_name IS NULL AND t.emergency_contact_phone IS NULL THEN s.emergency_contact_phone ELSE t.emergency_contact_phone END,
       medical_notes = CASE WHEN t.medical_notes = s.medical_notes THEN t.medical_notes
-        ELSE NULLIF(CONCAT_WS(E'\\n\\n---\\n\\n', NULLIF(t.medical_notes, ''), NULLIF(s.medical_notes, '')), '') END
+        ELSE NULLIF(CONCAT_WS(E'\\n\\n---\\n\\n', NULLIF(t.medical_notes, ''), NULLIF(s.medical_notes, '')), '') END,
+      updated_at = GREATEST(t.updated_at, s.updated_at, clock_timestamp()) + INTERVAL '1 millisecond'
     FROM athlete_safety_info s
     WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
   for (const table of [sessionAthleteSettings, athleteSafetyInfo]) {

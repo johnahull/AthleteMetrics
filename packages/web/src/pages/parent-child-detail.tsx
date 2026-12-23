@@ -57,6 +57,7 @@ import {
   ShieldOff,
   CheckCircle2,
 } from 'lucide-react';
+import { AthleteSessionCard } from '@/components/sessions/AthleteSessionCard';
 import { useAuth } from '@/lib/auth';
 import { apiRequest } from '@/lib/queryClient';
 
@@ -306,6 +307,7 @@ export default function ParentChildDetail() {
               )}
             </CardContent>
           </Card>
+          <AthleteSessionCard athleteId={athleteId} className="mt-4" />
         </TabsContent>
 
         {/* Measurements Tab */}
