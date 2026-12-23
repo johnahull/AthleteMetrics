@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/queryClient";
 import { ApiTokensCard } from "@/components/api-tokens/ApiTokensCard";
+import { AthleteSessionCard } from "@/components/sessions/AthleteSessionCard";
 import { updateProfileSchema, changePasswordSchema, type UpdateProfile, type ChangePassword } from "@shared/schema";
 import { User, Lock, Save, Eye, EyeOff, Mail, CheckCircle2, AlertCircle, Shield } from "lucide-react";
 
@@ -470,6 +471,9 @@ export default function Profile() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Coaches and admins who train (AM-FEAT-038); athletes have it on My Profile */}
+      {user.role !== "athlete" && <AthleteSessionCard athleteId={user.id} className="mt-6" />}
 
       {/* AI agent API tokens (coaches and org admins only) */}
       <div className="mt-6">

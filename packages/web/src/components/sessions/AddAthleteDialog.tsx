@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import type { BookingOverride } from "@shared/session-bookings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -23,11 +24,11 @@ function AthletePicker({ sessionId, organizationId, bookedIds, onDone }: Props &
   const { data, isError } = useSessionClearance(organizationId);
   const { add } = useRosterMutations(sessionId);
   const [search, setSearch] = useState("");
-  const [refusal, setRefusal] = useState<{ athlete: { athleteId: string; name: string }; message: string; warnings?: BookingOverride[] } | null>(null);
+  const [refusal, setRefusal] = useState<{ athlete: { athleteId: string; name: string }; message: string; code?: string; warnings?: BookingOverride[] } | null>(null);
 
   const submit = (athlete: { athleteId: string; name: string }, accept: BookingOverride[]) => add.mutate({ athleteId: athlete.athleteId, accept }, {
     onSuccess: () => { toast({ title: `${athlete.name} added` }); onDone(); },
-    onError: (error) => setRefusal({ athlete, message: error.message, warnings: (error as ApiError).details?.warnings }),
+    onError: (error) => setRefusal({ athlete, message: error.message, code: (error as ApiError).details?.code, warnings: (error as ApiError).details?.warnings }),
   });
 
   if (refusal) {
@@ -41,6 +42,7 @@ function AthletePicker({ sessionId, organizationId, bookedIds, onDone }: Props &
         </Alert>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="h-11" onClick={() => setRefusal(null)}>Back to the list</Button>
+          {refusal.code === "needs_age_group" && <Button asChild className="h-11"><Link href={`/athletes/${refusal.athlete.athleteId}`}>Open profile</Link></Button>}
           {refusal.warnings && <Button className="h-11" disabled={add.isPending} onClick={() => submit(refusal.athlete, refusal.warnings!)}>Add anyway</Button>}
         </div>
       </div>
@@ -79,7 +81,7 @@ export function AddAthleteDialog({ emailNote, ...props }: Props & { emailNote: s
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add athlete</DialogTitle>
-          <DialogDescription>Athletes of this organization who are not on this session. {emailNote}</DialogDescription>
+          <DialogDescription>Members of this organization who are not on this session, also coaches and admins. {emailNote}</DialogDescription>
         </DialogHeader>
         <AthletePicker {...props} onDone={() => setOpen(false)} />
       </DialogContent>

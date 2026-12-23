@@ -358,6 +358,31 @@ describe('only verified addresses', () => {
   });
 });
 
+describe('coaches who train', () => {
+  it('a role change keeps the booking and sends nothing; the next email about it still goes out', async () => {
+    const athlete = await mkAthlete('promoted', { birthDate: '1995-01-01' });
+    const session = await mkSession({ ageGroup: 'adult' });
+    const bookingId = await add(session, athlete);
+    await deliver();
+    await storage.updateUserRole(athlete.id, org, 'coach');
+    await storage.addUserToOrganization(athlete.id, org, 'org_admin');
+    expect((await db.select().from(sessionBookings).where(eq(sessionBookings.id, bookingId)))[0].status).toBe('active');
+    expect(await deliver()).toEqual([]);
+    await cancel(session);
+    expect(to(await deliver())).toEqual(['promoted@example.com']);
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, athlete.id));
+  });
+
+  it('a person with two staff roles gets one notice of a cancelled booking', async () => {
+    const both = await mkUser('both');
+    await join(both.id, org, 'coach');
+    await join(both.id, org, 'org_admin');
+    await useLink(await tokenFor(await mkSession({ sessionDate: '2027-01-04' }), u.teen));
+    expect(to(await deliver()).filter((email) => email === 'both@example.com')).toHaveLength(1);
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, both.id));
+  });
+});
+
 describe('night (E7)', () => {
   it("the parent copy is not held when the athlete has the same address", async () => {
     vi.setSystemTime(new Date(NIGHT));

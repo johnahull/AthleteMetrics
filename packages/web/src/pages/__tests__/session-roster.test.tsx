@@ -198,6 +198,15 @@ describe("Session roster", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Ben Ray/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Parental consent is not confirmed.");
     expect(screen.queryByRole("button", { name: "Add anyway" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open profile" })).toBeNull();
+  });
+
+  it("without a date of birth it links to the profile, where the group is set: a coach is not in the athlete list", async () => {
+    api.post.mockRejectedValue(refused({ message: "Set youth or adult on their profile first.", code: "needs_age_group" }));
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Add athlete" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Cy Fox/ }));
+    expect(await screen.findByRole("link", { name: "Open profile" })).toHaveAttribute("href", "/athletes/a3");
   });
 
   it("marks attendance done and reopens it", async () => {
