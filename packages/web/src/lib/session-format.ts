@@ -1,0 +1,14 @@
+import { format } from "date-fns";
+import { TIMEZONES } from "@/lib/timezones";
+import { toCalendarDate } from "@/utils/date-utils";
+
+/** Dates and times of sessions (AM-FEAT-038): a session has a local date (YYYY-MM-DD) and times (HH:MM) in its own zone */
+
+export const day = (date: string, pattern: string) => format(toCalendarDate(date)!, pattern);
+export const clock = (time: string) => format(new Date(`2000-01-01T${time}`), "h:mm a");
+export const zoneName = (zone: string) => TIMEZONES.find((tz) => tz.value === zone)?.label ?? zone;
+
+/** An instant as a clock time in the session's zone, with the date when asked */
+export const instantIn = (instant: string, timeZone: string, withDate = false) =>
+  new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit", ...(withDate && { month: "short", day: "numeric" }) })
+    .format(new Date(instant)).replace(/\u202f/g, " ");

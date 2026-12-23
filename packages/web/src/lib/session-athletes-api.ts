@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SafetyInfoInput, SessionAthleteView, SessionClearance, SessionStatusInput, WaiverMarkInput } from "@shared/session-athletes";
 import { apiClient } from "@/lib/api";
+import { SESSIONS } from "@/lib/training-sessions-api";
 
 const infoKey = (athleteId: string) => [`/api/athletes/${athleteId}/session-info`];
 const clearanceKey = (organizationId: string) => [`/api/organizations/${organizationId}/session-clearance`];
@@ -14,6 +15,7 @@ export function useSessionInfo(athleteId: string) {
   return useQuery({
     queryKey: infoKey(athleteId),
     queryFn: () => apiClient.get<{ organizations: SessionAthleteView[] }>(`/athletes/${athleteId}/session-info`),
+    staleTime: 0, // a parent may have just added an allergy
     retry: false,
   });
 }
@@ -21,7 +23,7 @@ export function useSessionInfo(athleteId: string) {
 export function useSessionClearance(organizationId: string | null | undefined) {
   return useQuery({
     queryKey: clearanceKey(organizationId ?? ""),
-    queryFn: () => apiClient.get<{ athletes: Array<{ athleteId: string; status: SessionClearance }> }>(`/organizations/${organizationId}/session-clearance`),
+    queryFn: () => apiClient.get<{ athletes: Array<{ athleteId: string; name: string; status: SessionClearance }> }>(`/organizations/${organizationId}/session-clearance`),
     enabled: !!organizationId,
     retry: false,
   });
@@ -34,6 +36,7 @@ export function useSessionAthleteMutations(organizationId: string, athleteId: st
   const onSettled = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: infoKey(athleteId) }),
     queryClient.invalidateQueries({ queryKey: clearanceKey(organizationId) }),
+    queryClient.invalidateQueries({ queryKey: [SESSIONS] }), // the roster flags
   ]);
   return {
     setStatus: useMutation({ mutationFn: (body: SessionStatusInput) => apiClient.patch(`${base}/session-status`, body), onSettled }),

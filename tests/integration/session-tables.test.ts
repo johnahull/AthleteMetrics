@@ -338,14 +338,17 @@ describe('deleting people and organizations', () => {
     expect(row).toMatchObject({ bookedBy: null, checkedInBy: null, checkedInAt: expect.any(Date) });
   });
 
-  it('storage.deleteUser (soft delete) removes safety info and unsent emails and keeps the attendance history', async () => {
+  it('storage.deleteUser (soft delete) removes safety info and unsent emails, ends the future booking and keeps the history', async () => {
     const athlete = await mkUser('soft');
     await seedAll(orgA, athlete);
     await db.insert(sessionEmailOutbox).values({
       organizationId: orgA, athleteId: athlete, recipientEmail: 'a@example.com', kind: 'x', sendAt: new Date(), sentAt: new Date(), dedupeKey: `${PREFIX}${uid()}`,
     });
     await storage.deleteUser(athlete);
-    expect(await countAll(athlete)).toEqual({ ...each(1), athlete_safety_info: 0 }); // the sent email stays
+    // The sent email stays; the end of the booking is one more history row
+    expect(await countAll(athlete)).toEqual({ ...each(1), athlete_safety_info: 0, session_history: 2 });
+    const [booking] = await db.select().from(sessionBookings).where(eq(sessionBookings.athleteId, athlete));
+    expect(booking).toMatchObject({ status: 'ended', endReason: 'left_organization' });
     const [mail] = await db.select().from(sessionEmailOutbox).where(eq(sessionEmailOutbox.athleteId, athlete));
     expect(mail.sentAt).not.toBeNull();
   });

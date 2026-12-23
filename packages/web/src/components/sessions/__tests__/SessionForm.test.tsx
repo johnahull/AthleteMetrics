@@ -17,7 +17,7 @@ const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", retired:
 const session: CoachSessionView = {
   id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", ageGroup: "youth", location, sessionDate: "2027-01-05",
   startTime: "17:00", endTime: "18:00", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false, status: "published", programId: null,
-  bookedCount: 0, everBooked: false, ended: false, updatedAt: "2027-01-01T00:00:00.000Z",
+  missingWaivers: 0, bookedCount: 0, everBooked: false, ended: false, updatedAt: "2027-01-01T00:00:00.000Z",
 };
 const saved = {
   name: "Acceleration", focus: "First steps", ageGroup: "youth", locationId: L1, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00",

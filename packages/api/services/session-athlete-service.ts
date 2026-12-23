@@ -5,13 +5,13 @@
  * session_history in the same transaction; it never holds a name, a copy location, an emergency contact or medical notes.
  */
 
-import { and, desc, eq, isNull, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { athleteSafetyInfo, auditLogs, sessionAthleteSettings, sessionHistory, sessionSettings, userOrganizations, users, waiverRecords } from "@shared/schema";
+import { athleteSafetyInfo, auditLogs, parentAthleteLinks, sessionAthleteSettings, sessionHistory, sessionSettings, userOrganizations, users, waiverRecords } from "@shared/schema";
 import {
   isAdultOn, isWaiverOnFile, sessionClearance, todayIn,
-  type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverMarkInput,
+  type AgeFacts, type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverMarkInput,
 } from "@shared/session-athletes";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -30,6 +30,9 @@ export class ConsentRevokedError extends Error {}
 const athleteMembers = (executor: typeof db | Tx = db) => executor.select({
   id: users.id,
   organizationId: userOrganizations.organizationId,
+  name: users.fullName,
+  emails: users.emails,
+  parentEmail: users.parentEmail,
   birthDate: users.birthDate,
   birthYear: users.birthYear,
   coppaStatus: users.coppaStatus,
@@ -61,7 +64,7 @@ export async function getSessionAthlete(organizationId: string, athleteId: strin
  * First step of every write: reads the athlete again and keeps them from being deleted, merged or removed from the
  * organization until the write commits. Those paths change the user or membership row, so one side waits for the other.
  */
-async function lockAthlete(tx: Tx, { organizationId, id }: SessionAthlete): Promise<SessionAthlete> {
+export async function lockAthlete(tx: Tx, { organizationId, id }: Pick<SessionAthlete, "organizationId" | "id">): Promise<SessionAthlete> {
   const [athlete] = await athleteMembers(tx).where(memberIs(organizationId, id)).for("share", { of: [users, userOrganizations] });
   if (!athlete) throw new AthleteGoneError();
   return athlete;
@@ -78,16 +81,36 @@ async function lockSettingsRow(tx: Tx, athlete: SessionAthlete) {
 }
 
 export async function listClearance(organizationId: string) {
-  const athletes = await athleteMembers().where(and(isAthlete, eq(userOrganizations.organizationId, organizationId)));
-  return athletes.map((athlete) => ({ athleteId: athlete.id, status: sessionClearance(athlete) }));
+  const athletes = await athleteMembers().where(and(isAthlete, eq(userOrganizations.organizationId, organizationId))).orderBy(users.fullName, users.id);
+  return athletes.map((athlete) => ({ athleteId: athlete.id, name: athlete.name, status: sessionClearance(athlete) }));
 }
 
-async function settingsOf(organizationId: string) {
-  const [settings] = await db.select().from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
+export async function settingsOf(organizationId: string, executor: typeof db | Tx = db) {
+  const [settings] = await executor.select().from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
   return settings;
 }
 
-export async function getCoachView(athlete: SessionAthlete): Promise<NonNullable<SessionAthleteView["coach"]>> {
+/** The ids of these athletes who have the organization's waiver on file (O3) */
+export async function waiversOnFile(executor: typeof db | Tx, organizationId: string, athletes: Array<AgeFacts & { id: string }>): Promise<Set<string>> {
+  const { waiverOldestAcceptedVersion } = await settingsOf(organizationId, executor);
+  const records = await executor.select().from(waiverRecords)
+    .where(and(eq(waiverRecords.organizationId, organizationId), inArray(waiverRecords.athleteId, athletes.map((a) => a.id))));
+  return new Set(athletes
+    .filter((a) => isWaiverOnFile(records.filter((r) => r.athleteId === a.id), waiverOldestAcceptedVersion, a))
+    .map((a) => a.id));
+}
+
+/** R3: linked parents with an account, to call from the field */
+async function getParents(athleteId: string) {
+  const parents = await db.select({ name: users.fullName, phones: users.phoneNumbers })
+    .from(parentAthleteLinks).innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
+    .where(and(eq(parentAthleteLinks.athleteUserId, athleteId), eq(parentAthleteLinks.isActive, true), isNull(users.deletedAt)))
+    .orderBy(users.fullName, users.id);
+  return parents.map((p) => ({ name: p.name, phones: p.phones ?? [] }));
+}
+
+/** staff: a coach or admin who is a member of the organization, not only a site admin (R3) */
+export async function getCoachView(athlete: SessionAthlete, staff: boolean): Promise<NonNullable<SessionAthleteView["coach"]>> {
   const settings = await settingsOf(athlete.organizationId);
   const marker = alias(users, "marker");
   const voider = alias(users, "voider");
@@ -112,6 +135,7 @@ export async function getCoachView(athlete: SessionAthlete): Promise<NonNullable
     status: sessionClearance(athlete),
     pausedAt: athlete.pausedAt?.toISOString() ?? null,
     birthDate: athlete.birthDate,
+    parents: staff ? await getParents(athlete.id) : null,
     coachSetGroup: athlete.coachSetGroup,
     waiver: {
       required: settings.waiverRequired,

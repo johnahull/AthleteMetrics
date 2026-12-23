@@ -18,6 +18,7 @@ import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
+import { endFutureBookings } from './session-booking-service';
 import {
   parentalConsents,
   parentAthleteLinks,
@@ -483,6 +484,7 @@ export class CoppaService extends BaseService {
               eq(parentAthleteLinks.athleteUserId, consent.athleteUserId),
               eq(parentAthleteLinks.isActive, true),
             ));
+          await endFutureBookings(tx, consent.athleteUserId, 'consent_revoked'); // AM-FEAT-038, B5
 
           return consent;
         });
@@ -597,6 +599,7 @@ export class CoppaService extends BaseService {
               eq(parentAthleteLinks.athleteUserId, athleteUserId),
               eq(parentAthleteLinks.isActive, true),
             ));
+          await endFutureBookings(tx, athleteUserId, 'consent_revoked'); // AM-FEAT-038, B5
         });
 
         if (revokedCount === 0) {

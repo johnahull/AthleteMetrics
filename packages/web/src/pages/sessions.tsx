@@ -1,32 +1,20 @@
-import { format } from "date-fns";
 import { Link, Redirect, useSearchParams } from "wouter";
-import { ChevronLeft, ChevronRight, MoreVertical, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { addDays, type CoachSessionView } from "@shared/training-sessions";
 import { LocationsDialog } from "@/components/sessions/LocationsDialog";
+import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useConfirmation } from "@/components/ui/confirmation-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useTemplateOrganizationId } from "@/hooks/use-template-organization";
-import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canManageEvent } from "@/lib/event-permissions";
-import { TIMEZONES } from "@/lib/timezones";
-import { useCancelSession, useDeleteSession, useSessionWeek } from "@/lib/training-sessions-api";
-import { toCalendarDate } from "@/utils/date-utils";
+import { clock, day, zoneName } from "@/lib/session-format";
+import { useSessionWeek } from "@/lib/training-sessions-api";
 
-const day = (date: string, pattern: string) => format(toCalendarDate(date)!, pattern);
-const clock = (time: string) => format(new Date(`2000-01-01T${time}`), "h:mm a");
-const zoneName = (zone: string) => TIMEZONES.find((tz) => tz.value === zone)?.label ?? zone;
-
-function SessionRow({ session: s, timeZone, onCancel, onDelete }: {
-  session: CoachSessionView; timeZone: string; onCancel: (s: CoachSessionView) => void; onDelete: (s: CoachSessionView) => void;
-}) {
+function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZone: string }) {
   const cancelled = s.status === "cancelled";
-  const canChange = !cancelled && !s.ended;
-  const canDelete = !s.everBooked && !s.programId;
   const labels = [
     s.status === "draft" && "Draft",
     cancelled && "Cancelled",
@@ -43,27 +31,16 @@ function SessionRow({ session: s, timeZone, onCancel, onDelete }: {
           {clock(s.startTime)} – {clock(s.endTime)}{s.timeZone !== timeZone && ` (${zoneName(s.timeZone)})`}
         </p>
         <p className="break-words font-medium">
-          {canChange ? <Link href={`/sessions/${s.id}/edit`} className="underline underline-offset-4">{s.name}</Link> : s.name}
+          <Link href={`/sessions/${s.id}`} className="underline underline-offset-4">{s.name}</Link>
         </p>
         <p className="break-words text-sm text-muted-foreground">
-          {s.location.publicArea}{!cancelled && <> · <span className="font-medium text-foreground">{s.bookedCount} of {s.spots} booked</span></>}
+          {s.location.publicArea}{!cancelled && <> · <span className="font-medium text-foreground">{s.bookedCount} of {s.spots} booked{s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}</span></>}
         </p>
         <div className="flex flex-wrap gap-1 pt-1">
           {labels.map((label) => <Badge key={label} variant={label === "Cancelled" ? "destructive" : label === "Draft" || label === "Full" ? "secondary" : "outline"}>{label}</Badge>)}
         </div>
       </div>
-      {(canChange || canDelete) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={`Actions for ${s.name}`}><MoreVertical className="h-5 w-5" /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {canChange && <DropdownMenuItem asChild><Link href={`/sessions/${s.id}/edit`}>Edit</Link></DropdownMenuItem>}
-            {canChange && <DropdownMenuItem onSelect={() => onCancel(s)}>Cancel session</DropdownMenuItem>}
-            {canDelete && <DropdownMenuItem onSelect={() => onDelete(s)}>Delete session</DropdownMenuItem>}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <SessionActionsMenu session={s} />
     </li>
   );
 }
@@ -71,35 +48,13 @@ function SessionRow({ session: s, timeZone, onCancel, onDelete }: {
 /** The coach's sessions, one week at a time, grouped by day (AM-FEAT-038) */
 export default function Sessions() {
   const { user, userOrganizations } = useAuth();
-  const { toast } = useToast();
   const organizationId = useTemplateOrganizationId();
   const allowed = canManageEvent(user, userOrganizations, { organizationId });
   const [params, setParams] = useSearchParams();
   const { data, error } = useSessionWeek(allowed ? organizationId : null, params.get("week") ?? undefined);
-  const cancel = useCancelSession();
-  const remove = useDeleteSession();
-  const { confirm, ConfirmationComponent } = useConfirmation();
 
   if (!organizationId) return <p className="p-4 sm:p-6">Please select an organization to manage sessions.</p>;
   if (!allowed) return <Redirect to="/" />;
-
-  const run = (action: Promise<unknown>, done: string, failed: string) =>
-    action.then(() => toast({ title: done }), (err: Error) => toast({ title: failed, description: err.message, variant: "destructive" }));
-
-  const askCancel = (s: CoachSessionView) => confirm({
-    title: `Cancel ${s.name} on ${day(s.sessionDate, "EEEE, MMMM d")}?`,
-    description: `${s.bookedCount === 0 ? "" : `${s.bookedCount} ${s.bookedCount === 1 ? "athlete is" : "athletes are"} booked. Tell them yourself: no email is sent. `}The session stays in the list as cancelled. This cannot be undone.`,
-    confirmText: "Cancel session",
-    cancelText: "Keep session",
-    onConfirm: () => run(cancel.mutateAsync(s.id), "Session cancelled", "Session not cancelled"),
-  });
-  const askDelete = (s: CoachSessionView) => confirm({
-    title: `Delete ${s.name} on ${day(s.sessionDate, "EEEE, MMMM d")}?`,
-    description: "No athlete was ever booked on it. This cannot be undone.",
-    confirmText: "Delete session",
-    cancelText: "Keep session",
-    onConfirm: () => run(remove.mutateAsync(s.id), "Session deleted", "Session not deleted"),
-  });
 
   const days = [...new Set(data?.sessions.map((s) => s.sessionDate))];
   const showWeek = (week?: string) => setParams(week ? { week } : {});
@@ -144,14 +99,13 @@ export default function Sessions() {
               <h2 className="mb-2 text-base font-semibold">{day(date, "EEEE, MMMM d")}{date === data.today && " (today)"}</h2>
               <ul className="space-y-2">
                 {data.sessions.filter((s) => s.sessionDate === date).map((s) => (
-                  <SessionRow key={s.id} session={s} timeZone={data.timeZone} onCancel={askCancel} onDelete={askDelete} />
+                  <SessionRow key={s.id} session={s} timeZone={data.timeZone} />
                 ))}
               </ul>
             </section>
           ))}
         </>
       )}
-      {ConfirmationComponent}
     </div>
   );
 }

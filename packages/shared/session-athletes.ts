@@ -106,6 +106,8 @@ export interface SessionAthleteView {
     status: SessionClearance;
     pausedAt: string | null;
     birthDate: string | null;
+    /** Linked parents and their phone numbers. Null for a site admin who is not a coach or admin of the organization (R3). */
+    parents: null | Array<{ name: string; phones: string[] }>;
     coachSetGroup: SessionAgeGroup | null;
     waiver: { required: boolean; currentVersion: number; oldestAcceptedVersion: number; onFile: boolean; records: WaiverRecordView[] };
   };

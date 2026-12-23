@@ -70,6 +70,8 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId" | 
   status: (typeof trainingSessionStatusEnum)[number];
   programId: string | null;
   bookedCount: number;
+  /** Booked athletes without a waiver on file */
+  missingWaivers: number;
   /** An athlete was booked at some time: it cannot be deleted, and youth or adult is fixed */
   everBooked: boolean;
   /** Past its end time: its details are locked */

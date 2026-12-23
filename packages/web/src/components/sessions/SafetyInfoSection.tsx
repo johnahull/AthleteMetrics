@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { useSessionAthleteMutations } from "@/lib/session-athletes-api";
+import { PhoneLink } from "./PhoneLink";
 
 type SafetyInfo = NonNullable<SessionAthleteView["safety"]>;
 interface Props { organizationId: string; athleteId: string; safety: SafetyInfo }
@@ -94,9 +95,7 @@ export function SafetyInfoSection({ organizationId, athleteId, safety }: Props) 
             {safety.emergencyContactPhone ? (
               <>
                 {safety.emergencyContactName}{" "}
-                <a className="text-primary underline underline-offset-2" href={`tel:${safety.emergencyContactPhone.replace(/[^\d+]/g, "")}`}>
-                  {safety.emergencyContactPhone}
-                </a>
+                <PhoneLink phone={safety.emergencyContactPhone} />
               </>
             ) : "No emergency contact"}
           </dd>

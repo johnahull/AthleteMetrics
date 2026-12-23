@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
 import { useSessionAthleteMutations, useSessionInfo } from "@/lib/session-athletes-api";
+import { AttendanceSection } from "./AttendanceSection";
 import { ClearanceLabel } from "./ClearanceBadge";
 import { SafetyInfoSection } from "./SafetyInfoSection";
 import { WaiverSection } from "./WaiverSection";
@@ -88,6 +89,7 @@ export function AthleteSessionCard({ athleteId, className }: { athleteId: string
             {coach && <StatusSection organizationId={organizationId} athleteId={athleteId} coach={coach} />}
             {coach && <WaiverSection organizationId={organizationId} athleteId={athleteId} coach={coach} />}
             {safety && <SafetyInfoSection organizationId={organizationId} athleteId={athleteId} safety={safety} />}
+            {coach && <AttendanceSection organizationId={organizationId} athleteId={athleteId} />}
           </div>
         ))}
       </CardContent>

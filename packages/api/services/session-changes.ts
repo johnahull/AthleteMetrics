@@ -1,0 +1,42 @@
+/**
+ * What every change to a training session or booking shares (AM-FEAT-038): the session lock, the history entry and the
+ * error of a refused change.
+ *
+ * Lock order: training_sessions row, then the athlete (users, user_organizations), then session_bookings rows. A
+ * transaction that changes several sessions locks them in the order of their ids.
+ */
+
+import { eq } from "drizzle-orm";
+import { db } from "../db";
+import { sessionHistory, trainingSessions } from "@shared/schema";
+
+export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type SessionRow = typeof trainingSessions.$inferSelect;
+
+/** A rule refused the change; nothing was written. details goes into the answer. */
+export class SessionRuleError extends Error {
+  constructor(readonly status: 400 | 404 | 409, message: string, readonly code?: string, readonly details?: object) {
+    super(message);
+  }
+}
+export const notFound = () => new SessionRuleError(404, "Not found");
+export const sessionCancelled = () => new SessionRuleError(409, "This session is cancelled.");
+
+type HistoryEntry = Omit<typeof sessionHistory.$inferInsert, "actorType"> & Partial<Pick<typeof sessionHistory.$inferInsert, "actorType">>;
+
+/** By a coach unless the entry says otherwise */
+export async function record(tx: Transaction, entry: HistoryEntry | HistoryEntry[]) {
+  const entries = [entry].flat();
+  if (entries.length > 0) await tx.insert(sessionHistory).values(entries.map((e) => ({ actorType: "coach" as const, ...e })));
+}
+
+/**
+ * Every change to a session or its bookings starts here, so they take turns. Not FOR UPDATE: that also blocks the
+ * foreign key check of a history row, and someone who leaves the organization writes one while holding the membership
+ * a booking in progress waits for (a deadlock).
+ */
+export async function lockSession(tx: Transaction, id: string): Promise<SessionRow> {
+  const [row] = await tx.select().from(trainingSessions).where(eq(trainingSessions.id, id)).for("no key update");
+  if (!row) throw notFound();
+  return row;
+}

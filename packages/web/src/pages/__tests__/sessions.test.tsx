@@ -19,7 +19,7 @@ const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
   id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
   location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false },
   sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
-  status: "published", programId: null, bookedCount: 4, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
+  status: "published", programId: null, bookedCount: 4, missingWaivers: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
 });
 const week = (sessions: CoachSessionView[]) => ({ timeZone: "America/Chicago", today: "2027-01-05", weekStart: "2027-01-04", sessions });
 let weekResponse: (date?: string) => Promise<unknown>;
@@ -52,6 +52,14 @@ describe("Sessions page", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Tuesday, January 5 (today)", "Thursday, January 7"]);
     expect(screen.getByText(/Jan 4 – Jan 10, 2027/)).toBeInTheDocument();
     expect(screen.getByText(/Central Time/)).toBeInTheDocument();
+  });
+
+  it("opens the roster from the name, also after the session, and counts missing waivers", async () => {
+    renderPage([session({ missingWaivers: 1 }), session({ id: "s2", name: "Speed", missingWaivers: 0, ended: true }), session({ id: "s3", name: "Agility", missingWaivers: 2 })]);
+    expect(await row("Acceleration")).toHaveTextContent("1 missing waiver");
+    expect(await row("Agility")).toHaveTextContent("2 missing waivers");
+    expect(await row("Speed")).not.toHaveTextContent("waiver");
+    expect(within(await row("Speed")).getByRole("link", { name: "Speed" })).toHaveAttribute("href", "/sessions/s2");
   });
 
   it("says in words what is a draft, cancelled, full, hidden or coach-assigned", async () => {
@@ -108,7 +116,6 @@ describe("Sessions page", () => {
   it("offers no action on an ended session with bookings, and no edit on a cancelled one", async () => {
     renderPage([session({ id: "a", name: "A", ended: true }), session({ id: "b", name: "B", status: "cancelled", everBooked: false, bookedCount: 0 })]);
     expect(within(await row("A")).queryByRole("button")).toBeNull();
-    expect(within(await row("A")).queryByRole("link")).toBeNull();
     await openMenu("B");
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Delete session"]);
   });

@@ -5,6 +5,7 @@
  * - Every row belongs to one organization. The caller's rights come from their role in THAT organization (getOrgRole),
  *   an active parent link with a verified email, or being the athlete; never from session.user.role. Others get 404.
  * - Pause, group and waivers: coach / org admin of the organization, site admin. The family never sees them (C4).
+ * - Phone numbers of linked parents: coach / org admin who is a member of the organization, nobody else.
  * - Safety info (emergency contact, medical notes): coach / org admin who is a member of the organization, the linked
  *   parent, and the athlete, who may write it only as an adult. NOT a site admin without a role there (R3).
  * - Medical notes and contacts never go into a log, an email, AI, MCP or session_history. Drizzle errors contain the
@@ -58,6 +59,7 @@ async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdm
   const self = user.id === athlete.id;
   return {
     coach,
+    staff,
     readSafety: editor || self,
     // UTC is close enough for a birthday
     writeSafety: editor || (self && isAdultOn(athlete, todayIn("UTC"))),
@@ -108,7 +110,7 @@ export function registerSessionAthleteRoutes(app: Express) {
         views.push({
           organizationId,
           organizationName: organization.name,
-          coach: rights.coach ? await getCoachView(athlete) : null,
+          coach: rights.coach ? await getCoachView(athlete, rights.staff) : null,
           safety: rights.readSafety ? { ...(await getSafetyInfo(athlete)), canEdit: rights.writeSafety && !isConsentRevoked(athlete) } : null,
         });
       }

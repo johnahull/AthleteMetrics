@@ -19,7 +19,7 @@ const record = {
   createdAt: "2026-01-11T10:00:00.000Z", voidedAt: null, voidedByName: null,
 };
 const coach: NonNullable<SessionAthleteView["coach"]> = {
-  status: "cleared", pausedAt: null, birthDate: "2012-01-01", coachSetGroup: null,
+  status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null,
   waiver: { required: true, currentVersion: 3, oldestAcceptedVersion: 2, onFile: false, records: [] },
 };
 const org = (over: Partial<SessionAthleteView> = {}): SessionAthleteView => ({ organizationId: "o1", organizationName: "Big Org", coach, safety, ...over });

@@ -6,7 +6,8 @@ import type {
 } from "@shared/training-sessions";
 import { apiClient } from "@/lib/api";
 
-const SESSIONS = "training-sessions";
+/** First part of the key of every list of sessions and every roster */
+export const SESSIONS = "training-sessions";
 const LOCATIONS = "session-locations";
 
 /** week: any date in it; undefined is this week. Always reloaded: other coaches change the same sessions. */

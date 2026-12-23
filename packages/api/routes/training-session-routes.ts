@@ -13,8 +13,9 @@ import { requireSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { hasOrgRole } from "../permissions/measurement-helpers";
 import {
   cancelSession, createLocation, createSessions, deleteSession, getSession, listLocations, listWeek, locationOrganizationId, retireLocation,
-  SessionRuleError, sessionOrganizationId, updateLocation, updateSession,
+  sessionOrganizationId, updateLocation, updateSession,
 } from "../services/training-session-service";
+import { SessionRuleError } from "../services/session-changes";
 import { sessionCreateSchema, sessionDateSchema, sessionLocationSchema, sessionUpdateSchema } from "@shared/training-sessions";
 
 const uuid = z.string().uuid();
@@ -28,17 +29,17 @@ const coachOf = (organizationOf: (id: string) => string | Promise<string | undef
     return (await hasOrgRole(req.session.user!, organizationId, "coach")) ? organizationId : undefined;
   }),
 ];
-const ofOrganization = coachOf((id) => id);
-const ofSession = coachOf(sessionOrganizationId);
+export const ofOrganization = coachOf((id) => id);
+export const ofSession = coachOf(sessionOrganizationId);
 const ofLocation = coachOf(locationOrganizationId);
 
-const handle = (what: string, handler: (req: AuthenticatedRequest, res: Response) => Promise<unknown>) =>
+export const handle = (what: string, handler: (req: AuthenticatedRequest, res: Response) => Promise<unknown>) =>
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       await handler(req, res);
     } catch (error) {
       if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid input", errors: error.issues });
-      if (error instanceof SessionRuleError) return res.status(error.status).json({ message: error.message, code: error.code });
+      if (error instanceof SessionRuleError) return res.status(error.status).json({ message: error.message, code: error.code, ...error.details });
       console.error(`${what} error:`, error);
       res.status(500).json({ message: `An error occurred while ${what}` });
     }

@@ -10,6 +10,8 @@ import {
   athleteSafetyInfo, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
   sessionSeries, sessionStandingSpots, trainingPrograms, trainingSessions, waiverRecords,
 } from '@shared/schema/tables/training-sessions';
+import { users } from '@shared/schema/tables/core';
+import { endFutureBookings } from './session-booking-service';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -238,5 +240,8 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
   for (const table of [sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionHistory, sessionEmailOutbox]) {
     await tx.update(table).set({ athleteId: targetId }).where(eq(table.athleteId, sourceId));
   }
+  // The target keeps its consent status, and without consent there are no future bookings (B5)
+  const [target] = await tx.select({ coppaStatus: users.coppaStatus }).from(users).where(eq(users.id, targetId));
+  if (target?.coppaStatus === 'consent_revoked') await endFutureBookings(tx, targetId, 'consent_revoked');
   return moved.length;
 }

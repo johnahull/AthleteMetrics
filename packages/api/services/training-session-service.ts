@@ -6,29 +6,18 @@
  * date and times.
  */
 
-import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
-import { sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
+import { sessionBookings, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import {
   addDays, type CoachSessionView, type CoachSessionWeek, type SessionCreateInput, type SessionLocationInput, type SessionLocationView,
   type SessionUpdateInput,
 } from "@shared/training-sessions";
-
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type SessionRow = typeof trainingSessions.$inferSelect;
-
-/** A rule refused the change; nothing was written */
-export class SessionRuleError extends Error {
-  constructor(readonly status: 400 | 404 | 409, message: string, readonly code?: "stale") {
-    super(message);
-  }
-}
-const notFound = () => new SessionRuleError(404, "Not found");
-
-async function record(tx: Transaction, entry: Omit<typeof sessionHistory.$inferInsert, "actorType"> | Array<Omit<typeof sessionHistory.$inferInsert, "actorType">>) {
-  const entries = [entry].flat();
-  if (entries.length > 0) await tx.insert(sessionHistory).values(entries.map((e) => ({ ...e, actorType: "coach" as const })));
-}
+import { checkInOpensAt } from "@shared/session-bookings";
+import { isAdultOn } from "@shared/session-athletes";
+import { waiversOnFile } from "./session-athlete-service";
+import { activeBookings, endBookings } from "./session-booking-service";
+import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 
 /** The fields of `next` that differ from `before`, with both values */
 function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
@@ -107,6 +96,16 @@ async function organizationTimeZone(tx: Transaction | typeof db, organizationId:
   return settings.timeZone;
 }
 
+/** Booked athletes without a waiver on file, per session of one organization */
+async function countMissingWaivers(tx: Transaction | typeof db, sessions: SessionRow[]): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (sessions.length === 0) return counts;
+  const booked = await activeBookings(tx, inArray(sessionBookings.sessionId, sessions.map((s) => s.id)));
+  const onFile = await waiversOnFile(tx, sessions[0].organizationId, booked);
+  for (const b of booked) if (!onFile.has(b.id)) counts.set(b.sessionId, (counts.get(b.sessionId) ?? 0) + 1);
+  return counts;
+}
+
 async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof and>): Promise<CoachSessionView[]> {
   const rows = await tx.select({
     session: trainingSessions,
@@ -120,10 +119,11 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     .where(where)
     .groupBy(trainingSessions.id, sessionLocations.id)
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
+  const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
   return rows.map(({ session: s, location, bookedCount, everBooked }) => ({
     id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ageGroup: s.ageGroup, location: locationView(location),
     sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
-    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, everBooked,
+    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
   }));
 }
@@ -171,21 +171,27 @@ export async function createSessions(organizationId: string, actorId: string, { 
   });
 }
 
-async function lockSession(tx: Transaction, id: string): Promise<SessionRow> {
-  const [row] = await tx.select().from(trainingSessions).where(eq(trainingSessions.id, id)).for("update");
-  if (!row) throw notFound();
-  return row;
-}
-
 /** An ended session is locked (M11), and a cancellation cannot be undone */
 function requireOpenForChanges(row: SessionRow) {
-  if (row.status === "cancelled") throw new SessionRuleError(409, "This session is cancelled.");
+  if (row.status === "cancelled") throw sessionCancelled();
   if (hasEnded(row)) throw new SessionRuleError(409, "This session has ended, so its details are locked.");
 }
 
 /** A booking of any status */
 async function wasEverBooked(tx: Transaction, sessionId: string): Promise<boolean> {
   return (await tx.select({ id: sessionBookings.id }).from(sessionBookings).where(eq(sessionBookings.sessionId, sessionId)).limit(1)).length > 0;
+}
+
+/** B2: nobody is moved into the other age group, and attendance taken never belongs to a session that is still to come */
+async function refuseMoveWithBookings(tx: Transaction, before: SessionRow, after: SessionRow) {
+  const booked = await activeBookings(tx, eq(sessionBookings.sessionId, after.id));
+  const wrong = booked.filter((b) => isAdultOn(b, after.sessionDate) !== (after.ageGroup === "adult"));
+  if (after.sessionDate !== before.sessionDate && wrong.length > 0) {
+    throw new SessionRuleError(409, `${wrong.map((b) => b.name).join(", ")}: ${after.ageGroup === "youth" ? "18 or over" : "under 18"} on that date, so cannot be in this session. Choose another date, or remove the athlete first.`);
+  }
+  if (checkInOpensAt(after.startsAt) > new Date() && (after.attendanceDoneAt || booked.some((b) => b.checkedInAt))) {
+    throw new SessionRuleError(409, "Attendance was already taken. Undo the check-ins, and reopen attendance if it is marked done, before you move this session.");
+  }
 }
 
 /** Changes one date (M3). Bookings always stay, also with fewer spots (M8) or a switch to coach-assigned (M10). */
@@ -211,6 +217,7 @@ export async function updateSession(id: string, actorId: string, { publish, upda
       .set({ ...next, updatedAt: new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1)) })
       .where(eq(trainingSessions.id, id)).returning();
     refuseBadTimes(row);
+    await refuseMoveWithBookings(tx, before, row);
     await record(tx, {
       organizationId: row.organizationId, entityType: "session", entityId: id, sessionId: id, action: row.status === before.status ? "edited" : "published",
       ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,
@@ -231,13 +238,7 @@ export async function cancelSession(id: string, actorId: string): Promise<CoachS
       organizationId, entityType: "session", entityId: id, sessionId: id, action: "cancelled",
       ...changes({ status: before.status }, { status: "cancelled" }), actorId,
     });
-    const ended = { status: "ended", endReason: "session_cancelled" } as const;
-    const bookings = await tx.update(sessionBookings).set({ ...ended, endedAt: now, endedBy: actorId, updatedAt: now })
-      .where(and(eq(sessionBookings.sessionId, id), eq(sessionBookings.status, "active"))).returning();
-    await record(tx, bookings.map((b) => ({
-      organizationId, entityType: "booking" as const, entityId: b.id, athleteId: b.athleteId, sessionId: id, action: "ended",
-      earlierValues: { status: "active" }, newValues: ended, actorId,
-    })));
+    await endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
     return getSession(id, tx);
   });
 }

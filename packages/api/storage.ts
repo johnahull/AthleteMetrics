@@ -35,6 +35,7 @@ import {
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
+import { endFutureBookings } from "./services/session-booking-service";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -206,7 +207,7 @@ export interface IStorage {
   // User Management
   addUserToOrganization(userId: string, organizationId: string, role: string, executor?: any): Promise<UserOrganization>;
   addUserToTeam(userId: string, teamId: string): Promise<UserTeam>;
-  removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin?: boolean): Promise<void>;
+  removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin?: boolean, actorId?: string): Promise<void>;
   removeUserFromTeam(userId: string, teamId: string): Promise<void>;
 
   // Optimized queries
@@ -866,6 +867,7 @@ export class DatabaseStorage implements IStorage {
    *
    * PRESERVED DATA (nullified foreign keys):
    * - User record (soft deleted with deletedAt timestamp)
+   * - Session bookings and attendance (AM-FEAT-038); active bookings on future sessions end
    * - User-organization relationships (kept to preserve measurement organization context)
    * - Measurements (NEVER TOUCHED - immutable snapshots in time)
    *   - userId, submittedBy, verifiedBy remain as historical references
@@ -879,8 +881,11 @@ export class DatabaseStorage implements IStorage {
   async deleteUser(id: string): Promise<void> {
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
-      // Set SERIALIZABLE isolation level to prevent race conditions
-      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
+      // Lock the user first. A safety save, booking or waiver in progress holds this row (lockAthlete in
+      // session-athlete-service.ts), so it commits before anything here is touched (no deadlock), and later ones find the
+      // user deleted. READ COMMITTED on purpose: every statement below then sees what committed during the wait, where
+      // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
@@ -893,9 +898,10 @@ export class DatabaseStorage implements IStorage {
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
-      // Emergency contact and medical notes likewise, and emails still queued; bookings and attendance are kept (AM-FEAT-038)
+      // Emergency contact and medical notes likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
       await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
       await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt)));
+      await endFutureBookings(tx, id, "left_organization");
 
       // SOFT DELETE user-team relationships instead of hard delete
       // This preserves historical team membership for audit trail
@@ -954,9 +960,6 @@ export class DatabaseStorage implements IStorage {
         })
         .where(eq(users.id, id));
     });
-    // The snapshot above misses a save that committed while the last update waited for its lock. Now the user is
-    // deleted, so no further save gets through (lockAthlete in session-athlete-service.ts).
-    await db.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
   }
 
   /**
@@ -1664,6 +1667,8 @@ export class DatabaseStorage implements IStorage {
       organizationId,
       role
     }).returning();
+    // Not an athlete here (any more): AM-FEAT-038, B11
+    if (role !== 'athlete') await executor.transaction((tx: any) => endFutureBookings(tx, userId, "left_organization", { organizationId }));
 
     return userOrg;
   }
@@ -1724,14 +1729,18 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin: boolean = false): Promise<void> {
+  /** actorId: who removes them, for the history of the session bookings that end (AM-FEAT-038, B11) */
+  async removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin: boolean = false, actorId?: string): Promise<void> {
     if (!validateLastAdmin) {
       // Simple deletion without admin validation
-      await db.delete(userOrganizations)
-        .where(and(
-          eq(userOrganizations.userId, userId),
-          eq(userOrganizations.organizationId, organizationId)
-        ));
+      await db.transaction(async (tx) => {
+        await tx.delete(userOrganizations)
+          .where(and(
+            eq(userOrganizations.userId, userId),
+            eq(userOrganizations.organizationId, organizationId)
+          ));
+        await endFutureBookings(tx, userId, "left_organization", { organizationId, actorId });
+      });
       return;
     }
 
@@ -1763,6 +1772,7 @@ export class DatabaseStorage implements IStorage {
           eq(userOrganizations.userId, userId),
           eq(userOrganizations.organizationId, organizationId)
         ));
+      await endFutureBookings(tx, userId, "left_organization", { organizationId, actorId });
     });
   }
 
@@ -2737,6 +2747,7 @@ export class DatabaseStorage implements IStorage {
         eq(userOrganizations.userId, existingAthleteId),
         eq(userOrganizations.organizationId, organizationId)
       ));
+    await endFutureBookings(executor, existingAthleteId, "left_organization", { organizationId }); // AM-FEAT-038, B11
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {
@@ -4838,6 +4849,7 @@ export class DatabaseStorage implements IStorage {
             eq(userOrganizations.userId, userId),
             eq(userOrganizations.organizationId, organizationId)
           ));
+        if (role !== 'athlete') await endFutureBookings(tx, userId, "left_organization", { organizationId }); // AM-FEAT-038, B11
       });
       return true;
     } catch {

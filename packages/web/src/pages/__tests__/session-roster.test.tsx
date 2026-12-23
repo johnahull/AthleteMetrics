@@ -1,0 +1,215 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import "@testing-library/jest-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Route } from "wouter";
+import type { RosterAthlete, SessionRoster } from "@shared/session-bookings";
+import SessionRosterPage from "../session-roster";
+
+const toast = vi.fn();
+vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }));
+vi.mock("@/lib/api", () => ({ apiClient: api }));
+
+const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, flags: [], ...over });
+const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
+  session: {
+    id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
+    location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false },
+    sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
+    status: "published", programId: null, bookedCount: 1, missingWaivers: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...session,
+  },
+  checkInOpensAt: "2027-01-05T22:00:00.000Z", checkInOpen: true, waiverRequired: true, attendanceDoneAt: null, athletes: [athlete()], ...over,
+});
+const card = (over: object = {}) => ({
+  organizations: [
+    { organizationId: "other", organizationName: "Other", coach: null, safety: null },
+    {
+      organizationId: "o1", organizationName: "Big Org",
+      coach: {
+        status: "cleared", pausedAt: null, birthDate: "2012-03-04", parents: [{ name: "Pat Lee", phones: ["(512) 555-0177"] }], coachSetGroup: null,
+        waiver: { required: true, currentVersion: 1, oldestAcceptedVersion: 1, onFile: false, records: [] },
+      },
+      safety: { emergencyContactName: "Gran", emergencyContactPhone: "512-555-0100", medicalNotes: "Peanut allergy", updatedAt: null, canEdit: true },
+      ...over,
+    },
+  ],
+});
+let info: object;
+const renderPage = (data: SessionRoster | Error) => {
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith("/session-info")) return info;
+    if (url.endsWith("/session-clearance")) {
+      return { athletes: [{ athleteId: "a1", name: "Ana Lee", status: "cleared" }, { athleteId: "a2", name: "Ben Ray", status: "paused" }, { athleteId: "a3", name: "Cy Fox", status: "cleared" }] };
+    }
+    if (data instanceof Error) throw data;
+    return data;
+  });
+  window.history.replaceState(null, "", "/sessions/s1");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Route path="/sessions/:id"><SessionRosterPage /></Route>
+    </QueryClientProvider>,
+  );
+};
+const row = async (name: string) => (await screen.findByRole("button", { name: `Open card of ${name}` })).closest("li")!;
+const refused = (body: { message: string; code?: string; warnings?: string[] }) => Object.assign(new Error(body.message), { status: 409, details: body });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  info = card();
+  for (const method of [api.post, api.put, api.delete]) method.mockResolvedValue({});
+});
+
+describe("Session roster", () => {
+  it("shows when and where, the counts, and every flag as words", async () => {
+    renderPage(roster({
+      athletes: [
+        athlete({ flags: ["no_waiver", "paused", "no_emergency_contact", "wrong_age_group"] }),
+        athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", checkedInAt: "2027-01-05T22:50:00.000Z" }),
+      ],
+    }, { bookedCount: 2, missingWaivers: 1 }));
+    for (const label of ["No waiver", "Paused", "No emergency contact", "Wrong age group"]) expect(within(await row("Ana Lee")).getByText(label)).toBeInTheDocument();
+    expect(await row("Ben Ray")).toHaveTextContent("Checked in 4:50 PM"); // in the session's time zone
+    const page = document.body;
+    expect(page).toHaveTextContent("Tuesday, January 5");
+    expect(page).toHaveTextContent("5:00 PM – 6:15 PM");
+    expect(page).toHaveTextContent("1 Track Rd");
+    expect(page).toHaveTextContent("2 of 6 booked");
+    expect(page).toHaveTextContent("1 checked in");
+    expect(page).toHaveTextContent("1 missing waiver");
+  });
+
+  it("checks in with one tap and undoes it", async () => {
+    renderPage(roster({ athletes: [athlete(), athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", checkedInAt: "2027-01-05T22:50:00.000Z" })] }));
+    await row("Ana Lee");
+    await userEvent.click(screen.getByRole("button", { name: "Check in Ana Lee" }));
+    expect(api.put).toHaveBeenCalledWith("/sessions/s1/bookings/b1/check-in", { checkedIn: true });
+    await userEvent.click(screen.getByRole("button", { name: "Undo check-in of Ben Ray" }));
+    expect(api.put).toHaveBeenLastCalledWith("/sessions/s1/bookings/b2/check-in", { checkedIn: false });
+  });
+
+  it("says why when a check-in is refused", async () => {
+    api.put.mockRejectedValue(new Error("No waiver on file."));
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Check in Ana Lee" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "No waiver on file.", variant: "destructive" })));
+  });
+
+  it("without a required waiver the button opens the card, where it is marked", async () => {
+    renderPage(roster({ athletes: [athlete({ flags: ["no_waiver"] })] }));
+    await row("Ana Lee");
+    expect(screen.queryByRole("button", { name: "Check in Ana Lee" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Waiver needed for Ana Lee" }));
+    expect(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Mark waiver on file" })).toBeInTheDocument();
+  });
+
+  it("a missing waiver does not stop check-in when none is required", async () => {
+    renderPage(roster({ waiverRequired: false, athletes: [athlete({ flags: ["no_waiver"] })] }));
+    expect(await screen.findByRole("button", { name: "Check in Ana Lee" })).toBeEnabled();
+  });
+
+  it("before check-in opens there are no buttons, and it says when", async () => {
+    renderPage(roster({ checkInOpen: false }));
+    expect(await screen.findByText("Check-in opens at 4:00 PM.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /check in|attendance/i })).toBeNull();
+  });
+
+  it("opens the card with date of birth, tap-to-call phones and medical notes of this organization", async () => {
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Open card of Ana Lee" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("Peanut allergy")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("March 4, 2012");
+    expect(within(dialog).getByRole("link", { name: "(512) 555-0177" })).toHaveAttribute("href", "tel:5125550177");
+    expect(within(dialog).getByRole("link", { name: "512-555-0100" })).toHaveAttribute("href", "tel:5125550100");
+  });
+
+  it("tells a site admin without a role why phones and notes are missing", async () => {
+    const { coach } = card().organizations[1];
+    info = card({ safety: null, coach: { ...coach, parents: null } });
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Open card of Ana Lee" }));
+    expect(await within(await screen.findByRole("dialog")).findByText(/only coaches and admins of this organization/i)).toBeInTheDocument();
+  });
+
+  it("says so when the card cannot be loaded, so an allergy is never overlooked", async () => {
+    renderPage(roster());
+    await row("Ana Lee");
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (url: string) => { if (url.endsWith("/session-info")) throw new Error("boom"); return get(url); });
+    await userEvent.click(screen.getByRole("button", { name: "Open card of Ana Lee" }));
+    expect(await within(await screen.findByRole("dialog")).findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+
+  it("removes an athlete after a confirmation; a checked-in one cannot be removed", async () => {
+    renderPage(roster({ athletes: [athlete(), athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", checkedInAt: "2027-01-05T22:50:00.000Z" })] }));
+    await row("Ana Lee");
+    expect(screen.queryByRole("button", { name: "Remove Ben Ray" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Remove Ana Lee" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove athlete" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/bookings/b1/remove", {}));
+  });
+
+  it("adds an athlete who is not on the roster, found by name", async () => {
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Add athlete" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("button", { name: /Ben Ray/ })).toHaveTextContent("Paused");
+    expect(within(dialog).queryByRole("button", { name: /Ana Lee/ })).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText("Search athletes"), "cy");
+    expect(within(dialog).queryByRole("button", { name: /Ben Ray/ })).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: /Cy Fox/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/bookings", { athleteId: "a3", accept: [] }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows the warnings and adds only after the coach accepts them", async () => {
+    api.post.mockRejectedValueOnce(refused({ message: "Confirm", code: "needs_confirmation", warnings: ["over_capacity", "paused", "no_parent_email"] }));
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Add athlete" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Ben Ray/ }));
+    const alert = await screen.findByRole("alert");
+    for (const text of [/session is full/i, /paused/i, /no parent email/i]) expect(alert).toHaveTextContent(text);
+    await userEvent.click(screen.getByRole("button", { name: "Add anyway" }));
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/bookings", { athleteId: "a2", accept: ["over_capacity", "paused", "no_parent_email"] }));
+  });
+
+  it("shows why an athlete can never be added, without a way past it", async () => {
+    api.post.mockRejectedValue(refused({ message: "Parental consent is not confirmed.", code: "needs_consent" }));
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Add athlete" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Ben Ray/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Parental consent is not confirmed.");
+    expect(screen.queryByRole("button", { name: "Add anyway" })).toBeNull();
+  });
+
+  it("marks attendance done and reopens it", async () => {
+    renderPage(roster());
+    await userEvent.click(await screen.findByRole("button", { name: "Mark attendance done" }));
+    expect(api.put).toHaveBeenCalledWith("/sessions/s1/attendance-done", { done: true });
+  });
+
+  it("an ended session keeps attendance and walk-ups but not its other actions; attendance done can be reopened", async () => {
+    renderPage(roster({ attendanceDoneAt: "2027-01-06T00:20:00.000Z" }, { ended: true }));
+    expect(await screen.findByRole("button", { name: "Check in Ana Lee" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add athlete" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Reopen attendance" }));
+    expect(api.put).toHaveBeenCalledWith("/sessions/s1/attendance-done", { done: false });
+  });
+
+  it("a cancelled session offers nothing to do", async () => {
+    renderPage(roster({ athletes: [] }, { status: "cancelled", bookedCount: 0 }));
+    expect(await screen.findByText(/this session is cancelled/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add athlete|attendance|check in/i })).toBeNull();
+  });
+
+  it("says so when the roster cannot be loaded", async () => {
+    renderPage(new Error("boom"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+});

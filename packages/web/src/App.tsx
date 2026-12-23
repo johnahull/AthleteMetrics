@@ -136,6 +136,7 @@ const EvalTemplates = React.lazy(() => import("./pages/eval-templates"));
 const EvalTemplateEdit = React.lazy(() => import("./pages/eval-template-edit"));
 const MyEvents = React.lazy(() => import("./pages/my-events"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
+const SessionRoster = React.lazy(() => import("./pages/session-roster"));
 const SessionEdit = React.lazy(() => import("./pages/session-edit"));
 const EventNew = React.lazy(() => import("./pages/event-new"));
 const EventEdit = React.lazy(() => import("./pages/event-edit"));
@@ -618,6 +619,11 @@ function Router() {
       <Route path="/sessions/:id/edit">
         <RouteWrapper loadingText="Loading Session...">
           <SessionEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/sessions/:id">
+        <RouteWrapper loadingText="Loading Roster...">
+          <SessionRoster />
         </RouteWrapper>
       </Route>
       <Route path="/sessions">
