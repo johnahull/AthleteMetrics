@@ -5,8 +5,8 @@ import { getOrgRole, isMeasurementWriterRole } from '../permissions/measurement-
 import type { ReportRunMedia } from '@shared/report-run-media-types';
 
 /** Most reviews one report carries: the section is read by a family, and the PDF capture takes at most 60 images */
-// shortcut: a public link drops image-only items after this cap, so 12 newer ones leave it no videos; filter in the
-// query for snapshots if that happens
+// Known limit: public links drop image-only items after this cap is applied, so 12 newer image-only items leave a
+// link with no videos
 export const REPORT_RUN_MEDIA_CAP = 12;
 
 /**
