@@ -243,7 +243,6 @@ CREATE TABLE IF NOT EXISTS athlete_safety_info (
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   emergency_contact_name TEXT,
   emergency_contact_phone VARCHAR(30),
-  medical_notes TEXT,
   updated_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -286,4 +285,5 @@ CREATE TABLE IF NOT EXISTS session_email_outbox (
 );
 CREATE INDEX IF NOT EXISTS session_email_outbox_due_idx ON session_email_outbox (send_at) WHERE sent_at IS NULL AND gave_up_at IS NULL;
 CREATE INDEX IF NOT EXISTS session_email_outbox_session_idx ON session_email_outbox (session_id);
+CREATE INDEX IF NOT EXISTS session_email_outbox_org_idx ON session_email_outbox (organization_id);
 CREATE INDEX IF NOT EXISTS session_email_outbox_athlete_idx ON session_email_outbox (athlete_id);

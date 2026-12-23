@@ -1,5 +1,5 @@
 -- Down migration 0199: drop the session and program tables (every session, booking, attendance record, enrollment,
--- waiver mark, emergency contact and medical note is lost)
+-- waiver mark and emergency contact is lost)
 --
 -- btree_gist stays installed: something else may use it. Forgets the manual_migrations row so db:migrate:manual
 -- re-applies 0199.

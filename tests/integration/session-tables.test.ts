@@ -102,7 +102,7 @@ const seedAll = async (organizationId: string, athleteId: string) => {
   });
   await db.insert(sessionAthleteSettings).values({ organizationId, athleteId, pausedAt: new Date(), pausedBy: coach, coachSetGroup: 'youth' });
   await db.insert(athleteSafetyInfo).values({
-    organizationId, athleteId, emergencyContactName: 'Pat', emergencyContactPhone: '555-0100', medicalNotes: 'Asthma',
+    organizationId, athleteId, emergencyContactName: 'Pat', emergencyContactPhone: '555-0100',
   });
   await db.insert(waiverRecords).values({
     organizationId, athleteId, signerName: 'Pat', signedOn: '2027-01-02', waiverVersion: 1, copyLocation: 'Drive', markedBy: coach,
@@ -379,7 +379,7 @@ describe('COPPA export and deletion', () => {
     expect(sessionData.weeklyTimes[0]).toMatchObject({ dayOfWeek: 2, startTime: '17:00:00' });
     expect(sessionData.history).toHaveLength(2);
     expect(sessionData.settings).toHaveLength(2);
-    expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', medicalNotes: 'Asthma' });
+    expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', emergencyContactPhone: '555-0100' });
     expect(sessionData.waivers[0]).toMatchObject({ signerName: 'Pat', waiverVersion: 1 });
     expect(sessionData.emails).toHaveLength(2);
     expect(JSON.stringify(sessionData)).not.toContain('SECRET-TOKEN');
@@ -424,16 +424,17 @@ describe('profile merge', () => {
     expect(await countAll(bystander)).toEqual(each(1));
   });
 
-  it('keeps one active booking when both are on the same session, with the check-in of either', async () => {
+  it('keeps one active booking when both are on the same session, with the check-in and overrides of either', async () => {
     const { src, dst, merge } = await pair();
     const session = await mkSession(orgA);
     const ended = await book(orgA, session.id, src, { status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' });
-    await book(orgA, session.id, src, { checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach });
-    const kept = await book(orgA, session.id, dst);
+    await book(orgA, session.id, src, { checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach, overrides: ['over_capacity', 'paused'] });
+    const kept = await book(orgA, session.id, dst, { overrides: ['paused'] });
     await merge();
     const after = await rows(sessionBookings, dst);
     expect(after.map((r) => r.id).sort()).toEqual([ended.id, kept.id].sort());
     expect(after.find((r) => r.id === kept.id)).toMatchObject({ checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach });
+    expect(after.find((r) => r.id === kept.id).overrides.sort()).toEqual(['over_capacity', 'paused']);
   });
 
   it('folds an overlapping enrollment in the same program into the target enrollment, keeping its bookings and closed spots', async () => {
@@ -540,15 +541,31 @@ describe('profile merge', () => {
     expect(spots.find((r) => r.id === s.spot.id)).toMatchObject({ enrollmentId: s.enrollment.id, toDate: '2027-04-26' });
   });
 
-  it('stays paused when either profile was paused, and combines safety info without mixing two contacts', async () => {
+  it.each([
+    ['both complete: the target', ['Source', '555-0101'], ['Target', '555-0102'], ['Target', '555-0102']],
+    ['neither complete: the target', [null, '555-0101'], ['Target', null], ['Target', null]],
+    ['target empty: the source, even if incomplete', ['Source', null], [null, null], ['Source', null]],
+    ['target blank text counts as missing', ['Source', '555-0101'], ['Target', ''], ['Source', '555-0101']],
+  ])('emergency contact, %s', async (_label, source, target, expected) => {
+    const { src, dst, merge } = await pair();
+    const contact = ([emergencyContactName, emergencyContactPhone]: (string | null)[]) => ({ emergencyContactName, emergencyContactPhone });
+    await db.insert(athleteSafetyInfo).values([
+      { organizationId: orgA, athleteId: src, ...contact(source) },
+      { organizationId: orgA, athleteId: dst, ...contact(target) },
+    ]);
+    await merge();
+    expect((await rows(athleteSafetyInfo, dst))[0]).toMatchObject(contact(expected));
+  });
+
+  it('stays paused when either profile was paused, and keeps the complete emergency contact without mixing two', async () => {
     const { src, dst, merge } = await pair();
     await db.insert(sessionAthleteSettings).values([
       { organizationId: orgA, athleteId: src, pausedAt: new Date(), pausedBy: coach, coachSetGroup: 'youth' },
       { organizationId: orgA, athleteId: dst },
     ]);
     await db.insert(athleteSafetyInfo).values([
-      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Asthma' },
-      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target', medicalNotes: 'Peanut allergy' },
+      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101' },
+      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target' },
     ]);
     await merge();
     const [settings, ...moreSettings] = await rows(sessionAthleteSettings, dst);
@@ -556,8 +573,6 @@ describe('profile merge', () => {
     expect(settings).toMatchObject({ pausedAt: expect.any(Date), pausedBy: coach, coachSetGroup: 'youth' });
     const [safety, ...moreSafety] = await rows(athleteSafetyInfo, dst);
     expect(moreSafety).toEqual([]);
-    expect(safety).toMatchObject({ emergencyContactName: 'Target', emergencyContactPhone: null });
-    expect(safety.medicalNotes).toContain('Peanut allergy');
-    expect(safety.medicalNotes).toContain('Asthma');
+    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101' }); // the only complete contact
   });
 });

@@ -247,8 +247,8 @@ export const sessionBookings = pgTable("session_bookings", {
 
 /**
  * Who changed what and when, with the earlier values (A7, A8). Append only: the application never updates a row, except
- * that a profile merge moves athlete_id. Never put an athlete's name in a row without athlete_id, and never put medical
- * notes or an emergency contact in any row.
+ * that a profile merge moves athlete_id. Never put an athlete's name in a row without athlete_id, and never put an
+ * emergency contact in any row.
  */
 export const sessionHistory = pgTable("session_history", {
   id: id(),
@@ -291,14 +291,13 @@ export const sessionAthleteSettings = pgTable("session_athlete_settings", {
   groupValid: check("session_athlete_settings_group_valid", oneOf(table.coachSetGroup, sessionAgeGroupEnum)),
 }));
 
-/** Coaches and admins of this organization only (R3). Medical notes never go into emails, AI features or exports to AI (R8). */
+/** Coaches and admins of this organization only (R3). An emergency contact never goes into emails, AI features or exports to AI (R8). */
 export const athleteSafetyInfo = pgTable("athlete_safety_info", {
   id: id(),
   organizationId: organizationId(),
   athleteId: athleteId(),
   emergencyContactName: text("emergency_contact_name"),
   emergencyContactPhone: varchar("emergency_contact_phone", { length: 30 }),
-  medicalNotes: text("medical_notes"),
   updatedBy: actor("updated_by"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -345,5 +344,6 @@ export const sessionEmailOutbox = pgTable("session_email_outbox", {
   sessionIdx: index("session_email_outbox_session_idx").on(table.sessionId),
   sessionOrgFk: foreignKey({ name: "session_email_outbox_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }),
   sentOrGaveUp: check("session_email_outbox_sent_or_gave_up", sql`${table.sentAt} IS NULL OR ${table.gaveUpAt} IS NULL`),
+  orgIdx: index("session_email_outbox_org_idx").on(table.organizationId),
   athleteIdx: index("session_email_outbox_athlete_idx").on(table.athleteId),
 }));
