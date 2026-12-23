@@ -33,6 +33,7 @@ import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
 import { sendNewEmailVerification } from "./profile-routes";
+import { isPlaceholderEmail } from "@shared/email-utils";
 import { verificationEmailPerAccount, verificationEmailPerAddress } from "../middleware/verification-email-limiters";
 
 // Rate limiting for invitation endpoints
@@ -1149,9 +1150,14 @@ export function registerInvitationRoutes(app: Express) {
       // the acceptInvitation transaction for atomicity. No need to create them here.
 
       // A parent whose address the invitation does not prove must verify it before seeing the child's data
-      if (invitation.role === 'parent' && result.user.isEmailVerified !== true && result.user.emails?.[0]) {
-        await sendNewEmailVerification(result.user, result.user.emails[0])
-          .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+      if (invitation.role === 'parent' && result.user.isEmailVerified !== true) {
+        // Only the first real address verifies the account (parent access needs that), so ask it too
+        const first = result.user.emails?.find((e) => !isPlaceholderEmail(e));
+        const others = first && first.toLowerCase() !== invitation.email.toLowerCase() ? [first] : [];
+        for (const address of [invitation.email, ...others]) {
+          await sendNewEmailVerification(result.user, address)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+        }
       }
 
       // ── COPPA session gate ──────────────────────────────────────────────

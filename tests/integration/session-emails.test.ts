@@ -763,6 +763,18 @@ describe('sending', () => {
     expect((await queued())[1]).toMatchObject({ attempts: 6, sentAt: null, gaveUpAt: expect.any(Date) });
   });
 
+  it('every try has the same cancel link: one per email, and the one in an email that did arrive works', async () => {
+    const bookingId = await add(await mkSession(), u.teen);
+    sender.mockResolvedValue(false);
+    const tokens = (mails: Mail[]) => mails.map((m) => [m.to, new URL(m.links['Cancel here']).searchParams.get('token')]).sort();
+    const first = tokens(await deliver());
+    vi.setSystemTime(new Date(Date.parse(NOW) + 61_000));
+    expect(tokens(await deliver())).toEqual(first);
+    expect(new Set(first.map(([, token]) => token)).size).toBe(2); // parent and athlete: a link of their own
+    expect(await db.select().from(sessionCancelTokens).where(eq(sessionCancelTokens.bookingId, bookingId))).toHaveLength(2);
+    expect((await useLink(first[0][1])).status).toBe(200);
+  });
+
   it('an error while an email is made does not stop the others, and stores no personal data', async () => {
     const session = await mkSession({ ageGroup: 'adult' });
     await add(session, u.adult);

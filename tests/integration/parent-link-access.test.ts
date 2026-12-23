@@ -15,7 +15,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations, teams } from '@shared/schema/tables/core';
@@ -261,6 +261,46 @@ describe('accepting a parent invitation', () => {
     const res = await request(app).post(`/api/invitations/${token}/accept`).send(acceptBody());
     expect(res.status).toBe(200);
     expect((await reload(res.body.user.id)).isEmailVerified).not.toBe(true);
+  });
+
+  it('claims a link that a consent request writes at the same moment', async () => {
+    const email = `${PREFIX}${id()}@example.com`;
+    const token = await seedInvitation({ email });
+    let accepting!: Promise<request.Response>;
+    // Not committed until the acceptance waits for this row
+    await db.transaction(async (tx) => {
+      await tx.insert(parentAthleteLinks).values({ parentEmail: email, athleteUserId: child.id, organizationId: orgId });
+      accepting = request(app).post(`/api/invitations/${token}/accept`).send(acceptBody()).then((r) => r);
+      await vi.waitFor(async () => {
+        const waiting = await db.execute(sql`select 1 from pg_locks where not granted and locktype = 'transactionid'
+          and pid in (select pid from pg_stat_activity where datname = current_database())`);
+        expect(waiting.length).toBeGreaterThan(0);
+      }, { timeout: 8000, interval: 50 });
+    });
+
+    const res = await accepting;
+    expect(res.status).toBe(200);
+    expect(await linksOf(child.id)).toMatchObject([{ parentEmail: email, parentUserId: res.body.user.id, isActive: true }]);
+  });
+
+  it('asks an existing account to verify the invited address, not its first one', async () => {
+    const parent = await makeUser({ verified: false });
+    const invited = `${PREFIX}${id()}@example.com`;
+    await db.update(users).set({ emails: [parent.emails[0], invited] }).where(eq(users.id, parent.id));
+    const agent = await signedIn(parent);
+    const token = await seedInvitation({ email: invited });
+    emailMocks.sendEmailVerification.mockClear();
+
+    const res = await agent.post(`/api/invitations/${token}/accept`).send({ legalAcceptedAt: new Date().toISOString() });
+
+    expect(res.status).toBe(200);
+    // Parent access needs a verified account, which only the first address gives, so both are asked
+    const sent = emailMocks.sendEmailVerification.mock.calls;
+    expect(sent.map((c) => c[0])).toEqual([invited, parent.emails[0]]);
+    for (const [, mail] of [...sent].reverse()) {
+      expect((await storage.verifyEmailToken(mail.verificationLink.split('token=')[1])).success).toBe(true);
+    }
+    expect((await agent.get(`/api/parent/children/${child.id}/profile`)).status).toBe(200);
   });
 
   it('the inviter gets the parent link only when the email could not be sent', async () => {
@@ -526,6 +566,18 @@ describe('a parent link is attached to an account only by proof of the linked ad
     expect(await childStatus(agent)).toBe(403);
     const [invitation] = await db.select().from(invitations).where(eq(invitations.token, hashToken(token)));
     expect(invitation.isUsed).toBe(false);
+  });
+
+  it('staff who did not send a parent invitation cannot accept one addressed to another account', async () => {
+    const invited = await makeUser();
+    for (const role of ['coach', 'org_admin']) {
+      const agent = await signedIn(await makeUser({ role }));
+      const token = await seedInvitation({ email: invited.emails[0] });
+      const res = await agent.post(`/api/invitations/${token}/accept`).send(acceptBody());
+      expect([res.status, res.body.code]).toEqual([403, 'WRONG_ACCOUNT']);
+      expect(await childStatus(agent)).toBe(403);
+    }
+    expect(await linksOf(child.id)).toEqual([]);
   });
 
   it('asking for consent again sends it only to the parent address on file', async () => {
