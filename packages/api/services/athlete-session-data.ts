@@ -4,7 +4,7 @@
  * Every table in schema/tables/training-sessions.ts with an athlete_id must be handled in all three functions.
  */
 
-import { and, eq, getTableName, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableName, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
@@ -185,12 +185,15 @@ async function foldOverlappingEnrollments(tx: Tx, sourceId: string, targetId: st
 /**
  * Moves the source athlete's rows to the target, in EVERY organization unless one is given. Where a unique rule allows
  * only one row, the target's row stays, takes over what it lacks, and the source's row is dropped. Returns the number of
- * bookings moved. The caller has locked the source's users row, so none of its bookings can be in progress.
+ * bookings moved. The caller has called lockUsersAndMemberships, so no booking can be in progress.
  */
 export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId: string, organizationId?: string): Promise<number> {
   const inOrganization = organizationId ? sql` AND s.organization_id = ${organizationId}` : sql``; // s: the source's row
   const ofSource = (table: { athleteId: AnyPgColumn; organizationId: AnyPgColumn }) =>
     and(eq(table.athleteId, sourceId), organizationId ? eq(table.organizationId, organizationId) : undefined);
+  // A check-in in progress holds only the booking, so wait for it here
+  await tx.select({ id: sessionBookings.id }).from(sessionBookings)
+    .where(or(ofSource(sessionBookings), eq(sessionBookings.athleteId, targetId))).orderBy(sessionBookings.id).for('update');
   // Both on the same session: one active booking, attended if either was checked in
   await tx.execute(sql`
     UPDATE session_bookings t SET

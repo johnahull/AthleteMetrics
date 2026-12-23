@@ -35,7 +35,7 @@ import {
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
-import { endFutureBookings } from "./services/session-booking-service";
+import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
@@ -2658,8 +2658,7 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     executor: any = db
   ): Promise<void> {
-    // Waits for a session booking in progress, so the move below sees it (AM-FEAT-038)
-    await executor.select({ id: users.id }).from(users).where(eq(users.id, existingAthleteId)).for('update');
+    await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
 
     // 1. Transfer measurements from existing athlete to requester
     await executor.update(measurements)

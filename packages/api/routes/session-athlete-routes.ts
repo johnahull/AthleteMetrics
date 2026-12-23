@@ -21,6 +21,7 @@ import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { areSessionsEnabled, requireSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { getPgErrorCode } from "../lib/pg-error";
 import { hasOrgRole } from "../permissions/measurement-helpers";
+import { isSiteAdmin } from "@shared/auth-utils";
 import { organizations, parentAthleteLinks, users } from "@shared/schema";
 import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverMarkSchema, type SessionAthleteView } from "@shared/session-athletes";
 import {
@@ -52,9 +53,9 @@ async function isLinkedParent(userId: string, athleteId: string): Promise<boolea
 }
 
 async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdmin?: boolean; role?: string }) {
-  const coach = await hasOrgRole(user, athlete.organizationId, "coach");
   // Without the site admin flag: the role this user holds as a member of the organization
-  const staff = coach && (await hasOrgRole({ id: user.id }, athlete.organizationId, "coach"));
+  const staff = await hasOrgRole({ id: user.id }, athlete.organizationId, "coach");
+  const coach = staff || isSiteAdmin(user);
   const editor = staff || (await isLinkedParent(user.id, athlete.id));
   const self = user.id === athlete.id;
   return {

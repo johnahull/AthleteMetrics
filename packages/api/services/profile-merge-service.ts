@@ -6,7 +6,7 @@
  * and the same person later signs up with a different email (Profile B).
  *
  * Key design decisions:
- * - One READ COMMITTED transaction that locks both users rows first (in id order) and then checks everything again. Not
+ * - One READ COMMITTED transaction that locks both users and their memberships first and then checks everything again. Not
  *   SERIALIZABLE: its snapshot is taken before the lock is granted, so it misses what a writer it waited for committed
  * - Historical references (submittedBy, verifiedBy, createdBy) are NOT modified
  * - Source user is soft-deleted after merge (preserving audit trail)
@@ -50,7 +50,7 @@ import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
 import { mergeAthleteSessionData } from "./athlete-session-data";
-import { endFutureBookingsWhereNotAthlete } from "./session-booking-service";
+import { endFutureBookingsWhereNotAthlete, lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 
 /**
@@ -297,10 +297,7 @@ export class ProfileMergeService extends BaseService {
     let formReviewImageKeysToDelete: string[] = []; // kinograms of dropped (clashing) form reviews, deleted after the commit
     const result = await db.transaction(async (tx) => {
       // Wait for other merges, deletions and session bookings of either profile, then work from the rows as they are now
-      const locked = await tx.select().from(users)
-        .where(inArray(users.id, [sourceUserId, targetUserId]))
-        .orderBy(users.id)
-        .for('update');
+      const locked = await lockUsersAndMemberships(tx, [sourceUserId, targetUserId]);
       const sourceUser = locked.find(u => u.id === sourceUserId);
       const targetUser = locked.find(u => u.id === targetUserId);
 
@@ -587,13 +584,15 @@ export class ProfileMergeService extends BaseService {
           .where(sql`${sourceUserId}::text = ANY(${table.targetAthleteIds})`);
       }
 
-      // 9. Transfer/merge athlete profile
+      // 9. Transfer/merge athlete profile. Locked, so notes that are being saved are not overwritten with the old ones
       const [sourceProfile] = await tx.select()
         .from(athleteProfiles)
-        .where(eq(athleteProfiles.userId, sourceUserId));
+        .where(eq(athleteProfiles.userId, sourceUserId))
+        .for('update');
       const [targetProfile] = await tx.select()
         .from(athleteProfiles)
-        .where(eq(athleteProfiles.userId, targetUserId));
+        .where(eq(athleteProfiles.userId, targetUserId))
+        .for('update');
 
       if (sourceProfile) {
         if (targetProfile) {

@@ -201,7 +201,8 @@ export function registerProfileRoutes(app: Express) {
           // Auto-fix by keeping only the first role per organization
           const userOrgRelations = await db.select()
             .from(userOrganizations)
-            .where(eq(userOrganizations.userId, user.id));
+            .where(eq(userOrganizations.userId, user.id))
+            .orderBy(userOrganizations.createdAt);
 
           const orgRoleMap = new Map<string, string>();
           for (const relation of userOrgRelations) {
