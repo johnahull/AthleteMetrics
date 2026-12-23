@@ -12,7 +12,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     globals: true,
-    environment: 'happy-dom',
+    environment: 'node', // server tests; a file needing a DOM can set // @vitest-environment happy-dom
     setupFiles: ['./tests/setup/integration-setup.ts'],
     // Fails the run when an integration test leaves organizations, users, teams or measurements behind (issue #539).
     // Covers this lane only: packages/api/__tests__ and packages/api/routes/__tests__ run in the unit lane.
