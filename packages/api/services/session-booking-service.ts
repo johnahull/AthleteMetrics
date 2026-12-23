@@ -157,6 +157,17 @@ export async function endFutureBookingsWhereNotAthlete(tx: Transaction, athleteI
   }
 }
 
+/**
+ * First step of joining two accounts: waits for bookings, removals and deletions in progress of either user, so the
+ * statements after it see them. NO KEY UPDATE, and the memberships at once: a removal holds a membership row and then
+ * needs the user row for its history (key share), so a stronger lock or a later membership write deadlocks with it.
+ */
+export async function lockUsersAndMemberships(tx: Transaction, userIds: string[]) {
+  const locked = await tx.select().from(users).where(inArray(users.id, userIds)).orderBy(users.id).for("no key update");
+  await tx.select({ id: userOrganizations.id }).from(userOrganizations).where(inArray(userOrganizations.userId, userIds)).orderBy(userOrganizations.id).for("update");
+  return locked;
+}
+
 /** Active bookings with what decides the age group, clearance and waiver, also of athletes who have left since */
 export function activeBookings(executor: Transaction | typeof db, which: SQL | undefined) {
   return executor.select({

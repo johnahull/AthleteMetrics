@@ -24,7 +24,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, auditLogs, membershipRequests, organizations, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory, sessionLocations,
+  athleteProfiles, athleteSafetyInfo, auditLogs, membershipRequests, organizations, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory, sessionLocations,
   sessionEmailOutbox, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -139,7 +139,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
   await registerRoutes(app);
-  // After registerRoutes: it creates the admin on a new database, and a password date in 2027 ends all its later sessions
+  // After registerRoutes: on a fresh database that creates the shared admin, and a password changed in 2027 would sign it
+  // out in every other test file
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
 
   orgA = await mkOrg('a_org');
@@ -760,6 +761,57 @@ describe('two accounts of one athlete become one', () => {
     await merging;
     expect(await bookingsOf(pair.source)).toEqual([]);
     expect(await bookingsOf(pair.target)).toHaveLength(1);
+  });
+
+  it.each(['merge', 'link'] as const)('a removal in progress and a %s do not deadlock', async (kind) => {
+    const [source, target] = [await mkAthlete('remsrc'), kind === 'merge' ? await mkAthlete('remdst') : await mkUser('remreq')];
+    await join(source.id, orgA, 'athlete');
+    const left = kind === 'merge' ? orgA : orgB;
+    const id = kind === 'merge' ? (await bookIn(await mkOrgASession(), source)).id : await added(await mkSession(), source);
+    let joining!: Promise<unknown>;
+    // The order of removeUserFromOrganization: the membership first, then the bookings
+    await db.transaction(async (tx) => {
+      await tx.delete(userOrganizations).where(and(eq(userOrganizations.userId, source.id), eq(userOrganizations.organizationId, left)));
+      joining = kind === 'merge' ? merge(source, target)
+        : db.transaction((link) => (storage as any).linkAthleteAccounts(target.id, source.id, orgB, link));
+      joining.catch(() => undefined);
+      await settle();
+      await endFutureBookings(tx, source.id, 'left_organization', { organizationId: left });
+    });
+    await joining;
+    expect(await booking(id)).toMatchObject({ athleteId: target.id, status: 'ended', endReason: 'left_organization' });
+  });
+
+  it('a merge keeps a check-in that commits during it when both profiles are on the session', async () => {
+    const [source, target] = [await mkAthlete('cisrc'), await mkAthlete('cidst')];
+    const session = await mkSession(RUNNING);
+    const [from, kept] = [await added(session, source), await added(session, target)];
+    let merging!: Promise<unknown>;
+    // The order of setCheckIn: the user row for key share, then the booking
+    await db.transaction(async (tx) => {
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, source.id)).for('key share');
+      await tx.update(sessionBookings).set({ checkedInAt: new Date(), checkedInBy: u.coach.id }).where(eq(sessionBookings.id, from));
+      merging = merge(source, target);
+      merging.catch(() => undefined);
+      await settle();
+    });
+    await merging;
+    expect((await booking(kept)).checkedInBy).toBe(u.coach.id);
+  });
+
+  it.each(['source', 'target'] as const)('a merge keeps notes that are saved on the %s profile during it', async (who) => {
+    const pair = { source: await mkAthlete('notesrc'), target: await mkAthlete('notedst') };
+    for (const athlete of Object.values(pair)) await db.insert(athleteProfiles).values({ userId: athlete.id, coachNotes: 'Old' } as any);
+    let merging!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.update(athleteProfiles).set({ coachNotes: 'New' }).where(eq(athleteProfiles.userId, pair[who].id));
+      merging = merge(pair.source, pair.target);
+      merging.catch(() => undefined);
+      await settle();
+    });
+    await merging;
+    const [profile] = await db.select().from(athleteProfiles).where(eq(athleteProfiles.userId, pair.target.id));
+    expect(profile.coachNotes).toBe(who === 'source' ? 'Old\n\n---\n\nNew' : 'New\n\n---\n\nOld');
   });
 
   it('two merges into one profile at the same time keep the emails and bookings of both', async () => {

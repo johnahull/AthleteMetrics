@@ -111,7 +111,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
   await registerRoutes(app);
-  // After registerRoutes: it creates the admin on a new database, and a password date in 2027 ends all its later sessions
+  // After registerRoutes: on a fresh database that creates the shared admin, and a password changed in 2027 would sign it
+  // out in every other test file
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
 
   orgA = await mkOrg('a_org');
