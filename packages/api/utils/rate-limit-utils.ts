@@ -70,13 +70,13 @@ export function isSessionProbe(req: Request): boolean {
 export const DEFAULT_API_RATE_LIMIT = 600;
 
 /**
- * Reads the `API_RATE_LIMIT` env value. Only a plain positive integer is accepted;
+ * Reads a limit env value (`API_RATE_LIMIT`, `ATHLETE_RATE_LIMIT`). Only a plain positive integer is accepted;
  * anything else (unset, empty, zero, negative, junk) falls back to the default.
  */
-export function getApiRateLimit(envValue: string | undefined): number {
+export function getApiRateLimit(envValue: string | undefined, defaultLimit = DEFAULT_API_RATE_LIMIT): number {
   if (envValue && /^\d+$/.test(envValue)) {
     const parsed = parseInt(envValue, 10);
     if (parsed > 0) return parsed;
   }
-  return DEFAULT_API_RATE_LIMIT;
+  return defaultLimit;
 }
