@@ -11,7 +11,7 @@ import rateLimit from "express-rate-limit";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { sessionBookings, sessionCancelTokens, sessionSettings, trainingSessions, users } from "@shared/schema";
+import { sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionSettings, trainingSessions, users } from "@shared/schema";
 import { hashToken } from "../lib/token-hash";
 import { areSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { endBooking } from "../services/session-booking-service";
@@ -36,9 +36,11 @@ async function bookingOf(body: unknown) {
   const [row] = await db.select({
     bookingId: sessionBookings.id, organizationId: sessionBookings.organizationId, sessionId: trainingSessions.id, session: trainingSessions.name,
     startsAt: trainingSessions.startsAt, endsAt: trainingSessions.endsAt, timeZone: sessionSettings.timeZone, athlete: users.firstName,
+    sentTo: sessionEmailOutbox.recipientEmail, emails: users.emails, parentEmail: users.parentEmail,
   })
     .from(sessionCancelTokens)
     .innerJoin(sessionBookings, eq(sessionBookings.id, sessionCancelTokens.bookingId))
+    .innerJoin(sessionEmailOutbox, eq(sessionEmailOutbox.id, sessionCancelTokens.emailId))
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
     .innerJoin(sessionSettings, eq(sessionSettings.organizationId, sessionBookings.organizationId))
     .innerJoin(users, eq(users.id, sessionBookings.athleteId))
@@ -46,6 +48,9 @@ async function bookingOf(body: unknown) {
       eq(sessionCancelTokens.tokenHash, hashToken(input.data.token)), eq(sessionBookings.status, "active"), isNull(sessionBookings.checkedInAt),
       eq(trainingSessions.status, "published"), gt(trainingSessions.startsAt, new Date()),
     ));
+  const normal = (email: string | null) => email?.trim().toLowerCase();
+  // A corrected address: whoever has the old mailbox must not keep the link
+  if (row && ![...(row.emails ?? []), row.parentEmail].some((email) => normal(email) === normal(row.sentTo))) throw notFound();
   if (!row || !(await areSessionsEnabled(row.organizationId))) throw notFound();
   return row;
 }

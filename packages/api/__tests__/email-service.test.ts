@@ -68,6 +68,26 @@ describe('EmailService', () => {
       mockSend.mockResolvedValueOnce({ data: null, error: { name: 'invalid_idempotent_request', message: '' } });
       expect(await emailService.sendSessionEmail('parent@example.com', mail, 'key-1')).toBe(true);
     });
+
+    it('logs only the id of the email', async () => {
+      const plain = { subject: mail.subject, lines: ['Speed'] };
+      const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+      for (const spy of logs) spy.mockClear().mockImplementation(() => {});
+      mockSend.mockResolvedValueOnce({ data: { id: 'x' }, error: null });
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      mockSend.mockResolvedValueOnce({ data: null, error: { name: 'validation_error', message: 'parent@example.com is not valid' } });
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      mockSend.mockRejectedValueOnce(new Error('parent@example.com exploded'));
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      await emailService.sendSessionEmail('parent@example', plain, 'key-1');
+      const written = logs.flatMap((spy) => spy.mock.calls).map((args) => args.map((a) => (a instanceof Error ? a.stack : JSON.stringify(a))).join(' '));
+      for (const spy of logs) spy.mockRestore();
+      expect(written).toHaveLength(4);
+      for (const line of written) {
+        expect(line).toContain('key-1');
+        expect(line).not.toMatch(/parent@|Speed/);
+      }
+    });
   });
 
   describe('HTML Escaping Security', () => {

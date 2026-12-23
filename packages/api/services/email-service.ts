@@ -228,14 +228,19 @@ export class EmailService {
    * Send a raw email
    */
   private async sendEmail(options: EmailOptions): Promise<boolean> {
+    // A session email is about a child: log only its id, and no provider message, which can hold the address
+    const { idempotencyKey } = options;
+    const label = idempotencyKey ? `session email ${idempotencyKey}` : `email to ${options.to} (subject: "${options.subject}")`;
+    const loggable = (error: unknown) => (idempotencyKey ? (error as { name?: string } | null)?.name : error);
+
     // Validate email address to prevent header injection
     if (!isValidEmail(options.to)) {
-      console.error(`❌ Rejected invalid email address: ${options.to.substring(0, 50)}`);
+      console.error(`❌ Rejected invalid email address: ${idempotencyKey ? label : options.to.substring(0, 50)}`);
       return false;
     }
 
     if (!this.enabled || !this.resend) {
-      console.log('📧 Email sending disabled (no API key). Would have sent:', {
+      console.log('📧 Email sending disabled (no API key). Would have sent:', idempotencyKey ? label : {
         to: options.to,
         subject: options.subject
       });
@@ -249,19 +254,19 @@ export class EmailService {
         subject: options.subject,
         html: options.html,
         text: options.text || this.stripHtml(options.html)
-      }, ...(options.idempotencyKey ? [{ idempotencyKey: options.idempotencyKey }] : []));
+      }, ...(idempotencyKey ? [{ idempotencyKey }] : []));
 
       // An earlier try with this key arrived, although its answer was lost; the content has changed since
       if (error?.name === 'invalid_idempotent_request') return true;
       if (error) {
-        console.error(`❌ Failed to send email to ${options.to} (subject: "${options.subject}") - Resend API error:`, error);
+        console.error(`❌ Failed to send ${label} - Resend API error:`, loggable(error));
         return false;
       }
 
-      console.log(`✅ Email sent successfully to ${options.to} (subject: "${options.subject}", id: ${data?.id})`);
+      console.log(`✅ ${idempotencyKey ? `Sent ${label} (` : `Email sent successfully to ${options.to} (subject: "${options.subject}", `}id: ${data?.id})`);
       return true;
     } catch (error) {
-      console.error(`❌ Failed to send email to ${options.to} (subject: "${options.subject}") - exception:`, error);
+      console.error(`❌ Failed to send ${label} - exception:`, loggable(error));
       return false;
     }
   }

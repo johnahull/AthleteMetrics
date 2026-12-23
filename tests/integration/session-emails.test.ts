@@ -135,12 +135,13 @@ const bookingsOf = (athlete: any) => db.select().from(sessionBookings).where(eq(
 
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
-  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
   hash = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
   app = express();
   app.set('trust proxy', 1);
   app.use(express.json());
   await registerRoutes(app);
+  // After registerRoutes: it creates the admin on a new database, and a password date in 2027 ends all its later sessions
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
   org = await mkOrg('org');
   otherOrg = await mkOrg('other');
   for (const tag of ['coach', 'orgadmin', 'othercoach']) u[tag] = await mkUser(tag);
@@ -224,8 +225,11 @@ describe('who gets it (E2, E5)', () => {
   it.each([
     ['an adult: never the parent', { birthDate: '1995-01-01' }, 'adult', ['who@example.com']],
     ['under 13: the parent only', { birthDate: '2017-03-01', coppaStatus: 'consented' }, 'youth', [PARENT]],
-    ["a minor whose parent email is the athlete's own", { parentEmail: 'WHO@example.com' }, 'youth', ['who@example.com']],
-    ['under 13 with only that address: nobody', { birthDate: '2017-03-01', coppaStatus: 'consented', parentEmail: 'who@example.com' }, 'youth', []],
+    ["a minor whose parent email is the athlete's own: one copy, to the parent", { parentEmail: 'WHO@example.com' }, 'youth', ['WHO@example.com']],
+    ['under 13 with only that address: the parent', { birthDate: '2017-03-01', coppaStatus: 'consented', parentEmail: 'who@example.com' }, 'youth', ['who@example.com']],
+    ["a parent email that is the athlete's second address: both", { emails: ['who@example.com', PARENT] }, 'youth', [PARENT, 'who@example.com']],
+    ['invented addresses are skipped', { emails: ['who@temp.local', 'real@example.com'], parentEmail: 'p@placeholder.com' }, 'youth', ['real@example.com']],
+    ['only invented addresses: nobody', { emails: ['who@temp.local'], parentEmail: 'p@ocr-import.local' }, 'youth', []],
     ['a minor without an own address', { emails: [] }, 'youth', [PARENT]],
   ])('%s', async (_name, extra, ageGroup, expected) => {
     await add(await mkSession({ ageGroup }), await mkAthlete('who', extra), { accept: ['no_parent_email'] });
@@ -245,6 +249,14 @@ describe('who gets it (E2, E5)', () => {
 });
 
 describe('night (E7)', () => {
+  it("the parent copy is not held when the athlete has the same address", async () => {
+    vi.setSystemTime(new Date(NIGHT));
+    await add(await mkSession(), await mkAthlete('shared', { parentEmail: 'shared@example.com' }), { accept: ['no_parent_email'] });
+    const [mail, ...rest] = await deliver();
+    expect(mail).toMatchObject({ to: 'shared@example.com', text: expect.stringContaining('Your athlete is booked:') });
+    expect(rest).toEqual([]);
+  });
+
   it("holds only the athlete's copy until 7:00 in the organization's zone", async () => {
     vi.setSystemTime(new Date(NIGHT));
     await add(await mkSession(), u.teen);
@@ -453,6 +465,15 @@ describe('coaches (R5)', () => {
     expect(mails[0].text).toContain('Firstteen Lastteen');
     expect(mails[0].subject).not.toContain('teen');
   });
+  it('not to an invented address', async () => {
+    const imported = await mkUser('imported', { emails: ['coach@temp.local'] });
+    await join(imported.id, org, 'coach');
+    try {
+      expect(to(await familyCancel({ sessionDate: '2027-01-04' }))).toEqual(['coach@example.com', 'orgadmin@example.com']);
+    } finally {
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, imported.id));
+    }
+  });
   it('not on an earlier day', async () => {
     expect(await familyCancel({})).toEqual([]);
   });
@@ -470,16 +491,60 @@ describe('sending', () => {
     expect(new Set(sender.mock.calls.map((c) => c[2])).size).toBe(6);
   });
 
-  it('an email whose server stopped while sending is not sent again', async () => {
+  /** One email whose server stopped while sending; returns the key it used */
+  const interrupted = async () => {
     await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    let claimed: Partial<typeof sessionEmailOutbox.$inferSelect>;
     let during: boolean | undefined;
-    sender.mockImplementation(async () => { during = await sendNextSessionEmail(); return true; });
+    sender.mockImplementationOnce(async () => {
+      const [{ attempts, gaveUpAt, lastError }] = await queued();
+      claimed = { attempts, gaveUpAt, lastError };
+      during = await sendNextSessionEmail();
+      return true;
+    });
     await sendNextSessionEmail();
     expect(during).toBe(false);
-    // The process died before the result was stored
-    await db.update(sessionEmailOutbox).set({ sentAt: null, gaveUpAt: new Date() }).where(inArray(sessionEmailOutbox.organizationId, orgIds));
-    vi.setSystemTime(new Date('2027-01-05T15:00:00Z'));
+    await db.update(sessionEmailOutbox).set({ sentAt: null, ...claimed! }).where(inArray(sessionEmailOutbox.organizationId, orgIds));
+    return sender.mock.calls[0][2];
+  };
+  const after = (minutes: number) => vi.setSystemTime(new Date(Date.parse(NOW) + minutes * 60_000));
+
+  it('an email whose server stopped while sending is taken over after 10 minutes, with the same key', async () => {
+    const key = await interrupted();
+    after(9);
     expect(await deliver()).toEqual([]);
+    after(11);
+    expect((await deliver()).map((m) => m.key)).toEqual([key]);
+    expect((await queued())[0]).toMatchObject({ attempts: 2, sentAt: expect.any(Date), gaveUpAt: null, lastError: null });
+    after(30);
+    expect(await deliver()).toEqual([]);
+  });
+
+  it('but not when the provider may have forgotten the key', async () => {
+    await interrupted();
+    after(23 * 60 + 1);
+    expect(await deliver()).toEqual([]);
+    expect((await queued())[0]).toMatchObject({ sentAt: null, gaveUpAt: expect.any(Date) });
+  });
+
+  it('an email that stops the server every time is given up', async () => {
+    await interrupted();
+    await db.update(sessionEmailOutbox).set({ attempts: 6 }).where(inArray(sessionEmailOutbox.organizationId, orgIds));
+    after(11);
+    expect(await deliver()).toEqual([]);
+    after(60);
+    expect(await deliver()).toEqual([]);
+  });
+
+  it('a server that was slow does not overwrite the result of the one that took over', async () => {
+    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    sender.mockImplementationOnce(async () => {
+      after(11);
+      expect(await sendNextSessionEmail()).toBe(true);
+      return false;
+    });
+    await sendNextSessionEmail();
+    expect((await queued())[0]).toMatchObject({ sentAt: expect.any(Date), gaveUpAt: null, lastError: null });
   });
 
   it('a refused email is tried again later with the same key, and given up in the end', async () => {
@@ -521,6 +586,16 @@ describe('sending', () => {
     await add(await mkSession(), athlete);
     await setSettings({ sessionsEnabled: false });
     expect(await deliver()).toEqual([]);
+  });
+
+  it('a cancellation is sent also after Sessions was switched off and its time zone cleared', async () => {
+    const session = await mkSession();
+    await add(session, u.teen);
+    await cancel(session);
+    await setSettings({ sessionsEnabled: false, timeZone: null });
+    const mails = await deliver();
+    expect(mails.map((m) => m.subject)).toEqual(['Cancelled: Acceleration, Jan 7', 'Cancelled: Acceleration, Jan 7']);
+    expect(mails[0].text).toContain('5:00 PM to 6:00 PM (Central Time)');
   });
 
   it("R8: no email or queued row holds medical notes, an emergency contact or, to a family, the athlete's name", async () => {
@@ -608,6 +683,19 @@ describe('cancel link (F3)', () => {
     vi.setSystemTime(new Date(NOW));
     await setSettings({ sessionsEnabled: false });
     await expectDead(checkedIn);
+  });
+
+  it('stops working when the address it was sent to is no longer on file', async () => {
+    const athlete = await mkAthlete('moved');
+    const token = await tokenFor(await mkSession(), athlete);
+    await db.update(users).set({ parentEmail: ' Parent@Example.com' }).where(eq(users.id, athlete.id));
+    expect((await lookUp(token)).status).toBe(200);
+    await db.update(users).set({ parentEmail: 'new@example.com' }).where(eq(users.id, athlete.id));
+    for (const call of [lookUp, useLink]) {
+      const { status, body } = await call(token);
+      expect({ status, body }).toEqual({ status: 404, body: { message: 'Not found' } });
+    }
+    expect((await bookingsOf(athlete))[0].status).toBe('active');
   });
 
   it('two taps at once cancel once', async () => {

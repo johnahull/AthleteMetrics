@@ -31,7 +31,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0201: against a disposable DB (r
         indexes: [...await tx`SELECT indexdef FROM pg_indexes WHERE tablename = 'session_cancel_tokens' AND indexname NOT LIKE '%\\_pkey' ORDER BY 1`],
       });
       const declared = await table();
-      expect(declared.columns).toHaveLength(3);
+      expect(declared.columns).toHaveLength(4);
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
       await tx.unsafe(read(`${NAME}_down.sql`));

@@ -107,11 +107,12 @@ const week = async (date?: string, who = u.coach) =>
 
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
-  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
   app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
   await registerRoutes(app);
+  // After registerRoutes: it creates the admin on a new database, and a password date in 2027 ends all its later sessions
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
 
   orgA = await mkOrg('a_org');
   orgB = await mkOrg('b_org');

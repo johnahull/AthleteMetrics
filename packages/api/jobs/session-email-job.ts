@@ -10,18 +10,22 @@ import { sendNextSessionEmail } from '../services/session-email-service';
 const PAUSE_MS = 500;
 
 let scheduledTask: ScheduledTask | null = null;
-let isRunning = false;
+let running: Promise<void> | null = null;
 
 export async function sendDueSessionEmails(): Promise<void> {
-  if (isRunning) return; // the previous minute's run is still sending
-  isRunning = true;
+  if (running) return; // the previous minute's run is still sending
+  running = run();
+  await running;
+}
+
+async function run(): Promise<void> {
   try {
     while (scheduledTask && await sendNextSessionEmail()) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
   } catch (error) {
     // Not the error itself: a database error holds the query parameters
     console.error('Session email job failed:', error instanceof Error ? error.name : 'unknown error');
   } finally {
-    isRunning = false;
+    running = null;
   }
 }
 
@@ -29,8 +33,9 @@ export function startSessionEmailJob(): void {
   scheduledTask ??= cron.schedule('* * * * *', sendDueSessionEmails);
 }
 
-/** A run in progress stops after the email it is sending */
-export function stopSessionEmailJob(): void {
+/** A run in progress stops after the email it is sending; wait for it before closing the database */
+export async function stopSessionEmailJob(): Promise<void> {
   scheduledTask?.stop();
   scheduledTask = null;
+  await running;
 }

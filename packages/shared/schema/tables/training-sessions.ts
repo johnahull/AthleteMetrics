@@ -246,13 +246,15 @@ export const sessionBookings = pgTable("session_bookings", {
   overridesValid: check("session_bookings_overrides_valid", overridesValid(table.overrides)),
 }));
 
-/** The cancel links in emails (F3): only the hash of each token. Every email has its own link, so a booking can have several. */
+/** The cancel links in emails (F3): only the hash of each token. Every email has its own link, so a booking can have several. A link works only while the address of its email is on file. */
 export const sessionCancelTokens = pgTable("session_cancel_tokens", {
   tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
   bookingId: varchar("booking_id", { length: 36 }).notNull().references(() => sessionBookings.id, { onDelete: "cascade" }),
+  emailId: varchar("email_id", { length: 36 }).notNull().references(() => sessionEmailOutbox.id, { onDelete: "cascade" }),
   createdAt: createdAt(),
 }, (table) => ({
   bookingIdx: index("session_cancel_tokens_booking_idx").on(table.bookingId),
+  emailIdx: index("session_cancel_tokens_email_idx").on(table.emailId),
 }));
 
 /**

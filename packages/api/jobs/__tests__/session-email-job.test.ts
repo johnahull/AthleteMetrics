@@ -40,6 +40,20 @@ describe('session email job', () => {
     expect(sendNext).toHaveBeenCalledTimes(1);
   });
 
+  it('stopping waits for the email being sent, so the database stays open for its result', async () => {
+    let sent!: (more: boolean) => void;
+    sendNext.mockReturnValue(new Promise((resolve) => { sent = resolve; }));
+    void sendDueSessionEmails();
+    let stopped = false;
+    const stopping = stopSessionEmailJob().then(() => { stopped = true; });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stopped).toBe(false);
+    sent(true);
+    await vi.runAllTimersAsync();
+    await stopping;
+    expect(sendNext).toHaveBeenCalledTimes(1);
+  });
+
   it('a database error does not stop later runs', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     sendNext.mockRejectedValueOnce(new Error('down'));

@@ -20,7 +20,7 @@ const TABLES = [
   'training_sessions', 'session_bookings', 'session_history', 'session_athlete_settings', 'athlete_safety_info',
   'waiver_records', 'session_email_outbox',
 ];
-// References session_bookings, so it goes first
+// References session_bookings and session_email_outbox, so it goes first
 const LATER_DOWN = '0201_add_session_cancel_tokens_down.sql';
 // Drizzle cannot declare an exclusion constraint; the migration and scripts/apply-cascade-triggers.sh create it
 const OVERLAP = 'program_enrollments_no_overlap';

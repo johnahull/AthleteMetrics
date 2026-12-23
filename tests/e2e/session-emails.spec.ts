@@ -73,7 +73,8 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     const card = (first: string) => page.getByRole('button', { name: `Open card of ${first} Mail${tag}` });
     const [booking] = await sql`SELECT b.id FROM session_bookings b JOIN users u ON u.id = b.athlete_id WHERE b.session_id = ${session.id} AND u.first_name = 'Ana'`;
     const token = crypto.randomBytes(32).toString('hex');
-    await sql`INSERT INTO session_cancel_tokens (token_hash, booking_id) VALUES (${crypto.createHash('sha256').update(token).digest('hex')}, ${booking.id})`;
+    await sql`INSERT INTO session_cancel_tokens (token_hash, booking_id, email_id)
+      SELECT ${crypto.createHash('sha256').update(token).digest('hex')}, ${booking.id}, id FROM session_email_outbox WHERE kind = 'booked' AND payload->'bookingIds' ? ${booking.id}`;
 
     // The family, signed out
     const signedOut = await browser.newContext({ storageState: { cookies: [], origins: [] } });
