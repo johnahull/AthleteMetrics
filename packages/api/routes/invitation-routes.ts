@@ -33,6 +33,8 @@ import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
 import { sendNewEmailVerification } from "./profile-routes";
+import { isPlaceholderEmail } from "@shared/email-utils";
+import { verificationEmailPerAccount, verificationEmailPerAddress } from "../middleware/verification-email-limiters";
 
 // Rate limiting for invitation endpoints
 const invitationLimiter = rateLimit({
@@ -1149,8 +1151,13 @@ export function registerInvitationRoutes(app: Express) {
 
       // A parent whose address the invitation does not prove must verify it before seeing the child's data
       if (invitation.role === 'parent' && result.user.isEmailVerified !== true) {
-        await sendNewEmailVerification(result.user.id, result.user.firstName, invitation.email)
-          .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+        // Only the first real address verifies the account (parent access needs that), so ask it too
+        const first = result.user.emails?.find((e) => !isPlaceholderEmail(e));
+        const others = first && first.toLowerCase() !== invitation.email.toLowerCase() ? [first] : [];
+        for (const address of [invitation.email, ...others]) {
+          await sendNewEmailVerification(result.user, address)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+        }
       }
 
       // ── COPPA session gate ──────────────────────────────────────────────
@@ -1313,7 +1320,18 @@ export function registerInvitationRoutes(app: Express) {
     } catch (error) {
       // Refused for the account (e.g. lost a race with a sign-up): not a failed attempt
       if (error instanceof InvitationAccountError) {
-        return res.status(error.status).json({ code: error.code, message: error.message });
+        // Thrown only for the signed-in owner of the invited address; the invitation stays open
+        const owner = req.session?.user;
+        const invitation = error.code === "EMAIL_NOT_PROVEN" && owner ? await storage.getInvitationByToken(req.params.token) : undefined;
+        const refuse = () => res.status(error.status).json({ code: error.code, message: error.message });
+        if (!invitation || !owner) return refuse();
+        // The same hourly limits as asking for the email on the profile page; over a limit they answer 429 themselves
+        res.locals.verificationEmail = invitation.email;
+        return verificationEmailPerAccount(req, res, () => verificationEmailPerAddress(req, res, async () => {
+          await sendNewEmailVerification(owner, invitation.email)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+          refuse();
+        }));
       }
       console.error("Error accepting invitation:", error);
 

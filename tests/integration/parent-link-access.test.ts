@@ -295,9 +295,12 @@ describe('accepting a parent invitation', () => {
     const res = await agent.post(`/api/invitations/${token}/accept`).send({ legalAcceptedAt: new Date().toISOString() });
 
     expect(res.status).toBe(200);
-    expect(emailMocks.sendEmailVerification.mock.calls.map((c) => c[0])).toEqual([invited]);
-    const raw = emailMocks.sendEmailVerification.mock.calls[0][1].verificationLink.split('token=')[1];
-    expect((await storage.verifyEmailToken(raw)).success).toBe(true);
+    // Parent access needs a verified account, which only the first address gives, so both are asked
+    const sent = emailMocks.sendEmailVerification.mock.calls;
+    expect(sent.map((c) => c[0])).toEqual([invited, parent.emails[0]]);
+    for (const [, mail] of [...sent].reverse()) {
+      expect((await storage.verifyEmailToken(mail.verificationLink.split('token=')[1])).success).toBe(true);
+    }
     expect((await agent.get(`/api/parent/children/${child.id}/profile`)).status).toBe(200);
   });
 

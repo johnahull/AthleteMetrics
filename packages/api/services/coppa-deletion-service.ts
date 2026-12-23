@@ -514,6 +514,7 @@ export class CoppaDeletionService extends BaseService {
             // the users_must_have_auth_method CHECK constraint while preventing login.
             password: '$2b$10$DELETED_COPPA_ACCOUNT_NO_LOGIN_POSSIBLE',
             emails: [],
+            isEmailVerified: false,
             phoneNumbers: null,
             birthDate: null,
             birthYear: null,

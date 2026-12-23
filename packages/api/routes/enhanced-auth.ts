@@ -7,8 +7,9 @@ import { PasswordResetService } from '../auth/password-reset';
 import { RoleManager } from '../auth/role-manager';
 import { requirePermission } from '../permissions/index';
 import { requireAuth } from '../middleware';
+import { verificationEmailPerAccount, verificationEmailPerAddress } from '../middleware/verification-email-limiters';
 import { regenerateSession, saveSession } from '../lib/session-helpers';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import rateLimit from 'express-rate-limit';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { z } from 'zod';
 import { resolveGateDecision } from '../middleware/profile-completion-gate';
@@ -37,25 +38,6 @@ const changePasswordLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
-});
-
-// A verification email goes to whatever address the account claims, which can be a stranger's: a limit per account, and
-// one per address for somebody with several accounts.
-const verificationEmailLimit = {
-  windowMs: 60 * 60 * 1000,
-  limit: 5,
-  message: { success: false, message: 'Too many verification emails, please try again in an hour' },
-  standardHeaders: true,
-  legacyHeaders: false,
-  skip: (req: Request) => shouldSkipRateLimiting(req, 'auth'),
-};
-const verificationEmailPerAccount = rateLimit({
-  ...verificationEmailLimit,
-  keyGenerator: (req) => req.session?.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
-});
-const verificationEmailPerAddress = rateLimit({
-  ...verificationEmailLimit,
-  keyGenerator: (_req, res) => res.locals.verificationEmail.trim().toLowerCase(),
 });
 
 const router = Router();

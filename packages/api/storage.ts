@@ -46,10 +46,12 @@ import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
-import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, notExists, ne, SQL } from "drizzle-orm";
+import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
+import { isPlaceholderEmail } from "@shared/email-utils";
+import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
 import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
@@ -819,6 +821,10 @@ export class DatabaseStorage implements IStorage {
       }
     });
 
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
+
     // The placeholder is stored unhashed (no password set), never as a usable hash
     if (user.password && user.password !== INVITATION_PENDING_PASSWORD) {
       updateData.password = await bcrypt.hash(user.password, BCRYPT_SALT_ROUNDS);
@@ -1095,20 +1101,53 @@ export class DatabaseStorage implements IStorage {
     return !asChild;
   }
 
-  /** A link nobody proved: no account, or an account that never verified its email */
+  /**
+   * The linked account redeemed an emailed link for the link's address, or signed in with Google or Apple with it,
+   * whatever its own address is now
+   */
+  private linkAddressProven(tx: any) {
+    return or(
+      exists(tx.select({ one: sql`1` }).from(emailVerificationTokens)
+        .where(and(
+          eq(emailVerificationTokens.userId, parentAthleteLinks.parentUserId),
+          eq(emailVerificationTokens.isUsed, true),
+          sql`lower(${emailVerificationTokens.email}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+      exists(tx.select({ one: sql`1` }).from(users)
+        .where(and(
+          eq(users.id, parentAthleteLinks.parentUserId),
+          eq(users.oauthEmailVerified, true),
+          sql`lower(${users.oauthEmail}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+    )!;
+  }
+
+  /** A link nobody proved: no account, or an unverified account that never proved the link's address */
   private linkIsUnproven(tx: any) {
     return or(
       isNull(parentAthleteLinks.parentUserId),
-      exists(tx.select({ one: sql`1` }).from(users)
-        .where(and(eq(users.id, parentAthleteLinks.parentUserId), eq(users.isEmailVerified, false)))),
+      and(
+        exists(tx.select({ one: sql`1` }).from(users)
+          .where(and(eq(users.id, parentAthleteLinks.parentUserId), eq(users.isEmailVerified, false)))),
+        not(this.linkAddressProven(tx)),
+      ),
     );
   }
 
   /**
+   * Whether markEmailVerified may follow from this proven address: the primary one (invented addresses skipped), or
+   * any when the account is verified already. Another address is only proven itself; the redeemed token records that.
+   */
+  private verifiesAccount(user: Pick<User, 'emails' | 'isEmailVerified'>, provenAddress: string): boolean {
+    return user.isEmailVerified
+      || user.emails?.find((e) => !isPlaceholderEmail(e))?.toLowerCase() === provenAddress.toLowerCase();
+  }
+
+  /**
    * The only place that marks an existing account verified, because verification opens the children linked to it.
-   * On the first verification, links for any other address go back to waiting for their address (an unverified
-   * account can have changed its own). Then the links waiting for provenAddress are attached. Pass null when the
-   * account is verified without proof of an address of its own.
+   * When an unverified account becomes verified, links for any other address go back to waiting for their address (an
+   * unverified account can have changed its own), except those whose address it proved before. Then the links waiting
+   * for provenAddress are attached. Pass null when the account is verified without proof of an address of its own.
    */
   async markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void> {
     const address = provenAddress?.toLowerCase() ?? null;
@@ -1117,12 +1156,13 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(users.id, userId), eq(users.isEmailVerified, false)))
       .returning({ id: users.id });
     if (first) {
-      // With no proven address every link goes: none was proved, and the account now counts as verified
+      // With no proven address every link never proved goes, because the account now counts as verified
       await tx.update(parentAthleteLinks)
         .set({ parentUserId: null })
         .where(and(
           eq(parentAthleteLinks.parentUserId, userId),
           address === null ? undefined : sql`lower(${parentAthleteLinks.parentEmail}) <> ${address}`,
+          not(this.linkAddressProven(tx)),
         ));
     }
     if (address === null) return;
@@ -2084,6 +2124,11 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
         if (childLink) throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
       }
+      // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address.
+      // Otherwise an existing account must have proven this very address: being verified and listing it is not enough.
+      const provesAddress = invitation.role === 'parent' && (invitation.emailSent === true
+        || (!!account && !!(await firstVerifiedAddress([invitation.email], { userId: account.user.id }, tx))));
+      if (account && invitation.role === 'parent' && !provesAddress) throw new InvitationAccountError("EMAIL_NOT_PROVEN");
 
       // Check if invitation is linked to an existing athlete (playerId).
       // For PARENT invitations playerId stores the CHILD the parent should be
@@ -2219,19 +2264,19 @@ export class DatabaseStorage implements IStorage {
       }
 
       if (invitation.role === 'parent') {
-        // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address
-        const proven = invitation.emailSent && user.emails?.[0]?.toLowerCase() === invitation.email.toLowerCase();
-        if (proven) {
-          await this.markEmailVerified(user.id, invitation.email, tx);
+        if (invitation.emailSent) {
           // Kept as a redeemed link: isEmailVerified does not say which address was proven
           await tx.insert(emailVerificationTokens).values({
             userId: user.id, email: invitation.email, token: hashToken(crypto.randomBytes(32).toString('hex')), isUsed: true, expiresAt: new Date(),
           });
+        }
+        if (provesAddress && this.verifiesAccount(user, invitation.email)) {
+          await this.markEmailVerified(user.id, invitation.email, tx);
           user = { ...user, isEmailVerified: true };
         }
         // A parent gets a link to the child and never an organization membership; memberships the account
         // already has stay as they are.
-        await this.linkInvitedParent(user.id, invitation, proven, tx);
+        await this.linkInvitedParent(user.id, invitation, provesAddress, tx);
       } else {
         // Add user to organization with the invitation role
         // Note: addUserToOrganization will automatically replace any existing role for this user in this org
@@ -2394,9 +2439,10 @@ export class DatabaseStorage implements IStorage {
 
       // The token must be for an address the user still has. A token for an old or other
       // address must not verify the account (verification can now admit the user to an org).
-      const [tokenUser] = await tx.select({ emails: users.emails })
+      const [tokenUser] = await tx.select({ emails: users.emails, isEmailVerified: users.isEmailVerified })
         .from(users)
-        .where(eq(users.id, verificationToken.userId));
+        .where(eq(users.id, verificationToken.userId))
+        .for('update'); // an email change at the same time waits, and then ends the verification
       const tokenEmail = String(verificationToken.email).toLowerCase();
       if (!tokenUser?.emails?.some((e: string) => e.toLowerCase() === tokenEmail)) {
         return { success: false };
@@ -2409,7 +2455,9 @@ export class DatabaseStorage implements IStorage {
         .set({ isUsed: true, ...(identityProof ? { identityProofAt: new Date() } : {}) })
         .where(eq(emailVerificationTokens.token, hashToken(token)));
 
-      await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
+      if (this.verifiesAccount(tokenUser, tokenEmail)) {
+        await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
+      }
 
       return {
         success: true,
@@ -2564,21 +2612,22 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * Approve a user's pending requests to organizations that auto-approve, called once their
-   * email is verified. Organization state is re-read here (not at request time), so an org that
-   * has since gone manual, closed, expired the request or been deactivated leaves it pending for
-   * a coach. Returns how many requests were approved.
+   * Approve a user's pending requests to organizations that auto-approve. Does nothing until the account is
+   * verified (a redeemed link can prove only a second address). Organization state is re-read here (not at
+   * request time), so an org that has since gone manual, closed, expired the request or been deactivated leaves
+   * it pending for a coach. Returns how many requests were approved.
    */
   async approvePendingAutoJoinRequests(userId: string): Promise<number> {
     const [user] = await db.select({
       isActive: users.isActive,
       deletedAt: users.deletedAt,
       coppaStatus: users.coppaStatus,
+      isEmailVerified: users.isEmailVerified,
     }).from(users).where(eq(users.id, userId));
 
     // Never auto-join a deactivated/deleted account, or one the login gate would refuse (consent pending, parent
     // email missing, consent revoked); see coppaStatusAllowsJoining.
-    if (!user || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
+    if (!user || !user.isEmailVerified || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
       return 0;
     }
 
@@ -3776,6 +3825,10 @@ export class DatabaseStorage implements IStorage {
         updateData[key] = value;
       }
     });
+
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
 
     // Update full name if first or last name changed
     let finalFirstName: string | undefined;

@@ -37,13 +37,16 @@ export async function verifyLiveSession(
     deletedAt: users.deletedAt,
     passwordChangedAt: users.passwordChangedAt,
     isSiteAdmin: users.isSiteAdmin,
+    isEmailVerified: users.isEmailVerified,
   }).from(users).where(eq(users.id, principal.id)).limit(1);
 
   let targetOk = true;
+  let viewed: { isEmailVerified: boolean | null } | undefined = row; // the account the session acts as
   if (checkTarget && req.session.originalUser && sessionUser.id !== principal.id) {
-    const [target] = await db.select({ isActive: users.isActive, deletedAt: users.deletedAt })
+    const [target] = await db.select({ isActive: users.isActive, deletedAt: users.deletedAt, isEmailVerified: users.isEmailVerified })
       .from(users).where(eq(users.id, sessionUser.id)).limit(1);
     targetOk = !!target && target.isActive !== false && !target.deletedAt;
+    viewed = target;
   }
 
   const authenticatedAt = req.session.authenticatedAt;
@@ -55,6 +58,8 @@ export async function verifyLiveSession(
   if (live) {
     // Relies on express-session tracking this mutation of req.session.user (it saves a changed session)
     if (row.isSiteAdmin === true && principal.isSiteAdmin !== true) principal.isSiteAdmin = true;
+    // Not the sign-in snapshot: changing the email ends the verification, redeeming the link restores it
+    sessionUser.emailVerified = viewed?.isEmailVerified === true;
   } else if (!accountOk) {
     // Replace the session with an empty one (the stored row is deleted); callers that go on as anonymous still
     // have a req.session. Only a newer password does not end it here: a parallel request of the session that

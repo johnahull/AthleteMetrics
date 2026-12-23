@@ -10,7 +10,7 @@
 import type { User } from "@shared/schema";
 import { isPasswordPending } from "../auth/pending-password";
 
-export type InvitationAccountCode = "SIGN_IN_REQUIRED" | "WRONG_ACCOUNT" | "ACCOUNT_NOT_ELIGIBLE" | "ALREADY_MEMBER";
+export type InvitationAccountCode = "SIGN_IN_REQUIRED" | "WRONG_ACCOUNT" | "ACCOUNT_NOT_ELIGIBLE" | "ALREADY_MEMBER" | "EMAIL_NOT_PROVEN";
 
 export class InvitationAccountError extends Error {
   constructor(public readonly code: InvitationAccountCode) {
@@ -21,7 +21,9 @@ export class InvitationAccountError extends Error {
           ? "This invitation is for a different account. Please sign out and sign in as the invited account."
           : code === "ALREADY_MEMBER"
             ? "You are already a member of this organization. Please contact your organization to change your role."
-            : "This invitation cannot be accepted for this account. Please contact your organization."
+            : code === "EMAIL_NOT_PROVEN"
+              ? "Verify the invited email address first. Open the link we sent to that address, then accept this invitation again."
+              : "This invitation cannot be accepted for this account. Please contact your organization."
     );
     this.name = "InvitationAccountError";
   }
