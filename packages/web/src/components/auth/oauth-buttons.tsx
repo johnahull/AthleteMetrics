@@ -4,6 +4,7 @@
 
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { safeRedirectPath } from "@/utils/safe-redirect";
 
 interface OAuthButtonsProps {
   isLoading?: boolean;
@@ -32,12 +33,10 @@ export function OAuthButtons({ isLoading = false }: OAuthButtonsProps) {
       });
   }, []);
 
-  const handleGoogleLogin = () => {
-    window.location.href = '/api/auth/google';
-  };
-
-  const handleAppleLogin = () => {
-    window.location.href = '/api/auth/apple';
+  // The server follows the return path only for the pages it knows
+  const signInWith = (provider: 'google' | 'apple') => {
+    const redirect = safeRedirectPath(new URLSearchParams(window.location.search).get('redirect'));
+    window.location.href = `/api/auth/${provider}${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`;
   };
 
   // Don't render anything while loading status
@@ -69,7 +68,7 @@ export function OAuthButtons({ isLoading = false }: OAuthButtonsProps) {
             type="button"
             variant="outline"
             className="w-full"
-            onClick={handleGoogleLogin}
+            onClick={() => signInWith('google')}
             disabled={isLoading}
           >
             <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
@@ -99,7 +98,7 @@ export function OAuthButtons({ isLoading = false }: OAuthButtonsProps) {
             type="button"
             variant="outline"
             className="w-full"
-            onClick={handleAppleLogin}
+            onClick={() => signInWith('apple')}
             disabled={isLoading}
           >
             <svg className="mr-2 h-4 w-4" fill="currentColor" viewBox="0 0 24 24">

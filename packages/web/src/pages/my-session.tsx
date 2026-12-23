@@ -89,7 +89,7 @@ export default function MySession() {
     return (
       <div className="mx-auto max-w-3xl p-4 sm:p-6">
         {back}
-        {notFound ? <Alert><AlertDescription>This session was not found.</AlertDescription></Alert>
+        {notFound ? <Alert><AlertDescription>This session was not found. It may have changed, or it is not open to your account. Contact your coach if you need help.</AlertDescription></Alert>
           : error ? <FamilySessionsError error={error} />
           : <p role="status" className="text-muted-foreground">Loading session...</p>}
       </div>

@@ -204,7 +204,7 @@ describe("Session", () => {
 
   it("an unknown or hidden session is not found", async () => {
     show("/my-sessions/s1");
-    expect(await screen.findByText("This session was not found.")).toBeInTheDocument();
+    expect(await screen.findByText(/This session was not found\./)).toBeInTheDocument();
   });
 });
 

@@ -111,6 +111,7 @@ const ReportTemplateEdit = React.lazy(() => import("./pages/report-template-edit
 const ReportView = React.lazy(() => import("./pages/report-view"));
 const MultiReportView = React.lazy(() => import("./pages/multi-report-view"));
 const CancelBooking = React.lazy(() => import("./pages/cancel-booking"));
+const PublicSchedule = React.lazy(() => import("./pages/public-schedule"));
 const PublicReport = React.lazy(() => import("./pages/public-report"));
 const MyReports = React.lazy(() => import("./pages/my-reports"));
 const MyReportView = React.lazy(() => import("./pages/my-report-view"));
@@ -251,6 +252,11 @@ function Router() {
       <Route path="/cancel-booking">
         <Suspense fallback={<LoadingSpinner text="Loading..." />}>
           <CancelBooking />
+        </Suspense>
+      </Route>
+      <Route path="/schedule/:slug">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <PublicSchedule />
         </Suspense>
       </Route>
       <Route path="/public/reports/:token">

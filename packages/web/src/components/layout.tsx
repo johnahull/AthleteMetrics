@@ -47,6 +47,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     '/wellness/submit',
     '/public/reports',
     '/cancel-booking',
+    '/schedule',
     '/events/join',
     '/parental-consent',
     '/coppa/collect-parent-email',
@@ -89,7 +90,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     // parental consent can navigate directly to /dashboard or other routes.
     if (!isLoading && user && !isPublicRoute) {
       if (user.missingProfileFields?.length) {
-        if (location !== COMPLETE_PROFILE_ROUTE) setLocation(COMPLETE_PROFILE_ROUTE);
+        // Only a family's session page is returned to (AM-FEAT-038, F2); everything else continues to the dashboard
+        const back = location.startsWith('/my-sessions') ? `?redirect=${encodeURIComponent(location)}` : '';
+        if (location !== COMPLETE_PROFILE_ROUTE) setLocation(COMPLETE_PROFILE_ROUTE + back);
       } else if (user.coppaStatus === 'pending_consent' || user.coppaStatus === 'needs_parent_email') {
         setLocation("/parental-consent");
       } else if (user.coppaStatus === 'consent_revoked') {

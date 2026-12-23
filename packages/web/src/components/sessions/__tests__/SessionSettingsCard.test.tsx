@@ -43,6 +43,28 @@ describe("SessionSettingsCard", () => {
     expect(screen.getByRole("combobox", { name: /time zone/i })).toHaveTextContent("Central Time");
   });
 
+  it("shows the public link to copy only while the page is really there", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderCard();
+    fireEvent.click(await screen.findByRole("switch", { name: "Public page" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Sessions" }));
+    expect(screen.queryByRole("button", { name: /copy link/i })).toBeNull(); // not saved yet
+    save();
+    const url = `${window.location.origin}/schedule/bta`;
+    expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", url);
+    fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
+    expect(writeText).toHaveBeenCalledWith(url);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Link copied" })));
+  });
+
+  it("shows no link while Sessions is off", async () => {
+    api.get.mockResolvedValue({ ...saved, publicPageEnabled: true });
+    renderCard();
+    await screen.findByRole("switch", { name: "Sessions" });
+    expect(screen.queryByRole("button", { name: /copy link/i })).toBeNull();
+  });
+
   it("shows an error, and no form, when the settings cannot be loaded", async () => {
     api.get.mockRejectedValue(new Error("nope"));
     renderCard();
