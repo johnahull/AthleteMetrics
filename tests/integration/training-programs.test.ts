@@ -1276,6 +1276,22 @@ describe('change or end a weekly time (G14)', () => {
     expect(saved).toMatchObject({ name: 'Renamed' });
   });
 
+  it('the weekly times stay locked when the only enrolled athlete was erased: the dates remain', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('gone');
+    await enroll(program, athlete);
+    await moveTime(program, program.tue, '2027-01-11', WED);
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, athlete.id));
+    await db.delete(users).where(eq(users.id, athlete.id));
+    const view = await get(program);
+    expect(await db.select().from(programEnrollments).where(eq(programEnrollments.programId, program.id))).toEqual([]);
+    expect(view).toMatchObject({ everEnrolled: true, enrollments: [] }); // the form hides the weekly times
+    const input = { ...programInput({ publish: false }), updatedAt: view.updatedAt };
+    expect((await send(u.coach, 'put', `/api/programs/${program.id}`, input)).status).toBe(409);
+    expect((await get(program)).weeklyTimes).toEqual(view.weeklyTimes);
+    expect(await sessionsOf(program)).toHaveLength(3);
+  });
+
   it('a change during an enrollment, and while an athlete leaves, neither deadlocks nor leaves a date behind', async () => {
     const program = await mkProgram();
     const leaver = await mkAthlete('goes');
