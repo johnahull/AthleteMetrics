@@ -107,6 +107,7 @@ async function seedInvitation(params: { email: string; role?: string; playerId?:
     role: params.role ?? 'athlete',
     invitedBy: orgAdmin.id,
     playerId: params.playerId,
+    emailSent: params.role === 'parent', // the link proves the address; an existing account needs that proof
     token: hashToken(raw),
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   });

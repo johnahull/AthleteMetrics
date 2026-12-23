@@ -1313,6 +1313,13 @@ export function registerInvitationRoutes(app: Express) {
     } catch (error) {
       // Refused for the account (e.g. lost a race with a sign-up): not a failed attempt
       if (error instanceof InvitationAccountError) {
+        // Thrown only for the signed-in owner of the invited address; the invitation stays open
+        const owner = req.session?.user;
+        const invitation = error.code === "EMAIL_NOT_PROVEN" && owner ? await storage.getInvitationByToken(req.params.token) : undefined;
+        if (invitation && owner) {
+          await sendNewEmailVerification(owner.id, owner.firstName, invitation.email)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+        }
         return res.status(error.status).json({ code: error.code, message: error.message });
       }
       console.error("Error accepting invitation:", error);

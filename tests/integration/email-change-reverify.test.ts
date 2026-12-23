@@ -168,31 +168,6 @@ describe('anything else keeps the verification', () => {
 });
 
 describe('verifying again', () => {
-  it('a coach cannot open a child by moving to the invited address', async () => {
-    const coach = await makeUser({ role: 'coach' });
-    const agent = await signedIn(coach);
-    const invited = mail();
-    expect((await agent.put('/api/profile').send({ emails: [invited, coach.emails[0]] })).status).toBe(200);
-    const raw = crypto.randomUUID();
-    await db.insert(invitations).values({
-      email: invited, firstName: 'In', lastName: 'Vited', organizationId: orgId, teamIds: [], role: 'parent',
-      invitedBy: orgAdmin.id, playerId: child.id, emailSent: false,
-      token: crypto.createHash('sha256').update(raw).digest('hex'), expiresAt: new Date(Date.now() + 3600_000),
-    });
-    expect((await agent.post(`/api/invitations/${raw}/accept`).send({ legalAcceptedAt: new Date().toISOString() })).status).toBe(200);
-    const profile = `/api/parent/children/${child.id}/profile`;
-    const refused = await agent.get(profile);
-    expect([refused.status, refused.body.code]).toEqual([403, 'email_verification_required']);
-
-    // Proving the old address, now the second one, does not verify the account
-    await prove(coach.id, coach.emails[0]);
-    expect(await verified(coach.id)).toBe(false);
-    expect((await agent.get(profile)).status).toBe(403);
-
-    await prove(coach.id, invited);
-    expect((await agent.get(profile)).status).toBe(200);
-  });
-
   it('a parent asks for the email, redeems it and has the child back', async () => {
     const parent = await makeUser({ isEmailVerified: false });
     const link = await linkTo(parent.id, parent.emails[0]);
@@ -232,5 +207,79 @@ describe('verifying again', () => {
     const user = await makeUser({ isEmailVerified: false, emails: [`${id()}@temp.local`, real] });
     await prove(user.id, real);
     expect(await verified(user.id)).toBe(true);
+  });
+});
+
+describe('an existing account accepts a parent invitation only with proof of the invited address', () => {
+  const invite = async (email: string, emailSent: boolean) => {
+    const raw = crypto.randomUUID();
+    await db.insert(invitations).values({
+      email, firstName: 'In', lastName: 'Vited', organizationId: orgId, teamIds: [], role: 'parent',
+      invitedBy: orgAdmin.id, playerId: child.id, emailSent,
+      token: crypto.createHash('sha256').update(raw).digest('hex'), expiresAt: new Date(Date.now() + 3600_000),
+    });
+    return raw;
+  };
+  const accept = (agent: Awaited<ReturnType<typeof signedIn>>, raw: string) =>
+    agent.post(`/api/invitations/${raw}/accept`).send({ legalAcceptedAt: new Date().toISOString() });
+  const childStatus = async (agent: Awaited<ReturnType<typeof signedIn>>) =>
+    (await agent.get(`/api/parent/children/${child.id}/profile`)).status;
+
+  it.each([
+    ['second', (own: string, invited: string) => [own, invited]],
+    ['first', (own: string, invited: string) => [invited, own]],
+  ])('refuses it when the invited address was only added in %s place, then works once it is verified', async (_place, emails) => {
+    const coach = await makeUser({ role: 'coach' });
+    const own = coach.emails[0];
+    await prove(coach.id, own);
+    const agent = await signedIn(coach);
+    const invited = mail();
+    expect((await agent.put('/api/profile').send({ emails: emails(own, invited) })).status).toBe(200);
+    const raw = await invite(invited, false);
+
+    const refused = await accept(agent, raw);
+    expect([refused.status, refused.body.code]).toEqual([403, 'EMAIL_NOT_PROVEN']);
+    expect(await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, child.id))).toEqual([]);
+    await prove(coach.id, own); // the other address proves nothing about the invited one
+    expect((await accept(agent, raw)).status).toBe(403);
+    expect(await childStatus(agent)).toBe(403);
+
+    // The refusal emailed a link to the invited address; the invitation is still open
+    const [to, { verificationLink }] = emailMocks.sendEmailVerification.mock.calls.at(-1)!;
+    expect(to).toBe(invited);
+    expect((await storage.verifyEmailToken(verificationLink.split('token=')[1])).success).toBe(true);
+    expect((await accept(agent, raw)).status).toBe(200);
+    expect(await childStatus(agent)).toBe(200);
+  });
+
+  it('an invitation emailed to the second address is its proof', async () => {
+    const invited = mail();
+    const coach = await makeUser({ role: 'coach', emails: [mail(), invited] });
+    const agent = await signedIn(coach);
+    expect((await accept(agent, await invite(invited, true))).status).toBe(200);
+    expect(await childStatus(agent)).toBe(200);
+  });
+
+  it('an emailed invitation to the second address does not verify an unverified account', async () => {
+    const invited = mail();
+    const user = await makeUser({ isEmailVerified: false, emails: [mail(), invited] });
+    const agent = await signedIn(user);
+    expect((await accept(agent, await invite(invited, true))).status).toBe(200);
+    expect(await verified(user.id)).toBe(false);
+    expect(await childStatus(agent)).toBe(403);
+    await prove(user.id, user.emails[0]);
+    expect(await childStatus(agent)).toBe(200);
+  });
+
+  it('an address proven earlier, or by a Google sign-in, is enough when the invitation was not emailed', async () => {
+    const user = await makeUser();
+    await prove(user.id, user.emails[0]);
+    const google = await makeUser({ oauthEmailVerified: true });
+    await db.update(users).set({ oauthEmail: google.emails[0] }).where(eq(users.id, google.id));
+    for (const parent of [user, google]) {
+      const agent = await signedIn(parent);
+      expect((await accept(agent, await invite(parent.emails[0], false))).status).toBe(200);
+      expect(await childStatus(agent)).toBe(200);
+    }
   });
 });

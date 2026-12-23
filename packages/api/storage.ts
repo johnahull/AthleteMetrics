@@ -51,7 +51,7 @@ import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
 import { isPlaceholderEmail } from "@shared/email-utils";
-import { verifiedAfterEmailChange } from "./services/verified-address";
+import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
 import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
@@ -1124,6 +1124,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
+   * Whether markEmailVerified may follow from this proven address: the primary one (invented addresses skipped), or
+   * any when the account is verified already. Another address is only proven itself; the redeemed token records that.
+   */
+  private verifiesAccount(user: Pick<User, 'emails' | 'isEmailVerified'>, provenAddress: string): boolean {
+    return user.isEmailVerified
+      || user.emails?.find((e) => !isPlaceholderEmail(e))?.toLowerCase() === provenAddress.toLowerCase();
+  }
+
+  /**
    * The only place that marks an existing account verified, because verification opens the children linked to it.
    * When an unverified account becomes verified, links for any other address go back to waiting for their address (an
    * unverified account can have changed its own), except those whose address it proved before. Then the links waiting
@@ -2104,6 +2113,11 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
         if (childLink) throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
       }
+      // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address.
+      // Otherwise an existing account must have proven this very address: being verified and listing it is not enough.
+      const provesAddress = invitation.role === 'parent' && (invitation.emailSent === true
+        || (!!account && !!(await firstVerifiedAddress([invitation.email], { userId: account.user.id }, tx))));
+      if (account && invitation.role === 'parent' && !provesAddress) throw new InvitationAccountError("EMAIL_NOT_PROVEN");
 
       // Check if invitation is linked to an existing athlete (playerId).
       // For PARENT invitations playerId stores the CHILD the parent should be
@@ -2239,19 +2253,19 @@ export class DatabaseStorage implements IStorage {
       }
 
       if (invitation.role === 'parent') {
-        // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address
-        const proven = invitation.emailSent && user.emails?.[0]?.toLowerCase() === invitation.email.toLowerCase();
-        if (proven) {
-          await this.markEmailVerified(user.id, invitation.email, tx);
+        if (invitation.emailSent) {
           // Kept as a redeemed link: isEmailVerified does not say which address was proven
           await tx.insert(emailVerificationTokens).values({
             userId: user.id, email: invitation.email, token: hashToken(crypto.randomBytes(32).toString('hex')), isUsed: true, expiresAt: new Date(),
           });
+        }
+        if (provesAddress && this.verifiesAccount(user, invitation.email)) {
+          await this.markEmailVerified(user.id, invitation.email, tx);
           user = { ...user, isEmailVerified: true };
         }
         // A parent gets a link to the child and never an organization membership; memberships the account
         // already has stay as they are.
-        await this.linkInvitedParent(user.id, invitation, proven, tx);
+        await this.linkInvitedParent(user.id, invitation, provesAddress, tx);
       } else {
         // Add user to organization with the invitation role
         // Note: addUserToOrganization will automatically replace any existing role for this user in this org
@@ -2428,9 +2442,7 @@ export class DatabaseStorage implements IStorage {
         .set({ isUsed: true, ...(identityProof ? { identityProofAt: new Date() } : {}) })
         .where(eq(emailVerificationTokens.token, hashToken(token)));
 
-      // Another address of the account is proven (the token says so) but does not verify an unverified account
-      const primary = tokenUser.emails.find((e: string) => !isPlaceholderEmail(e));
-      if (tokenUser.isEmailVerified || primary?.toLowerCase() === tokenEmail) {
+      if (this.verifiesAccount(tokenUser, tokenEmail)) {
         await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
       }
 
