@@ -4,7 +4,7 @@
  * generateIndividualReport (via POST /api/reports/:id/generate) adds `runMedia`: the athlete's form reviews of the report
  * organization the coach opted in (include_on_reports), whose session date is in the window, slimmed to what a family
  * sees (title, focus cue, phase, link), newest first, capped. It is present only when the sprint runs or flying runs
- * section is selected. It NEVER reaches a public snapshot (Decision 12: media links stay out of public links).
+ * section is selected. A public snapshot carries the video items only, never kinograms.
  * Own file because the generate route allows 20 requests per window per process.
  */
 process.env.NODE_ENV = 'test';
@@ -54,7 +54,7 @@ beforeEach(async () => {
   }).returning();
   [testAthlete] = await db.insert(users).values({
     username: `rmathlete_${stamp}`, emails: [`rmathlete_${stamp}@test.com`], password: await bcrypt.hash('AthletePass123!', BCRYPT_SALT_ROUNDS),
-    firstName: 'RM', lastName: 'Athlete', fullName: 'RM Athlete',
+    firstName: 'RM', lastName: 'Athlete', fullName: 'RM Athlete', birthDate: '1995-01-01',
   }).returning();
   await db.insert(userOrganizations).values([
     { userId: testCoach.id, organizationId: testOrg.id, role: 'coach' },
@@ -186,21 +186,45 @@ describe('who gets runMedia (same read gate as the reviews)', () => {
   });
 });
 
-describe('public snapshots never carry run media (Decision 12)', () => {
-  it('is not frozen into the snapshot and not served by the public endpoint', async () => {
-    const r = await review();
+describe('public snapshots carry video links, never kinograms', () => {
+  it('freezes the video items with hasImage false and drops image-only items', async () => {
+    const r = await review({ hasImage: true });
+    const imageOnly = await review({ videoId: null, videoUrl: null, hasImage: true });
     const report = await createReport();
-    expect((await generate(report.id)).body.runMedia).toHaveLength(1);
+    expect((await generate(report.id)).body.runMedia).toHaveLength(2);
 
     const created = await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({});
     expect(created.status).toBe(201);
     const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
-    expect('runMedia' in (snapshot.snapshotData as any)).toBe(false);
+    const expected = [expect.objectContaining({ id: r.id, videoUrl: r.videoUrl, hasImage: false })];
+    expect((snapshot.snapshotData as any).runMedia).toEqual(expected);
+    expect(JSON.stringify(snapshot.snapshotData)).not.toContain(imageOnly.id);
     const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
     expect(served.status).toBe(200);
     const text = JSON.stringify(served.body);
-    expect(text).not.toContain(r.videoId);
-    expect(text).not.toContain(r.title);
+    expect(served.body.snapshotData.runMedia).toEqual(expected);
+    expect(text).not.toContain(SECRET_SUMMARY);
+  });
+
+  const publicRunMedia = async () => {
+    const report = await createReport();
+    expect((await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({})).status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    return { snapshot, runMedia: (snapshot.snapshotData as any).runMedia };
+  };
+
+  it.each([['an unflagged minor', '2015-01-01'], ['no birth date', null]])('an open link carries no videos for %s', async (_n, birthDate) => {
+    await db.update(users).set({ birthDate }).where(eq(users.id, testAthlete.id));
+    await review();
+    expect((await publicRunMedia()).runMedia).toBeUndefined();
+  });
+
+  it('a flagged minor keeps the videos on a link that refuses a signed-out reader', async () => {
+    await db.update(users).set({ birthDate: '2015-01-01', isMinor: true }).where(eq(users.id, testAthlete.id));
+    await review();
+    const { snapshot, runMedia } = await publicRunMedia();
+    expect(runMedia).toHaveLength(1);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(403);
   });
 
   it('a kinogram review leaves no image URL or review id in the snapshot or the public response (AM-FEAT-035)', async () => {

@@ -12,6 +12,8 @@ A coach posts a short YouTube video review for one athlete: what to look at, a f
 | Site admin | yes | yes | own only | any |
 | Parent, teammate, coach of another organization | 404 | 404 | 404 | 404 |
 
+**Public report links:** anyone holding a link sees the title, focus cue and video link of each opted-in review, never a kinogram. A link open without sign-in carries videos only when the athlete's birth date shows they are 18 or older at the time the link is created; an athlete flagged as a minor gets a sign-in-only link, videos included. Videos are picked from the newest 12 opted-in items, so newer image-only ones can push them out. COPPA deletion removes the athlete's public links.
+
 Roles are resolved with `getOrgRole(user, review.organizationId)`, never `session.user.role`. The athlete card only appears for sessions that carry an `athleteId` (same limit as the rest of `/my-dashboard`).
 
 ## Privacy and consent policy
@@ -66,7 +68,7 @@ A review may carry a kinogram (a sequence photo of one sprint) instead of, or as
 - **Viewing:** `FormReviewsCard` rows show the kinogram as a thumbnail button; run rows (`RunReviewActions` in Sprint / Flying runs) get an image icon (`Kinogram: <title>`). Both open `KinogramButton`'s dialog: full-size, `max-h-[80vh]`, Escape closes, focus returns to the button.
 - **Individual report:** `RunMediaReportCard` shows the newest 8 kinograms of the opted-in items (the server sends at most 12 items), each its own PDF capture block `runMedia:image:<id>` after the list blocks; older ones keep a "Kinogram on file" line. The PDF capture (`captureTrendCharts`) waits up to 10 s for images inside a capture block to load. An image the viewer may not read (404) drops its block.
 
-**Limitation:** the image route lets only the athlete themself and writers of the review's organization read a kinogram. A parent, or any other viewer of a shared in-app report, does not see kinogram images (the block is dropped); the coach's downloaded PDF carries them. Public links never carry run media at all.
+**Limitation:** the image route lets only the athlete themself and writers of the review's organization read a kinogram. A parent, or any other viewer of a shared in-app report, does not see kinogram images (the block is dropped); the coach's downloaded PDF carries them. Public links carry the opted-in video links (no kinograms), frozen when the link is created: deleting or un-ticking a review does not remove it from an existing link until that link is revoked or expires.
 
 ## Testing
 

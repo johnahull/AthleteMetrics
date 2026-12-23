@@ -48,7 +48,7 @@ import { userOrganizations } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
-import { reportShares, reports } from '@shared/schema/tables/reports';
+import { reportShares, reportSnapshots, reports } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
@@ -391,6 +391,8 @@ export class CoppaDeletionService extends BaseService {
           .returning({ id: reports.id });
         if (clearedNotes.length > 0) {
           deletedCategories.push(`coach_notes_cleared (${clearedNotes.length} reports)`);
+          // Public links serve a frozen copy (name, results, review videos) that clearing the report row does not reach
+          await tx.delete(reportSnapshots).where(inArray(reportSnapshots.reportId, clearedNotes.map(r => r.id)));
         }
 
         // STEP 4c: Delete the athlete's eval reports, shared or not. The athlete is only named in

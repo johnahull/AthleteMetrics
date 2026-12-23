@@ -240,3 +240,16 @@ describe('public report: flying runs', () => {
     expect(flyProps()).toHaveLength(0);
   });
 });
+
+describe('public report: form review videos', () => {
+  const runMedia = [{ id: 'r1', sessionDate: '2026-10-15', runLinked: false, title: 'Start review', cue: null, sprintPhase: null, videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', hasImage: false }];
+  const data = (charts: Record<string, unknown>) => ({ ...individual, reportConfig: { ...individual.reportConfig, charts }, runMedia });
+  it('links the video when a run section is selected', () => {
+    show(data({ sprintRuns: true }));
+    expect(screen.getByRole('link', { name: 'Start review' })).toHaveAttribute('href', runMedia[0].videoUrl);
+  });
+  it('shows nothing without a run section', () => {
+    show(data({}));
+    expect(screen.queryByText('Form reviews')).toBeNull();
+  });
+});

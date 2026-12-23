@@ -54,7 +54,7 @@ import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDis
 import type { ReportFvProfile } from '@shared/report-fv-types';
 import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { wasUnder13At } from '@shared/coppa-utils';
+import { isMinorAge, wasUnder13At } from '@shared/coppa-utils';
 import type { MeasurementFormat } from '@shared/duration-format';
 
 interface TimeframeConfig {
@@ -197,7 +197,7 @@ interface IndividualReportData {
   flyRunsCapped?: boolean;
   /** Oldest date kept, only when flyRunsCapped */
   flyRunsFrom?: string;
-  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Stripped from public snapshots. */
+  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Public snapshots keep the video items only. */
   runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
@@ -1457,9 +1457,12 @@ export class ReportService extends BaseService {
       snapshotData = { ...snapshotData, athlete: { ...athlete, resultNotes: applyResultNoteOverrides(athlete.resultNotes, null) } };
     }
 
-    // Decision 12: media links never appear in a public snapshot. runMedia carries video links under a name the deep
-    // strip below does not know, so it is dropped here (AM-FEAT-035).
-    delete (snapshotData as { runMedia?: unknown }).runMedia;
+    // AM-FEAT-035: the coach's opted-in video links are frozen into the snapshot. Kinograms are not: their image route
+    // needs a signed-in viewer, so image-only items are dropped.
+    const withMedia = snapshotData as { runMedia?: ReportRunMedia[] };
+    if (withMedia.runMedia) {
+      withMedia.runMedia = withMedia.runMedia.filter(m => m.videoUrl).map(m => ({ ...m, hasImage: false }));
+    }
     // defense in depth for the measurement mediaUrl keys
     snapshotData = stripMediaUrlDeep(snapshotData);
 
@@ -1516,6 +1519,16 @@ export class ReportService extends BaseService {
         console.error('[COPPA] Failed to check minor data in snapshot:', err);
         containsMinorData = true;
       }
+    }
+
+    // AM-FEAT-035: a link open without sign-in carries videos only of a known adult. isMinor alone is not enough:
+    // coach-created athletes never get it set, so check the birth date and fail closed when there is none.
+    if ((snapshotData as { runMedia?: unknown }).runMedia && !containsMinorData) {
+      const [athlete] = await db
+        .select({ birthDate: users.birthDate })
+        .from(users)
+        .where(eq(users.id, (report.config as { athleteId: string }).athleteId));
+      if (!athlete?.birthDate || isMinorAge(athlete.birthDate)) delete (snapshotData as { runMedia?: unknown }).runMedia;
     }
 
     // Create snapshot
