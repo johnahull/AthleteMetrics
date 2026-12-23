@@ -528,6 +528,18 @@ describe('a parent link is attached to an account only by proof of the linked ad
     expect(invitation.isUsed).toBe(false);
   });
 
+  it('staff who did not send a parent invitation cannot accept one addressed to another account', async () => {
+    const invited = await makeUser();
+    for (const role of ['coach', 'org_admin']) {
+      const agent = await signedIn(await makeUser({ role }));
+      const token = await seedInvitation({ email: invited.emails[0] });
+      const res = await agent.post(`/api/invitations/${token}/accept`).send(acceptBody());
+      expect([res.status, res.body.code]).toEqual([403, 'WRONG_ACCOUNT']);
+      expect(await childStatus(agent)).toBe(403);
+    }
+    expect(await linksOf(child.id)).toEqual([]);
+  });
+
   it('asking for consent again sends it only to the parent address on file', async () => {
     const onFile = `${PREFIX}${id()}@example.com`;
     const kid = await makeUser({ birthDate: exactlyAge(12) });
