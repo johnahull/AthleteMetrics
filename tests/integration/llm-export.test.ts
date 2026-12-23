@@ -457,13 +457,13 @@ describe('GET /api/athletes/:id/llm-export', () => {
   });
 
   it('never sends medical notes, in markdown or JSON (AM-FEAT-038 R8)', async () => {
-    await db.insert(athleteProfiles).values({
-      userId: testAthlete.id,
-      medicalNotes: 'SECRET-MEDICAL asthma',
-      emergencyContact: 'SECRET-CONTACT 555-0100',
-      coachNotes: 'Coach-visible note',
-    });
     try {
+      await db.insert(athleteProfiles).values({
+        userId: testAthlete.id,
+        medicalNotes: 'SECRET-MEDICAL asthma',
+        emergencyContact: 'SECRET-CONTACT 555-0100',
+        coachNotes: 'Coach-visible note',
+      });
       for (const format of ['markdown', 'json']) {
         const res = await request(app)
           .get(`/api/athletes/${testAthlete.id}/llm-export?format=${format}`)
