@@ -92,15 +92,19 @@ export function BenchmarkChecklist<T>({
 
   const chips = useMemo(() => userChips ?? chipsFromContext(context, available), [userChips, context, available]);
 
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  // The selection when "Selected only" was pressed: unchecked rows stay, so focus is not lost
+  const [pinned, setPinned] = useState<Set<string> | null>(null);
+  const selectedOnly = pinned !== null;
   const visible = useMemo(
     () =>
-      applyChipFilters(items, chips, getMeta).filter((item) =>
-        matchesSearch([getLabel(item), getMeta(item).metricCode], query),
+      applyChipFilters(items, chips, getMeta).filter(
+        (item) =>
+          (!pinned || pinned.has(getKey(item)) || selectedSet.has(getKey(item))) && matchesSearch([getLabel(item), getMeta(item).metricCode], query),
       ),
-    [items, chips, query, getMeta, getLabel],
+    [items, chips, query, getMeta, getLabel, pinned, selectedSet, getKey],
   );
 
-  const selectedSet = useMemo(() => new Set(selected), [selected]);
   const groups = useMemo(
     () =>
       groupItems(
@@ -237,6 +241,9 @@ export function BenchmarkChecklist<T>({
             Clear filters
           </Button>
         )}
+        <Button type="button" variant={selectedOnly ? "default" : "outline"} size="sm" aria-pressed={selectedOnly} onClick={() => setPinned((p) => (p ? null : selectedSet))}>
+          Selected only
+        </Button>
         <Button type="button" variant="outline" size="sm" onClick={() => addKeys(visibleKeys)} disabled={visibleKeys.every((k) => selectedSet.has(k))}>
           Select visible
         </Button>

@@ -280,6 +280,8 @@ export interface Report {
   coachingInsightsModel?: string | null;
   /** Absent/null for non-writers: the server strips it. */
   coachNotes?: unknown | null;
+  /** Stored result note overrides; absent/null for non-writers. */
+  resultNotes?: object | null;
   archivedAt?: string | null;
 }
 
