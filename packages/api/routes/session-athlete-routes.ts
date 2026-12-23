@@ -15,7 +15,7 @@
  */
 
 import type { Express, Response } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -49,6 +49,7 @@ async function isLinkedParent(userId: string, athleteId: string): Promise<boolea
       eq(parentAthleteLinks.athleteUserId, athleteId),
       eq(parentAthleteLinks.isActive, true),
       eq(users.isEmailVerified, true),
+      isNull(users.deletedAt),
     ))
     .limit(1);
   return !!link;
