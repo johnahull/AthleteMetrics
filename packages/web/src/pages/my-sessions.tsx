@@ -1,6 +1,5 @@
 import { Link } from "wouter";
-import type { FamilyAthlete, FamilyBooking } from "@shared/family-sessions";
-import type { AttendanceOutcome } from "@shared/session-bookings";
+import type { FamilyAthlete, FamilyBooking, FamilyOutcome } from "@shared/family-sessions";
 import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
 import { useCancelSpot } from "@/components/sessions/useCancelSpot";
 import { Badge } from "@/components/ui/badge";
@@ -8,10 +7,9 @@ import { Button } from "@/components/ui/button";
 import { useFamilyBookings } from "@/lib/family-sessions-api";
 import { clock, day, zoneNote } from "@/lib/session-format";
 
-/** Every other outcome is "No longer booked": the reason is for the coach to tell */
-const LABELS: Partial<Record<AttendanceOutcome, string>> = {
+const LABELS: Record<FamilyOutcome, string> = {
   upcoming: "Booked", attended: "Attended", not_checked_in: "Not attended", attendance_not_taken: "Attendance not taken",
-  session_cancelled: "Cancelled by coach", cancelled_by_family: "Cancelled by family",
+  session_cancelled: "Cancelled by coach", cancelled_by_family: "Cancelled by family", no_longer_booked: "No longer booked",
 };
 
 function BookingRow({ booking: b, athlete, past, onCancel, cancelling }: { booking: FamilyBooking; athlete: FamilyAthlete; past?: boolean; onCancel: () => void; cancelling: boolean }) {
@@ -26,7 +24,7 @@ function BookingRow({ booking: b, athlete, past, onCancel, cancelling }: { booki
           {past ? b.name : <Link href={`/my-sessions/${b.sessionId}`} className="underline underline-offset-4">{b.name}</Link>}
         </p>
         <p className="break-words text-sm text-muted-foreground">{b.organizationName} · {past ? b.area : b.address ?? b.area}</p>
-        <Badge variant={b.outcome === "session_cancelled" ? "destructive" : "outline"}>{LABELS[b.outcome] ?? "No longer booked"}</Badge>
+        <Badge variant={b.outcome === "session_cancelled" ? "destructive" : "outline"}>{LABELS[b.outcome]}</Badge>
       </div>
       {b.canCancel && (
         <Button variant="outline" className="h-11" disabled={cancelling} onClick={onCancel} aria-label={`${athlete.isSelf ? "Cancel your spot" : `Cancel the spot of ${athlete.name}`} on ${date}`}>

@@ -643,6 +643,35 @@ describe('coaches (R5)', () => {
   it('not on an earlier day', async () => {
     expect(await familyCancel({})).toEqual([]);
   });
+
+  describe('cancelled and booked again on the day', () => {
+    const TODAY = { sessionDate: '2027-01-04' };
+    const familyEnds = (session: any, bookingId: string) =>
+      db.transaction((tx) => endBooking(tx, { sessionId: session.id, bookingId, reason: 'cancelled_by_family', actor: { type: 'family', id: u.teen.id } }));
+    const toCoaches = (mails: Mail[]) => mails.filter((m) => m.subject.startsWith('Cancelled by family')).map((m) => m.to).sort();
+    const COACHES = ['coach@example.com', 'orgadmin@example.com'];
+
+    it('an email that is not true any more is dropped, and the next cancellation is still told', async () => {
+      const session = await mkSession(TODAY);
+      await familyEnds(session, await add(session, u.teen));
+      const again = await add(session, u.teen);
+      expect(toCoaches(await deliver())).toEqual([]);
+      await familyEnds(session, again);
+      expect(toCoaches(await deliver())).toEqual(COACHES);
+    });
+    it('the coaches are told once, also when the family does it again', async () => {
+      const session = await mkSession(TODAY);
+      await familyEnds(session, await add(session, u.teen));
+      expect(toCoaches(await deliver())).toEqual(COACHES);
+      for (let i = 0; i < 2; i++) await familyEnds(session, await add(session, u.teen));
+      expect(toCoaches(await deliver())).toEqual([]);
+      // Another athlete, and another session
+      await familyEnds(session, await add(session, await mkAthlete('another')));
+      const other = await mkSession(TODAY);
+      await familyEnds(other, await add(other, u.teen));
+      expect(toCoaches(await deliver())).toHaveLength(4);
+    });
+  });
 });
 
 describe('sending', () => {

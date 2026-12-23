@@ -224,6 +224,12 @@ describe('who may see and book (B3)', () => {
       expect((await detail(u.parent, { id })).status).toBe(404);
     }
     expect((await book(u.parent, elsewhere, { id: 'nope' })).status).toBe(400);
+    // A body that is not valid does not tell that a session exists
+    const draft = await mkSession({ status: 'draft' });
+    for (const [who, session] of [[u.stranger, elsewhere], [u.siteadmin, elsewhere], [u.parent, draft], [u.parent, await mkSession(HIDDEN)]] as const) {
+      const res = await book(who, session, { id: 'nope' });
+      expect([res.status, res.body]).toEqual([404, { message: 'Not found' }]);
+    }
     const outside = await mkUser('outside', { birthDate: '2011-05-01', parentEmail: 'p@example.com' });
     await join(outside.id, otherOrg, 'athlete');
     await link(u.parent, outside);
@@ -301,6 +307,7 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     expect((await cancel(u.ana, id)).status).toBe(404);
     expect((await send(u.coach, 'post', `/api/sessions/${draft.id}/cancel`, {})).status).toBe(200);
     await unseen();
+    for (const res of [await cancel(u.ana, id), await book(u.ana, draft, u.ana)]) expect([res.status, res.body]).toEqual([404, { message: 'Not found' }]);
   });
 
   it('B8: the address only once one of their athletes is booked, and not after cancelling', async () => {
@@ -479,6 +486,30 @@ describe('My sessions (V4, M5, A5)', () => {
     const [ana] = await mine(u.ana);
     expect(ana.upcoming).toEqual([]);
     expect(ana.past.map((b) => b.outcome)).toEqual(['cancelled_by_family']); // the last one, once per session
+  });
+
+  it('a spot that ended while the session was a draft was never announced, so it is not in the history', async () => {
+    const session = await mkSession({ ...TODAY, startTime: '10:00', endTime: '10:30', status: 'draft' });
+    const { id } = await seat(session, u.ana);
+    expect((await send(u.coach, 'post', `/api/sessions/${session.id}/bookings/${id}/remove`, {})).status).toBe(200);
+    const { body: loaded } = await send(u.coach, 'get', `/api/sessions/${session.id}`);
+    const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = loaded;
+    const published = await send(u.coach, 'put', `/api/sessions/${session.id}`, { name, focus, ageGroup, locationId: location, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: true });
+    expect(published.status, JSON.stringify(published.body)).toBe(200);
+    vi.setSystemTime(new Date('2027-01-04T17:00:00Z'));
+    expect((await mine(u.ana))[0].past).toEqual([]);
+    // Removed after it was published: the family was told
+    vi.setSystemTime(new Date(NOW));
+    const again = await seat(session, u.ana);
+    expect((await send(u.coach, 'post', `/api/sessions/${session.id}/bookings/${again.id}/remove`, {})).status).toBe(200);
+    vi.setSystemTime(new Date('2027-01-04T17:00:00Z'));
+    expect((await mine(u.ana))[0].past).toMatchObject([{ bookingId: again.id, outcome: 'no_longer_booked' }]);
+  });
+
+  it.each(['removed_by_coach', 'times_changed', 'left_organization', 'consent_revoked'])('does not say why a spot ended: %s', async (reason) => {
+    await seat(await mkSession(ENDED), u.ana, endedAs(reason));
+    expect((await mine(u.ana))[0].past).toMatchObject([{ outcome: 'no_longer_booked' }]);
+    expect(JSON.stringify(await mine(u.ana))).not.toContain(reason);
   });
 
   it('history stays after the athlete left the organization (B11)', async () => {

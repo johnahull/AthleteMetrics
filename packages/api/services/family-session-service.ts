@@ -6,11 +6,11 @@
  * Booking and cancelling go through session-booking-service.ts.
  */
 
-import { and, asc, desc, eq, gt, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { organizations, sessionBookings, sessionLocations, sessionSettings, trainingSessions, users } from "@shared/schema";
-import type { FamilyAthlete, FamilyBooking, FamilyBookings, FamilyPlace, FamilySchedule, FamilySession, SessionAvailability } from "@shared/family-sessions";
-import { attendanceOutcome } from "@shared/session-bookings";
+import type { FamilyAthlete, FamilyBooking, FamilyBookings, FamilyOutcome, FamilyPlace, FamilySchedule, FamilySession, SessionAvailability } from "@shared/family-sessions";
+import { attendanceOutcome, type AttendanceOutcome } from "@shared/session-bookings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { linkedChildren } from "../permissions/parent-middleware";
 import { listSessionMemberships, waiversOnFile, type SessionAthlete } from "./session-athlete-service";
@@ -30,6 +30,18 @@ const wasCancelledOn = eq(sessionBookings.endReason, "session_cancelled");
 /** M1: coaches only, until it is published. A draft that was cancelled was never announced either. */
 const neverPublished = sql`(${trainingSessions.status} = 'draft' OR EXISTS (
   SELECT 1 FROM session_history h WHERE h.session_id = ${trainingSessions.id} AND h.action = 'cancelled' AND h.earlier_values->>'status' = 'draft'))`;
+
+/** The spot ended while the session was still a draft. Both times are the database's own. */
+const endedInDraft = sql`EXISTS (
+  SELECT 1 FROM session_history p JOIN session_history e ON e.entity_id = ${sessionBookings.id} AND e.action = 'ended' AND e.created_at < p.created_at
+  WHERE p.session_id = ${trainingSessions.id} AND p.entity_type = 'session' AND p.action = 'published')`;
+
+const familyOutcome = (outcome: AttendanceOutcome): FamilyOutcome => {
+  switch (outcome) {
+    case "removed_by_coach": case "times_changed": case "left_organization": case "consent_revoked": return "no_longer_booked";
+    default: return outcome;
+  }
+};
 
 /** B6: until the start, unless the coach checked the athlete in */
 const canCancel = (session: SessionRow, booking: BookingRow) =>
@@ -134,7 +146,7 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
     .innerJoin(organizations, eq(organizations.id, sessionBookings.organizationId))
     .innerJoin(users, eq(users.id, sessionBookings.athleteId))
-    .where(and(inArray(sessionBookings.athleteId, athleteIds), inArray(sessionBookings.organizationId, organizationsWithSessions()), sql`NOT ${neverPublished}`))
+    .where(and(inArray(sessionBookings.athleteId, athleteIds), inArray(sessionBookings.organizationId, organizationsWithSessions()), sql`NOT ${neverPublished}`, sql`NOT ${endedInDraft}`))
     // An active booking is always the last one
     .orderBy(sessionBookings.athleteId, sessionBookings.sessionId, asc(sessionBookings.status), desc(sessionBookings.bookedAt));
   const members = await listSessionMemberships(athleteIds);
@@ -145,7 +157,7 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
   rows.sort((a, b) => a.session.startsAt.getTime() - b.session.startsAt.getTime() || a.session.id.localeCompare(b.session.id));
   const view = ({ booking: b, session: s, organizationName, area, address, anyoneCheckedIn }: (typeof rows)[number]): FamilyBooking => ({
     bookingId: b.id, sessionId: s.id, organizationName, name: s.name, ...when(s), area, address: b.status === "active" ? address : null,
-    outcome: attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt }),
+    outcome: familyOutcome(attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt })),
     coachAssigned: s.bookingMode !== "open", canCancel: canCancel(s, b),
   });
   return {
@@ -161,10 +173,17 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
   };
 }
 
-/** The booking, unless the family does not know its session (a draft) */
+/** The organization of a session that is not a secret from every family: a draft, a cancelled draft or a hidden one. bookAthlete checks again under its lock. */
+export async function bookableOrganizationId(sessionId: string): Promise<string | undefined> {
+  const [row] = await db.select({ organizationId: trainingSessions.organizationId }).from(trainingSessions)
+    .where(and(eq(trainingSessions.id, sessionId), eq(trainingSessions.hidden, false), sql`NOT ${neverPublished}`));
+  return row?.organizationId;
+}
+
+/** The booking, unless the family does not know its session (a draft, also a cancelled one) */
 export async function findBooking(bookingId: string) {
   const [row] = await db.select({ organizationId: sessionBookings.organizationId, sessionId: sessionBookings.sessionId, athleteId: sessionBookings.athleteId })
     .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
-    .where(and(eq(sessionBookings.id, bookingId), ne(trainingSessions.status, "draft")));
+    .where(and(eq(sessionBookings.id, bookingId), sql`NOT ${neverPublished}`));
   return row;
 }

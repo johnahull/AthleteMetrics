@@ -13,8 +13,8 @@ import { z } from "zod";
 import { db } from "../db";
 import { requireAuth } from "../middleware";
 import { requireSessionsEnabled } from "../middleware/require-sessions-enabled";
-import { familyOf, findBooking, getFamilyBookings, getSchedule } from "../services/family-session-service";
-import { getSessionAthlete, listSessionMemberships } from "../services/session-athlete-service";
+import { bookableOrganizationId, familyOf, findBooking, getFamilyBookings, getSchedule } from "../services/family-session-service";
+import { listSessionMemberships } from "../services/session-athlete-service";
 import { bookAthlete, endBooking } from "../services/session-booking-service";
 import { notFound } from "../services/session-changes";
 import { sessionOrganizationId } from "../services/training-session-service";
@@ -74,11 +74,12 @@ export function registerFamilySessionRoutes(app: Express) {
   }));
 
   app.post("/api/my/sessions/:id/bookings", ofSession, writeLimiter, handle("booking the session", async (req, res) => {
-    const { athleteId } = bookSchema.parse(req.body);
     const actorId = req.session.user!.id;
-    const allowed = (await familyOf({ id: actorId })).includes(athleteId)
-      && (await getSessionAthlete((await sessionOrganizationId(req.params.id)) ?? "", athleteId));
-    if (!allowed) throw notFound();
+    const organizationId = await bookableOrganizationId(req.params.id);
+    const family = (await listSessionMemberships(await familyOf({ id: actorId }))).filter((m) => m.organizationId === organizationId);
+    if (family.length === 0) throw notFound(); // before the body is read: its errors would tell that the session exists
+    const { athleteId } = bookSchema.parse(req.body);
+    if (!family.some((m) => m.id === athleteId)) throw notFound();
     const booking = await db.transaction((tx) => bookAthlete(tx, { sessionId: req.params.id, athleteId, actor: { type: "family", id: actorId } }));
     res.status(201).json({ id: booking.id });
   }));

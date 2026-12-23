@@ -59,6 +59,9 @@ export interface FamilySchedule {
   sessions: FamilySession[];
 }
 
+/** Why a coach or the system ended a spot is for the coach to tell */
+export type FamilyOutcome = Exclude<AttendanceOutcome, "removed_by_coach" | "times_changed" | "left_organization" | "consent_revoked"> | "no_longer_booked";
+
 export interface FamilyBooking {
   bookingId: string;
   sessionId: string;
@@ -70,7 +73,7 @@ export interface FamilyBooking {
   timeZone: string;
   area: string;
   address: string | null;
-  outcome: AttendanceOutcome;
+  outcome: FamilyOutcome;
   /** Only the coach can give the spot back (B12) */
   coachAssigned: boolean;
   canCancel: boolean;
