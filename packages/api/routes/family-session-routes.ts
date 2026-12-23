@@ -24,10 +24,10 @@ import { handle } from "./training-session-routes";
 const uuid = z.string().uuid();
 const bookSchema = z.object({ athleteId: z.string().uuid("Choose an athlete") }).strict();
 
-// Every booking emails the family, and a cancellation on the day emails every coach
-const writeLimiter = rateLimit({
+// Every booking emails the family; a cancellation on the day emails every coach, so fewer of those
+const writeLimiter = (limit: number) => rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 60,
+  limit,
   keyGenerator: (req) => req.session?.user?.id ?? ipKeyGenerator(req.ip ?? "unknown"),
   message: { message: "Too many requests, please try again later." },
   standardHeaders: "draft-7",
@@ -73,7 +73,7 @@ export function registerFamilySessionRoutes(app: Express) {
     res.set("Cache-Control", "private, no-store").json(bookings);
   }));
 
-  app.post("/api/my/sessions/:id/bookings", ofSession, writeLimiter, handle("booking the session", async (req, res) => {
+  app.post("/api/my/sessions/:id/bookings", ofSession, writeLimiter(60), handle("booking the session", async (req, res) => {
     const actorId = req.session.user!.id;
     const organizationId = await bookableOrganizationId(req.params.id);
     const family = (await listSessionMemberships(await familyOf({ id: actorId }))).filter((m) => m.organizationId === organizationId);
@@ -84,7 +84,7 @@ export function registerFamilySessionRoutes(app: Express) {
     res.status(201).json({ id: booking.id });
   }));
 
-  app.post("/api/my/session-bookings/:id/cancel", ofBooking, writeLimiter, handle("cancelling the booking", async (req, res) => {
+  app.post("/api/my/session-bookings/:id/cancel", ofBooking, writeLimiter(10), handle("cancelling the booking", async (req, res) => {
     const actorId = req.session.user!.id;
     const booking = await findBooking(req.params.id);
     if (!booking || !(await familyOf({ id: actorId })).includes(booking.athleteId)) throw notFound();

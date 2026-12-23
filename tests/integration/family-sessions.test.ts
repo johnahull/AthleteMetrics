@@ -34,6 +34,12 @@ import { EmailService } from '../../packages/api/services/email-service';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
+const limits = vi.hoisted(() => ({ on: false }));
+vi.mock('../../packages/api/utils/rate-limit-utils', async (original) => {
+  const actual = await original<typeof import('../../packages/api/utils/rate-limit-utils')>();
+  return { ...actual, shouldSkipRateLimiting: (...args: Parameters<typeof actual.shouldSkipRateLimiting>) => !limits.on && actual.shouldSkipRateLimiting(...args) };
+});
+
 import { registerRoutes } from '../../packages/api/routes';
 
 const PREFIX = 'sfam_';
@@ -443,6 +449,23 @@ describe('booking and cancelling (B6, B7, B9, B12, E1, R5)', () => {
     expect(await emails()).toEqual([]);
     await cancel(u.parent, (await seat(await mkSession(TODAY), u.ana)).id);
     expect((await emails()).map((e) => [e.kind, e.recipientEmail])).toEqual([['family_cancelled', u.coach.emails[0]]]);
+  });
+});
+
+describe('write limits', () => {
+  it('a family can cancel 10 times in 15 minutes, because each one on the day emails every coach; booking has its own limit', async () => {
+    const athlete = await mkAthlete('limited');
+    const { id } = await seat(await mkSession(TODAY), athlete);
+    await as(athlete);
+    limits.on = true;
+    try {
+      const statuses = [];
+      for (let i = 0; i < 11; i++) statuses.push((await cancel(athlete, id)).status);
+      expect(statuses).toEqual([200, ...Array(9).fill(404), 429]);
+      expect((await book(athlete, await mkSession(), athlete)).status).toBe(201);
+    } finally {
+      limits.on = false;
+    }
   });
 });
 

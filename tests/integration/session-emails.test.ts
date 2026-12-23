@@ -659,17 +659,17 @@ describe('coaches (R5)', () => {
       await familyEnds(session, again);
       expect(toCoaches(await deliver())).toEqual(COACHES);
     });
-    it('the coaches are told once, also when the family does it again', async () => {
+    it('every cancellation that stands is told, also after an earlier one was sent', async () => {
       const session = await mkSession(TODAY);
-      await familyEnds(session, await add(session, u.teen));
-      expect(toCoaches(await deliver())).toEqual(COACHES);
+      for (let i = 0; i < 2; i++) {
+        await familyEnds(session, await add(session, u.teen));
+        expect(toCoaches(await deliver())).toEqual(COACHES);
+      }
+    });
+    it('cancelled, booked and cancelled before anything was sent: the emails that stand say the same', async () => {
+      const session = await mkSession(TODAY);
       for (let i = 0; i < 2; i++) await familyEnds(session, await add(session, u.teen));
-      expect(toCoaches(await deliver())).toEqual([]);
-      // Another athlete, and another session
-      await familyEnds(session, await add(session, await mkAthlete('another')));
-      const other = await mkSession(TODAY);
-      await familyEnds(other, await add(other, u.teen));
-      expect(toCoaches(await deliver())).toHaveLength(4);
+      expect(new Set(toCoaches(await deliver()))).toEqual(new Set(COACHES));
     });
   });
 });

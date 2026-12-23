@@ -128,7 +128,7 @@ export async function endBooking(tx: Transaction, { sessionId, bookingId, reason
   if (session.status === "published" && !hasStarted) {
     if (!byFamily) await queueFamilyEmails(tx, "removed", session.organizationId, [ended]);
     if (actor.type === "email_link") await queueFamilyEmails(tx, "cancelled_by_link", session.organizationId, [ended]); // F3
-    if (byFamily && session.sessionDate === todayIn(session.timeZone)) await queueCoachEmails(tx, session.organizationId, ended, session.sessionDate); // R5
+    if (byFamily && session.sessionDate === todayIn(session.timeZone)) await queueCoachEmails(tx, session.organizationId, ended); // R5
   }
   return ended;
 }
