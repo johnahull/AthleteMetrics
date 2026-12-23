@@ -219,6 +219,8 @@ async function planEnrollment(tx: Transaction, programId: string, { athleteId, s
     )))
     .orderBy(trainingSessions.id).for("no key update", { of: trainingSessions });
   const sessionIds = new Map(existing.map(({ session: s }) => [dateKey(s.seriesId!, s.seriesWeek!), s.id]));
+  const inPeriod = (date: string) => date >= startDate && date < endDate;
+  const movedAway = new Map(existing.filter(({ session: s }) => !inPeriod(s.sessionDate)).map(({ session: s }) => [dateKey(s.seriesId!, s.seriesWeek!), s]));
 
   const athlete = await lockMember(tx, organizationId, athleteId);
   const never = bookingBlock(athlete, { sessionDate: startDate, ageGroup });
@@ -239,8 +241,11 @@ async function planEnrollment(tx: Transaction, programId: string, { athleteId, s
   const localNow = now.toLocaleString("sv-SE", { timeZone }); // YYYY-MM-DD HH:MM:SS
   const wrongGroup = (sessionDate: string) => bookingBlock(athlete, { sessionDate, ageGroup }) !== null;
 
+  const movedStatus = (s?: { status: string; sessionDate: string }) =>
+    s && (s.status === "cancelled" ? { status: "cancelled" as const } : { status: "moved" as const, movedTo: s.sessionDate });
+
   const all: Array<PlannedDate & { week: string }> = [
-    ...existing.filter(({ session: s }) => s.sessionDate >= startDate && s.sessionDate < endDate).map(({ session: s, location }) => {
+    ...existing.filter(({ session: s }) => inPeriod(s.sessionDate)).map(({ session: s, location }) => {
       const here = booked.filter((b) => b.sessionId === s.id);
       return {
         key: dateKey(s.seriesId!, s.seriesWeek!), weeklyTimeId: s.seriesId!, week: s.seriesWeek!, sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), location,
@@ -248,16 +253,16 @@ async function planEnrollment(tx: Transaction, programId: string, { athleteId, s
           : wrongGroup(s.sessionDate) ? "wrong_age_group" as const : here.length >= s.spots ? "full" as const : "book" as const,
       };
     }),
-    ...weeklyTimes.flatMap((t) => weeklyDates(t.dayOfWeek, startDate, program.weeks).filter(({ week }) => !sessionIds.has(dateKey(t.id, week))).map(({ week, sessionDate }) => ({
+    ...weeklyTimes.flatMap((t) => weeklyDates(t.dayOfWeek, startDate, program.weeks).filter(({ week }) => !sessionIds.has(dateKey(t.id, week)) || movedAway.has(dateKey(t.id, week))).map(({ week, sessionDate }) => ({
       key: dateKey(t.id, week), weeklyTimeId: t.id, week, sessionDate, startTime: t.startTime, endTime: t.endTime, location: t.location.publicArea,
-      status: `${sessionDate} ${t.startTime}` <= localNow ? "past" as const : wrongGroup(sessionDate) ? "wrong_age_group" as const : "book" as const,
+      ...movedStatus(movedAway.get(dateKey(t.id, week))) ?? { status: `${sessionDate} ${t.startTime}` <= localNow ? "past" as const : wrongGroup(sessionDate) ? "wrong_age_group" as const : "book" as const },
     }))),
   ].sort((a, b) => `${a.sessionDate} ${a.startTime} ${a.key}`.localeCompare(`${b.sessionDate} ${b.startTime} ${b.key}`));
 
   const chosen = all.filter((d) => weeklyTimeIds.includes(d.weeklyTimeId));
   if (chosen.every((d) => d.status === "wrong_age_group")) throw new SessionRuleError(409, "This program is for a different age group than the athlete is in on these dates.", "wrong_age_group");
   if (!chosen.some((d) => ["book", "full", "already_booked"].includes(d.status))) {
-    throw new SessionRuleError(409, "No date in this period can be booked: each one is past, cancelled or for the other age group. Choose a later start date.", "no_dates");
+    throw new SessionRuleError(409, "No date in this period can be booked: each one is past, cancelled, moved or for the other age group. Choose a later start date.", "no_dates");
   }
   const content = {
     endDate,
@@ -280,8 +285,18 @@ async function planEnrollment(tx: Transaction, programId: string, { athleteId, s
 export const previewEnrollment = (programId: string, input: EnrollmentPreviewInput): Promise<EnrollmentPlan> =>
   db.transaction(async (tx) => (await planEnrollment(tx, programId, input)).plan);
 
-/** Books every date of the plan the coach saw, or writes nothing (G3, G4). The family gets one email with the dates (G6). */
-export async function enrollAthlete(programId: string, actorId: string, { planId, fullDates, ...input }: EnrollmentCreateInput): Promise<string> {
+/**
+ * Books every date of the plan the coach saw, or writes nothing (G3, G4). The family gets one email with the dates (G6).
+ * The athlete's lock does not cover a pause: one saved after the plan was checked stops the booking with
+ * needs_confirmation, and the second try answers with the new plan.
+ */
+export const enrollAthlete = (programId: string, actorId: string, input: EnrollmentCreateInput): Promise<string> =>
+  saveEnrollment(programId, actorId, input).catch((error) => {
+    if (error instanceof SessionRuleError && error.code === "needs_confirmation") return saveEnrollment(programId, actorId, input);
+    throw error;
+  });
+
+async function saveEnrollment(programId: string, actorId: string, { planId, fullDates, ...input }: EnrollmentCreateInput): Promise<string> {
   return db.transaction(async (tx) => {
     const { program, plan, weeklyTimes, timeZone, sessionIds, all } = await planEnrollment(tx, programId, input);
     if (plan.planId !== planId) throw new SessionRuleError(409, "Something changed since you saw this list. Nothing was saved. Check the new list.", "plan_changed", { plan });

@@ -31,6 +31,16 @@ describe("schemas", () => {
     expect(programCreateSchema.safeParse(program).success).toBe(false);
   });
 
+  it("refuses weekly times that are the same or overlap on one day, on the later row", () => {
+    const parse = (...times: object[]) => programFormSchema.safeParse({ ...program, weeklyTimes: times.map((t) => ({ ...time, ...t })) });
+    for (const second of [{}, { locationId: "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f" }, { startTime: "17:30", endTime: "18:30" }, { startTime: "16:00", endTime: "19:00" }]) {
+      const result = parse({}, { dayOfWeek: 4 }, second);
+      expect(result.error?.issues.map((i) => i.path), JSON.stringify(second)).toEqual([["weeklyTimes", 2, "startTime"]]);
+    }
+    expect(parse({}, { startTime: "18:00", endTime: "19:00" }, { startTime: "16:00", endTime: "17:00" }, { dayOfWeek: 3 }).success).toBe(true);
+    expect(programCreateSchema.safeParse({ ...program, publish: true, weeklyTimes: [time, time] }).success).toBe(false);
+  });
+
   it("an enrollment names each full date's answer: add, skip or another weekly time", () => {
     const input = { athleteId: ID, startDate: "2027-01-05", weeklyTimeIds: [ID], planId: "x" };
     expect(enrollmentCreateSchema.parse(input).fullDates).toEqual({});

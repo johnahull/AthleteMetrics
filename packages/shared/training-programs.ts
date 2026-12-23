@@ -18,7 +18,13 @@ export const weeklyTimeSchema = z.object({
 
 const fields = {
   name, weeks, ageGroup, shownPublicly: z.boolean(),
-  weeklyTimes: z.array(weeklyTimeSchema).min(1, "Add at least one weekly time").max(PROGRAM_WEEKLY_TIMES_MAX),
+  weeklyTimes: z.array(weeklyTimeSchema).min(1, "Add at least one weekly time").max(PROGRAM_WEEKLY_TIMES_MAX).superRefine((times, ctx) => {
+    times.forEach((t, i) => {
+      if (times.slice(0, i).some((o) => o.dayOfWeek === t.dayOfWeek && o.startTime < t.endTime && t.startTime < o.endTime)) {
+        ctx.addIssue({ code: "custom", path: [i, "startTime"], message: "This overlaps another weekly time" });
+      }
+    });
+  }),
 };
 export const programFormSchema = z.object(fields).strict();
 /** publish: false saves a draft */
@@ -95,8 +101,8 @@ export interface ProgramDetail extends ProgramView {
   enrollments: EnrollmentView[];
 }
 
-/** book: a free spot. full: the coach decides. already_booked: the coach added the athlete before. The others are skipped (G3, G5). */
-export type PlannedDateStatus = "book" | "full" | "already_booked" | "past" | "cancelled" | "wrong_age_group";
+/** book: a free spot. full: the coach decides. already_booked: the coach added the athlete before. The others are skipped (G3, G5); moved: to a day outside the enrollment. */
+export type PlannedDateStatus = "book" | "full" | "already_booked" | "past" | "cancelled" | "moved" | "wrong_age_group";
 
 export interface PlannedDate {
   /** Weekly time and week: stays the same when the date is moved */
@@ -108,6 +114,8 @@ export interface PlannedDate {
   /** The public area */
   location: string;
   status: PlannedDateStatus;
+  /** Only with status moved: the new date. sessionDate is then the date it had in the program. */
+  movedTo?: string;
 }
 
 export interface EnrollmentPlan {

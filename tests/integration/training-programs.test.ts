@@ -29,7 +29,7 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { emailService } from '../../packages/api/services/email-service';
 import { coppaService } from '../../packages/api/services/coppa-service';
-import { bookAthlete } from '../../packages/api/services/session-booking-service';
+import { bookAthlete, lockMember } from '../../packages/api/services/session-booking-service';
 import { sendNextSessionEmail } from '../../packages/api/services/session-email-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 
@@ -125,6 +125,8 @@ const activeDates = async (athlete: any) => (await bookingsOf(athlete)).filter((
 const enrollmentsOf = (athlete: any) => db.select().from(programEnrollments).where(eq(programEnrollments.athleteId, athlete.id)).orderBy(asc(programEnrollments.startDate));
 const spotsOf = (athlete: any) => db.select().from(sessionStandingSpots).where(eq(sessionStandingSpots.athleteId, athlete.id)).orderBy(asc(sessionStandingSpots.fromDate));
 const queued = () => db.select().from(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds));
+/** Time for the other request to reach the lock it waits for */
+const settle = () => new Promise((r) => setTimeout(r, 400));
 const nothingSaved = async (program: any, athlete: any) => {
   expect(await enrollmentsOf(athlete)).toEqual([]);
   expect(await spotsOf(athlete)).toEqual([]);
@@ -339,6 +341,35 @@ describe('enroll (G2, G3, G11, G12)', () => {
     expect(await sessionsOf(program)).toHaveLength(4);
   });
 
+  it('a date moved out of the period is listed as skipped, with its new date', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('first'));
+    const [first, , last] = await sessionsOf(program);
+    await db.update(trainingSessions).set({ sessionDate: '2027-01-27' }).where(eq(trainingSessions.id, last.id));
+    await db.update(trainingSessions).set({ sessionDate: '2027-01-03' }).where(eq(trainingSessions.id, first.id));
+    const athlete = await mkAthlete('second');
+    const { dates } = await plan(program, athlete);
+    expect(dates).toMatchObject([
+      { sessionDate: '2027-01-05', startTime: '17:00', status: 'moved', movedTo: '2027-01-03' }, { sessionDate: '2027-01-12', status: 'book' },
+      { sessionDate: '2027-01-19', status: 'moved', movedTo: '2027-01-27' },
+    ]);
+    expect(dates[1]).not.toHaveProperty('movedTo');
+    await enroll(program, athlete);
+    expect(await activeDates(athlete)).toEqual(['2027-01-12']);
+    // The next period does not skip it: there it is a normal date
+    const later = await plan(program, await mkAthlete('third'), { startDate: '2027-01-25' });
+    expect(list(later)).toEqual(['2027-01-26 book', '2027-01-27 book', '2027-02-02 book', '2027-02-09 book']);
+  });
+
+  it('a date moved out of the period and then cancelled is listed as cancelled', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('first'));
+    const last = (await sessionsOf(program))[2];
+    await db.update(trainingSessions).set({ sessionDate: '2027-01-27' }).where(eq(trainingSessions.id, last.id));
+    expect((await send(u.coach, 'post', `/api/sessions/${last.id}/cancel`, {})).status).toBe(200);
+    expect(list(await plan(program, await mkAthlete('second')))).toEqual(['2027-01-05 book', '2027-01-12 book', '2027-01-19 cancelled']);
+  });
+
   it('a start date in the past skips those dates without creating them', async () => {
     const program = await mkProgram();
     const athlete = await mkAthlete('retro');
@@ -436,6 +467,26 @@ describe('full dates (G4)', () => {
     const results = await Promise.all(pair.map((a, i) => save(program, a, plans[i].planId)));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(results.find((r) => r.status === 409)!.body.code).toBe('plan_changed');
+  });
+
+  it('a pause saved while the enrollment is being written: nothing is saved and the new list shows it', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('midpause');
+    await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: athlete.id });
+    const { planId } = await plan(program, athlete);
+    let saving!: Promise<any>;
+    await db.transaction(async (tx) => {
+      // The enrollment row waits for this one, after the plan was checked
+      await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.id, org)).for('update');
+      saving = save(program, athlete, planId).then((r) => r);
+      await settle();
+      await db.update(sessionAthleteSettings).set({ pausedAt: new Date() }).where(eq(sessionAthleteSettings.athleteId, athlete.id));
+    });
+    const res = await saving;
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'plan_changed', plan: { warnings: ['paused'] } });
+    await nothingSaved(program, athlete);
+    expect((await save(program, athlete, res.body.plan.planId)).status).toBe(201);
   });
 
   it('a plan made for another athlete or start date is refused', async () => {
@@ -666,6 +717,35 @@ describe('leaving and consent (B5, B11)', () => {
     expect([201, 404]).toContain(saved.status);
     expect((await enrollmentsOf(athlete)).every((e) => e.endReason === 'left_organization')).toBe(true);
     expect(await activeDates(athlete)).toEqual([]);
+  });
+
+  it('an admin who removes a member during a booking waits for it, and does not deadlock', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('starter'));
+    const [session] = await sessionsOf(program);
+    const second = await mkUser('admin2');
+    await join(second.id, org, 'org_admin');
+    const athlete = await mkAthlete('removed');
+    let removal!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      // The order of enrollAthlete and bookAthlete: the athlete first, then rows that point to the organization
+      await lockMember(tx, org, athlete.id);
+      removal = storage.removeUserFromOrganization(athlete.id, org, true, second.id);
+      removal.catch(() => undefined);
+      await settle();
+      await bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } });
+    });
+    await removal;
+    expect(await bookingsOf(athlete)).toMatchObject([{ status: 'ended', endReason: 'left_organization' }]);
+  });
+
+  it('two admins who remove each other at the same time leave one admin', async () => {
+    const third = await mkOrg('admins');
+    const admins = [await mkUser('ad1'), await mkUser('ad2')];
+    for (const a of admins) await join(a.id, third, 'org_admin');
+    const results = await Promise.allSettled(admins.map((a) => storage.removeUserFromOrganization(a.id, third, true)));
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await db.select().from(userOrganizations).where(eq(userOrganizations.organizationId, third))).toHaveLength(1);
   });
 
   it('after leaving, the athlete can be enrolled again the same day', async () => {

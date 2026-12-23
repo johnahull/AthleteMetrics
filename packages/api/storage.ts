@@ -1748,11 +1748,12 @@ export class DatabaseStorage implements IStorage {
 
     // Transaction with admin count validation to prevent race conditions (TOCTOU protection)
     await db.transaction(async (tx: any) => {
-      // 1. Lock organization row to prevent concurrent admin removals
+      // 1. Lock organization row to prevent concurrent admin removals. Not FOR UPDATE: that also blocks the foreign key
+      // check of a session booking, which holds the membership this waits for (a deadlock)
       await tx.select()
         .from(organizations)
         .where(eq(organizations.id, organizationId))
-        .for('update');
+        .for('no key update');
 
       // 2. Get current admin count atomically within transaction
       const orgUsers = await tx.select()

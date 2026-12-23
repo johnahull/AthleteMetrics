@@ -16,7 +16,7 @@ import { useEnroll, usePreviewEnrollment } from "@/lib/training-programs-api";
 import { WARNING } from "./AddAthleteDialog";
 import { AthleteList, type ChosenAthlete } from "./AthleteList";
 
-const SKIPPED: Partial<Record<PlannedDateStatus, string>> = { past: "past", cancelled: "cancelled", wrong_age_group: "other age group on that date" };
+const SKIPPED: Partial<Record<PlannedDateStatus, string>> = { past: "past", cancelled: "cancelled", moved: "moved to", wrong_age_group: "other age group on that date" };
 const when = (d: PlannedDate) => `${day(d.sessionDate, "EEE, MMM d")}, ${clock(d.startTime)}`;
 
 type Refusal = Pick<ApiError, "message"> & { code?: string };
@@ -127,7 +127,7 @@ function EnrollSteps({ program, onDone }: { program: ProgramDetail; onDone: () =
         </section>
       )}
       <DateList title="Dates to book" dates={plan.dates.filter((d) => d.status === "book" || d.status === "already_booked")} note={(d) => (d.status === "already_booked" ? "already booked" : undefined)} />
-      <DateList title="Skipped, not made up" dates={plan.dates.filter((d) => SKIPPED[d.status])} note={(d) => SKIPPED[d.status]} />
+      <DateList title="Skipped, not made up" dates={plan.dates.filter((d) => SKIPPED[d.status])} note={(d) => (d.movedTo ? `${SKIPPED.moved} ${day(d.movedTo, "EEE, MMM d")}` : SKIPPED[d.status])} />
       <p className="text-sm text-muted-foreground">
         {plan.missingWaiver && "No waiver is on file. "}The family gets one email with the dates, if their address is verified.
       </p>

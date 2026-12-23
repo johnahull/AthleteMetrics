@@ -53,11 +53,11 @@ beforeEach(() => {
 describe("EnrollDialog", () => {
   it("shows every date, what is skipped and why, and saves only after the confirmation", async () => {
     await openPlan(plan({
-      dates: [date("2027-01-05", "past"), date("2027-01-12", "cancelled"), date("2027-01-19", "book"), date("2027-01-26", "wrong_age_group"), date("2027-02-02", "already_booked")], missingWaiver: true,
+      dates: [date("2027-01-05", "past"), date("2027-01-12", "cancelled"), date("2027-01-19", "book"), date("2027-01-26", "wrong_age_group"), date("2027-02-02", "already_booked"), { ...date("2027-02-09", "moved"), movedTo: "2027-02-20" }], missingWaiver: true,
     }));
     expect(await screen.findByText("Dates to book (2)")).toBeInTheDocument();
-    expect(screen.getByText("Skipped, not made up (3)")).toBeInTheDocument();
-    for (const text of [/Tue, Jan 5, 5:00 PM.*past/, /Tue, Jan 12, 5:00 PM.*cancelled/, /Tue, Jan 26.*other age group/, /Tue, Feb 2.*already booked/]) {
+    expect(screen.getByText("Skipped, not made up (4)")).toBeInTheDocument();
+    for (const text of [/Tue, Jan 5, 5:00 PM.*past/, /Tue, Jan 12, 5:00 PM.*cancelled/, /Tue, Jan 26.*other age group/, /Tue, Feb 2.*already booked/, /Tue, Feb 9, 5:00 PM: moved to Sat, Feb 20/]) {
       expect(screen.getAllByRole("listitem").some((li) => text.test(li.textContent!)), String(text)).toBe(true);
     }
     expect(screen.getByText(/no waiver is on file/i)).toBeInTheDocument();
