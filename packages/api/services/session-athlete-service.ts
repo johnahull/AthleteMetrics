@@ -2,7 +2,7 @@
  * Pause, coach-set group, waiver marks and safety info of an athlete in one organization (AM-FEAT-038).
  *
  * The caller has already been authorized (routes/session-athlete-routes.ts). Pause, group and waiver changes write
- * session_history in the same transaction; it never holds a name, a copy location, an emergency contact or medical notes.
+ * session_history in the same transaction; it never holds a name, a copy location or an emergency contact.
  */
 
 import { and, desc, eq, isNull, type SQL } from "drizzle-orm";
@@ -225,7 +225,6 @@ export async function getSafetyInfo(athlete: SessionAthlete): Promise<SafetyInfo
   return {
     emergencyContactName: row?.emergencyContactName ?? null,
     emergencyContactPhone: row?.emergencyContactPhone ?? null,
-    medicalNotes: row?.medicalNotes ?? null,
     updatedAt: row?.updatedAt.toISOString() ?? null,
   };
 }
@@ -233,7 +232,7 @@ export async function getSafetyInfo(athlete: SessionAthlete): Promise<SafetyInfo
 /** Nothing new is collected about a child whose parent revoked or denied consent */
 export const isConsentRevoked = (athlete: SessionAthlete): boolean => athlete.coppaStatus === "consent_revoked";
 
-/** expectedUpdatedAt is what the caller loaded, so a parent and a coach never silently replace each other's notes */
+/** expectedUpdatedAt is what the caller loaded, so a parent and a coach never silently replace each other's changes */
 export async function saveSafetyInfo(member: SessionAthlete, input: SafetyInfoInput, expectedUpdatedAt: string | null, actorId: string): Promise<void> {
   await db.transaction(async (tx) => {
     const athlete = await lockAthlete(tx, member);

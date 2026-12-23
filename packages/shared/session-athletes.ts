@@ -7,8 +7,6 @@ import { SESSION_PHONE_MAX, SESSION_TEXT_MAX, isPhoneNumber, optionalText } from
 
 /** One athlete in one organization's session schedule (AM-FEAT-038): pause, waiver marks and safety info. */
 
-export const MEDICAL_NOTES_MAX = 2000;
-
 export type SessionAgeGroup = (typeof sessionAgeGroupEnum)[number];
 export type SessionClearance = "cleared" | "paused" | "needs_consent" | "needs_age_group";
 /** What decides whether an athlete was an adult on a date */
@@ -75,7 +73,6 @@ export const waiverMarkSchema = z.object({
 export const safetyInfoSchema = z.object({
   emergencyContactName: optionalText(SESSION_TEXT_MAX),
   emergencyContactPhone: optionalText(SESSION_PHONE_MAX, isPhoneNumber, "Enter a phone number"),
-  medicalNotes: optionalText(MEDICAL_NOTES_MAX),
 }).strict().superRefine((v, ctx) => {
   if (v.emergencyContactName && !v.emergencyContactPhone) ctx.addIssue({ code: "custom", path: ["emergencyContactPhone"], message: "Enter the contact's phone number" });
   if (v.emergencyContactPhone && !v.emergencyContactName) ctx.addIssue({ code: "custom", path: ["emergencyContactName"], message: "Enter the contact's name" });

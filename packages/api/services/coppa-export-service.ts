@@ -160,7 +160,7 @@ export interface ExportBundle {
     createdAt: Date;
     updatedAt: Date;
   }>;
-  /** Session bookings, attendance, programs, pause, emergency contact, medical notes and waivers, every organization (AM-FEAT-038) */
+  /** Session bookings, attendance, programs, pause, emergency contact and waivers, every organization (AM-FEAT-038) */
   sessionData: AthleteSessionExport;
 }
 

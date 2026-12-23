@@ -102,7 +102,7 @@ const seedAll = async (organizationId: string, athleteId: string) => {
   });
   await db.insert(sessionAthleteSettings).values({ organizationId, athleteId, pausedAt: new Date(), pausedBy: coach, coachSetGroup: 'youth' });
   await db.insert(athleteSafetyInfo).values({
-    organizationId, athleteId, emergencyContactName: 'Pat', emergencyContactPhone: '555-0100', medicalNotes: 'Asthma',
+    organizationId, athleteId, emergencyContactName: 'Pat', emergencyContactPhone: '555-0100',
   });
   await db.insert(waiverRecords).values({
     organizationId, athleteId, signerName: 'Pat', signedOn: '2027-01-02', waiverVersion: 1, copyLocation: 'Drive', markedBy: coach,
@@ -379,7 +379,7 @@ describe('COPPA export and deletion', () => {
     expect(sessionData.weeklyTimes[0]).toMatchObject({ dayOfWeek: 2, startTime: '17:00:00' });
     expect(sessionData.history).toHaveLength(2);
     expect(sessionData.settings).toHaveLength(2);
-    expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', medicalNotes: 'Asthma' });
+    expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', emergencyContactPhone: '555-0100' });
     expect(sessionData.waivers[0]).toMatchObject({ signerName: 'Pat', waiverVersion: 1 });
     expect(sessionData.emails).toHaveLength(2);
     expect(JSON.stringify(sessionData)).not.toContain('SECRET-TOKEN');
@@ -556,15 +556,15 @@ describe('profile merge', () => {
     expect((await rows(athleteSafetyInfo, dst))[0]).toMatchObject(contact(expected));
   });
 
-  it('stays paused when either profile was paused, and combines safety info without mixing two contacts', async () => {
+  it('stays paused when either profile was paused, and keeps the complete emergency contact without mixing two', async () => {
     const { src, dst, merge } = await pair();
     await db.insert(sessionAthleteSettings).values([
       { organizationId: orgA, athleteId: src, pausedAt: new Date(), pausedBy: coach, coachSetGroup: 'youth' },
       { organizationId: orgA, athleteId: dst },
     ]);
     await db.insert(athleteSafetyInfo).values([
-      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Asthma' },
-      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target', medicalNotes: 'Peanut allergy' },
+      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101' },
+      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target' },
     ]);
     await merge();
     const [settings, ...moreSettings] = await rows(sessionAthleteSettings, dst);
@@ -573,21 +573,19 @@ describe('profile merge', () => {
     const [safety, ...moreSafety] = await rows(athleteSafetyInfo, dst);
     expect(moreSafety).toEqual([]);
     expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101' }); // the only complete contact
-    expect(safety.medicalNotes).toContain('Peanut allergy');
-    expect(safety.medicalNotes).toContain('Asthma');
   });
 
   it('a form opened on either profile before the merge is stale after it', async () => {
     const { src, dst, merge } = await pair();
     const later = new Date(Date.now() + 60_000);
     await db.insert(athleteSafetyInfo).values([
-      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Asthma', updatedAt: later },
-      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target', medicalNotes: 'Peanut allergy' },
+      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', updatedAt: later },
+      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target' },
     ]);
     await merge();
     const [safety] = await rows(athleteSafetyInfo, dst);
     expect(safety.updatedAt.getTime()).toBeGreaterThan(later.getTime());
-    // The values that form would have overwritten: the complete contact and both notes
-    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Peanut allergy\n\n---\n\nAsthma' });
+    // The values that form would have overwritten: the complete contact
+    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101' });
   });
 });

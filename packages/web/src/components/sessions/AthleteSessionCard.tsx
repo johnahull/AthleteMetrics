@@ -62,7 +62,7 @@ function StatusSection({ organizationId, athleteId, coach }: {
 /**
  * An athlete's session status, waivers and safety info, one block per organization with Sessions on (AM-FEAT-038).
  * The server decides what the viewer gets: a coach everything, the athlete and a linked parent only the safety info.
- * Shows nothing when it refuses (404), and an error when loading fails, so a missing allergy is never overlooked.
+ * Shows nothing when it refuses (404), and an error when loading fails, so a missing emergency contact is never taken for none.
  */
 export function AthleteSessionCard({ athleteId, className }: { athleteId: string; className?: string }) {
   const { data, error } = useSessionInfo(athleteId);
@@ -70,16 +70,17 @@ export function AthleteSessionCard({ athleteId, className }: { athleteId: string
   if (!data && error && (error as ApiError).status !== 404) {
     return (
       <Alert variant="destructive" className={className}>
-        <AlertDescription>The session and safety information could not be loaded. Reload the page to try again.</AlertDescription>
+        <AlertDescription>The session information and emergency contact could not be loaded. Reload the page to try again.</AlertDescription>
       </Alert>
     );
   }
   if (!organizations?.length) return null;
+  const hasCoachView = organizations.some((o) => o.coach);
 
   return (
     <Card className={className} data-testid="athlete-session-card">
       <CardHeader>
-        <CardTitle>{organizations.some((o) => o.coach) ? "Sessions" : "Safety information"}</CardTitle>
+        <CardTitle>{hasCoachView ? "Sessions" : "Emergency contact"}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         {organizations.map(({ organizationId, organizationName, coach, safety }) => (
@@ -87,7 +88,7 @@ export function AthleteSessionCard({ athleteId, className }: { athleteId: string
             {organizations.length > 1 && <h3 className="font-semibold">{organizationName}</h3>}
             {coach && <StatusSection organizationId={organizationId} athleteId={athleteId} coach={coach} />}
             {coach && <WaiverSection organizationId={organizationId} athleteId={athleteId} coach={coach} />}
-            {safety && <SafetyInfoSection organizationId={organizationId} athleteId={athleteId} safety={safety} />}
+            {safety && <SafetyInfoSection organizationId={organizationId} athleteId={athleteId} safety={safety} hideHeading={!hasCoachView} />}
           </div>
         ))}
       </CardContent>

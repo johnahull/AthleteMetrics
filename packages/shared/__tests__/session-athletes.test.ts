@@ -72,16 +72,17 @@ describe("isWaiverOnFile", () => {
 });
 
 describe("safetyInfoSchema", () => {
-  it("trims, turns blanks into null, and keeps line breaks in the medical notes", () => {
-    expect(safetyInfoSchema.parse({ emergencyContactName: " Pat ", emergencyContactPhone: " 512-555-0100", medicalNotes: "Asthma\nInhaler in bag " }))
-      .toEqual({ emergencyContactName: "Pat", emergencyContactPhone: "512-555-0100", medicalNotes: "Asthma\nInhaler in bag" });
-    expect(safetyInfoSchema.parse({ emergencyContactName: "", emergencyContactPhone: " ", medicalNotes: null }))
-      .toEqual({ emergencyContactName: null, emergencyContactPhone: null, medicalNotes: null });
+  it("trims, turns blanks into null, and refuses any other field", () => {
+    expect(safetyInfoSchema.parse({ emergencyContactName: " Pat ", emergencyContactPhone: " 512-555-0100" }))
+      .toEqual({ emergencyContactName: "Pat", emergencyContactPhone: "512-555-0100" });
+    expect(safetyInfoSchema.parse({ emergencyContactName: "", emergencyContactPhone: " " }))
+      .toEqual({ emergencyContactName: null, emergencyContactPhone: null });
+    expect(safetyInfoSchema.safeParse({ emergencyContactName: null, emergencyContactPhone: null, medicalNotes: "x" }).success).toBe(false);
   });
 
   it("needs the contact's name and phone together, and a real phone number", () => {
     const parse = (name: string | null, phone: string | null) =>
-      safetyInfoSchema.safeParse({ emergencyContactName: name, emergencyContactPhone: phone, medicalNotes: null });
+      safetyInfoSchema.safeParse({ emergencyContactName: name, emergencyContactPhone: phone });
     expect(parse("Pat", null).error?.issues[0].path).toEqual(["emergencyContactPhone"]);
     expect(parse(null, "512-555-0100").error?.issues[0].path).toEqual(["emergencyContactName"]);
     expect(parse("Pat", "call me").success).toBe(false);
