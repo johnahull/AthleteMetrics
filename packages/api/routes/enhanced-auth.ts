@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { verifyUserPassword } from '../auth/pending-password';
 import { COPPA_LOGIN_BLOCKED_STATUSES } from '@shared/coppa-utils';
 import { storage } from '../storage';
@@ -8,7 +8,7 @@ import { RoleManager } from '../auth/role-manager';
 import { requirePermission } from '../permissions/index';
 import { requireAuth } from '../middleware';
 import { regenerateSession, saveSession } from '../lib/session-helpers';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { z } from 'zod';
 import { resolveGateDecision } from '../middleware/profile-completion-gate';
@@ -37,6 +37,25 @@ const changePasswordLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
+});
+
+// A verification email goes to whatever address the account claims, which can be a stranger's: a limit per account, and
+// one per address for somebody with several accounts.
+const verificationEmailLimit = {
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  message: { success: false, message: 'Too many verification emails, please try again in an hour' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req: Request) => shouldSkipRateLimiting(req, 'auth'),
+};
+const verificationEmailPerAccount = rateLimit({
+  ...verificationEmailLimit,
+  keyGenerator: (req) => req.session?.user?.id ?? ipKeyGenerator(req.ip ?? 'unknown'),
+});
+const verificationEmailPerAddress = rateLimit({
+  ...verificationEmailLimit,
+  keyGenerator: (_req, res) => res.locals.verificationEmail.trim().toLowerCase(),
 });
 
 const router = Router();
@@ -366,7 +385,7 @@ router.post('/change-password', changePasswordLimiter, requireAuth, async (req: 
 });
 
 // Email verification request
-router.post('/request-email-verification', requireAuth, async (req: Request, res: Response) => {
+router.post('/request-email-verification', requireAuth, verificationEmailPerAccount, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -375,9 +394,6 @@ router.post('/request-email-verification', requireAuth, async (req: Request, res
         message: 'Authentication required'
       });
     }
-
-    const ipAddress = req.ip || req.connection.remoteAddress || '0.0.0.0';
-    const userAgent = req.get('User-Agent');
 
     // Only an address of the signed-in account: the token is for this account and is emailed to the address.
     const account = await storage.getUser(user.id);
@@ -392,12 +408,22 @@ router.post('/request-email-verification', requireAuth, async (req: Request, res
         message: 'Choose an email address of your own account'
       });
     }
-
+    res.locals.verificationEmail = email;
+    return next();
+  } catch (error) {
+    console.error('Email verification request error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+}, verificationEmailPerAddress, async (req: Request, res: Response) => {
+  try {
     const result = await PasswordResetService.requestEmailVerification(
-      user.id,
-      email,
-      ipAddress,
-      userAgent
+      req.session.user!.id,
+      res.locals.verificationEmail,
+      req.ip || req.connection.remoteAddress || '0.0.0.0',
+      req.get('User-Agent')
     );
     
     return res.status(200).json(result);

@@ -76,6 +76,8 @@
 > 0200 (`signed_by_guardian`, `voided_at`, `voided_by` on `waiver_records`, AM-FEAT-038 PR 6; idempotent; `_down` drops the columns, so voided waivers would count again, and forgets the tracking row) is provisional: renumber at merge if another branch lands 0200 first (file, `_down`, tests `0199-session-tables` and `0200-waiver-void`, tracking row, this line). Needs 0199.
 
 > 0201 (`session_cancel_tokens`: the SHA-256 hash of every cancel link in a session email, AM-FEAT-038 PR 8; CASCADE on booking and outbox row delete; idempotent; `_down` drops the table, so links already sent stop working, and forgets the tracking row; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0201 first (file, `_down`, tests `0199-session-tables` and `0201-session-cancel-tokens`, tracking row, this line). Needs 0199.
+>
+> 0202 (`account_linking_tokens.provider_email_verified`: whether Google or Apple vouched for the address, AM-FEAT-038 PR 8; default false; idempotent; `_down` drops the column) is provisional: renumber at merge if another branch lands 0202 first (file, `_down`, test `0202-linking-token-email-verified`, tracking row, this line).
 
 ## Current State (2025-10-30)
 

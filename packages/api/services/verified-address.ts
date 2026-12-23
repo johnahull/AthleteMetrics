@@ -1,11 +1,12 @@
 /**
  * Which address a person has proven to control (AM-FEAT-038). users.isEmailVerified belongs to the account and stays
  * true when the address changes, so it is not proof of an address. The proof is the record of what was sent to it.
+ * An accepted invitation is no proof either: whoever invites can see most links.
  */
 
 import { and, eq, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { emailVerificationTokens, invitations, parentalConsents, users } from "@shared/schema";
+import { emailVerificationTokens, parentalConsents, users } from "@shared/schema";
 
 const is = (column: unknown, address: string): SQL => sql`lower(trim(${column})) = ${address}`;
 
@@ -16,9 +17,6 @@ const accountProves = (address: string) => and(
   or(
     sql`EXISTS (SELECT 1 FROM ${emailVerificationTokens} WHERE ${emailVerificationTokens.userId} = ${users.id} AND ${emailVerificationTokens.isUsed} AND ${is(emailVerificationTokens.email, address)})`,
     and(eq(users.oauthEmailVerified, true), is(users.oauthEmail, address)),
-    // An accepted parent invitation verifies the account only when its link went to the mailbox alone (PR #926)
-    and(eq(users.isEmailVerified, true), sql`EXISTS (SELECT 1 FROM ${invitations} WHERE ${invitations.acceptedBy} = ${users.id}
-      AND ${invitations.role} = 'parent' AND ${invitations.emailSent} AND ${is(invitations.email, address)})`),
   ),
 );
 

@@ -275,6 +275,7 @@ export class OAuthService extends BaseService {
       provider: profile.provider,
       providerId: profile.providerId,
       providerEmail: profile.email,
+      providerEmailVerified: profile.emailVerified === true,
       expiresAt,
       failedAttempts: 0,
     });
@@ -316,7 +317,7 @@ export class OAuthService extends BaseService {
         appleId: linkingToken.provider === 'apple' ? linkingToken.providerId : undefined,
         oauthProvider: linkingToken.provider,
         oauthEmail: linkingToken.providerEmail,
-        oauthEmailVerified: true,
+        oauthEmailVerified: linkingToken.providerEmailVerified,
         accountLinkedAt: new Date(),
         ...(claimsPendingAccount ? { isActive: true } : {}),
       });

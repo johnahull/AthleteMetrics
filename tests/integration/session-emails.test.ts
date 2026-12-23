@@ -342,19 +342,49 @@ describe('only verified addresses', () => {
     expect(await mailedTo(child)).toEqual([]);
   });
 
-  it('a parent address: by an emailed invitation whose acceptance verified the account (PR #926)', async () => {
-    const parent = await mkUser('invited', { proven: false });
-    const child = await mkAthlete('invitedchild', { emails: [], parentEmail: 'invited@example.com' });
+  it('an accepted invitation is no proof: the account can be verified for another address', async () => {
+    const forger = await mkUser('forger', { proven: false, emails: ['victim@example.com', 'forger@example.com'] });
+    await prove(forger.id, 'forger@example.com');
+    const child = await mkAthlete('invitedchild', { emails: [], parentEmail: 'victim@example.com' });
     await db.insert(invitations).values({
-      email: 'Invited@example.com', organizationId: org, role: 'parent', playerId: child.id, token: crypto.randomUUID(), isUsed: true, emailSent: true, acceptedBy: parent.id,
+      email: 'victim@example.com', organizationId: org, role: 'parent', playerId: child.id, token: crypto.randomUUID(), isUsed: true, emailSent: true, acceptedBy: forger.id,
       acceptedAt: new Date(), expiresAt: new Date('2028-01-01'),
     });
-    expect(await mailedTo(child)).toEqual(['invited@example.com']);
-    await db.update(users).set({ isEmailVerified: false }).where(eq(users.id, parent.id));
-    expect(await mailedTo(child)).toEqual([]); // accepted before #926: the inviter saw the link too
-    await db.update(users).set({ isEmailVerified: true }).where(eq(users.id, parent.id));
-    await db.update(invitations).set({ emailSent: false }).where(eq(invitations.acceptedBy, parent.id));
     expect(await mailedTo(child)).toEqual([]);
+  });
+});
+
+describe('asking for a verification email', () => {
+  const ask = (who: any, email?: string) => send(who, 'post', '/api/enhanced-auth/request-email-verification', { email });
+  const mail = vi.spyOn(emailService, 'sendEmailVerification');
+  const limited = async (run: () => Promise<void>) => {
+    mail.mockReset().mockResolvedValue(true);
+    limits.on = true;
+    try { await run(); } finally { limits.on = false; }
+  };
+
+  it('5 per hour for one account, whatever the address', async () => {
+    const who = await mkUser('asker', { emails: ['asker1@example.com', 'asker2@example.com'] });
+    const other = await mkUser('asker3');
+    await ask(who); // signs in before the limits are on
+    await ask(other);
+    await limited(async () => {
+      for (let i = 0; i < 5; i++) expect((await ask(who, `asker${1 + (i % 2)}@example.com`)).status).toBe(200);
+      expect((await ask(who, 'asker2@example.com')).status).toBe(429);
+      expect((await ask(other)).status).toBe(200);
+      expect(mail).toHaveBeenCalledTimes(6);
+    });
+  });
+
+  it('5 per hour to one address, from however many accounts', async () => {
+    const accounts = await Promise.all(['a', 'b', 'c'].map((n) => mkUser(`flood${n}`, { emails: [n === 'a' ? 'Stranger@example.com' : 'stranger@example.com'] })));
+    for (const account of accounts) await ask(account);
+    await limited(async () => {
+      const statuses: number[] = [];
+      for (const account of accounts) for (let i = 0; i < 2; i++) statuses.push((await ask(account)).status);
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+      expect(mail).toHaveBeenCalledTimes(5);
+    });
   });
 });
 
