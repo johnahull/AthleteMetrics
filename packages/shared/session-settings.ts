@@ -14,7 +14,7 @@ export const SESSION_MESSAGE_DEFAULTS = {
   messageEmpty: "New sessions are posted here. Start with an evaluation.",
 };
 
-function isHttpUrl(value: string): boolean {
+export function isHttpUrl(value: string): boolean {
   // The "//" is checked too: "https:example.com" parses, but a browser treats it as a relative link
   if (!/^https?:\/\//i.test(value)) return false;
   try {

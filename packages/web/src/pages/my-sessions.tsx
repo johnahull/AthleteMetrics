@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import type { FamilyAthlete, FamilyBooking, FamilyOutcome } from "@shared/family-sessions";
 import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
+import { MapLink } from "@/components/sessions/MapLink";
 import { useCancelSpot } from "@/components/sessions/useCancelSpot";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ function BookingRow({ booking: b, athlete, past, onCancel, cancelling }: { booki
         <p className="break-words font-medium">
           {past ? b.name : <Link href={`/my-sessions/${b.sessionId}`} className="underline underline-offset-4">{b.name}</Link>}
         </p>
-        <p className="break-words text-sm text-muted-foreground">{b.organizationName} · {past ? b.area : b.address ?? b.area}</p>
+        <p className="break-words text-sm text-muted-foreground">{b.organizationName} · {past ? b.area : b.address ?? b.area}{!past && <MapLink area={b.area} url={b.mapUrl} />}</p>
         <Badge variant={b.outcome === "session_cancelled" ? "destructive" : "outline"}>{LABELS[b.outcome]}</Badge>
       </div>
       {b.canCancel && (

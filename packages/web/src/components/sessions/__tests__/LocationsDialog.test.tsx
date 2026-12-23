@@ -10,7 +10,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const austin = { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false };
+const austin = { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const open = async () => {
   render(<QueryClientProvider client={new QueryClient()}><LocationsDialog organizationId="o1" /></QueryClientProvider>);
   await userEvent.click(screen.getByRole("button", { name: "Manage locations" }));
@@ -33,7 +33,7 @@ describe("LocationsDialog", () => {
     await userEvent.clear(address);
     await userEvent.type(address, "2 Track Rd");
     await userEvent.click(screen.getByRole("button", { name: "Save location" }));
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/session-locations/l1", { publicArea: "Austin", address: "2 Track Rd" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/session-locations/l1", { publicArea: "Austin", address: "2 Track Rd", mapUrl: null }));
     // Back to adding
     expect(await screen.findByRole("button", { name: "Add location" })).toBeInTheDocument();
   });
@@ -46,11 +46,35 @@ describe("LocationsDialog", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/session-locations/l1/retire", {}));
   });
 
-  it("needs both fields", async () => {
+  it("needs a public area, and an address or a map link", async () => {
     await open();
     await userEvent.click(screen.getByRole("button", { name: "Add location" }));
     expect(await screen.findByText("Enter the public area")).toBeInTheDocument();
-    expect(screen.getByText("Enter the address")).toBeInTheDocument();
+    expect(screen.getByText("Enter an address, a map link, or both")).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("adds a location with only a map link", async () => {
+    await open();
+    await userEvent.type(screen.getByLabelText("Public area"), "Waco");
+    await userEvent.type(screen.getByLabelText("Map link"), "maps.example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Add location" }));
+    expect(await screen.findByText(/starts with https:/)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText("Map link"));
+    await userEvent.type(screen.getByLabelText("Map link"), "https://maps.example.com/waco");
+    await userEvent.click(screen.getByRole("button", { name: "Add location" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/session-locations", { publicArea: "Waco", address: null, mapUrl: "https://maps.example.com/waco" }));
+  });
+
+  it("shows the map link of a location without an address, and puts it in the form", async () => {
+    const mapUrl = "https://maps.example.com/waco";
+    api.get.mockResolvedValue([austin, { id: "l2", publicArea: "Waco", address: null, mapUrl, retired: false }]);
+    await open();
+    const link = screen.getByRole("link", { name: "Map of Waco" });
+    expect(link).toHaveAttribute("href", mapUrl);
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await userEvent.click(screen.getByRole("button", { name: `Edit Waco, ${mapUrl}` }));
+    expect(screen.getByLabelText("Map link")).toHaveValue(mapUrl);
+    expect(screen.getByLabelText("Address")).toHaveValue("");
   });
 });

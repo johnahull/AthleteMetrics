@@ -12,7 +12,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const location = { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false };
+const location = { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const program: ProgramDetail = {
   id: "p1", organizationId: "o1", name: "Founding", weeks: 3, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago", enrollments: [], cancelledDates: [],
   weeklyTimes: [

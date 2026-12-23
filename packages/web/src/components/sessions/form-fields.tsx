@@ -4,7 +4,7 @@ import { SESSION_SPOTS_MAX, type SessionLocationView } from "@shared/training-se
 import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { weekday } from "@/lib/session-format";
+import { locationName, weekday } from "@/lib/session-format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** Fields of the session form and the program form (AM-FEAT-038) */
@@ -69,7 +69,7 @@ export function LocationField<T extends FieldValues>({ control, name, options, d
             <SelectTrigger ref={field.ref} onBlur={field.onBlur}><SelectValue placeholder="Select a location" /></SelectTrigger>
           </FormControl>
           <SelectContent>
-            {options.map((l) => <SelectItem key={l.id} value={l.id}>{l.publicArea}, {l.address}{l.retired && " (retired)"}</SelectItem>)}
+            {options.map((l) => <SelectItem key={l.id} value={l.id}>{locationName(l)}{l.retired && " (retired)"}</SelectItem>)}
           </SelectContent>
         </Select>
         {description && <FormDescription>{description}</FormDescription>}

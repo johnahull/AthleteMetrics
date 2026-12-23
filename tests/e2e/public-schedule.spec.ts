@@ -58,7 +58,7 @@ test('a visitor reads the schedule, signs in from a session and books it', async
 
   try {
     await saveSettings(on);
-    const locationId = (await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd, Austin, TX' })).id;
+    const locationId = (await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd, Austin, TX', mapUrl: null })).id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const mkSession = async (name: string, over: object = {}) => (await post(`/api/organizations/${org.id}/sessions`, {
       name: `${name} ${tag}`, focus: 'First three steps', ageGroup: 'adult', locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,

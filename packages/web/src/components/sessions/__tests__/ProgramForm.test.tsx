@@ -12,7 +12,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const L1 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
 const L2 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f";
-const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", retired: false };
+const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const program: ProgramView = {
   id: "p1", organizationId: "o1", name: "Founding", weeks: 8, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago",
   weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "t1" }], enrolledCount: 0, everEnrolled: false, updatedAt: "2027-01-01T00:00:00.000Z",

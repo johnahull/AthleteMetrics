@@ -67,6 +67,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     session: trainingSessions,
     area: sessionLocations.publicArea,
     address: sessionLocations.address,
+    mapUrl: sessionLocations.mapUrl,
     full: sql<boolean>`(SELECT count(*) FROM session_bookings b WHERE b.session_id = ${trainingSessions.id} AND b.status = 'active') >= ${trainingSessions.spots}`,
   })
     .from(trainingSessions).innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -90,7 +91,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     onFile.set(organizationId, await waiversOnFile(db, organizationId, athletes.filter((a) => a.organizationId === organizationId)));
   }
 
-  return rows.map(({ session: s, area, address, full }) => {
+  return rows.map(({ session: s, area, address, mapUrl, full }) => {
     const places = athletes.filter((a) => a.organizationId === s.organizationId).flatMap((athlete): FamilyPlace[] => {
       const booking = bookings.find((b) => b.sessionId === s.id && b.athleteId === athlete.id);
       const active = booking?.status === "active";
@@ -102,9 +103,10 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
         needsWaiver: active && !onFile.get(s.organizationId)!.has(athlete.id),
       }];
     });
+    const isBooked = places.some((p) => p.bookingId);
     return {
       id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ...when(s), startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(),
-      area, address: places.some((p) => p.bookingId) ? address : null, availability: availabilityOf(s, full), places,
+      area, address: isBooked ? address : null, mapUrl: isBooked ? mapUrl : null, availability: availabilityOf(s, full), places,
     };
   });
 }
@@ -139,6 +141,7 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
     organizationName: organizations.name,
     area: sessionLocations.publicArea,
     address: sessionLocations.address,
+    mapUrl: sessionLocations.mapUrl,
     anyoneCheckedIn: sql<boolean>`EXISTS (SELECT 1 FROM session_bookings o WHERE o.session_id = ${trainingSessions.id} AND o.checked_in_at IS NOT NULL)`,
   })
     .from(sessionBookings)
@@ -155,8 +158,8 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
 
   const now = new Date();
   rows.sort((a, b) => a.session.startsAt.getTime() - b.session.startsAt.getTime() || a.session.id.localeCompare(b.session.id));
-  const view = ({ booking: b, session: s, organizationName, area, address, anyoneCheckedIn }: (typeof rows)[number]): FamilyBooking => ({
-    bookingId: b.id, sessionId: s.id, organizationName, name: s.name, ...when(s), area, address: b.status === "active" ? address : null,
+  const view = ({ booking: b, session: s, organizationName, area, address, mapUrl, anyoneCheckedIn }: (typeof rows)[number]): FamilyBooking => ({
+    bookingId: b.id, sessionId: s.id, organizationName, name: s.name, ...when(s), area, address: b.status === "active" ? address : null, mapUrl: b.status === "active" ? mapUrl : null,
     outcome: familyOutcome(attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt })),
     coachAssigned: s.bookingMode !== "open", canCancel: canCancel(s, b),
   });

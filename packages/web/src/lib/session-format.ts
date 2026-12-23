@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import type { SessionLocationView } from "@shared/training-sessions";
 import { TIMEZONES } from "@/lib/timezones";
 import { toCalendarDate } from "@/utils/date-utils";
 
@@ -12,6 +13,9 @@ export const zoneName = (zone: string) => TIMEZONES.find((tz) => tz.value === zo
 
 /** " (Central Time)" when the viewer's device is in another zone, else nothing */
 export const zoneNote = (zone: string) => (Intl.DateTimeFormat().resolvedOptions().timeZone === zone ? "" : ` (${zoneName(zone)})`);
+
+/** A saved location in one line, for coaches */
+export const locationName = (l: SessionLocationView) => `${l.publicArea}, ${l.address ?? l.mapUrl}`;
 
 /** An instant as a clock time in the session's zone, with the date when asked */
 export const instantIn = (instant: string, timeZone: string, withDate = false) =>

@@ -40,14 +40,16 @@ export const sessionLocations = pgTable("session_locations", {
   organizationId: organizationId(),
   // Shown to everyone; no more exact than a city (P4)
   publicArea: text("public_area").notNull(),
-  // Shown only after booking (B8)
-  address: text("address").notNull(),
+  // Shown only after booking (B8), the map link too; a location has at least one of them
+  address: text("address"),
+  mapUrl: text("map_url"),
   retiredAt: instant("retired_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => ({
   idOrgUnique: unique("session_locations_id_org_unique").on(table.id, table.organizationId),
   orgIdx: index("session_locations_org_idx").on(table.organizationId),
+  addressOrMap: check("session_locations_address_or_map", sql`${table.address} IS NOT NULL OR ${table.mapUrl} IS NOT NULL`),
 }));
 
 export const trainingPrograms = pgTable("training_programs", {

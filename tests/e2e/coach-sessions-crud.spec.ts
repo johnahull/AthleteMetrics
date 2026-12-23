@@ -54,7 +54,7 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByRole('radio', { name: 'Youth' }).click();
     await page.getByRole('button', { name: 'Manage locations' }).click();
     await page.getByLabel('Public area').fill(AREA);
-    await page.getByLabel('Address').fill('1 Track Rd');
+    await page.getByLabel('Map link').fill('https://maps.app.goo.gl/AbC123'); // instead of an address
     await page.getByRole('button', { name: 'Add location' }).click();
     await expect(page.getByRole('combobox', { name: 'Location' })).toContainText(AREA);
     await page.getByLabel('Date').fill(day());

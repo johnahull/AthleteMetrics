@@ -25,13 +25,13 @@ const place = (athleteId: string, over: Partial<FamilyPlace> = {}): FamilyPlace 
 const booked = (athleteId: string, over: Partial<FamilyPlace> = {}) => place(athleteId, { bookingId: `b-${athleteId}`, canCancel: true, ...over });
 const session = (over: Partial<FamilySession> = {}): FamilySession => ({
   id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago",
-  startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", area: "Austin", address: null, availability: "open", places: [place("a1")], ...over,
+  startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", area: "Austin", address: null, mapUrl: null, availability: "open", places: [place("a1")], ...over,
 });
 const ORG = { id: "o1", name: "Big Org", contactNumber: "512-555-0100", messageFull: "This session is full. Text us about other times.", waiverUrl: "https://example.com/waiver" };
 const schedule = (sessions: FamilySession[], athletes = [ana]) => ({ athletes, organizations: [ORG], sessions });
 const booking = (over: Partial<FamilyBooking> = {}): FamilyBooking => ({
   bookingId: "b1", sessionId: "s1", organizationName: "Big Org", name: "Acceleration", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15",
-  timeZone: "America/Chicago", area: "Austin", address: "1 Track Rd", outcome: "upcoming", coachAssigned: false, canCancel: true, ...over,
+  timeZone: "America/Chicago", area: "Austin", address: "1 Track Rd", mapUrl: null, outcome: "upcoming", coachAssigned: false, canCancel: true, ...over,
 });
 const refused = (status: number, message: string) => Object.assign(new Error(message), { status, details: { message } });
 
@@ -116,6 +116,29 @@ describe("Session", () => {
     show("/my-sessions/s1");
     await screen.findByRole("heading", { level: 1 });
   };
+
+  it.each([["1 Track Rd", "LOCATION:1 Track Rd"], [null, "LOCATION:https://maps.example.com/austin"]])("the coach's map link is used, with address %s", async (address, location) => {
+    const mapUrl = "https://maps.example.com/austin";
+    answers["/my/sessions/s1"] = schedule([session({ address, mapUrl, places: [booked("a1")] })]);
+    show("/my-sessions/s1");
+    const link = await screen.findByRole("link", { name: "Map" });
+    expect(link).toHaveAttribute("href", mapUrl);
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    if (address) expect(screen.getByText(address)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+    const text = ics.downloadICS.mock.calls[0][1].replace(/\r\n /g, "");
+    expect(text).toContain(`${location}\r\n`);
+    expect(text).toContain(`DESCRIPTION:First steps\\nMap: ${mapUrl}\r\n`);
+  });
+
+  it("My sessions links to the map of a coming session, not of a past one", async () => {
+    const mapUrl = "https://maps.example.com/austin";
+    answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [booking({ address: null, mapUrl })], past: [booking({ bookingId: "b2", outcome: "attended", canCancel: false, mapUrl })] }] };
+    show("/my-sessions");
+    const link = await screen.findByRole("link", { name: "Map of Austin" });
+    expect(link).toHaveAttribute("href", mapUrl);
+    expect(link.parentElement).toHaveTextContent("Big Org · Austin · Map");
+  });
 
   it("books in one tap; the address, map, calendar and waiver come with the booking", async () => {
     await show1();

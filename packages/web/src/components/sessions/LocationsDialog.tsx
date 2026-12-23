@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { MapPin } from "lucide-react";
+import { SESSION_URL_MAX } from "@shared/session-settings";
 import { SESSION_ADDRESS_MAX, SESSION_AREA_MAX, sessionLocationSchema, type SessionLocationInput, type SessionLocationView } from "@shared/training-sessions";
 import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
@@ -9,9 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
+import { locationName } from "@/lib/session-format";
 import { useRetireLocation, useSaveLocation, useSessionLocations } from "@/lib/training-sessions-api";
+import { MapLink } from "./MapLink";
 
-const EMPTY: SessionLocationInput = { publicArea: "", address: "" };
+const EMPTY: SessionLocationInput = { publicArea: "", address: "", mapUrl: "" };
 
 /** Add, edit and retire saved locations (AM-FEAT-038, M12). */
 export function LocationsDialog({ organizationId, onAdded }: { organizationId: string; onAdded?: (location: SessionLocationView) => void }) {
@@ -26,7 +29,7 @@ export function LocationsDialog({ organizationId, onAdded }: { organizationId: s
 
   const edit = (location: SessionLocationView | null) => {
     setEditing(location);
-    form.reset(location ? { publicArea: location.publicArea, address: location.address } : EMPTY);
+    form.reset(location ? { publicArea: location.publicArea, address: location.address, mapUrl: location.mapUrl } : EMPTY);
   };
   const failed = (title: string, error: unknown) => toast({ title, description: (error as Error).message, variant: "destructive" });
 
@@ -44,7 +47,7 @@ export function LocationsDialog({ organizationId, onAdded }: { organizationId: s
   });
 
   const askRetire = (location: SessionLocationView) => confirm({
-    title: `Retire ${location.publicArea}, ${location.address}?`,
+    title: `Retire ${locationName(location)}?`,
     description: "New sessions cannot use it. Sessions that already have it keep it. This cannot be undone.",
     confirmText: "Retire",
     cancelText: "Keep it",
@@ -68,12 +71,12 @@ export function LocationsDialog({ organizationId, onAdded }: { organizationId: s
         {isError && <p role="alert" className="text-sm text-destructive">The locations could not be loaded. Close this and try again.</p>}
         <ul className="divide-y">
           {locations?.map((location) => {
-            const name = `${location.publicArea}, ${location.address}`;
+            const name = locationName(location);
             return (
               <li key={location.id} className="flex items-center justify-between gap-2 py-2">
                 <div className="min-w-0 break-words text-sm">
-                  <p className="font-medium">{location.publicArea}</p>
-                  <p className="text-muted-foreground">{location.address}</p>
+                  <p className="font-medium">{location.publicArea}<MapLink area={location.publicArea} url={location.mapUrl} /></p>
+                  {location.address && <p className="text-muted-foreground">{location.address}</p>}
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <Button type="button" variant="ghost" aria-label={`Edit ${name}`} onClick={() => edit(location)}>Edit</Button>
@@ -99,8 +102,16 @@ export function LocationsDialog({ organizationId, onAdded }: { organizationId: s
             <FormField control={form.control} name="address" render={({ field }) => (
               <FormItem>
                 <FormLabel>Address</FormLabel>
-                <FormControl><Input {...field} maxLength={SESSION_ADDRESS_MAX} /></FormControl>
-                <FormDescription>Families see this only after booking.</FormDescription>
+                <FormControl><Input {...field} value={field.value ?? ""} maxLength={SESSION_ADDRESS_MAX} /></FormControl>
+                <FormDescription>Families see this only after booking. Not needed with a map link.</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )} />
+            <FormField control={form.control} name="mapUrl" render={({ field }) => (
+              <FormItem>
+                <FormLabel>Map link</FormLabel>
+                <FormControl><Input {...field} value={field.value ?? ""} type="url" placeholder="https://" maxLength={SESSION_URL_MAX} /></FormControl>
+                <FormDescription>From Google Maps or Apple Maps, with Share. Families see this only after booking.</FormDescription>
                 <FormMessage />
               </FormItem>
             )} />

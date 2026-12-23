@@ -527,13 +527,72 @@ describe('changes (M7)', () => {
     for (const session of [first, second, draft, past]) await add(session, u.teen);
     await clearQueue();
     const save = (body: object) => send(u.coach, 'put', `/api/session-locations/${location}`, body);
-    await save({ publicArea: 'North Austin', address: '1 Track Rd' });
+    await save({ publicArea: 'North Austin', address: '1 Track Rd', mapUrl: null });
     expect(await queued()).toEqual([]);
-    await save({ publicArea: 'North Austin', address: '2 Gate Rd' });
+    await save({ publicArea: 'North Austin', address: '2 Gate Rd', mapUrl: null });
     const mails = await deliver();
     expect(to(mails)).toEqual([PARENT, 'teen@example.com']);
     expect(mails[0].subject).toBe('Changed: 2 sessions');
     expect(mails[0].text).toMatch(/Acceleration\n.*January 7.*\n2 Gate Rd\nSpeed\n.*January 8.*\n2 Gate Rd\nBefore: 1 Track Rd/);
+  });
+
+  describe('the map link of a location', () => {
+    const [MAP, NEW_MAP] = ['https://maps.app.goo.gl/AbC123', 'https://maps.app.goo.gl/XyZ789'];
+    const save = async (address: string | null, mapUrl: string | null) => {
+      vi.setSystemTime(Date.now() + 60_000); // the version of the email is the time of the save
+      expect((await send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address, mapUrl })).status).toBe(200);
+    };
+    const changed = async () => (await deliver()).find((m) => m.to === PARENT)!;
+
+    it('is in the confirmation, with or without an address', async () => {
+      for (const [address, place] of [['1 Track Rd', '1 Track Rd\n[Map]'], [null, '[Map]']] as const) {
+        await db.update(sessionLocations).set({ address, mapUrl: MAP }).where(eq(sessionLocations.id, location));
+        await clearQueue();
+        await add(await mkSession(), await mkAthlete('mapped'));
+        const mail = await changed();
+        expect(mail.text).toContain(`(Central Time)\n${place}\n`);
+        expect(mail.text).not.toContain('null');
+        expect(mail.links.Map).toBe(MAP);
+      }
+    });
+
+    it('a new, changed or removed link is sent to booked families; saving the same is not', async () => {
+      await add(await mkSession(), u.teen);
+      await clearQueue();
+
+      await save('1 Track Rd', MAP); // nothing was replaced, so there is no "Before"
+      let mail = await changed();
+      expect(mail.text).toContain('(Central Time)\n1 Track Rd\n[Map]\nSent for');
+      expect(mail.links.Map).toBe(MAP);
+
+      await save('1 Track Rd', MAP);
+      expect(await deliver()).toEqual([]);
+
+      await save('1 Track Rd', NEW_MAP);
+      mail = await changed();
+      expect(mail.text).toContain('1 Track Rd\n[Map]\n[Map before the change]\nSent for');
+      expect(mail.links).toMatchObject({ Map: NEW_MAP, 'Map before the change': MAP });
+
+      await save(null, NEW_MAP);
+      mail = await changed();
+      expect(mail.text).toContain('(Central Time)\n[Map]\nBefore: 1 Track Rd\nSent for');
+
+      await save('2 Gate Rd', null);
+      mail = await changed();
+      expect(mail.text).toContain('(Central Time)\n2 Gate Rd\n[Map before the change]\nSent for');
+      expect(mail.links.Map).toBeUndefined();
+    });
+
+    it('is compared when a session moves to another location', async () => {
+      const session = await mkSession();
+      await add(session, u.teen);
+      await clearQueue();
+      const [other] = await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Round Rock', mapUrl: MAP }).returning();
+      await edit(session, { locationId: other.id });
+      const mail = await changed();
+      expect(mail.text).toContain('(Central Time)\n[Map]\nBefore: 1 Track Rd\nSent for');
+      expect(mail.links.Map).toBe(MAP);
+    });
   });
 });
 
