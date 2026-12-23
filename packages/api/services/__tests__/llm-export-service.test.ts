@@ -85,7 +85,6 @@ function sampleData(overrides: Partial<AthleteExportData> = {}): AthleteExportDa
       },
     ],
     notes: {
-      medicalNotes: 'Mild left hamstring strain Jan 2026, cleared.',
       coachNotes: 'Strong work ethic. Needs stronger posterior chain.',
     },
     metricGlossary: {
@@ -126,7 +125,7 @@ function emptyData(): AthleteExportData {
     sprintFv: null,
     activeGoals: [],
     recentWellness: [],
-    notes: { medicalNotes: null, coachNotes: null },
+    notes: { coachNotes: null },
     metricGlossary: {},
     warnings: [],
   };
@@ -147,7 +146,7 @@ describe('renderMarkdown', () => {
       '## Sprint Force-Velocity Profile',
       '## Active Goals',
       '## Recent Wellness',
-      '## Medical & Coach Notes',
+      '## Coach Notes',
       '## Metric Glossary',
     ];
     let lastIdx = -1;
@@ -199,6 +198,14 @@ describe('renderMarkdown', () => {
     expect(fvSection).toMatch(/v0Pct=5/);
   });
 
+  it('never prints medical notes, even if the data carries them (AM-FEAT-038 R8)', () => {
+    const data = sampleData();
+    Object.assign(data.notes, { medicalNotes: 'Mild left hamstring strain Jan 2026, cleared.' });
+    const md = renderMarkdown(data);
+    expect(md).toContain('Strong work ethic');
+    expect(md).not.toMatch(/hamstring strain|\bmedical\b/i);
+  });
+
   it('ends with the prompt-starter callout', () => {
     const md = renderMarkdown(sampleData());
     expect(md).toMatch(/\*\*Prompt suggestion:\*\*/);
@@ -212,7 +219,7 @@ describe('renderMarkdown', () => {
     expect(md).toContain('## Sprint Force-Velocity Profile');
     expect(md).toContain('## Active Goals');
     expect(md).toContain('## Recent Wellness');
-    expect(md).toContain('## Medical & Coach Notes');
+    expect(md).toContain('## Coach Notes');
     // Empty sections use the italic placeholder
     const placeholderCount = (md.match(/_No data yet\._/g) || []).length;
     expect(placeholderCount).toBeGreaterThanOrEqual(5);
@@ -267,7 +274,7 @@ describe('renderMarkdown', () => {
     });
     const md = renderMarkdown(data);
     const start = md.indexOf('## Recent Wellness');
-    const end = md.indexOf('## Medical & Coach Notes');
+    const end = md.indexOf('## Coach Notes');
     const section = md.slice(start, end);
     // Must not leak raw JSON braces
     expect(section).not.toMatch(/\{"meals"/);

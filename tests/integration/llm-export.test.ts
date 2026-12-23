@@ -34,6 +34,7 @@ import {
   organizations,
   users,
   userOrganizations,
+  athleteProfiles,
 } from '@shared/schema';
 import { and, eq } from 'drizzle-orm';
 import bcrypt from 'bcrypt';
@@ -455,6 +456,27 @@ describe('GET /api/athletes/:id/llm-export', () => {
     expect(res.body.message).toMatch(/coaches and organization admins/i);
   });
 
+  it('never sends medical notes, in markdown or JSON (AM-FEAT-038 R8)', async () => {
+    await db.insert(athleteProfiles).values({
+      userId: testAthlete.id,
+      medicalNotes: 'SECRET-MEDICAL asthma',
+      emergencyContact: 'SECRET-CONTACT 555-0100',
+      coachNotes: 'Coach-visible note',
+    });
+    try {
+      for (const format of ['markdown', 'json']) {
+        const res = await request(app)
+          .get(`/api/athletes/${testAthlete.id}/llm-export?format=${format}`)
+          .set('Cookie', coachAuthCookie);
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Coach-visible note');
+        expect(res.text).not.toMatch(/SECRET-|medicalNotes/);
+      }
+    } finally {
+      await db.delete(athleteProfiles).where(eq(athleteProfiles.userId, testAthlete.id));
+    }
+  });
+
   it('renders every H2 section placeholder even when athlete has no data', async () => {
     const res = await request(app)
       .get(`/api/athletes/${testAthlete.id}/llm-export`)
@@ -467,7 +489,7 @@ describe('GET /api/athletes/:id/llm-export', () => {
       '## Sprint Force-Velocity Profile',
       '## Active Goals',
       '## Recent Wellness',
-      '## Medical & Coach Notes',
+      '## Coach Notes',
       '## Metric Glossary',
     ]) {
       expect(res.text).toContain(section);

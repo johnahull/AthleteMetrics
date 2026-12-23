@@ -212,7 +212,7 @@ export function registerLlmExportRoutes(app: Express) {
         );
         // TODO(audit): emit a `data_export` security event for successful
         // exports so exfiltration patterns are detectable — the payload
-        // includes medical notes and is intended for external-LLM paste.
+        // includes coach notes and is intended for external-LLM paste.
         // Deferred: the `createSecurityEventSchema` enum in
         // `@shared/enhanced-auth-schema` does not currently include a
         // `data_export` variant, so this needs a schema+migration change
