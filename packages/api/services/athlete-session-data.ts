@@ -220,15 +220,13 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       coach_set_group = COALESCE(t.coach_set_group, s.coach_set_group)
     FROM session_athlete_settings s
     WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
-  // The contact's name and phone stay together: the source's pair wins only if it has more of the two; both medical notes are kept
+  // The contact's name and phone stay together: the source's pair wins only if it has more of the two
   const contactParts = (alias: string) => sql.raw(`num_nonnulls(NULLIF(${alias}.emergency_contact_name, ''), NULLIF(${alias}.emergency_contact_phone, ''))`);
   const sourceContactIsFuller = sql`${contactParts('s')} > ${contactParts('t')}`;
   await tx.execute(sql`
     UPDATE athlete_safety_info t SET
       emergency_contact_name = CASE WHEN ${sourceContactIsFuller} THEN s.emergency_contact_name ELSE t.emergency_contact_name END,
-      emergency_contact_phone = CASE WHEN ${sourceContactIsFuller} THEN s.emergency_contact_phone ELSE t.emergency_contact_phone END,
-      medical_notes = CASE WHEN t.medical_notes = s.medical_notes THEN t.medical_notes
-        ELSE NULLIF(CONCAT_WS(E'\\n\\n---\\n\\n', NULLIF(t.medical_notes, ''), NULLIF(s.medical_notes, '')), '') END
+      emergency_contact_phone = CASE WHEN ${sourceContactIsFuller} THEN s.emergency_contact_phone ELSE t.emergency_contact_phone END
     FROM athlete_safety_info s
     WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
   for (const table of [sessionAthleteSettings, athleteSafetyInfo]) {

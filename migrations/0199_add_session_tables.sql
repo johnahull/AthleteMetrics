@@ -243,7 +243,6 @@ CREATE TABLE IF NOT EXISTS athlete_safety_info (
   athlete_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   emergency_contact_name TEXT,
   emergency_contact_phone VARCHAR(30),
-  medical_notes TEXT,
   updated_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
