@@ -14,11 +14,11 @@ const FORBIDDEN: Array<{ label: string; re: RegExp }> = [
   { label: 'a predicted time', re: /\b(predict\w*|projected (time|result)|projects? to|on track to (run|clock|jump|hit)|will (run|clock|jump))\b/i },
 ];
 
-/** Returns a message naming the first forbidden theme found in `text`, or null when it is clean. */
-export function findMeaningViolation(text: string): string | null {
+/** Returns a message naming the first forbidden theme found in `text`, or null when it is clean. `subject` starts the message. */
+export function findMeaningViolation(text: string, subject = 'Meaning text'): string | null {
   for (const { label, re } of FORBIDDEN) {
     if (re.test(text)) {
-      return `Meaning text must not contain ${label}. Write plain parent-friendly words about what the result says, with no medical or predictive claims.`;
+      return `${subject} must not contain ${label}. Write plain parent-friendly words about what the result says, with no medical or predictive claims.`;
     }
   }
   return null;
