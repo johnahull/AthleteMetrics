@@ -287,7 +287,7 @@ describe('only verified addresses', () => {
     const athlete = await mkAthlete('changed', adult);
     expect(await mailedTo(athlete, 'adult')).toEqual(['changed@example.com']);
     await storage.updateUser(athlete.id, { emails: ['new@example.com'] });
-    expect((await storage.getUser(athlete.id))!.isEmailVerified).toBe(true);
+    expect((await storage.getUser(athlete.id))!.isEmailVerified).toBe(false);
     const { token } = await storage.createEmailVerificationToken(athlete.id, 'new@example.com');
     expect(await mailedTo(athlete, 'adult')).toEqual([]); // sent, not redeemed
     expect((await storage.verifyEmailToken(token)).success).toBe(true);

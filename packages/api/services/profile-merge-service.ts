@@ -52,6 +52,7 @@ import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./me
 import { mergeAthleteSessionData } from "./athlete-session-data";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
+import { verifiedAfterEmailChange } from "./verified-address";
 
 /**
  * Result of a merge preview operation
@@ -495,7 +496,7 @@ export class ProfileMergeService extends BaseService {
       if (newEmails.length > 0) {
         const mergedEmails = [...(targetUser.emails || []), ...newEmails];
         await tx.update(users)
-          .set({ emails: mergedEmails })
+          .set({ emails: mergedEmails, isEmailVerified: verifiedAfterEmailChange(mergedEmails) })
           .where(eq(users.id, targetUserId));
       }
       summary.emailsMerged = newEmails.length;

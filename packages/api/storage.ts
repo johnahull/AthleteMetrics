@@ -46,10 +46,12 @@ import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
-import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, notExists, ne, SQL } from "drizzle-orm";
+import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
+import { isPlaceholderEmail } from "@shared/email-utils";
+import { verifiedAfterEmailChange } from "./services/verified-address";
 import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
@@ -819,6 +821,10 @@ export class DatabaseStorage implements IStorage {
       }
     });
 
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
+
     // The placeholder is stored unhashed (no password set), never as a usable hash
     if (user.password && user.password !== INVITATION_PENDING_PASSWORD) {
       updateData.password = await bcrypt.hash(user.password, BCRYPT_SALT_ROUNDS);
@@ -1095,20 +1101,33 @@ export class DatabaseStorage implements IStorage {
     return !asChild;
   }
 
-  /** A link nobody proved: no account, or an account that never verified its email */
+  /** The linked account redeemed an emailed link for the link's address, whatever its own address is now */
+  private linkAddressProven(tx: any) {
+    return exists(tx.select({ one: sql`1` }).from(emailVerificationTokens)
+      .where(and(
+        eq(emailVerificationTokens.userId, parentAthleteLinks.parentUserId),
+        eq(emailVerificationTokens.isUsed, true),
+        sql`lower(${emailVerificationTokens.email}) = lower(${parentAthleteLinks.parentEmail})`,
+      )));
+  }
+
+  /** A link nobody proved: no account, or an unverified account that never proved the link's address */
   private linkIsUnproven(tx: any) {
     return or(
       isNull(parentAthleteLinks.parentUserId),
-      exists(tx.select({ one: sql`1` }).from(users)
-        .where(and(eq(users.id, parentAthleteLinks.parentUserId), eq(users.isEmailVerified, false)))),
+      and(
+        exists(tx.select({ one: sql`1` }).from(users)
+          .where(and(eq(users.id, parentAthleteLinks.parentUserId), eq(users.isEmailVerified, false)))),
+        not(this.linkAddressProven(tx)),
+      ),
     );
   }
 
   /**
    * The only place that marks an existing account verified, because verification opens the children linked to it.
-   * On the first verification, links for any other address go back to waiting for their address (an unverified
-   * account can have changed its own). Then the links waiting for provenAddress are attached. Pass null when the
-   * account is verified without proof of an address of its own.
+   * When an unverified account becomes verified, links for any other address go back to waiting for their address (an
+   * unverified account can have changed its own), except those whose address it proved before. Then the links waiting
+   * for provenAddress are attached. Pass null when the account is verified without proof of an address of its own.
    */
   async markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void> {
     const address = provenAddress?.toLowerCase() ?? null;
@@ -1117,12 +1136,13 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(users.id, userId), eq(users.isEmailVerified, false)))
       .returning({ id: users.id });
     if (first) {
-      // With no proven address every link goes: none was proved, and the account now counts as verified
+      // With no proven address every link never proved goes, because the account now counts as verified
       await tx.update(parentAthleteLinks)
         .set({ parentUserId: null })
         .where(and(
           eq(parentAthleteLinks.parentUserId, userId),
           address === null ? undefined : sql`lower(${parentAthleteLinks.parentEmail}) <> ${address}`,
+          not(this.linkAddressProven(tx)),
         ));
     }
     if (address === null) return;
@@ -2392,9 +2412,10 @@ export class DatabaseStorage implements IStorage {
 
       // The token must be for an address the user still has. A token for an old or other
       // address must not verify the account (verification can now admit the user to an org).
-      const [tokenUser] = await tx.select({ emails: users.emails })
+      const [tokenUser] = await tx.select({ emails: users.emails, isEmailVerified: users.isEmailVerified })
         .from(users)
-        .where(eq(users.id, verificationToken.userId));
+        .where(eq(users.id, verificationToken.userId))
+        .for('update'); // an email change at the same time waits, and then ends the verification
       const tokenEmail = String(verificationToken.email).toLowerCase();
       if (!tokenUser?.emails?.some((e: string) => e.toLowerCase() === tokenEmail)) {
         return { success: false };
@@ -2407,7 +2428,11 @@ export class DatabaseStorage implements IStorage {
         .set({ isUsed: true, ...(identityProof ? { identityProofAt: new Date() } : {}) })
         .where(eq(emailVerificationTokens.token, hashToken(token)));
 
-      await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
+      // Another address of the account is proven (the token says so) but does not verify an unverified account
+      const primary = tokenUser.emails.find((e: string) => !isPlaceholderEmail(e));
+      if (tokenUser.isEmailVerified || primary?.toLowerCase() === tokenEmail) {
+        await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
+      }
 
       return {
         success: true,
@@ -3774,6 +3799,10 @@ export class DatabaseStorage implements IStorage {
         updateData[key] = value;
       }
     });
+
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
 
     // Update full name if first or last name changed
     let finalFirstName: string | undefined;

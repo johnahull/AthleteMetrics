@@ -1,6 +1,6 @@
 /**
- * Which address a person has proven to control (AM-FEAT-038). users.isEmailVerified belongs to the account and stays
- * true when the address changes, so it is not proof of an address. The proof is the record of what was sent to it.
+ * Which address a person has proven to control (AM-FEAT-038). users.isEmailVerified belongs to the account and says
+ * nothing about its other addresses, so it is not proof of an address. The proof is the record of what was sent to it.
  * An accepted invitation is no proof either: whoever invites can see most links.
  */
 
@@ -9,6 +9,13 @@ import { db } from "../db";
 import { emailVerificationTokens, parentalConsents, users } from "@shared/schema";
 
 const is = (column: unknown, address: string): SQL => sql`lower(trim(${column})) = ${address}`;
+
+/**
+ * users.isEmailVerified for an UPDATE that writes emails: a new primary address (emails[0]) must be verified again,
+ * the same one (letter case and outer spaces aside) keeps the value. Every write of users.emails must set it.
+ */
+export const verifiedAfterEmailChange = (emails: readonly string[] | null | undefined): SQL<boolean> =>
+  sql<boolean>`(${users.isEmailVerified} AND lower(trim(${users.emails}[1])) IS NOT DISTINCT FROM lower(trim(${emails?.[0] ?? null}::text)))`;
 
 /** The account still has the address, and redeemed an emailed link for it or signed in with Google or Apple with it */
 const accountProves = (address: string) => and(

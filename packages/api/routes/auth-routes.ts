@@ -180,6 +180,8 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
       res.json({
         user: {
           ...req.session.user,
+          // Not the sign-in snapshot: changing the email ends the verification, redeeming the link restores it
+          emailVerified: (await storage.getUser(req.session.user.id))?.isEmailVerified === true,
           missingProfileFields: decision.missing,
           hasLinkedChildren: await storage.isParentAccount(req.session.user.id),
         },
