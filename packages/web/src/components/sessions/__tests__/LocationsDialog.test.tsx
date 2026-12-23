@@ -73,7 +73,7 @@ describe("LocationsDialog", () => {
     const link = screen.getByRole("link", { name: "Map of Waco" });
     expect(link).toHaveAttribute("href", mapUrl);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    await userEvent.click(screen.getByRole("button", { name: `Edit Waco, ${mapUrl}` }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit Waco, maps.example.com/waco" }));
     expect(screen.getByLabelText("Map link")).toHaveValue(mapUrl);
     expect(screen.getByLabelText("Address")).toHaveValue("");
   });

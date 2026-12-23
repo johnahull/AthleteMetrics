@@ -133,6 +133,12 @@ describe("new session", () => {
 });
 
 describe("edit session", () => {
+  it("names a location without an address by its shortened link", async () => {
+    const mapUrl = "https://www.google.com/maps/place/Memorial+Stadium/@30.2836813,-97.7325343,17z";
+    await renderForm({ location: { ...location, address: null, mapUrl, retired: true } });
+    expect(screen.getByRole("combobox", { name: "Location" })).toHaveTextContent("Austin, google.com/maps/place/Memorial+Stadium/@… (retired)");
+  });
+
   it("saves with the time of the last save, and has no weekly copies", async () => {
     await renderForm({});
     expect(screen.queryByLabelText(/weeks/i)).toBeNull();

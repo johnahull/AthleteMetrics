@@ -66,10 +66,10 @@ export function LocationField<T extends FieldValues>({ control, name, options, d
         {/* Radix sends "" when the chosen option is not in the list yet */}
         <Select value={field.value} onValueChange={(value) => value && field.onChange(value)} disabled={disabled}>
           <FormControl>
-            <SelectTrigger ref={field.ref} onBlur={field.onBlur}><SelectValue placeholder="Select a location" /></SelectTrigger>
+            <SelectTrigger ref={field.ref} onBlur={field.onBlur} className="min-w-0"><SelectValue placeholder="Select a location" /></SelectTrigger>
           </FormControl>
-          <SelectContent>
-            {options.map((l) => <SelectItem key={l.id} value={l.id}>{locationName(l)}{l.retired && " (retired)"}</SelectItem>)}
+          <SelectContent className="max-w-[var(--radix-select-trigger-width)]">
+            {options.map((l) => <SelectItem key={l.id} value={l.id} className="[overflow-wrap:anywhere]">{locationName(l)}{l.retired && " (retired)"}</SelectItem>)}
           </SelectContent>
         </Select>
         {description && <FormDescription>{description}</FormDescription>}
