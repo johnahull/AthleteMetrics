@@ -705,17 +705,50 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "Only coaches and administrators can change this report" });
       }
 
+      const changes: Record<string, unknown> = { ...validatedData };
+      const conditions = [eq(reports.id, reportId)];
+      // Only the non-eval schema can carry a config
+      const nextConfig = (validatedData as z.infer<typeof reportPutSchema>).config;
+      if (nextConfig) {
+        const { timeframe } = nextConfig;
+        // generate and PDF throw on a custom range with a missing or unreadable date
+        const start = Date.parse(timeframe.customStart ?? "");
+        const end = Date.parse(timeframe.customEnd ?? "");
+        // An event with no end date can leave start after end; that renders, so it stays savable
+        if (timeframe.type === "custom" && (Number.isNaN(start) || Number.isNaN(end) || (start > end && !nextConfig.eventId))) {
+          return res.status(400).json({ message: "A custom timeframe needs a start date on or before the end date" });
+        }
+        // An individual report keeps its athlete: create checks membership, and resolveReportAccess trusts the
+        // configured athlete, so retargeting would expose any user's details
+        if (report.reportType === "individual") {
+          const target = configuredAthlete(report.config);
+          if (!target || configuredAthlete(nextConfig) !== target) {
+            return res.status(400).json({ message: "The athlete of a report cannot be changed" });
+          }
+          const { athleteIds, ...config } = nextConfig;
+          changes.config = { ...config, athleteId: target };
+          // A profile merge rewrites athleteId; don't write the old one back over it
+          const storedId = (report.config as IndividualReportConfig).athleteId ?? null;
+          conditions.push(sql`(${reports.config}::jsonb->>'athleteId') is not distinct from ${storedId}`);
+        }
+      }
+
       // Update report
       const [updated] = await db
         .update(reports)
         .set({
-          ...validatedData,
+          ...changes,
           updatedAt: new Date(),
         })
-        .where(eq(reports.id, reportId))
+        .where(and(...conditions))
         .returning();
 
-      if (!updated) return res.status(404).json({ message: "Report not found" });
+      if (!updated) {
+        // No row: either the report was deleted, or the athlete guard above no longer matches
+        const [still] = await db.select({ id: reports.id }).from(reports).where(eq(reports.id, reportId)).limit(1);
+        if (!still) return res.status(404).json(REPORT_NOT_FOUND);
+        return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
+      }
       res.json(await forViewer(user, updated));
     } catch (error) {
       if (error instanceof ZodError) {
