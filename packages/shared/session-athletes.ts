@@ -23,6 +23,7 @@ export const todayIn = (timeZone: string): string => new Intl.DateTimeFormat("en
  */
 export function isAdultOn(athlete: AgeFacts, date: string): boolean {
   if (!athlete.birthDate) return athlete.coachSetGroup === "adult";
+  // Compared as text, so a leap-day birthday needs no real date: "2026-02-29" is after 28 February and before 1 March
   const [year, ...monthDay] = athlete.birthDate.split("-");
   return [Number(year) + 18, ...monthDay].join("-") <= date;
 }
