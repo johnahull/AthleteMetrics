@@ -584,11 +584,13 @@ describe('profile merge', () => {
     const { src, dst, merge } = await pair();
     const later = new Date(Date.now() + 60_000);
     await db.insert(athleteSafetyInfo).values([
-      { organizationId: orgA, athleteId: src, medicalNotes: 'Asthma', updatedAt: later },
-      { organizationId: orgA, athleteId: dst, medicalNotes: 'Peanut allergy' },
+      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Asthma', updatedAt: later },
+      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target', medicalNotes: 'Peanut allergy' },
     ]);
     await merge();
     const [safety] = await rows(athleteSafetyInfo, dst);
     expect(safety.updatedAt.getTime()).toBeGreaterThan(later.getTime());
+    // The values that form would have overwritten: the complete contact and both notes
+    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Peanut allergy\n\n---\n\nAsthma' });
   });
 });
