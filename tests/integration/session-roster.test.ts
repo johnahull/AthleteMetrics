@@ -426,14 +426,14 @@ describe('the roster and the week (R1, R2, R6)', () => {
     await pauseAthlete(paused);
     await giveWaiver(fine);
     await giveWaiver(paused, { voidedAt: new Date() });
-    await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: fine.id, emergencyContactName: 'Gran', emergencyContactPhone: '512-555-0100', medicalNotes: 'Asthma' });
+    await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: fine.id, emergencyContactName: 'Gran', emergencyContactPhone: '512-555-0100' });
     const body = await roster(session);
     expect(body.athletes.map((a: any) => [a.name, a.flags])).toEqual([
       ['Test a_paused', ['no_waiver', 'paused', 'no_emergency_contact']],
       ['Test b_fine', []],
     ]);
     expect(body).toMatchObject({ checkInOpen: false, checkInOpensAt: '2027-01-05T22:00:00.000Z', attendanceDoneAt: null, session: { bookedCount: 2, missingWaivers: 1 } });
-    expect(JSON.stringify(body)).not.toMatch(/Asthma|Gran|512-555/);
+    expect(JSON.stringify(body)).not.toMatch(/Gran|512-555/);
   });
 
   it('flags an athlete whose date of birth or consent changed after the booking', async () => {
@@ -694,7 +694,7 @@ describe('leaving ends future bookings and keeps history (B5, B11)', () => {
 
   it('deleteUser waits for a safety save instead of deadlocking with it', async () => {
     const athlete = await mkAthlete('deadlock');
-    await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: athlete.id, medicalNotes: 'Old' });
+    await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: athlete.id, emergencyContactName: 'Old' });
     let deletion!: Promise<unknown>;
     // The order of saveSafetyInfo: the user row first, then the safety row
     await db.transaction(async (tx) => {
@@ -702,7 +702,7 @@ describe('leaving ends future bookings and keeps history (B5, B11)', () => {
       deletion = storage.deleteUser(athlete.id);
       deletion.catch(() => undefined);
       await settle();
-      await tx.update(athleteSafetyInfo).set({ medicalNotes: 'New' }).where(eq(athleteSafetyInfo.athleteId, athlete.id));
+      await tx.update(athleteSafetyInfo).set({ emergencyContactName: 'New' }).where(eq(athleteSafetyInfo.athleteId, athlete.id));
     });
     await deletion;
     expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athlete.id))).toEqual([]);
@@ -735,10 +735,10 @@ describe('two accounts of one athlete become one', () => {
       const future = await added(await mkSession(), existing);
       await giveWaiver(existing);
       await pauseAthlete(existing);
-      await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: existing.id, medicalNotes: 'Asthma' });
+      await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: existing.id, emergencyContactName: 'Gran' });
       await join(existing.id, orgA, 'athlete');
       const elsewhere = await bookIn(await mkOrgASession(), existing);
-      await db.insert(athleteSafetyInfo).values({ organizationId: orgA, athleteId: existing.id, medicalNotes: 'For the other organization' });
+      await db.insert(athleteSafetyInfo).values({ organizationId: orgA, athleteId: existing.id, emergencyContactName: 'For the other organization' });
 
       await approve();
 

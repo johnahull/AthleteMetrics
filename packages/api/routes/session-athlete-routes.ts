@@ -8,9 +8,9 @@
  * - Pause, group and waivers: coach / org admin of the organization, site admin. The family never sees them (C4).
  * - Nobody writes any of this about themself, whatever their role, unless they are an adult (isAdultOn).
  * - Phone numbers of linked parents: coach / org admin who is a member of the organization, nobody else.
- * - Safety info (emergency contact, medical notes): coach / org admin who is a member of the organization, the linked
+ * - Safety info (emergency contact): coach / org admin who is a member of the organization, the linked
  *   parent, and the athlete, who may write it only as an adult. NOT a site admin without a role there (R3).
- * - Medical notes and contacts never go into a log, an email, AI, MCP or session_history. Drizzle errors contain the
+ * - Emergency contacts never go into a log, an email, AI, MCP or session_history. Drizzle errors contain the
  *   query parameters, so a failure here logs its code only. An edit is audited with who and when, never what.
  */
 

@@ -763,8 +763,8 @@ describe('sending', () => {
     expect(mails[0].text).toContain('5:00 PM to 6:00 PM (Central Time)');
   });
 
-  it("R8: no email or queued row holds medical notes, an emergency contact or, to a family, the athlete's name", async () => {
-    await db.insert(athleteSafetyInfo).values({ organizationId: org, athleteId: u.teen.id, emergencyContactName: 'GranX', emergencyContactPhone: '512-555-0199', medicalNotes: 'AsthmaX' });
+  it("R8: no email or queued row holds an emergency contact or, to a family, the athlete's name", async () => {
+    await db.insert(athleteSafetyInfo).values({ organizationId: org, athleteId: u.teen.id, emergencyContactName: 'GranX', emergencyContactPhone: '512-555-0199' });
     const session = await mkSession();
     await add(session, u.teen);
     await edit(session, { startTime: '16:00' });
@@ -772,7 +772,7 @@ describe('sending', () => {
     const mails = await deliver();
     expect(mails.length).toBeGreaterThan(0);
     const everything = JSON.stringify([mails, await queued()]);
-    for (const secret of ['GranX', '555-0199', 'AsthmaX', 'Firstteen', 'Lastteen']) expect(everything).not.toContain(secret);
+    for (const secret of ['GranX', '555-0199', 'Firstteen', 'Lastteen']) expect(everything).not.toContain(secret);
   });
 });
 

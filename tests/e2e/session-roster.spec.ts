@@ -105,7 +105,7 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await form.getByLabel('Where the copy is kept').fill('Office binder');
     await form.getByRole('button', { name: 'Save waiver' }).click();
     await expect(form).toBeHidden();
-    await card.getByRole('button', { name: 'Edit emergency contact and medical notes' }).click();
+    await card.getByRole('button', { name: 'Edit emergency contact' }).click();
     const safety = page.getByRole('dialog').filter({ hasText: "For this organization's coaches to use at sessions." });
     await safety.getByLabel('Emergency contact name').fill('Gran Example');
     await safety.getByLabel('Emergency contact phone').fill('512-555-0100');

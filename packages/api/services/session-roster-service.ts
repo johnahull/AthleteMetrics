@@ -1,6 +1,6 @@
 /**
  * Roster, check-in and attendance history (AM-FEAT-038, requirements R1-R6 and A1-A8). The routes check the caller's
- * access. Never write a name, an emergency contact or medical notes to session_history.
+ * access. Never write a name or an emergency contact to session_history.
  */
 
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
