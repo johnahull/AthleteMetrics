@@ -795,6 +795,7 @@ The application runs as a **single-process Node.js server** without clustering:
 
 #### General API Rate Limit
 - `API_RATE_LIMIT` - Per-user (anonymous: per-IP) requests per 15 minutes across all `/api` routes (default: 600). Must be a positive integer, otherwise the default applies. Route-specific limiters are separate.
+- `ATHLETE_RATE_LIMIT` - Requests per 15 minutes per IP on `/api/athletes` routes (default: 100)
 
 #### Rate Limiting Bypass (Development Only)
 - `BYPASS_ANALYTICS_RATE_LIMIT` - Set to "true" to bypass analytics rate limiting for site admins (default: false)
