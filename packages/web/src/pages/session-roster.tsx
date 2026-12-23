@@ -98,7 +98,8 @@ function Roster({ roster }: { roster: SessionRoster }) {
         <SessionActionsMenu session={s} onDeleted={() => navigate(`/sessions?week=${s.sessionDate}`)} />
       </div>
 
-      {cancelled ? <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">This session is cancelled. Nobody counts as absent.</p> : (
+      {cancelled ? <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">This session is cancelled. Nobody counts as absent.
+        {s.programId && <> <Link href={`/programs/${s.programId}`} className="inline-flex min-h-11 items-center underline underline-offset-4">Add a make-up date on the program page</Link></>}</p> : (
         <>
           <p role="status" className="mb-3 font-medium">
             {s.bookedCount} of {s.spots} booked · {checkedIn} checked in

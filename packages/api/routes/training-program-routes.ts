@@ -6,7 +6,11 @@
  */
 
 import type { Express } from "express";
-import { enrollmentCreateSchema, enrollmentPreviewSchema, programCreateSchema, programUpdateSchema } from "@shared/training-programs";
+import {
+  enrollmentCreateSchema, enrollmentPreviewSchema, enrollmentRemoveSchema, makeupSchema, programCreateSchema, programUpdateSchema, timesChangeSchema, timesPreviewSchema,
+  weeklyTimeChangeSchema,
+} from "@shared/training-programs";
+import { addMakeup, changeTimes, changeWeeklyTime, previewTimes, removeFromProgram } from "../services/program-changes-service";
 import {
   createProgram, deleteProgram, enrollAthlete, getProgram, listPrograms, previewEnrollment, programOrganizationId, retireProgram, updateProgram,
 } from "../services/training-program-service";
@@ -41,5 +45,24 @@ export function registerTrainingProgramRoutes(app: Express) {
   }));
   app.post("/api/programs/:id/enrollments", ofProgram, handle("enrolling the athlete", async (req, res) => {
     res.status(201).json({ id: await enrollAthlete(req.params.id, req.session.user!.id, enrollmentCreateSchema.parse(req.body)) });
+  }));
+
+  app.post("/api/programs/:id/enrollments/:enrollmentId/remove", ofProgram, handle("removing the athlete", async (req, res) => {
+    await removeFromProgram(req.params.id, req.params.enrollmentId, req.session.user!.id, enrollmentRemoveSchema.parse(req.body).fromDate);
+    res.json({ id: req.params.enrollmentId });
+  }));
+  app.post("/api/programs/:id/enrollments/:enrollmentId/weekly-times/preview", ofProgram, handle("checking the dates", async (req, res) => {
+    res.json(await previewTimes(req.params.id, req.params.enrollmentId, timesPreviewSchema.parse(req.body)));
+  }));
+  app.post("/api/programs/:id/enrollments/:enrollmentId/weekly-times", ofProgram, handle("changing the weekly times", async (req, res) => {
+    await changeTimes(req.params.id, req.params.enrollmentId, req.session.user!.id, timesChangeSchema.parse(req.body));
+    res.json({ id: req.params.enrollmentId });
+  }));
+  // These two save only with the planId of an earlier answer; without one the answer says what would happen
+  app.post("/api/programs/:id/make-ups", ofProgram, handle("adding the make-up date", async (req, res) => {
+    res.json(await addMakeup(req.params.id, req.session.user!.id, makeupSchema.parse(req.body)));
+  }));
+  app.post("/api/programs/:id/weekly-times/:weeklyTimeId", ofProgram, handle("changing the weekly time", async (req, res) => {
+    res.json(await changeWeeklyTime(req.params.id, req.params.weeklyTimeId, req.session.user!.id, weeklyTimeChangeSchema.parse(req.body)));
   }));
 }

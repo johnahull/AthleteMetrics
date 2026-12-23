@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link } from "wouter";
+import { todayIn } from "@shared/session-athletes";
 import { addDays, sessionDateSchema } from "@shared/training-sessions";
-import type { EnrollmentCreateInput, EnrollmentPlan, PlannedDate, PlannedDateStatus, ProgramDetail } from "@shared/training-programs";
+import type { EnrollmentCreateInput, EnrollmentPlan, EnrollmentView, PlannedDate, PlannedDateStatus, ProgramDetail, TimesPlan } from "@shared/training-programs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,18 +12,23 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { clock, day, weekday } from "@/lib/session-format";
-import { useEnroll, usePreviewEnrollment } from "@/lib/training-programs-api";
+import { clock, day } from "@/lib/session-format";
+import { useChangeTimes, useEnroll, usePreviewEnrollment, usePreviewTimes } from "@/lib/training-programs-api";
 import { WARNING } from "./AddAthleteDialog";
 import { AthleteList, type ChosenAthlete } from "./AthleteList";
+import { comingTimes, timeText } from "./program-parts";
 
-const SKIPPED: Partial<Record<PlannedDateStatus, string>> = { past: "past", cancelled: "cancelled", moved: "moved to", wrong_age_group: "other age group on that date" };
-const when = (d: PlannedDate) => `${day(d.sessionDate, "EEE, MMM d")}, ${clock(d.startTime)}`;
+const SKIPPED: Partial<Record<PlannedDateStatus, string>> = {
+  past: "past", cancelled: "cancelled", moved: "moved to", wrong_age_group: "other age group on that date",
+  cancelled_by_family: "cancelled by the family", removed_by_coach: "removed by a coach",
+};
+type ListedDate = Omit<PlannedDate, "status">;
+const when = (d: ListedDate) => `${day(d.sessionDate, "EEE, MMM d")}, ${clock(d.startTime)}`;
 
 type Refusal = Pick<ApiError, "message"> & { code?: string };
 const refusalOf = (error: Error): Refusal => ({ message: error.message, code: (error as ApiError).details?.code });
 
-function DateList({ title, dates, note }: { title: string; dates: PlannedDate[]; note?: (d: PlannedDate) => string | undefined }) {
+function DateList<T extends ListedDate>({ title, dates, note }: { title: string; dates: T[]; note?: (d: T) => string | undefined }) {
   if (dates.length === 0) return null;
   return (
     <section>
@@ -34,14 +40,21 @@ function DateList({ title, dates, note }: { title: string; dates: PlannedDate[];
   );
 }
 
-function EnrollSteps({ program, onDone }: { program: ProgramDetail; onDone: () => void }) {
+/** Without enrollment: athlete, start date and weekly times. With one: other weekly times for that athlete from a chosen day (G8). */
+function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; enrollment?: EnrollmentView; onDone: () => void }) {
   const { toast } = useToast();
-  const preview = usePreviewEnrollment(program.id);
+  const previewNew = usePreviewEnrollment(program.id);
   const enroll = useEnroll(program.id);
-  const [athlete, setAthlete] = useState<ChosenAthlete | null>(null);
-  const [startDate, setStartDate] = useState("");
-  const [timeIds, setTimeIds] = useState<string[]>(program.weeklyTimes.length === 1 ? [program.weeklyTimes[0].id] : []);
-  const [plan, setPlan] = useState<EnrollmentPlan | null>(null);
+  const previewTimes = usePreviewTimes(program.id, enrollment?.id ?? "");
+  const changeTimes = useChangeTimes(program.id, enrollment?.id ?? "");
+  // A time and the one that replaces it are one choice (G14)
+  const coming = comingTimes(program);
+  const choices = coming.filter((t, i) => coming.findIndex((o) => o.groupId === t.groupId) === i).map((t) => ({ id: t.id, all: coming.filter((o) => o.groupId === t.groupId) }));
+  const [athlete, setAthlete] = useState<ChosenAthlete | null>(enrollment ?? null);
+  const [startDate, setStartDate] = useState(enrollment ? [todayIn(program.timeZone), enrollment.startDate].sort()[1] : "");
+  const [timeIds, setTimeIds] = useState<string[]>(() => (enrollment
+    ? choices.filter((c) => c.all.some((t) => enrollment.weeklyTimes.some((w) => w.id === t.id && !w.until))) : choices.length === 1 ? choices : []).map((c) => c.id));
+  const [plan, setPlan] = useState<EnrollmentPlan | TimesPlan | null>(null);
   const [answers, setAnswers] = useState<EnrollmentCreateInput["fullDates"]>({});
   const [refusal, setRefusal] = useState<Refusal | null>(null);
 
@@ -51,18 +64,23 @@ function EnrollSteps({ program, onDone }: { program: ProgramDetail; onDone: () =
   const show = (next: EnrollmentPlan | null) => { setPlan(next); setAnswers({}); };
   const check = () => {
     setRefusal(null);
-    preview.mutate(input, { onSuccess: show, onError: (error) => setRefusal(refusalOf(error)) });
+    const done = { onSuccess: (next: EnrollmentPlan) => show(next), onError: (error: Error) => setRefusal(refusalOf(error)) };
+    if (enrollment) previewTimes.mutate({ fromDate: startDate, weeklyTimeIds: timeIds }, done);
+    else previewNew.mutate(input, done);
   };
   const save = () => {
     setRefusal(null);
-    enroll.mutate({ ...input, planId: plan!.planId, fullDates: answers }, {
-      onSuccess: () => { toast({ title: `${athlete.name} enrolled` }); onDone(); },
-      onError: (error) => {
+    const confirmed = { planId: plan!.planId, fullDates: answers };
+    const done = {
+      onSuccess: () => { toast({ title: enrollment ? `New weekly times for ${athlete.name}` : `${athlete.name} enrolled` }); onDone(); },
+      onError: (error: Error) => {
         const changed = (error as ApiError).details?.plan as EnrollmentPlan | undefined;
         setRefusal(refusalOf(error));
         if (changed) show(changed);
       },
-    });
+    };
+    if (enrollment) changeTimes.mutate({ fromDate: startDate, weeklyTimeIds: timeIds, ...confirmed }, done);
+    else enroll.mutate({ ...input, ...confirmed }, done);
   };
   const alert = refusal && (
     <Alert variant="destructive">
@@ -78,24 +96,24 @@ function EnrollSteps({ program, onDone }: { program: ProgramDetail; onDone: () =
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); check(); }}>
         <div className="flex items-center justify-between gap-2">
           <p className="min-w-0 break-words font-medium">{athlete.name}</p>
-          <Button type="button" variant="ghost" className="h-11" onClick={() => { setAthlete(null); setRefusal(null); }}>Change athlete</Button>
+          {!enrollment && <Button type="button" variant="ghost" className="h-11" onClick={() => { setAthlete(null); setRefusal(null); }}>Change athlete</Button>}
         </div>
         <div className="space-y-2">
-          <Label htmlFor="enroll-start">Start date</Label>
+          <Label htmlFor="enroll-start">{enrollment ? "First day of the change" : "Start date"}</Label>
           <Input id="enroll-start" type="date" className="h-11" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
         </div>
         <fieldset className="space-y-2">
           <legend className="mb-2 text-sm font-medium">Weekly times</legend>
-          {program.weeklyTimes.map((t) => (
-            <label key={t.id} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 text-sm">
-              <Checkbox checked={timeIds.includes(t.id)} onCheckedChange={(on) => setTimeIds((ids) => (on ? [...ids, t.id] : ids.filter((id) => id !== t.id)))} />
-              {weekday(t.dayOfWeek)}, {clock(t.startTime)} – {clock(t.endTime)}, {t.location.publicArea}
+          {choices.map(({ id, all }) => (
+            <label key={id} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+              <Checkbox checked={timeIds.includes(id)} onCheckedChange={(on) => setTimeIds((ids) => (on ? [...ids, id] : ids.filter((o) => o !== id)))} />
+              <span>{all.map((t) => `${timeText(t, program.timeZone)}, ${t.location.publicArea}`).join("; then ")}</span>
             </label>
           ))}
         </fieldset>
         {alert}
         <div className="flex justify-end">
-          <Button type="submit" className="h-11" disabled={preview.isPending || timeIds.length === 0 || !sessionDateSchema.safeParse(startDate).success}>Check dates</Button>
+          <Button type="submit" className="h-11" disabled={previewNew.isPending || previewTimes.isPending || timeIds.length === 0 || !sessionDateSchema.safeParse(startDate).success}>Check dates</Button>
         </div>
       </form>
     );
@@ -126,14 +144,15 @@ function EnrollSteps({ program, onDone }: { program: ProgramDetail; onDone: () =
           ))}
         </section>
       )}
-      <DateList title="Dates to book" dates={plan.dates.filter((d) => d.status === "book" || d.status === "already_booked")} note={(d) => (d.status === "already_booked" ? "already booked" : undefined)} />
+      <DateList title={enrollment ? "Dates from then" : "Dates to book"} dates={plan.dates.filter((d) => d.status === "book" || d.status === "already_booked")} note={(d) => (d.status === "already_booked" ? (enrollment ? "stays" : "already booked") : undefined)} />
+      {"removed" in plan && <DateList title="No longer booked" dates={plan.removed} />}
       <DateList title="Skipped, not made up" dates={plan.dates.filter((d) => SKIPPED[d.status])} note={(d) => (d.movedTo ? `${SKIPPED.moved} ${day(d.movedTo, "EEE, MMM d")}` : SKIPPED[d.status])} />
       <p className="text-sm text-muted-foreground">
-        {plan.missingWaiver && "No waiver is on file. "}The family gets one email with the dates, if their address is verified.
+        {plan.missingWaiver && "No waiver is on file. "}The family gets one email with the {enrollment && "new "}dates, if their address is verified.
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" className="h-11" onClick={() => { show(null); setRefusal(null); }}>Back</Button>
-        <Button className="h-11" disabled={enroll.isPending || full.some((d) => !answers[d.key])} onClick={save}>{warnings.length > 0 ? "Enroll anyway" : "Enroll"}</Button>
+        <Button className="h-11" disabled={enroll.isPending || changeTimes.isPending || full.some((d) => !answers[d.key])} onClick={save}>{`${enrollment ? "Save new times" : "Enroll"}${warnings.length > 0 ? " anyway" : ""}`}</Button>
       </div>
     </div>
   );
@@ -151,6 +170,21 @@ export function EnrollDialog({ program }: { program: ProgramDetail }) {
           <DialogDescription>{program.weeks} {program.weeks === 1 ? "week" : "weeks"} from the start date. Nothing is saved until you confirm the dates.</DialogDescription>
         </DialogHeader>
         <EnrollSteps program={program} onDone={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Other weekly times for one enrolled athlete (G8) */
+export function ChangeTimesDialog({ program, enrollment, onClose }: { program: ProgramDetail; enrollment: EnrollmentView; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Change weekly times</DialogTitle>
+          <DialogDescription>Past dates, make-up dates and the last day stay the same. Nothing is saved until you confirm the dates.</DialogDescription>
+        </DialogHeader>
+        <EnrollSteps program={program} enrollment={enrollment} onDone={onClose} />
       </DialogContent>
     </Dialog>
   );

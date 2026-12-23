@@ -8,13 +8,18 @@ const program = { name: "Founding 8-Week", weeks: 8, ageGroup: "youth", shownPub
 describe("weeklyDates (G3)", () => {
   it("starts on the start date itself or the first such day after it, with the Monday as week", () => {
     // 2027-01-05 is a Tuesday
-    expect(weeklyDates(2, "2027-01-05", 2)).toEqual([{ week: "2027-01-04", sessionDate: "2027-01-05" }, { week: "2027-01-11", sessionDate: "2027-01-12" }]);
-    expect(weeklyDates(1, "2027-01-05", 1)).toEqual([{ week: "2027-01-11", sessionDate: "2027-01-11" }]);
-    expect(weeklyDates(0, "2027-01-05", 1)).toEqual([{ week: "2027-01-04", sessionDate: "2027-01-10" }]);
+    expect(weeklyDates(2, "2027-01-05", "2027-01-19")).toEqual([{ week: "2027-01-04", sessionDate: "2027-01-05" }, { week: "2027-01-11", sessionDate: "2027-01-12" }]);
+    expect(weeklyDates(1, "2027-01-05", "2027-01-12")).toEqual([{ week: "2027-01-11", sessionDate: "2027-01-11" }]);
+    expect(weeklyDates(0, "2027-01-05", "2027-01-12")).toEqual([{ week: "2027-01-04", sessionDate: "2027-01-10" }]);
+  });
+
+  it("a period that is no whole number of weeks, or empty (a joined enrollment, an early end)", () => {
+    expect(weeklyDates(4, "2027-01-05", "2027-01-15").map((d) => d.sessionDate)).toEqual(["2027-01-07", "2027-01-14"]);
+    expect(weeklyDates(4, "2027-01-05", "2027-01-07")).toEqual([]);
   });
 
   it.each([0, 1, 2, 3, 4, 5, 6])("day %i: N dates from the start up to, not including, start plus N weeks", (dayOfWeek) => {
-    const dates = weeklyDates(dayOfWeek, "2027-01-20", 8).map((d) => d.sessionDate);
+    const dates = weeklyDates(dayOfWeek, "2027-01-20", "2027-03-17").map((d) => d.sessionDate);
     expect(dates).toHaveLength(8);
     expect(dates[0] >= "2027-01-20" && dates[7] < "2027-03-17").toBe(true);
     for (const date of dates) expect(new Date(`${date}T00:00:00Z`).getUTCDay()).toBe(dayOfWeek);

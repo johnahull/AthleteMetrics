@@ -15,7 +15,7 @@ const L2 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f";
 const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", retired: false };
 const program: ProgramView = {
   id: "p1", organizationId: "o1", name: "Founding", weeks: 8, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago",
-  weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location }], enrolledCount: 0, everEnrolled: false, updatedAt: "2027-01-01T00:00:00.000Z",
+  weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "t1" }], enrolledCount: 0, everEnrolled: false, updatedAt: "2027-01-01T00:00:00.000Z",
 };
 const time = { dayOfWeek: 2, startTime: "17:00", endTime: "18:00", locationId: L1, spots: 2 };
 const onSaved = vi.fn();
@@ -83,18 +83,21 @@ describe("ProgramForm", () => {
     expect(await screen.findByText("Someone else changed this program.")).toBeInTheDocument();
   });
 
-  it("after the first enrollment only the name and the public mark can change; a retired location stays", async () => {
-    await renderForm({ everEnrolled: true, weeklyTimes: [{ ...program.weeklyTimes[0], location: { ...location, id: L2, publicArea: "Waco", retired: true } }] });
+  it("after the first enrollment only the name and the public mark can change; the weekly times are not sent, also when old and new ones overlap", async () => {
+    await renderForm({ everEnrolled: true, weeklyTimes: [{ ...program.weeklyTimes[0], endsOn: "2027-02-01" }, { ...program.weeklyTimes[0], id: "t2", startsOn: "2027-02-01" }] });
     expect(screen.getByText(/an athlete was enrolled/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/length in weeks/i)).toBeDisabled();
     expect(screen.getByRole("radio", { name: /adult/i })).toBeDisabled();
-    for (const name of ["Day", "Location"]) expect(group(1).getByRole("combobox", { name })).toBeDisabled();
-    for (const label of [/start time/i, /end time/i, /spots/i]) expect(group(1).getByLabelText(label)).toBeDisabled();
+    expect(screen.queryByRole("group", { name: "Weekly time 1" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add weekly time" })).toBeNull();
     await userEvent.click(screen.getByRole("switch", { name: "Show on the public page" }));
     await click("Save changes");
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/programs/p1", expect.objectContaining({
-      weeks: 8, ageGroup: "youth", shownPublicly: true, weeklyTimes: [{ ...time, locationId: L2 }],
-    })));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/programs/p1", expect.objectContaining({ weeks: 8, ageGroup: "youth", shownPublicly: true, weeklyTimes: undefined })));
+  });
+
+  it("a retired location stays while nobody is enrolled", async () => {
+    await renderForm({ weeklyTimes: [{ ...program.weeklyTimes[0], location: { ...location, id: L2, publicArea: "Waco", retired: true } }] });
+    await click("Save changes");
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/programs/p1", expect.objectContaining({ weeklyTimes: [{ ...time, locationId: L2 }] })));
   });
 });

@@ -2,10 +2,11 @@ import { test, expect, Page } from '@playwright/test';
 import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpers/auth';
 
 /**
- * PROGRAMS E2E Tests (AM-FEAT-038, acceptance scenarios for G1-G5 and M6)
+ * PROGRAMS E2E Tests (AM-FEAT-038, acceptance scenarios for G1-G5, G8-G10, G14 and M6)
  *
  * A coach creates a program, enrolls one athlete, enrolls a second one on full dates (past the limit, skipped, another
- * time), renames and retires it, and deletes a draft. The default E2E user must be a site admin: it creates the coach,
+ * time), renames and retires it, and deletes a draft. In a second program the coach changes an athlete's weekly times,
+ * moves and ends a weekly time, adds a make-up date and removes the athlete. The default E2E user must be a site admin: it creates the coach,
  * athletes and location. Run locally until the E2E suite is green (#490).
  */
 
@@ -40,8 +41,10 @@ async function setup(page: Page) {
   };
   const username = `e2e_coach_${tag}`;
   await post(`/api/organizations/${org.id}/users`, { username, password: PASSWORD, firstName: 'Casey', lastName: `Coach${tag}`, emails: [`${username}@example.com`], role: 'coach' });
+  const athleteIds: string[] = [];
   for (const firstName of ['Ana', 'Ben']) {
-    await post('/api/athletes', { firstName, lastName: `Program${tag}`, birthDate: '1995-04-01', status: 'active', organizationId: org.id });
+    const athlete = await post('/api/athletes', { firstName, lastName: `Program${tag}`, birthDate: '1995-04-01', status: 'active', organizationId: org.id });
+    athleteIds.push(athlete.id);
   }
 
   const settingsUrl = `${BASE_URL}/api/organizations/${org.id}/session-settings`;
@@ -61,7 +64,7 @@ async function setup(page: Page) {
     await page.request.post(`${BASE_URL}/api/session-locations/${location.id}/retire`, { data: {} });
     await page.request.put(settingsUrl, { data: { ...original, updatedAt: (await (await page.request.get(settingsUrl)).json()).updatedAt } });
   };
-  return { username, tag, area, orgId: org.id as string, restore };
+  return { username, tag, area, athleteIds, locationId: location.id as string, orgId: org.id as string, restore };
 }
 
 test('a coach creates a program, enrolls athletes, renames, retires and deletes', async ({ page }) => {
@@ -134,7 +137,7 @@ test('a coach creates a program, enrolls athletes, renames, retires and deletes'
     await expect(await booked(1)).toContainText('1 of 1 booked');
     await expect(await booked(2)).toHaveCount(2);
 
-    // Rename: the dates follow; the weekly times are fixed
+    // Rename: the dates follow; the weekly times are changed on the program page
     await page.goto(`${BASE_URL}/programs`);
     await page.getByRole('link', { name }).click();
     await page.getByRole('link', { name: 'Edit' }).click();
@@ -165,6 +168,92 @@ test('a coach creates a program, enrolls athletes, renames, retires and deletes'
     await dialog.getByRole('button', { name: 'Delete program' }).click();
     await expect(page.getByRole('heading', { name: 'Programs' })).toBeVisible();
     await expect(page.getByRole('link', { name: `Draft ${tag}` })).toHaveCount(0);
+  } finally {
+    await restore();
+  }
+});
+
+test('a coach changes times, adds a make-up date and removes an athlete', async ({ page }) => {
+  const { username, tag, athleteIds, locationId, orgId, restore } = await setup(page);
+  const name = `Changing ${tag}`;
+  const dialog = page.getByRole('dialog');
+  const day = (week: number, weekday: number) => plus(START, 7 * week + weekday - 1);
+  const text = (date: string) => shown(date).split(', 5:00')[0];
+  const booked = (date: string) => page.request.get(`${BASE_URL}/api/organizations/${orgId}/sessions?week=${date}`).then((r) => r.json())
+    .then(({ sessions }) => sessions.filter((s: any) => s.name === name && s.status === 'published' && s.bookedCount > 0).map((s: any) => s.sessionDate).sort());
+  const act = async (of: string, item: string) => {
+    await page.getByRole('button', { name: `Actions for ${of}` }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+
+  try {
+    await loginWithCredentials(page, username, PASSWORD);
+    await setCsrfHeader(page);
+    await page.request.put(`${BASE_URL}/api/profile/onboarding-status`, { data: { completed: true } });
+    const post = async (url: string, data: object) => {
+      const res = await page.request.post(`${BASE_URL}${url}`, { data });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      return res.json();
+    };
+    const time = (dayOfWeek: number) => ({ dayOfWeek, startTime: '17:00', endTime: '18:00', locationId, spots: 4 });
+    const { id } = await post(`/api/organizations/${orgId}/programs`, { name, weeks: WEEKS, ageGroup: 'adult', shownPublicly: false, publish: true, weeklyTimes: [time(2), time(4)] });
+    const tuesday = (await (await page.request.get(`${BASE_URL}/api/programs/${id}`)).json()).weeklyTimes[0].id;
+    const input = { athleteId: athleteIds[0], startDate: START, weeklyTimeIds: [tuesday] };
+    const { planId } = await post(`/api/programs/${id}/enrollments/preview`, input);
+    await post(`/api/programs/${id}/enrollments`, { ...input, planId, fullDates: {} });
+
+    // Thursday instead of Tuesday from the second week
+    await page.goto(`${BASE_URL}/programs/${id}`);
+    await act(`Ana Program${tag}`, 'Change weekly times');
+    await dialog.getByLabel('First day of the change').fill(day(1, 1));
+    await dialog.getByRole('checkbox', { name: /Tuesday/ }).click();
+    await dialog.getByRole('checkbox', { name: /Thursday/ }).click();
+    await dialog.getByRole('button', { name: 'Check dates' }).click();
+    await expect(dialog).toContainText(`No longer booked (${WEEKS - 1})`);
+    await dialog.getByRole('button', { name: /^Save new times/ }).click();
+    await expect(dialog).toBeHidden();
+    expect([await booked(day(0, 1)), await booked(day(1, 1)), await booked(day(2, 1))]).toEqual([[day(0, 2)], [day(1, 4)], [day(2, 4)]]);
+
+    // The Thursday time becomes Friday from the third week: the athlete moves with it
+    await act('Thursday 5:00 PM', 'Change from a week');
+    await dialog.getByLabel('From the week of').fill(day(2, 3));
+    await dialog.getByRole('combobox', { name: 'Day' }).click();
+    await page.getByRole('option', { name: 'Friday' }).click();
+    await dialog.getByRole('button', { name: 'Check', exact: true }).click();
+    await expect(dialog).toContainText(`${text(day(2, 4))} moves to ${text(day(2, 5))}`);
+    await dialog.getByRole('button', { name: 'Change weekly time' }).click();
+    await expect(dialog).toBeHidden();
+    expect(await booked(day(2, 1))).toEqual([day(2, 5)]);
+
+    // The coach cancels the second week and adds a make-up on its Saturday
+    const { sessions } = await (await page.request.get(`${BASE_URL}/api/organizations/${orgId}/sessions?week=${day(1, 1)}`)).json();
+    await post(`/api/sessions/${sessions.find((s: any) => s.name === name && s.sessionDate === day(1, 4)).id}/cancel`, {});
+    await page.reload();
+    await page.getByRole('button', { name: /^Add make-up date for/ }).click();
+    await dialog.getByLabel('Date', { exact: true }).fill(day(1, 6));
+    await dialog.getByRole('button', { name: 'Check', exact: true }).click();
+    await expect(dialog).toContainText('Placed on it (1)');
+    await dialog.getByRole('button', { name: 'Add make-up date' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: /^Add make-up date for/ })).toHaveCount(0);
+    expect(await booked(day(1, 1))).toEqual([day(1, 6)]);
+
+    // End the Tuesday time: nobody is on it any more
+    await act('Tuesday 5:00 PM', 'End from a week');
+    await dialog.getByLabel('From the week of').fill(day(1, 1));
+    await dialog.getByRole('button', { name: 'Check', exact: true }).click();
+    await expect(dialog).toContainText('Dates to cancel');
+    await dialog.getByRole('button', { name: 'End weekly time' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Actions for Tuesday 5:00 PM' })).toHaveCount(0);
+
+    // Remove the athlete from the second week: the make-up goes too, the first week stays
+    await act(`Ana Program${tag}`, 'Remove from program');
+    await dialog.getByLabel('First day without the athlete').fill(day(1, 1));
+    await dialog.getByRole('button', { name: 'Remove athlete' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/^Stop(s|ped) .*removed by a coach/)).toBeVisible();
+    expect([await booked(day(0, 1)), await booked(day(1, 1)), await booked(day(2, 1))]).toEqual([[day(0, 2)], [], []]);
   } finally {
     await restore();
   }

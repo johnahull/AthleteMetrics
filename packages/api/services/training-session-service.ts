@@ -250,21 +250,22 @@ export async function updateSession(id: string, actorId: string, { publish, upda
   });
 }
 
+/** The caller holds the session and sends the emails. Returns the bookings that ended. */
+export async function cancelLocked(tx: Transaction, { id, organizationId, status }: SessionRow, actorId: string) {
+  const now = new Date();
+  await tx.update(trainingSessions).set({ status: "cancelled", cancelledAt: now, cancelledBy: actorId, updatedAt: now }).where(eq(trainingSessions.id, id));
+  await record(tx, { organizationId, entityType: "session", entityId: id, sessionId: id, action: "cancelled", ...changes({ status }, { status: "cancelled" }), actorId });
+  return endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
+}
+
 /** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. note: the coach's line in the email (E4). */
 export async function cancelSession(id: string, actorId: string, note?: string | null): Promise<CoachSessionView> {
   return db.transaction(async (tx) => {
     const before = await lockSession(tx, id);
     requireOpenForChanges(before);
-    const now = new Date();
-    const organizationId = before.organizationId;
-    await tx.update(trainingSessions).set({ status: "cancelled", cancelledAt: now, cancelledBy: actorId, updatedAt: now }).where(eq(trainingSessions.id, id));
-    await record(tx, {
-      organizationId, entityType: "session", entityId: id, sessionId: id, action: "cancelled",
-      ...changes({ status: before.status }, { status: "cancelled" }), actorId,
-    });
-    const ended = await endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
+    const ended = await cancelLocked(tx, before, actorId);
     if (before.status === "published") {
-      await queueFamilyEmails(tx, "cancelled", organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
+      await queueFamilyEmails(tx, "cancelled", before.organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
     }
     return getSession(id, tx);
   });

@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import type { Control, FieldPath, FieldValues } from "react-hook-form";
-import type { SessionLocationView } from "@shared/training-sessions";
+import { SESSION_SPOTS_MAX, type SessionLocationView } from "@shared/training-sessions";
 import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { weekday } from "@/lib/session-format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** Fields of the session form and the program form (AM-FEAT-038) */
@@ -76,5 +77,35 @@ export function LocationField<T extends FieldValues>({ control, name, options, d
         <FormMessage />
       </FormItem>
     )} />
+  );
+}
+
+export function DayField<T extends FieldValues>({ control, name, disabled }: FieldProps<T> & { disabled: boolean }) {
+  return (
+    <FormField control={control as Control<T>} name={name} render={({ field }) => (
+      <FormItem>
+        <FormLabel>Day</FormLabel>
+        <Select value={field.value === undefined ? "" : String(field.value)} onValueChange={(value) => value && field.onChange(Number(value))} disabled={disabled}>
+          <FormControl><SelectTrigger ref={field.ref} onBlur={field.onBlur}><SelectValue placeholder="Select a day" /></SelectTrigger></FormControl>
+          <SelectContent>{[1, 2, 3, 4, 5, 6, 0].map((d) => <SelectItem key={d} value={String(d)}>{weekday(d)}</SelectItem>)}</SelectContent>
+        </Select>
+        <FormMessage />
+      </FormItem>
+    )} />
+  );
+}
+
+/** Start, end, location and spots of a weekly time or a make-up date; prefix is where they are in the form */
+export function PlaceFields<T extends FieldValues>({ control, prefix = "", ...location }: { control: FieldProps<T>["control"]; prefix?: string; options: SessionLocationView[]; disabled: boolean; failed: boolean }) {
+  const name = (field: string) => `${prefix}${field}` as FieldPath<T>;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+        <InputField control={control} name={name("startTime")} label="Start time" type="time" />
+        <InputField control={control} name={name("endTime")} label="End time" type="time" />
+      </div>
+      <LocationField control={control} name={name("locationId")} {...location} />
+      <InputField control={control} name={name("spots")} label="Spots" type="number" min={1} max={SESSION_SPOTS_MAX} />
+    </>
   );
 }

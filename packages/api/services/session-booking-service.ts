@@ -148,16 +148,24 @@ async function endEnrollments(tx: Transaction, athleteId: string, endReason: "le
   for (const { enrollment: e, timeZone } of rows) {
     const today = todayIn(timeZone ?? "UTC"); // the zone may be cleared while Sessions is off
     const endedOn = today > e.startDate ? today : e.startDate;
-    if ((e.endedOn ?? e.endDate) <= endedOn) continue;
-    const now = new Date();
-    await tx.update(programEnrollments).set({ endedOn, endReason, updatedAt: now }).where(eq(programEnrollments.id, e.id));
-    await tx.update(sessionStandingSpots).set({ toDate: sql`GREATEST(${sessionStandingSpots.fromDate}, ${endedOn}::date)`, updatedAt: now })
-      .where(and(eq(sessionStandingSpots.enrollmentId, e.id), or(isNull(sessionStandingSpots.toDate), gt(sessionStandingSpots.toDate, endedOn))));
-    await record(tx, {
-      organizationId: e.organizationId, entityType: "enrollment", entityId: e.id, athleteId, action: "ended",
-      earlierValues: { endedOn: e.endedOn, endReason: e.endReason }, newValues: { endedOn, endReason }, actorType: actor.type, actorId: actor.id,
-    });
+    if ((e.endedOn ?? e.endDate) > endedOn) await endEnrollment(tx, e, endedOn, endReason, actor);
   }
+}
+
+/** With its weekly times, not its bookings. endedOn: the first day without the athlete. */
+export async function endEnrollment(tx: Transaction, e: typeof programEnrollments.$inferSelect, endedOn: string, endReason: NonNullable<typeof e.endReason>, actor: BookingActor) {
+  await tx.update(programEnrollments).set({ endedOn, endReason, updatedAt: new Date() }).where(eq(programEnrollments.id, e.id));
+  await closeSpots(tx, eq(sessionStandingSpots.enrollmentId, e.id), endedOn);
+  await record(tx, {
+    organizationId: e.organizationId, entityType: "enrollment", entityId: e.id, athleteId: e.athleteId, action: "ended",
+    earlierValues: { endedOn: e.endedOn, endReason: e.endReason }, newValues: { endedOn, endReason }, actorType: actor.type, actorId: actor.id,
+  });
+}
+
+/** Places in a weekly time stop on that day; one that starts later becomes empty */
+export async function closeSpots(tx: Transaction, which: SQL | undefined, toDate: string) {
+  await tx.update(sessionStandingSpots).set({ toDate: sql`GREATEST(${sessionStandingSpots.fromDate}, ${toDate}::date)`, updatedAt: new Date() })
+    .where(and(which, or(isNull(sessionStandingSpots.toDate), gt(sessionStandingSpots.toDate, toDate))));
 }
 
 /**

@@ -30,7 +30,7 @@ import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
 import { firstVerifiedAddress } from "./verified-address";
 
-type FamilyEmailKind = "booked" | "enrolled" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
+type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
 type Recipient = "parent" | "athlete" | "coach";
 /** What a change replaced; the instants are left out when only the address of a location changed */
 interface Earlier { startsAt?: string; endsAt?: string; address: string }
@@ -177,7 +177,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
   const items = bookings.filter(({ status, session: s, address }) => {
     const booked = status === "active" && s.status === "published";
-    if (mail.kind === "booked" || mail.kind === "enrolled") return booked && s.startsAt > now;
+    if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address);
     return !bookedAgain.has(s.id);
   });
@@ -206,15 +206,19 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
           "Can't make it?", { label: "Cancel here", url: await newCancelLink(bookingId, mail.id) }, footer,
         ],
       };
-    case "enrolled": { // G6: every date with its own link
+    case "enrolled": // G6: every date with its own link
+    case "times_changed": { // G8, G14: every date the athlete has now
       const dates: SessionEmailContent["lines"] = [];
       for (const i of items) {
         dates.push(`${when(i.session)}, ${i.address}`, { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await newCancelLink(i.id, mail.id) });
       }
+      const enrolled = mail.kind === "enrolled";
       return {
-        subject: `Enrolled: ${program}, ${items.length === 1 ? "1 session" : `${items.length} sessions`}`,
+        subject: `${enrolled ? "Enrolled" : "New dates"}: ${program}, ${items.length === 1 ? "1 session" : `${items.length} sessions`}`,
         lines: [
-          `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`, ...(await waiverLines()),
+          enrolled ? `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`
+            : `The weekly times of ${program} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below. This list replaces the dates in earlier emails about the program.`,
+          ...(await waiverLines()),
           "Can't make a date? Cancel only that one with its link.", ...dates, footer,
         ],
       };
@@ -232,7 +236,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         ],
       };
     case "cancelled":
-      return { subject: subject("Cancelled"), lines: ["This session is cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), footer] };
+      return { subject: subject("Cancelled"), lines: [items.length === 1 ? "This session is cancelled:" : "These sessions are cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), footer] };
     case "removed":
       return { subject: subject("No longer booked"), lines: [parent ? "Your athlete is no longer booked:" : "You are no longer booked:", ...list, footer] };
     case "cancelled_by_link":

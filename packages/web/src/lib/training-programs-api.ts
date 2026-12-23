@@ -1,10 +1,11 @@
 /** Programs and enrollments (AM-FEAT-038): React Query hooks. Coaches and admins only; others, and everyone while Sessions is off, get 404. */
 
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  EnrollmentCreateInput, EnrollmentPlan, EnrollmentPreviewInput, ProgramCreateInput, ProgramDetail, ProgramUpdateInput, ProgramView,
+  EnrollmentCreateInput, EnrollmentPlan, EnrollmentPreviewInput, ProgramCreateInput, ProgramDetail, ProgramUpdateInput, ProgramView, TimesChangeInput, TimesPlan, TimesPreviewInput,
 } from "@shared/training-programs";
-import { apiClient } from "@/lib/api";
+import { apiClient, type ApiError } from "@/lib/api";
 import { SESSIONS } from "@/lib/training-sessions-api";
 
 export function usePrograms(organizationId: string | null) {
@@ -52,3 +53,33 @@ export const usePreviewEnrollment = (programId: string) =>
   useMutation({ mutationFn: (input: EnrollmentPreviewInput) => apiClient.post<EnrollmentPlan>(`/programs/${programId}/enrollments/preview`, input) });
 export const useEnroll = (programId: string) =>
   useProgramMutation((input: EnrollmentCreateInput) => apiClient.post<{ id: string }>(`/programs/${programId}/enrollments`, input));
+
+const enrollmentUrl = (programId: string, enrollmentId: string) => `/programs/${programId}/enrollments/${enrollmentId}`;
+/** Writes nothing */
+export const usePreviewTimes = (programId: string, enrollmentId: string) =>
+  useMutation({ mutationFn: (input: TimesPreviewInput) => apiClient.post<TimesPlan>(`${enrollmentUrl(programId, enrollmentId)}/weekly-times/preview`, input) });
+export const useChangeTimes = (programId: string, enrollmentId: string) =>
+  useProgramMutation((input: TimesChangeInput) => apiClient.post<{ id: string }>(`${enrollmentUrl(programId, enrollmentId)}/weekly-times`, input));
+export const useRemoveFromProgram = (programId: string, enrollmentId: string) =>
+  useProgramMutation((fromDate: string) => apiClient.post<{ id: string }>(`${enrollmentUrl(programId, enrollmentId)}/remove`, { fromDate }));
+
+/**
+ * A change that first says what it does (make-up date, weekly time): check asks, save sends the same input with the planId
+ * of the answer. When something changed in between, the new answer is shown and nothing is saved.
+ */
+export function useConfirmedChange<Input extends object, Plan extends { planId: string }>(url: string) {
+  const change = useProgramMutation((input: Input & { planId?: string }) => apiClient.post<Plan>(url, input));
+  const [asked, setAsked] = useState<{ input: Input; plan: Plan } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const failed = (input: Input) => (err: Error) => {
+    const plan = (err as ApiError).details?.plan as Plan | undefined;
+    setError(err.message);
+    setAsked(plan ? { input, plan } : null);
+  };
+  return {
+    plan: asked?.plan ?? null, error, isPending: change.isPending,
+    check: (input: Input) => { setError(null); change.mutate(input, { onSuccess: (plan) => setAsked({ input, plan }), onError: failed(input) }); },
+    save: (onSaved: () => void) => { setError(null); change.mutate({ ...asked!.input, planId: asked!.plan.planId }, { onSuccess: onSaved, onError: failed(asked!.input) }); },
+    back: () => { setError(null); setAsked(null); },
+  };
+}

@@ -3,8 +3,8 @@ import { render, screen, within, waitFor, fireEvent } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { EnrollmentPlan, PlannedDate, ProgramDetail } from "@shared/training-programs";
-import { EnrollDialog } from "../EnrollDialog";
+import type { EnrollmentPlan, EnrollmentView, PlannedDate, ProgramDetail, TimesPlan } from "@shared/training-programs";
+import { ChangeTimesDialog, EnrollDialog } from "../EnrollDialog";
 
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
@@ -13,9 +13,9 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const location = { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false };
 const program: ProgramDetail = {
-  id: "p1", organizationId: "o1", name: "Founding", weeks: 3, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago", enrollments: [],
+  id: "p1", organizationId: "o1", name: "Founding", weeks: 3, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago", enrollments: [], cancelledDates: [],
   weeklyTimes: [
-    { id: "tue", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location }, { id: "thu", dayOfWeek: 4, startTime: "17:00", endTime: "18:00", spots: 2, location },
+    { id: "tue", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "tue" }, { id: "thu", dayOfWeek: 4, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "thu" },
   ],
   enrolledCount: 0, everEnrolled: false, updatedAt: "2027-01-01T00:00:00.000Z",
 };
@@ -107,5 +107,41 @@ describe("EnrollDialog", () => {
     expect(await screen.findByText("This athlete has no date of birth.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open profile" })).toHaveAttribute("href", "/athletes/a1");
     expect(screen.queryByRole("button", { name: /enroll/i })).toBeNull();
+  });
+});
+
+describe("weekly times that change (G14)", () => {
+  it("offers a time and the one that replaces it as one choice, and none that is over", async () => {
+    const [tue, thu] = program.weeklyTimes;
+    const weeklyTimes = [{ ...tue, endsOn: "2099-01-05" }, { ...tue, id: "wed", dayOfWeek: 3, startsOn: "2099-01-05", groupId: "tue" }, { ...thu, endsOn: "2020-01-06" }];
+    render(<QueryClientProvider client={new QueryClient()}><EnrollDialog program={{ ...program, weeklyTimes }} /></QueryClientProvider>);
+    await userEvent.click(screen.getByRole("button", { name: "Add athlete" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Ana Ace" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByText(/Tuesday.*until Jan 4.*; then Wednesday.*from Jan 5/)).toBeInTheDocument();
+  });
+});
+
+describe("ChangeTimesDialog (G8)", () => {
+  const enrollment: EnrollmentView = { id: "e1", athleteId: "a1", name: "Ana Ace", weeklyTimes: [{ id: "tue", from: null, until: null }], startDate: "2099-01-05", endDate: "2099-03-02", endedOn: null, endReason: null, current: true };
+  it("starts with the times the athlete has, shows what goes and what comes, and saves with the plan", async () => {
+    const onClose = vi.fn();
+    const answer: TimesPlan = { ...plan({ dates: [date("2099-01-08", "book", [], "thu"), date("2099-01-15", "cancelled_by_family", [], "thu"), date("2099-01-22", "already_booked", [], "thu")] }), removed: [date("2099-01-06", "book")] };
+    api.post.mockImplementation(async (url: string) => (url.endsWith("/preview") ? answer : { id: "e1" }));
+    render(<QueryClientProvider client={new QueryClient()}><ChangeTimesDialog program={program} enrollment={enrollment} onClose={onClose} /></QueryClientProvider>);
+    expect(screen.queryByRole("button", { name: "Change athlete" })).toBeNull();
+    expect(screen.getByLabelText("First day of the change")).toHaveValue("2099-01-05");
+    expect(screen.getByRole("checkbox", { name: /tuesday/i })).toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: /tuesday/i }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /thursday/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Check dates" }));
+    const body = { fromDate: "2099-01-05", weeklyTimeIds: ["thu"] };
+    expect(await screen.findByText("No longer booked (1)")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith("/programs/p1/enrollments/e1/weekly-times/preview", body);
+    expect(screen.getByText("Dates from then (2)")).toBeInTheDocument();
+    expect(screen.getByText(/cancelled by the family/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save new times" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/programs/p1/enrollments/e1/weekly-times", { ...body, planId: "v1", fullDates: {} }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
