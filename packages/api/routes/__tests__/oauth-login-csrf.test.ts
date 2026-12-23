@@ -79,10 +79,12 @@ function expectRefused(res: request.Response) {
 beforeEach(() => {
   mocks.handleAuth.mockReset().mockResolvedValue({ success: true, userId: 'user-1' });
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   setup();
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.mocked(console.warn).mockRestore();
   vi.mocked(console.error).mockRestore(); // not restoreAllMocks, which would also reset the service mocks
 });
 
