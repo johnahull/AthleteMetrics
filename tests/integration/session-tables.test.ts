@@ -430,16 +430,17 @@ describe('profile merge', () => {
     expect(await countAll(bystander)).toEqual(each(1));
   });
 
-  it('keeps one active booking when both are on the same session, with the check-in of either', async () => {
+  it('keeps one active booking when both are on the same session, with the check-in and overrides of either', async () => {
     const { src, dst, merge } = await pair();
     const session = await mkSession(orgA);
     const ended = await book(orgA, session.id, src, { status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' });
-    await book(orgA, session.id, src, { checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach });
-    const kept = await book(orgA, session.id, dst);
+    await book(orgA, session.id, src, { checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach, overrides: ['over_capacity', 'paused'] });
+    const kept = await book(orgA, session.id, dst, { overrides: ['paused'] });
     await merge();
     const after = await rows(sessionBookings, dst);
     expect(after.map((r) => r.id).sort()).toEqual([ended.id, kept.id].sort());
     expect(after.find((r) => r.id === kept.id)).toMatchObject({ checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach });
+    expect(after.find((r) => r.id === kept.id).overrides.sort()).toEqual(['over_capacity', 'paused']);
   });
 
   it('folds an overlapping enrollment in the same program into the target enrollment, keeping its bookings and closed spots', async () => {
