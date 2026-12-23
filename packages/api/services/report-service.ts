@@ -1527,7 +1527,7 @@ export class ReportService extends BaseService {
       const [athlete] = await db
         .select({ birthDate: users.birthDate })
         .from(users)
-        .where(eq(users.id, (report.config as any).athleteId));
+        .where(eq(users.id, (report.config as { athleteId: string }).athleteId));
       if (!athlete?.birthDate || isMinorAge(athlete.birthDate)) delete (snapshotData as { runMedia?: unknown }).runMedia;
     }
 
