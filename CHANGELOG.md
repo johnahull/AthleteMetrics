@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-23
+
+### Added
+- Public report links show the form-review videos the coach ticked "include on reports". Kinogram images stay off public links. A link open without sign-in carries videos only when the athlete's birth date shows 18 or older when the link is created (#950).
+
+### Security
+- COPPA deletion now removes the athlete's individual report snapshots, so an existing public link no longer survives a deletion request (#950).
+
+### Changed
+- CI: integration tests run faster and in 4 shards, on pull requests and in the deploy workflows (#944, #945, #946).
+- CLAUDE.md correction (#942).
+
+### Deployment notes
+- No migrations and no new environment variables.
+- Existing public links do not change; create a new link to include videos.
+
 ## [0.47.0] - 2026-12-23
 
 ### Added
