@@ -368,11 +368,13 @@ jobs:
     steps:
       - name: Post deployment comment
         uses: actions/github-script@v9
+        env:
+          TESTS_RESULT: ${{ needs.integration-tests.result }}
         with:
           script: |
             await github.rest.repos.createCommitComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               commit_sha: context.sha,
-              body: `## 🚀 Production Deployment ❌\n\n**Release:** ${context.payload.release.tag_name}\n\nIntegration tests did not pass (${{ needs.integration-tests.result }}), so nothing was deployed. See the Integration Shards logs in this run.`
+              body: `## 🚀 Production Deployment ❌\n\n**Release:** ${context.payload.release.tag_name}\n\nIntegration tests did not pass (${process.env.TESTS_RESULT}), so nothing was deployed. See the Integration Shards logs in this run.`
             });
