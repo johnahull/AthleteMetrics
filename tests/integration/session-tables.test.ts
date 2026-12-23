@@ -540,6 +540,22 @@ describe('profile merge', () => {
     expect(spots.find((r) => r.id === s.spot.id)).toMatchObject({ enrollmentId: s.enrollment.id, toDate: '2027-04-26' });
   });
 
+  it.each([
+    ['both complete: the target', ['Source', '555-0101'], ['Target', '555-0102'], ['Target', '555-0102']],
+    ['neither complete: the target', [null, '555-0101'], ['Target', null], ['Target', null]],
+    ['target empty: the source, even if incomplete', ['Source', null], [null, null], ['Source', null]],
+    ['target blank text counts as missing', ['Source', '555-0101'], ['Target', ''], ['Source', '555-0101']],
+  ])('emergency contact, %s', async (_label, source, target, expected) => {
+    const { src, dst, merge } = await pair();
+    const contact = ([emergencyContactName, emergencyContactPhone]: (string | null)[]) => ({ emergencyContactName, emergencyContactPhone });
+    await db.insert(athleteSafetyInfo).values([
+      { organizationId: orgA, athleteId: src, ...contact(source) },
+      { organizationId: orgA, athleteId: dst, ...contact(target) },
+    ]);
+    await merge();
+    expect((await rows(athleteSafetyInfo, dst))[0]).toMatchObject(contact(expected));
+  });
+
   it('stays paused when either profile was paused, and combines safety info without mixing two contacts', async () => {
     const { src, dst, merge } = await pair();
     await db.insert(sessionAthleteSettings).values([
@@ -556,7 +572,7 @@ describe('profile merge', () => {
     expect(settings).toMatchObject({ pausedAt: expect.any(Date), pausedBy: coach, coachSetGroup: 'youth' });
     const [safety, ...moreSafety] = await rows(athleteSafetyInfo, dst);
     expect(moreSafety).toEqual([]);
-    expect(safety).toMatchObject({ emergencyContactName: 'Target', emergencyContactPhone: null });
+    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101' }); // the only complete contact
     expect(safety.medicalNotes).toContain('Peanut allergy');
     expect(safety.medicalNotes).toContain('Asthma');
   });
@@ -565,11 +581,13 @@ describe('profile merge', () => {
     const { src, dst, merge } = await pair();
     const later = new Date(Date.now() + 60_000);
     await db.insert(athleteSafetyInfo).values([
-      { organizationId: orgA, athleteId: src, medicalNotes: 'Asthma', updatedAt: later },
-      { organizationId: orgA, athleteId: dst, medicalNotes: 'Peanut allergy' },
+      { organizationId: orgA, athleteId: src, emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Asthma', updatedAt: later },
+      { organizationId: orgA, athleteId: dst, emergencyContactName: 'Target', medicalNotes: 'Peanut allergy' },
     ]);
     await merge();
     const [safety] = await rows(athleteSafetyInfo, dst);
     expect(safety.updatedAt.getTime()).toBeGreaterThan(later.getTime());
+    // The values that form would have overwritten: the complete contact and both notes
+    expect(safety).toMatchObject({ emergencyContactName: 'Source', emergencyContactPhone: '555-0101', medicalNotes: 'Peanut allergy\n\n---\n\nAsthma' });
   });
 });
