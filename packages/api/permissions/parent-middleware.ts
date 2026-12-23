@@ -98,16 +98,14 @@ export function requireParentAccess(athleteIdParam = 'athleteId') {
         return res.status(403).json({ message: 'Access denied: no parent link found for this athlete' });
       }
 
-      if (!links.some((link) => link.isActive)) {
-        return res.status(403).json({ message: 'Access denied: parent link is inactive' });
+      // An account can be linked before its email is verified (an invitation that was not emailed)
+      if (links.some((link) => link.isActive && link.emailVerified)) {
+        return next();
       }
 
-      // An account can be linked before its email is verified (an invitation that was not emailed), so verification is required here
-      if (!links[0].emailVerified) {
-        return res.status(403).json(EMAIL_VERIFICATION_REQUIRED);
-      }
-
-      return next();
+      return links.some((link) => link.isActive)
+        ? res.status(403).json(EMAIL_VERIFICATION_REQUIRED)
+        : res.status(403).json({ message: 'Access denied: parent link is inactive' });
     } catch (error) {
       console.error('[COPPA] Parent access middleware error:', error);
       return res.status(500).json({ message: 'Internal server error' });

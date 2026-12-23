@@ -48,7 +48,7 @@ beforeEach(() => {
     '/api/csrf-token': { body: { csrfToken: 't' } },
   };
   fetchMock.mockImplementation(async (url: string) => {
-    const r = responses[url] ?? { body: {} };
+    const r = responses[url.replace(window.location.origin, '')] ?? { body: {} };
     return new Response(JSON.stringify(r.body), { status: r.status ?? 200 });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -93,6 +93,14 @@ describe('parent pages', () => {
     rerender(<MobileBottomNav key="coach" />);
     expect(screen.getByText('Teams')).toBeInTheDocument();
     expect(screen.getByTestId('quick-add-button')).toBeInTheDocument();
+  });
+
+  it('goes by the error code, not by the wording of the message', async () => {
+    mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
+    responses['/api/parent/children'] = { status: 500, body: { message: 'failed near email_verification_required' } };
+    show(<ParentDashboard />);
+    expect(await screen.findByText(/failed to load your children/i)).toBeInTheDocument();
+    expect(screen.queryByText(/verify your email/i)).not.toBeInTheDocument();
   });
 
   it('sends a parent from the organization dashboard to the parent dashboard', async () => {

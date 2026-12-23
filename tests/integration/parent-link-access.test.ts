@@ -531,6 +531,9 @@ describe('a parent link is attached to an account only by proof of the linked ad
     expect((await initiate(`${PREFIX}${id()}@example.com`)).body.code).toBe('parent_email_on_file');
     expect((await reload(kid.id)).parentEmail).toBe(onFile);
     expect(await linksOf(kid.id)).toEqual([]);
-    expect((await initiate(onFile.toUpperCase())).status).toBe(200);
+    // Letter case differs on either side
+    await db.update(users).set({ parentEmail: onFile.toUpperCase() }).where(eq(users.id, kid.id));
+    expect((await initiate(onFile)).status).toBe(200);
+    expect((await initiate(` ${onFile.toUpperCase()} `)).status).toBe(200);
   });
 });

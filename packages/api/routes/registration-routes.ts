@@ -591,7 +591,7 @@ export function registerRegistrationRoutes(app: Express) {
       return res.status(201).json({
         success: true,
         message: "Parent account created. Please check your email to verify your account.",
-        linkedAthletes: linkedCount,
+        linkedAthletes: linkedCount, // waiting for the email verification, not attached yet; the web app does not show it
         emailSent,
       });
 

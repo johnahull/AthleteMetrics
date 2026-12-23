@@ -30,6 +30,7 @@ import {
 import { useAuth } from '@/lib/auth';
 import { canUseParentPages } from '@/lib/types/user';
 import { useToast } from '@/hooks/use-toast';
+import { apiClient, type ApiError } from '@/lib/api';
 import { apiRequest } from '@/lib/queryClient';
 
 interface ParentLinkRequest {
@@ -89,8 +90,9 @@ export default function ParentDashboard() {
     data: children,
     isLoading,
     error,
-  } = useQuery<LinkedChildLink[]>({
+  } = useQuery<LinkedChildLink[], ApiError>({
     queryKey: ['/api/parent/children'],
+    queryFn: () => apiClient.get<LinkedChildLink[]>('/parent/children'), // its errors carry the response code
     enabled: canUseParentPages(user),
   });
 
@@ -151,7 +153,7 @@ export default function ParentDashboard() {
     );
   }
 
-  if (error?.message.includes('email_verification_required')) {
+  if (error?.details?.code === 'email_verification_required') {
     return (
       <div className="p-6 max-w-4xl mx-auto space-y-4">
         <h1 className="text-2xl font-bold text-foreground">My Children</h1>
