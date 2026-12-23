@@ -179,3 +179,31 @@ describe("BenchmarkChecklist", () => {
     expect(screen.getByLabelText("Elite Male")).toHaveAccessibleDescription("detail a");
   });
 });
+
+describe("BenchmarkChecklist Selected only", () => {
+  it("shows only the selection, and Clear visible then removes all of it", async () => {
+    const spy = vi.fn();
+    render(<Harness initial={["a", "d", "e"]} onChangeSpy={spy} />);
+    await userEvent.click(screen.getByRole("button", { name: "Selected only" }));
+    expect(screen.getByText("3 of 5 shown")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Elite Female")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Clear visible" }));
+    expect(spy).toHaveBeenLastCalledWith([]);
+  });
+
+  it("keeps an unchecked row in place so it can be checked again", async () => {
+    render(<Harness initial={["a", "c"]} />);
+    await userEvent.click(screen.getByRole("button", { name: "Selected only" }));
+    await userEvent.click(screen.getByLabelText("Elite Male"));
+    expect(screen.getByLabelText("Elite Male")).not.toBeChecked();
+    expect(screen.getByText("2 of 5 shown")).toBeInTheDocument();
+  });
+
+  it("removes a tier group as a whole", async () => {
+    const spy = vi.fn();
+    render(<Harness initial={["a", "d", "e"]} onChangeSpy={spy} />);
+    await userEvent.click(screen.getByRole("button", { name: "Selected only" }));
+    await userEvent.click(screen.getByLabelText(/^Jump \(/));
+    expect(spy).toHaveBeenLastCalledWith(["a"]);
+  });
+});

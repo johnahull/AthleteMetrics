@@ -203,6 +203,13 @@ describe('PUT /api/reports/:id individual report target and timeframe', () => {
     await db.update(reports).set({ config: config() }).where(eq(reports.id, individual.id));
   });
 
+  it('lets an event report keep a timeframe that ends before it starts', async () => {
+    const timeframe = { type: 'custom', customStart: '2026-02-01', customEnd: '2026-01-01' };
+    const res = await putIndividual({ config: { ...config(), timeframe, eventId: '11111111-1111-4111-8111-111111111111' } });
+    expect(res.status).toBe(200);
+    await db.update(reports).set({ config: config() }).where(eq(reports.id, individual.id));
+  });
+
   it.each([
     ['missing dates', { type: 'custom' }],
     ['unparseable date', { type: 'custom', customStart: 'soon', customEnd: '2026-01-02' }],

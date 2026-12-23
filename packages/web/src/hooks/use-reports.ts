@@ -90,8 +90,9 @@ export function useReports(organizationId?: string) {
   });
 }
 
-export function useReport(reportId: string) {
+export function useReport(reportId: string, options?: { refetchOnMount?: "always" }) {
   return useQuery<Report>({
+    ...options,
     queryKey: ["/api/reports", reportId],
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/reports/${reportId}`);
@@ -145,6 +146,25 @@ export function useGenerateReport(reportId: string) {
         description: error.message,
         variant: "destructive",
       });
+    },
+  });
+}
+
+export function useUpdateReport(reportId: string) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  return useMutation<Report, Error, { name: string; description: string; config: object }>({
+    mutationFn: async (data) => {
+      const res = await apiRequest("PUT", `/api/reports/${reportId}`, data);
+      return res.json();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/reports"] });
+      toast({ title: "Report saved" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not save the report", description: error.message, variant: "destructive" });
     },
   });
 }
