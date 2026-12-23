@@ -352,5 +352,6 @@ export const sessionEmailOutbox = pgTable("session_email_outbox", {
   sessionIdx: index("session_email_outbox_session_idx").on(table.sessionId),
   sessionOrgFk: foreignKey({ name: "session_email_outbox_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }),
   sentOrGaveUp: check("session_email_outbox_sent_or_gave_up", sql`${table.sentAt} IS NULL OR ${table.gaveUpAt} IS NULL`),
+  orgIdx: index("session_email_outbox_org_idx").on(table.organizationId),
   athleteIdx: index("session_email_outbox_athlete_idx").on(table.athleteId),
 }));

@@ -27,6 +27,13 @@ const dbUrl = process.env.DATABASE_URL || '';
 const isDisposableTestDb =
   process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
+it('scripts/apply-cascade-triggers.sh adds the overlap constraint with the same only-if-missing block as the migration', () => {
+  const block = read(`${NAME}.sql`).match(/DO \$\$\nBEGIN\n  IF NOT EXISTS[^;]*program_enrollments_no_overlap[\s\S]*?END \$\$;/)![0];
+  const script = fs.readFileSync(path.resolve(__dirname, '../../scripts/apply-cascade-triggers.sh'), 'utf-8');
+  expect(script).toContain(block);
+  expect(script).not.toContain('DROP CONSTRAINT');
+});
+
 describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (rolled back)', () => {
   let sql: ReturnType<typeof postgres>;
   beforeAll(() => { sql = postgres(dbUrl, { max: 1, onnotice: () => {} }); });
@@ -69,6 +76,11 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
       await tx.unsafe(down);
       expect((await catalog(tx)).columns).toEqual([]);
     });
+  });
+
+  it('queued emails can be listed by organization through an index', async () => {
+    const indexed = await sql`SELECT indexname FROM pg_indexes WHERE tablename = 'session_email_outbox' AND indexdef LIKE '%(organization_id%'`;
+    expect(indexed).toHaveLength(1);
   });
 
   it('down forgets the tracking row so the migration can be applied again', async () => {

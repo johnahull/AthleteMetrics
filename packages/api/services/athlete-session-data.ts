@@ -205,7 +205,8 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
   await foldOverlappingEnrollments(tx, sourceId, targetId);
   await tx.update(programEnrollments).set({ athleteId: targetId }).where(eq(programEnrollments.athleteId, sourceId));
 
-  // Enrollments that do not overlap may both have an open spot in one weekly time: an explicit end date means the same
+  // Enrollments that do not overlap may both have an open spot in one weekly time: an explicit end date means the same.
+  // The enrollments already belong to the target here; the spots still name the source, and only they are filtered on it.
   await tx.execute(sql`
     UPDATE session_standing_spots s SET to_date = GREATEST(s.from_date, COALESCE(e.ended_on, e.end_date))
     FROM program_enrollments e
@@ -221,12 +222,14 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       coach_set_group = COALESCE(t.coach_set_group, s.coach_set_group)
     FROM session_athlete_settings s
     WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
-  // The contact's name and phone move together; both medical notes are kept. updated_at moves past both rows, so saving
-  // a form opened before the merge is refused instead of erasing the combined notes.
+  // The contact's name and phone stay together: the source's pair wins only if it has more of the two; both medical notes are kept.
+  // updated_at moves past both rows, so saving a form opened before the merge is refused instead of erasing the combined notes.
+  const contactParts = (alias: string) => sql.raw(`num_nonnulls(NULLIF(${alias}.emergency_contact_name, ''), NULLIF(${alias}.emergency_contact_phone, ''))`);
+  const sourceContactIsFuller = sql`${contactParts('s')} > ${contactParts('t')}`;
   await tx.execute(sql`
     UPDATE athlete_safety_info t SET
-      emergency_contact_name = CASE WHEN t.emergency_contact_name IS NULL AND t.emergency_contact_phone IS NULL THEN s.emergency_contact_name ELSE t.emergency_contact_name END,
-      emergency_contact_phone = CASE WHEN t.emergency_contact_name IS NULL AND t.emergency_contact_phone IS NULL THEN s.emergency_contact_phone ELSE t.emergency_contact_phone END,
+      emergency_contact_name = CASE WHEN ${sourceContactIsFuller} THEN s.emergency_contact_name ELSE t.emergency_contact_name END,
+      emergency_contact_phone = CASE WHEN ${sourceContactIsFuller} THEN s.emergency_contact_phone ELSE t.emergency_contact_phone END,
       medical_notes = CASE WHEN t.medical_notes = s.medical_notes THEN t.medical_notes
         ELSE NULLIF(CONCAT_WS(E'\\n\\n---\\n\\n', NULLIF(t.medical_notes, ''), NULLIF(s.medical_notes, '')), '') END,
       updated_at = GREATEST(t.updated_at, s.updated_at, clock_timestamp()) + INTERVAL '1 millisecond'
@@ -237,6 +240,7 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       AND ${table.organizationId} IN (SELECT t.organization_id FROM ${table} t WHERE t.athlete_id = ${targetId})`);
   }
 
+  // Settings and safety info too: the delete above dropped only rows the target also had, not those of other organizations
   for (const table of [sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionHistory, sessionEmailOutbox]) {
     await tx.update(table).set({ athleteId: targetId }).where(eq(table.athleteId, sourceId));
   }
