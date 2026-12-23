@@ -98,9 +98,11 @@ export function registerSessionSettingsRoutes(app: Express) {
       const expectedUpdatedAt = timestamp.parse(updatedAt);
       const input = sessionSettingsSchema.parse(settings);
 
-      const before = await loadSettings(organizationId);
       const now = new Date();
       const row = await db.transaction(async (tx) => {
+        // Locked, so the audit compares with exactly the row this save replaces
+        const [current] = await tx.select().from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId)).for("update");
+        const before = toView(current);
         const [saved] = await tx.insert(sessionSettings).values({ ...input, organizationId, updatedAt: now })
           .onConflictDoUpdate({
             target: sessionSettings.organizationId,
