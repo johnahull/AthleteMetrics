@@ -7,7 +7,7 @@
  * A booking is never edited back to life: it ends with a reason, and booking again adds a row.
  */
 
-import { and, eq, gt, inArray, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { sessionAthleteSettings, sessionBookings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
@@ -45,7 +45,7 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   if (family && session.bookingMode !== "open") throw new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
 
   const athlete = await lockAthlete(tx, { organizationId, id: athleteId }).catch((error) => {
-    throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not an athlete of this organization.") : error;
+    throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not a member of this organization.") : error;
   });
   const active = await tx.select({ athleteId: sessionBookings.athleteId }).from(sessionBookings)
     .where(and(eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active")));
@@ -110,7 +110,7 @@ export async function endBookings(tx: Transaction, which: SQL | undefined, reaso
 
 /**
  * B5 and B11: the athlete left the organization (all of them without organizationId) or has no consent any more.
- * Bookings on sessions that started stay, as history. Call it in the same transaction and AFTER the write that ends
+ * A role change is not leaving. Bookings on sessions that started stay, as history. Call it in the same transaction and AFTER the write that ends
  * the membership or consent: bookAthlete locks those rows, so a booking in progress is then committed and seen here.
  */
 export async function endFutureBookings(
@@ -122,21 +122,6 @@ export async function endFutureBookings(
     organizationId ? eq(sessionBookings.organizationId, organizationId) : undefined,
     inArray(sessionBookings.sessionId, future),
   ), reason, actorId ? { type: "coach", id: actorId } : { type: "system", id: null });
-}
-
-/**
- * After a merge or a role repair: ends them in every organization where the user is a coach, an admin or no member.
- * The membership rows are locked, so a role change or removal in progress is either seen here or sees these bookings.
- */
-export async function endFutureBookingsWhereNotAthlete(tx: Transaction, athleteId: string): Promise<void> {
-  const memberships = await tx.select({ organizationId: userOrganizations.organizationId, role: userOrganizations.role })
-    .from(userOrganizations).where(eq(userOrganizations.userId, athleteId)).for("share");
-  const athleteIn = new Set(memberships.filter((m) => m.role === "athlete").map((m) => m.organizationId));
-  const booked = await tx.select({ organizationId: sessionBookings.organizationId }).from(sessionBookings)
-    .where(and(eq(sessionBookings.athleteId, athleteId), eq(sessionBookings.status, "active")));
-  for (const organizationId of new Set(booked.map((b) => b.organizationId))) {
-    if (!athleteIn.has(organizationId)) await endFutureBookings(tx, athleteId, "left_organization", { organizationId });
-  }
 }
 
 /**
@@ -165,15 +150,12 @@ export function activeBookings(executor: Transaction | typeof db, which: SQL | u
     deletedAt: users.deletedAt,
     pausedAt: sessionAthleteSettings.pausedAt,
     coachSetGroup: sessionAthleteSettings.coachSetGroup,
-    role: userOrganizations.role,
+    isMember: sql<boolean>`EXISTS (SELECT 1 FROM user_organizations m WHERE m.organization_id = ${sessionBookings.organizationId} AND m.user_id = ${sessionBookings.athleteId})`,
   })
     .from(sessionBookings)
     .innerJoin(users, eq(users.id, sessionBookings.athleteId))
     .leftJoin(sessionAthleteSettings, and(
       eq(sessionAthleteSettings.organizationId, sessionBookings.organizationId), eq(sessionAthleteSettings.athleteId, sessionBookings.athleteId),
-    ))
-    .leftJoin(userOrganizations, and(
-      eq(userOrganizations.organizationId, sessionBookings.organizationId), eq(userOrganizations.userId, sessionBookings.athleteId),
     ))
     .where(and(which, eq(sessionBookings.status, "active")))
     .orderBy(users.fullName, sessionBookings.id);

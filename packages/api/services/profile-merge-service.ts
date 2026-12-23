@@ -50,7 +50,7 @@ import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
 import { mergeAthleteSessionData } from "./athlete-session-data";
-import { endFutureBookingsWhereNotAthlete, lockUsersAndMemberships } from "./session-booking-service";
+import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 
 /**
@@ -683,9 +683,6 @@ export class ProfileMergeService extends BaseService {
             .where(eq(userOrganizations.id, membership.id));
         }
       }
-
-      // 12b. The session bookings moved in 8d3; none may stay where the target is not an athlete (AM-FEAT-038, B11)
-      await endFutureBookingsWhereNotAthlete(tx, targetUserId);
 
       // 13. Update invitation references pointing to source
       await tx.update(invitations)

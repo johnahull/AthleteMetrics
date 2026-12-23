@@ -28,6 +28,7 @@ export class AthleteGoneError extends Error {}
 /** Parental consent was revoked or denied */
 export class ConsentRevokedError extends Error {}
 
+/** One row per role: a person can hold two in one organization until the role repair */
 const athleteMembers = (executor: typeof db | Tx = db) => executor.select({
   id: users.id,
   organizationId: userOrganizations.organizationId,
@@ -48,14 +49,12 @@ const athleteMembers = (executor: typeof db | Tx = db) => executor.select({
   ))
   .$dynamic();
 
-const isAthlete = and(eq(userOrganizations.role, "athlete"), isNull(users.deletedAt));
-
 export type SessionAthlete = Awaited<ReturnType<typeof athleteMembers>>[number];
 
 const memberIs = (organizationId: string, athleteId: string): SQL =>
-  and(isAthlete, eq(userOrganizations.organizationId, organizationId), eq(userOrganizations.userId, athleteId))!;
+  and(isNull(users.deletedAt), eq(userOrganizations.organizationId, organizationId), eq(userOrganizations.userId, athleteId))!;
 
-/** The athlete as a member of this organization; undefined when they are not (or no longer) one of its athletes */
+/** A member of this organization in any role, since coaches and admins train too; undefined when not (or no longer) one */
 export async function getSessionAthlete(organizationId: string, athleteId: string): Promise<SessionAthlete | undefined> {
   const [athlete] = await athleteMembers().where(memberIs(organizationId, athleteId));
   return athlete;
@@ -82,8 +81,8 @@ async function lockSettingsRow(tx: Tx, athlete: SessionAthlete) {
 }
 
 export async function listClearance(organizationId: string) {
-  const athletes = await athleteMembers().where(and(isAthlete, eq(userOrganizations.organizationId, organizationId))).orderBy(users.fullName, users.id);
-  return athletes.map((athlete) => ({ athleteId: athlete.id, name: athlete.name, status: sessionClearance(athlete) }));
+  const members = await athleteMembers().where(and(isNull(users.deletedAt), eq(userOrganizations.organizationId, organizationId))).orderBy(users.fullName, users.id);
+  return [...new Map(members.map((m) => [m.id, m])).values()].map((athlete) => ({ athleteId: athlete.id, name: athlete.name, status: sessionClearance(athlete) }));
 }
 
 /** No row when Sessions is off, which can happen after the route checked it */

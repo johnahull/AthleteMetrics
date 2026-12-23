@@ -5,7 +5,7 @@ import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpe
  * ROSTER AND CHECK-IN E2E Tests (AM-FEAT-038, acceptance scenarios 8 and 12)
  *
  * On a session that starts in a few minutes a coach adds athletes, opens a card, marks a missing waiver, checks in,
- * undoes it, adds a paused walk-up past the limit, removes one, marks attendance done and reads the history. The
+ * undoes it, adds a paused walk-up past the limit, removes one, joins as a coach who trains, marks attendance done and reads the history. The
  * default E2E user must be a site admin: it creates the coach, athletes and session. Run locally until the E2E suite is
  * green (#490).
  */
@@ -33,7 +33,7 @@ async function setup(page: Page) {
     return res.json();
   };
   const username = `e2e_coach_${tag}`;
-  await post(`/api/organizations/${org.id}/users`, { username, password: PASSWORD, firstName: 'Casey', lastName: 'Coach', emails: [`${username}@example.com`], role: 'coach' });
+  await post(`/api/organizations/${org.id}/users`, { username, password: PASSWORD, firstName: 'Casey', lastName: `Coach${tag}`, emails: [`${username}@example.com`], role: 'coach' });
   const athletes: Record<string, string> = {};
   for (const firstName of ['Ana', 'Ben', 'Cleo']) {
     athletes[firstName] = (await post('/api/athletes', { firstName, lastName: `Roster${tag}`, birthDate: '1995-04-01', status: 'active', organizationId: org.id })).id;
@@ -132,13 +132,33 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await page.getByRole('dialog').getByRole('button', { name: 'Remove athlete' }).click();
     await expect(row('Cleo')).toHaveCount(0);
 
+    // The coach trains too. Without a date of birth the group is set on the profile first
+    const coach = page.getByRole('dialog').getByRole('button', { name: new RegExp(`Casey Coach${tag}`) });
+    await page.getByRole('button', { name: 'Add athlete' }).click();
+    await page.getByLabel('Search athletes').fill(`Casey Coach${tag}`);
+    await coach.click();
+    await page.getByRole('link', { name: 'Open profile' }).click();
+    await page.getByLabel('Age group (no date of birth on file)').click();
+    await page.getByRole('option', { name: 'Adult (18 and over)' }).click();
+    await expect(page.getByTestId('athlete-session-card')).toContainText('Cleared');
+    await page.goto(`${BASE_URL}/sessions/${session.id}`);
+    await page.getByRole('button', { name: 'Add athlete' }).click();
+    await page.getByLabel('Search athletes').fill(`Casey Coach${tag}`);
+    await coach.click();
+    await page.getByRole('button', { name: 'Add anyway' }).click(); // the session is full
+    await expect(page.getByRole('button', { name: `Open card of Casey Coach${tag}` })).toBeVisible();
+    await expect(page.getByText('Left the organization')).toHaveCount(0);
+    await page.goto(`${BASE_URL}/profile`);
+    await expect(page.getByTestId('athlete-session-card')).toContainText('Emergency contact');
+    await page.goto(`${BASE_URL}/sessions/${session.id}`);
+
     await page.getByRole('button', { name: 'Mark attendance done' }).click();
     await expect(page.getByRole('button', { name: 'Reopen attendance' })).toBeVisible();
 
     // The history on the profiles
     await page.goto(`${BASE_URL}/athletes/${athletes.Ana}`);
     await expect(page.getByTestId('athlete-session-card')).toContainText('Attended');
-    await expect(page.getByTestId('athlete-session-card')).toContainText('Checked in by Casey Coach');
+    await expect(page.getByTestId('athlete-session-card')).toContainText(`Checked in by Casey Coach${tag}`);
     await page.goto(`${BASE_URL}/athletes/${athletes.Cleo}`);
     await expect(page.getByTestId('athlete-session-card')).toContainText('Removed by coach');
   } finally {

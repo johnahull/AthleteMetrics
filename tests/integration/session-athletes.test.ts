@@ -177,8 +177,8 @@ describe('access', () => {
     expect((await saveSafety(u.coach, u.minor)).status).toBe(404);
   });
 
-  it('404 for someone who is not an athlete of the organization, a deleted athlete and malformed ids', async () => {
-    for (const athlete of [u.orgadmin, u.outsider, u.gone, { id: crypto.randomUUID() }, { id: 'nope' }]) {
+  it('404 for someone who is not a member of the organization, a deleted athlete and malformed ids', async () => {
+    for (const athlete of [u.outsider, u.gone, { id: crypto.randomUUID() }, { id: 'nope' }]) {
       expect((await read(u.coach, athlete)).status).toBe(404);
       expect((await patchStatus(u.coach, athlete, { paused: true })).status).toBe(404);
       expect((await saveSafety(u.coach, athlete)).status).toBe(404);
@@ -231,13 +231,16 @@ describe('pause and group', () => {
     }
   });
 
-  it('lists the clearance of every athlete of the organization, for its coaches only', async () => {
+  it('lists the clearance of every member of the organization, also coaches and admins, for its coaches only', async () => {
     await patchStatus(u.coach, u.minor, { paused: true });
     const list = async (who: any) => request(app).get(`/api/organizations/${orgB}/session-clearance`).set('Cookie', await as(who));
     const res = await list(u.coach);
     expect(res.status).toBe(200);
     const byId = Object.fromEntries(res.body.athletes.map((a: any) => [a.athleteId, a.status]));
-    expect(byId).toEqual({ [u.minor.id]: 'paused', [u.adult.id]: 'cleared', [u.nodob.id]: 'needs_age_group', [u.teammate.id]: 'cleared', [u.mixed.id]: 'cleared' });
+    expect(byId).toEqual({
+      [u.minor.id]: 'paused', [u.adult.id]: 'cleared', [u.nodob.id]: 'needs_age_group', [u.teammate.id]: 'cleared', [u.mixed.id]: 'cleared',
+      [u.coach.id]: 'cleared', [u.orgadmin.id]: 'cleared', [u.mixedReverse.id]: 'cleared',
+    });
     for (const tag of ['minor', 'parent']) expect((await list(u[tag])).status).toBe(404);
   });
 });
@@ -334,6 +337,18 @@ describe('safety info', () => {
     expect((await saveSafety(u.minor, u.minor)).status).toBe(404);
     expect((await saveSafety(u.coach, u.minor)).status).toBe(200);
     expect((await view(u.minor, u.minor)).safety).toMatchObject({ ...SAFETY, canEdit: false });
+  });
+
+  it('of a coach or admin: they and the other coaches and admins see and write it, nobody else', async () => {
+    for (const member of [u.coach, u.orgadmin]) {
+      expect((await saveSafety(member, member)).status).toBe(200);
+      for (const who of [u.coach, u.orgadmin, u.mixedReverse]) expect((await view(who, member)).safety).toMatchObject({ ...SAFETY, canEdit: true });
+      for (const tag of [...NOBODY, 'minor', 'parent']) {
+        expect((await read(u[tag], member)).status, tag).toBe(404);
+        expect((await saveSafety(u[tag], member)).status, tag).toBe(404);
+      }
+      expect((await view(u.siteadmin, member)).safety).toBeNull();
+    }
   });
 
   it('a site admin who is not a coach or admin of the organization neither sees nor writes it', async () => {

@@ -35,7 +35,7 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
     waiverRequired: settings.waiverRequired,
     attendanceDoneAt: row.attendanceDoneAt?.toISOString() ?? null,
     athletes: booked.map((b) => {
-      const member = b.role === "athlete" && !b.deletedAt;
+      const member = b.isMember && !b.deletedAt;
       const block = member ? bookingBlock(b, session) : null;
       const flags: Array<RosterFlag | false | null> = [
         !onFile.has(b.id) && "no_waiver", !!b.pausedAt && "paused", !hasContact.has(b.id) && "no_emergency_contact", block, !member && "not_a_member",

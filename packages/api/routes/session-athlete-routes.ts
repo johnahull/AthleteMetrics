@@ -2,6 +2,7 @@
  * Pause, coach-set group, waiver marks and safety info of one athlete (AM-FEAT-038)
  *
  * SECURITY MODEL
+ * - "Athlete" is any member of the organization: coaches and org admins train too, and the same rules apply to them.
  * - Every row belongs to one organization. The caller's rights come from their role in THAT organization (getOrgRole),
  *   an active parent link with a verified email, or being the athlete; never from session.user.role. Others get 404.
  * - Pause, group and waivers: coach / org admin of the organization, site admin. The family never sees them (C4).
@@ -102,7 +103,7 @@ export function registerSessionAthleteRoutes(app: Express) {
       const user = req.session.user!;
 
       const views: SessionAthleteView[] = [];
-      for (const { organizationId } of await storage.getUserOrganizations(athleteId.data)) {
+      for (const organizationId of new Set((await storage.getUserOrganizations(athleteId.data)).map((o) => o.organizationId))) {
         const athlete = (await areSessionsEnabled(organizationId)) ? await getSessionAthlete(organizationId, athleteId.data) : undefined;
         if (!athlete) continue;
         const rights = await rightsOver(athlete, user);

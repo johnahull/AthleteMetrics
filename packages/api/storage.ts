@@ -1655,7 +1655,7 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Invalid organization role: ${role}. Must be org_admin, coach, or athlete`);
     }
 
-    // One transaction (a savepoint inside the caller's): nobody sees the user without a role, or the bookings outlive it
+    // One transaction (a savepoint inside the caller's): nobody sees the user without a membership
     return await executor.transaction(async (tx: any) => {
       // First remove any existing roles for this user in this organization
       await tx.delete(userOrganizations)
@@ -1670,8 +1670,6 @@ export class DatabaseStorage implements IStorage {
         organizationId,
         role
       }).returning();
-      // Not an athlete here (any more): AM-FEAT-038, B11
-      if (role !== 'athlete') await endFutureBookings(tx, userId, "left_organization", { organizationId });
 
       return userOrg;
     });
@@ -4857,7 +4855,6 @@ export class DatabaseStorage implements IStorage {
             eq(userOrganizations.userId, userId),
             eq(userOrganizations.organizationId, organizationId)
           ));
-        if (role !== 'athlete') await endFutureBookings(tx, userId, "left_organization", { organizationId }); // AM-FEAT-038, B11
       });
       return true;
     } catch {

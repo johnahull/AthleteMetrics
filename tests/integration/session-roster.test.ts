@@ -33,7 +33,6 @@ import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/s
 import { getRoster, setCheckIn } from '../../packages/api/services/session-roster-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
-import { registerProfileRoutes } from '../../packages/api/routes/profile-routes';
 import { coppaService } from '../../packages/api/services/coppa-service';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
@@ -243,16 +242,39 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
     }
   });
 
-  it('refuses a second active booking, a cancelled session and someone who is not an athlete of the organization', async () => {
+  it('refuses a second active booking, a cancelled session and someone who is not a member of the organization', async () => {
     const session = await mkSession();
     await added(session, u.athlete);
     expect((await add(session, u.athlete)).body.code).toBe('already_booked');
-    for (const who of [u.stranger, u.coach, { id: crypto.randomUUID() }]) {
+    for (const who of [u.stranger, u.outsider, { id: crypto.randomUUID() }]) {
       const res = await add(session, who);
       expect(res.status).toBe(404);
-      expect(res.body.message).toMatch(/not an athlete of this organization/);
+      expect(res.body.message).toMatch(/not a member of this organization/);
     }
     expect((await add(await mkSession({ status: 'cancelled', cancelledAt: new Date() }), u.athlete)).status).toBe(409);
+  });
+
+  it.each(['coach', 'orgadmin'])('a %s who trains is booked, marked and checked in like an athlete', async (tag) => {
+    const adults = await mkSession({ ...RUNNING, ageGroup: 'adult' });
+    await db.update(sessionSettings).set({ waiverRequired: true }).where(eq(sessionSettings.organizationId, orgB));
+    expect((await add(await mkSession(), u[tag])).body.code).toBe('wrong_age_group');
+    const id = await added(adults, u[tag]);
+    expect((await roster(adults)).athletes).toMatchObject([{ athleteId: u[tag].id, flags: ['no_waiver', 'no_emergency_contact'] }]);
+    expect((await checkIn(adults, id)).body.code).toBe('no_waiver');
+    const waiver = { signerName: 'Own Name', signedOn: '2026-12-01', waiverVersion: 1, copyLocation: 'Binder', signedByGuardian: false };
+    expect((await send(u.coach, 'post', `/api/organizations/${orgB}/athletes/${u[tag].id}/waivers`, waiver)).status).toBe(201);
+    expect((await checkIn(adults, id)).status).toBe(200);
+    expect((await attendance(u[tag])).body.entries).toHaveLength(1);
+  });
+
+  it('consent and a missing age group block a coach or admin too', async () => {
+    const child = await mkUser('youngcoach', { birthDate: '2016-05-01', coppaStatus: 'consent_revoked' });
+    const nodob = await mkUser('nodobadmin', { birthDate: null });
+    await join(child.id, orgB, 'coach');
+    await join(nodob.id, orgB, 'org_admin');
+    const session = await mkSession();
+    expect((await add(session, child)).body.code).toBe('needs_consent');
+    expect((await add(session, nodob)).body.code).toBe('needs_age_group');
   });
 
   it('warns about a full session, a pause and a missing parent email together; accepting records them', async () => {
@@ -589,13 +611,15 @@ describe('leaving ends future bookings and keeps history (B5, B11)', () => {
     expect((await booking(kept.id)).status).toBe('active');
   });
 
-  it('the removal of an org admin who trains too, a role change and deleteUser', async () => {
-    const promoted = await setup('promoted');
-    await storage.updateUserOrganizationRole(promoted.athlete.id, orgB, 'org_admin');
-    await expectEnded(promoted, 'left_organization');
-    const changed = await setup('changedrole');
-    expect(await storage.updateUserRole(changed.athlete.id, orgB, 'coach')).toBe(true);
-    await expectEnded(changed, 'left_organization');
+  it('the removal of an org admin or coach who trains, and deleteUser', async () => {
+    const admin = await setup('admingone');
+    await storage.updateUserOrganizationRole(admin.athlete.id, orgB, 'org_admin');
+    await storage.removeUserFromOrganization(admin.athlete.id, orgB, true, u.orgadmin.id);
+    await expectEnded(admin, 'left_organization', u.orgadmin.id);
+    const coach = await setup('coachgone');
+    await storage.updateUserOrganizationRole(coach.athlete.id, orgB, 'coach');
+    await storage.removeUserFromOrganization(coach.athlete.id, orgB);
+    await expectEnded(coach, 'left_organization');
     const deleted = await setup('deleted');
     await storage.deleteUser(deleted.athlete.id);
     await expectEnded(deleted, 'left_organization');
@@ -824,17 +848,13 @@ describe('two accounts of one athlete become one', () => {
     expect(await bookingsOf(target)).toHaveLength(2);
   });
 
-  it('a merge ends the future bookings it brings to an organization where the target is no athlete', async () => {
+  it('a merge keeps the future bookings it brings to an organization where the target is a coach', async () => {
     const [source, target] = [await mkAthlete('coachsrc'), await mkAthlete('coachdst')];
     await join(source.id, orgA, 'athlete');
     await join(target.id, orgA, 'coach');
-    const past = await bookIn(await mkOrgASession(ENDED), source);
     const future = await bookIn(await mkOrgASession(), source);
-    const here = await added(await mkSession(), source);
     await merge(source, target);
-    expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'ended', endReason: 'left_organization' });
-    expect(await booking(past.id)).toMatchObject({ athleteId: target.id, status: 'active' });
-    expect(await booking(here)).toMatchObject({ athleteId: target.id, status: 'active' });
+    expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'active' });
   });
 
   it('a merge brings the membership along, so bookings elsewhere stay', async () => {
@@ -847,42 +867,45 @@ describe('two accounts of one athlete become one', () => {
 });
 
 describe('a role change', () => {
-  const rolesOf = async (athlete: any) =>
-    (await db.select({ role: userOrganizations.role }).from(userOrganizations).where(and(eq(userOrganizations.userId, athlete.id), eq(userOrganizations.organizationId, orgB)))).map((r) => r.role);
-
-  it('and the end of the bookings are visible together', async () => {
-    const athlete = await mkAthlete('atomic');
-    const id = await added(await mkSession(), athlete);
-    let change!: Promise<unknown>;
-    await db.transaction(async (tx) => {
-      await tx.select().from(sessionBookings).where(eq(sessionBookings.id, id)).for('update');
-      change = storage.updateUserOrganizationRole(athlete.id, orgB, 'coach');
-      await settle();
-      expect(await rolesOf(athlete)).toEqual(['athlete']);
-    });
-    await change;
-    expect(await rolesOf(athlete)).toEqual(['coach']);
-    expect((await booking(id)).endReason).toBe('left_organization');
+  it.each([
+    ['updateUserRole', 'coach'], ['updateUserRole', 'org_admin'], ['updateUserOrganizationRole', 'coach'], ['updateUserOrganizationRole', 'org_admin'],
+  ] as const)('%s to %s keeps the bookings, and check-in and removal work', async (method, role) => {
+    const athlete = await mkAthlete('promoted');
+    const [now, later] = [await mkSession(RUNNING), await mkSession()];
+    const [today, future] = [await added(now, athlete), await added(later, athlete)];
+    await storage[method](athlete.id, orgB, role);
+    expect(await booking(future)).toMatchObject({ status: 'active', endReason: null });
+    expect((await roster(later)).athletes).toMatchObject([{ athleteId: athlete.id, flags: ['no_waiver', 'no_emergency_contact'] }]);
+    expect((await checkIn(now, today)).status).toBe(200);
+    expect((await remove(later, future)).status).toBe(200);
   });
 
-  it('by the double-role repair ends the bookings where the athlete role is dropped, and only there', async () => {
-    const [dropped, kept] = [await mkUser('dropped', { birthDate: '2011-05-01', parentEmail: 'p@example.com' }), await mkAthlete('kept')];
-    await join(dropped.id, orgB, 'coach');
-    await join(dropped.id, orgB, 'athlete');
-    await join(kept.id, orgB, 'coach');
+  it('never shows the person without a membership', async () => {
+    const athlete = await mkAthlete('atomic');
+    const roles = async () => (await db.select({ role: userOrganizations.role }).from(userOrganizations)
+      .where(and(eq(userOrganizations.userId, athlete.id), eq(userOrganizations.organizationId, orgB)))).map((r) => r.role);
+    let change!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      // The new membership row needs a key share lock on the organization, so the change stops between its two writes
+      await tx.select().from(organizations).where(eq(organizations.id, orgB)).for('update');
+      change = storage.updateUserOrganizationRole(athlete.id, orgB, 'coach');
+      await settle();
+      expect(await roles()).toEqual(['athlete']);
+    });
+    await change;
+    expect(await roles()).toEqual(['coach']);
+  });
+
+  it('a person with two roles in the organization is listed once', async () => {
+    const athlete = await mkAthlete('tworoles');
+    await join(athlete.id, orgB, 'coach');
     const session = await mkSession();
-    const ids = [await added(session, dropped), await added(session, kept)];
-    // user-routes.ts answers the same path first in the full app
-    const repair = express();
-    repair.use((req, _res, next) => { (req as any).session = { user: { id: u.siteadmin.id, isSiteAdmin: true } }; next(); });
-    registerProfileRoutes(repair);
-    const getUsers = vi.spyOn(storage, 'getUsers').mockResolvedValue([dropped, kept] as any);
-    const res = await request(repair).get('/api/admin/verify-roles');
-    getUsers.mockRestore();
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect([await rolesOf(dropped), await rolesOf(kept)]).toEqual([['coach'], ['athlete']]);
-    expect(await booking(ids[0])).toMatchObject({ status: 'ended', endReason: 'left_organization' });
-    expect((await booking(ids[1])).status).toBe('active');
+    await added(session, athlete);
+    expect((await roster(session)).athletes).toHaveLength(1);
+    expect((await send(u.coach, 'get', `/api/sessions/${session.id}`)).body.missingWaivers).toBe(1);
+    const { athletes } = (await send(u.coach, 'get', `/api/organizations/${orgB}/session-clearance`)).body;
+    expect(athletes.filter((a: any) => a.athleteId === athlete.id)).toHaveLength(1);
+    expect((await send(u.coach, 'get', `/api/athletes/${athlete.id}/session-info`)).body.organizations).toHaveLength(1);
   });
 });
 
