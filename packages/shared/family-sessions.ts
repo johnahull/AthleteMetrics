@@ -1,6 +1,6 @@
 /**
  * What a family sees of the session schedule (AM-FEAT-038): the athlete, or a linked parent. These types hold no names
- * of other athletes and no numbers booked (V3), no youth or adult mark, and the address only of a booked session (B8).
+ * of other athletes and no numbers booked (V3), no youth or adult mark, and the address and map link only of a booked session (B8).
  */
 
 import type { AttendanceOutcome } from "./session-bookings";
@@ -40,6 +40,7 @@ export interface FamilySession {
   /** The public area */
   area: string;
   address: string | null;
+  mapUrl: string | null;
   availability: SessionAvailability;
   places: FamilyPlace[];
 }
@@ -73,6 +74,7 @@ export interface FamilyBooking {
   timeZone: string;
   area: string;
   address: string | null;
+  mapUrl: string | null;
   outcome: FamilyOutcome;
   /** Only the coach can give the spot back (B12) */
   coachAssigned: boolean;

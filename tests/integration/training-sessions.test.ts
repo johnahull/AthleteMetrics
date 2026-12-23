@@ -151,8 +151,8 @@ afterAll(async () => {
 describe('access', () => {
   const everyRoute = async (session: any): Promise<Array<['get' | 'post' | 'put' | 'delete', string, object?]>> => [
     ['get', `/api/organizations/${orgB}/session-locations`],
-    ['post', `/api/organizations/${orgB}/session-locations`, { publicArea: 'Austin', address: '2 Track Rd' }],
-    ['put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd' }],
+    ['post', `/api/organizations/${orgB}/session-locations`, { publicArea: 'Austin', address: '2 Track Rd', mapUrl: null }],
+    ['put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd', mapUrl: null }],
     ['get', `/api/organizations/${orgB}/sessions`],
     ['post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, weeks: 1 }],
     ['get', `/api/sessions/${session.id}`],
@@ -219,25 +219,41 @@ describe('locations (S8, M12)', () => {
   const url = () => `/api/organizations/${orgB}/session-locations`;
 
   it('creates, lists and edits; every change is recorded', async () => {
-    const created = await send(u.coach, 'post', url(), { publicArea: ' Round Rock ', address: '9 Field Ln' });
+    const created = await send(u.coach, 'post', url(), { publicArea: ' Round Rock ', address: '9 Field Ln', mapUrl: null });
     expect(created.status).toBe(201);
-    expect(created.body).toEqual({ id: expect.any(String), publicArea: 'Round Rock', address: '9 Field Ln', retired: false });
+    expect(created.body).toEqual({ id: expect.any(String), publicArea: 'Round Rock', address: '9 Field Ln', mapUrl: null, retired: false });
     const id = created.body.id;
-    const edited = await send(u.orgadmin, 'put', `/api/session-locations/${id}`, { publicArea: 'Round Rock', address: '10 Field Ln' });
+    const edited = await send(u.orgadmin, 'put', `/api/session-locations/${id}`, { publicArea: 'Round Rock', address: '10 Field Ln', mapUrl: null });
     expect(edited.body.address).toBe('10 Field Ln');
     expect((await send(u.coach, 'get', url())).body.map((l: any) => l.address)).toEqual(['1 Track Rd', '10 Field Ln']);
     expect(await history(id)).toMatchObject([
       { entityType: 'location', action: 'created', actorId: u.coach.id, organizationId: orgB },
       { action: 'edited', actorId: u.orgadmin.id, earlierValues: { address: '9 Field Ln' }, newValues: { address: '10 Field Ln' } },
     ]);
-    expect((await send(u.coach, 'post', url(), { publicArea: 'Austin', address: '' })).status).toBe(400);
+    expect((await send(u.coach, 'post', url(), { publicArea: 'Austin', address: '', mapUrl: null })).status).toBe(400);
+  });
+
+  it('a map link, with or without an address; at least one of the two', async () => {
+    const mapUrl = 'https://maps.app.goo.gl/AbC123';
+    const created = await send(u.coach, 'post', url(), { publicArea: 'Round Rock', address: null, mapUrl });
+    expect([created.status, created.body]).toEqual([201, { id: expect.any(String), publicArea: 'Round Rock', address: null, mapUrl, retired: false }]);
+    const save = (body: object) => send(u.coach, 'put', `/api/session-locations/${created.body.id}`, { publicArea: 'Round Rock', address: null, mapUrl: null, ...body });
+    expect((await save({ address: '9 Field Ln', mapUrl })).body).toMatchObject({ address: '9 Field Ln', mapUrl });
+    expect((await save({ address: '9 Field Ln' })).body).toMatchObject({ address: '9 Field Ln', mapUrl: null });
+    for (const body of [{}, { mapUrl: 'javascript:alert(1)' }, { mapUrl: 'https://user:pw@maps.google.com/' }]) expect((await save(body)).status).toBe(400);
+    expect((await send(u.coach, 'get', url())).body.find((l: any) => l.id === created.body.id)).toMatchObject({ address: '9 Field Ln', mapUrl: null });
+    expect((await history(created.body.id))[1]).toMatchObject({ earlierValues: { address: null }, newValues: { address: '9 Field Ln' } });
+  });
+
+  it('the database refuses a location with neither', async () => {
+    await expect(db.insert(sessionLocations).values({ organizationId: orgB, publicArea: 'Austin' })).rejects.toThrow();
   });
 
   it('a retired location leaves the list, stays on its sessions, and cannot be chosen for another one', async () => {
     const session = await made();
     expect((await send(u.coach, 'post', `/api/session-locations/${location}/retire`)).body.retired).toBe(true);
     expect((await send(u.coach, 'get', url())).body).toEqual([]);
-    expect((await week()).sessions[0].location).toEqual({ id: location, publicArea: 'Austin', address: '1 Track Rd', retired: true });
+    expect((await week()).sessions[0].location).toEqual({ id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: true });
 
     expect((await create()).body.message).toMatch(/location/i);
     // An edit that keeps it is fine; moving another session to it is not
@@ -249,7 +265,7 @@ describe('locations (S8, M12)', () => {
   it('409 for editing or retiring a retired location; nothing more is recorded', async () => {
     await send(u.coach, 'post', `/api/session-locations/${location}/retire`);
     expect((await send(u.coach, 'post', `/api/session-locations/${location}/retire`)).status).toBe(409);
-    expect((await send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd' })).status).toBe(409);
+    expect((await send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd', mapUrl: null })).status).toBe(409);
     expect((await db.select().from(sessionLocations).where(eq(sessionLocations.id, location)))[0].address).toBe('1 Track Rd');
     expect((await history(location)).map((h) => h.action)).toEqual(['retired']);
   });
@@ -266,7 +282,7 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     expect(res.status).toBe(201);
     expect(res.body).toEqual([{
       id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, ageGroup: 'youth',
-      location: { id: location, publicArea: 'Austin', address: '1 Track Rd', retired: false },
+      location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
       sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
       hidden: false, status: 'draft', programId: null, bookedCount: 0, missingWaivers: 0, everBooked: false, ended: false, updatedAt: expect.any(String),
     }]);

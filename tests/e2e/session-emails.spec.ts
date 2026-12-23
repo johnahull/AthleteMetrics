@@ -56,7 +56,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
   let locationId: string | undefined;
   try {
     await saveSettings({ sessionsEnabled: true, timeZone: 'America/Chicago' });
-    const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd' });
+    const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd', mapUrl: null });
     locationId = location.id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const [session] = await post(`/api/organizations/${org.id}/sessions`, {

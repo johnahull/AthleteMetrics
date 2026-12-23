@@ -16,7 +16,7 @@ const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ booking
 const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
   session: {
     id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
-    location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false },
+    location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
     sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
     status: "published", programId: null, bookedCount: 1, missingWaivers: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...session,
   },
@@ -63,6 +63,15 @@ beforeEach(() => {
 });
 
 describe("Session roster", () => {
+  it("links to the map, also without an address", async () => {
+    const mapUrl = "https://maps.example.com/austin";
+    renderPage(roster({}, { location: { id: "l1", publicArea: "Austin", address: null, mapUrl, retired: false } }));
+    const link = await screen.findByRole("link", { name: "Map of Austin" });
+    expect(link).toHaveAttribute("href", mapUrl);
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.parentElement).toHaveTextContent(/^Austin · Map$/);
+  });
+
   it("shows when and where, the counts, and every flag as words", async () => {
     renderPage(roster({
       athletes: [

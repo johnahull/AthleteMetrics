@@ -49,9 +49,20 @@ describe("session input", () => {
   });
 
   it("a location needs an area and an address", () => {
-    expect(sessionLocationSchema.parse({ publicArea: " Austin ", address: " 1 Track Rd " })).toEqual({ publicArea: "Austin", address: "1 Track Rd" });
-    expect(sessionLocationSchema.safeParse({ publicArea: "Austin", address: " " }).success).toBe(false);
+    expect(sessionLocationSchema.parse({ publicArea: " Austin ", address: " 1 Track Rd ", mapUrl: " " })).toEqual({ publicArea: "Austin", address: "1 Track Rd", mapUrl: null });
+    expect(sessionLocationSchema.safeParse({ publicArea: "Austin", address: " ", mapUrl: "" }).error?.issues).toMatchObject([{ path: ["address"], message: "Enter an address, a map link, or both" }]);
   });
+
+  const mapUrl = (value: string) => sessionLocationSchema.safeParse({ publicArea: "Austin", address: null, mapUrl: value });
+  it("a map link is enough, and is stored as the browser reads it", () => {
+    expect(mapUrl(" https://maps.app.goo.gl/AbC123 ").data).toEqual({ publicArea: "Austin", address: null, mapUrl: "https://maps.app.goo.gl/AbC123" });
+    expect(mapUrl("http://example.com/field").success).toBe(true);
+    expect(mapUrl('https://example.com/a "b"<c>').data?.mapUrl).toBe("https://example.com/a%20%22b%22%3Cc%3E");
+  });
+  it.each([
+    "javascript:alert(1)", "data:text/html,x", "ftp://example.com/x", "//example.com/x", "maps.google.com", "https:example.com", "https://",
+    "https://user:secret@example.com/", "https://google.com@example.com/", `https://example.com/${"a".repeat(2000)}`, `https://example.com/${"é".repeat(1000)}`,
+  ])("refuses %s", (value) => expect(mapUrl(value).success).toBe(false));
 });
 
 it("addDays counts calendar days, also over a clock change and a year end", () => {

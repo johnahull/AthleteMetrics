@@ -2,7 +2,7 @@
  * Session emails (AM-FEAT-038, requirements E1-E7, M1, M7, R5).
  *
  * A change queues its emails in its own transaction (queueFamilyEmails, queueCoachEmails). A row holds only ids and what
- * cannot be read later (the earlier time and address, the coach's line); jobs/session-email-job.ts sends it at send_at.
+ * cannot be read later (the earlier time and place, the coach's line); jobs/session-email-job.ts sends it at send_at.
  * The text is made then, from what is true at that moment, so an email held for the night never says something old; one
  * that is no longer true is dropped. Never put medical notes, an emergency contact or, to a family, a name in an email.
  *
@@ -32,8 +32,8 @@ import { firstVerifiedAddress } from "./verified-address";
 
 type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
 type Recipient = "parent" | "athlete" | "coach";
-/** What a change replaced; the instants are left out when only the address of a location changed */
-interface Earlier { startsAt?: string; endsAt?: string; address: string }
+/** What a change replaced; the instants are left out when only the address or map link of a location changed */
+interface Earlier { startsAt?: string; endsAt?: string; address: string | null; mapUrl: string | null }
 interface Payload {
   to: Recipient;
   bookingIds: string[];
@@ -165,7 +165,7 @@ async function cancelLink(bookingId: string, emailId: string): Promise<string> {
 async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null, sessionsEnabled: boolean): Promise<SessionEmailContent | null> {
   const { to, bookingIds, earlier, note } = mail.payload as Payload;
   const now = new Date();
-  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, program: trainingPrograms.name })
+  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, mapUrl: sessionLocations.mapUrl, program: trainingPrograms.name })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -176,21 +176,23 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     !!earlier?.startsAt && (earlier.startsAt !== s.startsAt.toISOString() || earlier.endsAt !== s.endsAt.toISOString());
   const bookedAgain = new Set((mail.kind !== "removed" && mail.kind !== "family_cancelled" ? [] : await db.select({ sessionId: sessionBookings.sessionId }).from(sessionBookings)
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
-  const items = bookings.filter(({ status, session: s, address }) => {
+  const items = bookings.filter(({ status, session: s, address, mapUrl }) => {
     const booked = status === "active" && s.status === "published";
     if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
-    if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address);
+    if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address || earlier.mapUrl !== mapUrl);
     return !bookedAgain.has(s.id);
   });
   if (items.length === 0) return null;
 
-  const [{ id: bookingId, session, address, program }] = items;
+  const [{ id: bookingId, session, address, mapUrl, program }] = items;
   const when = (s: typeof session) => sessionTimeText(s.startsAt, s.endsAt, timeZone);
   const subject = (title: string) => {
     const date = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(session.startsAt);
     return `${title}: ${items.length === 1 ? `${session.name}, ${date}` : `${items.length} sessions`}`;
   };
   const list = items.flatMap((i) => [i.session.name, when(i.session)]);
+  const mapOf = (i: { mapUrl: string | null }) => (i.mapUrl ? [{ label: "Map", url: i.mapUrl }] : []);
+  const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
 
@@ -205,7 +207,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Booked"),
         lines: [
-          parent ? "Your athlete is booked:" : "You are booked:", ...list, address,
+          parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]),
           ...(await waiverLines()),
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
@@ -214,7 +216,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     case "times_changed": { // G8, G14: every date the athlete has now
       const dates: SessionEmailContent["lines"] = [];
       for (const i of items) {
-        dates.push(`${when(i.session)}, ${i.address}`, { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+        dates.push([when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
       }
       const enrolled = mail.kind === "enrolled";
       return {
@@ -227,18 +229,21 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         ],
       };
     }
-    case "changed":
+    case "changed": {
+      const before = [
+        timesDiffer(session) && sessionTimeText(new Date(earlier!.startsAt!), new Date(earlier!.endsAt!), timeZone), earlier!.address !== address && earlier!.address,
+      ].filter(Boolean).join(", ");
       return {
         subject: subject("Changed"),
         lines: [
           `${parent ? "Your athlete's" : "Your"} ${items.length === 1 ? "session has" : "sessions have"} changed. Now:`,
-          ...items.flatMap((i) => [i.session.name, when(i.session), i.address]),
-          `Before: ${[
-            timesDiffer(session) && sessionTimeText(new Date(earlier!.startsAt!), new Date(earlier!.endsAt!), timeZone), earlier!.address !== address && earlier!.address,
-          ].filter(Boolean).join(", ")}`,
+          ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i)]),
+          ...(before ? [`Before: ${before}`] : []),
+          ...(earlier!.mapUrl && earlier!.mapUrl !== mapUrl ? [{ label: "Map before the change", url: earlier!.mapUrl }] : []),
           footer,
         ],
       };
+    }
     case "cancelled":
       return { subject: subject("Cancelled"), lines: [items.length === 1 ? "This session is cancelled:" : "These sessions are cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), ...otherSessions, footer] };
     case "removed":

@@ -13,7 +13,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const L1 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
 const L2 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f";
-const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", retired: false };
+const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const session: CoachSessionView = {
   id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", ageGroup: "youth", location, sessionDate: "2027-01-05",
   startTime: "17:00", endTime: "18:00", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false, status: "published", programId: null,
@@ -119,20 +119,26 @@ describe("new session", () => {
   it("adds a location without leaving or submitting the form, and chooses it", async () => {
     await renderForm();
     await fill();
-    api.post.mockResolvedValueOnce({ id: L2, publicArea: "Round Rock", address: "9 Field Ln", retired: false });
-    api.get.mockResolvedValue([location, { id: L2, publicArea: "Round Rock", address: "9 Field Ln", retired: false }]);
+    api.post.mockResolvedValueOnce({ id: L2, publicArea: "Round Rock", address: "9 Field Ln", mapUrl: null, retired: false });
+    api.get.mockResolvedValue([location, { id: L2, publicArea: "Round Rock", address: "9 Field Ln", mapUrl: null, retired: false }]);
     await click("Manage locations");
     const dialog = await screen.findByRole("dialog");
     await userEvent.type(within(dialog).getByLabelText("Public area"), "Round Rock");
     await userEvent.type(within(dialog).getByLabelText("Address"), "9 Field Ln");
     await userEvent.click(within(dialog).getByRole("button", { name: "Add location" }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/session-locations", { publicArea: "Round Rock", address: "9 Field Ln" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/session-locations", { publicArea: "Round Rock", address: "9 Field Ln", mapUrl: null }));
     expect(api.post).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Location" })).toHaveTextContent("Round Rock"));
   });
 });
 
 describe("edit session", () => {
+  it("names a location without an address by its shortened link", async () => {
+    const mapUrl = "https://www.google.com/maps/place/Memorial+Stadium/@30.2836813,-97.7325343,17z";
+    await renderForm({ location: { ...location, address: null, mapUrl, retired: true } });
+    expect(screen.getByRole("combobox", { name: "Location" })).toHaveTextContent("Austin, google.com/maps/place/Memorial+Stadium/@… (retired)");
+  });
+
   it("saves with the time of the last save, and has no weekly copies", async () => {
     await renderForm({});
     expect(screen.queryByLabelText(/weeks/i)).toBeNull();

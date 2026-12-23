@@ -32,7 +32,7 @@ export function changes<T extends Record<string, unknown>>(before: Record<string
 // Locations
 
 export const locationView = (row: typeof sessionLocations.$inferSelect): SessionLocationView =>
-  ({ id: row.id, publicArea: row.publicArea, address: row.address, retired: row.retiredAt !== null });
+  ({ id: row.id, publicArea: row.publicArea, address: row.address, mapUrl: row.mapUrl, retired: row.retiredAt !== null });
 
 /** The organization a location belongs to */
 export async function locationOrganizationId(id: string): Promise<string | undefined> {
@@ -55,7 +55,7 @@ export async function createLocation(organizationId: string, actorId: string, in
   });
 }
 
-/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address is sent to the families booked there (M7). */
+/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address or map link is sent to the families booked there (M7). */
 async function changeLocation(id: string, actorId: string, action: "edited" | "retired", next: Partial<typeof sessionLocations.$inferInsert>) {
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
@@ -63,12 +63,12 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
     if (before.retiredAt) throw new SessionRuleError(409, "This location is retired.");
     const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
     await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
-    if (row.address !== before.address) {
+    if (row.address !== before.address || row.mapUrl !== before.mapUrl) {
       const booked = await tx.select({ id: sessionBookings.id, athleteId: sessionBookings.athleteId, sessionId: sessionBookings.sessionId, startsAt: trainingSessions.startsAt })
         .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
         .where(and(eq(trainingSessions.locationId, id), eq(trainingSessions.status, "published"), gt(trainingSessions.endsAt, new Date()), eq(sessionBookings.status, "active")));
       await queueFamilyEmails(tx, "changed", row.organizationId, booked, {
-        isUrgent: (b) => startsWithin12Hours(b.startsAt), earlier: { address: before.address }, version: row.updatedAt.toISOString(),
+        isUrgent: (b) => startsWithin12Hours(b.startsAt), earlier: { address: before.address, mapUrl: before.mapUrl }, version: row.updatedAt.toISOString(),
       });
     }
     return locationView(row);
@@ -210,10 +210,10 @@ async function queueEditEmails(tx: Transaction, before: SessionRow, after: Sessi
   if (after.status !== "published" || !(published || moved)) return;
   const booked = await tx.select().from(sessionBookings).where(and(eq(sessionBookings.sessionId, after.id), eq(sessionBookings.status, "active")));
   if (published) return queueFamilyEmails(tx, "booked", after.organizationId, booked);
-  const [{ address }] = await tx.select({ address: sessionLocations.address }).from(sessionLocations).where(eq(sessionLocations.id, before.locationId));
+  const [place] = await tx.select({ address: sessionLocations.address, mapUrl: sessionLocations.mapUrl }).from(sessionLocations).where(eq(sessionLocations.id, before.locationId));
   await queueFamilyEmails(tx, "changed", after.organizationId, booked, {
     isUrgent: () => startsWithin12Hours(before.startsAt) || startsWithin12Hours(after.startsAt),
-    earlier: { startsAt: before.startsAt.toISOString(), endsAt: before.endsAt.toISOString(), address }, version: after.updatedAt.toISOString(),
+    earlier: { startsAt: before.startsAt.toISOString(), endsAt: before.endsAt.toISOString(), ...place }, version: after.updatedAt.toISOString(),
   });
 }
 

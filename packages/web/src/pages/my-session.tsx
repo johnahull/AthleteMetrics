@@ -99,7 +99,8 @@ export default function MySession() {
   const athlete = (athleteId: string) => data.athletes.find((a) => a.id === athleteId)!;
   const booked = session.places.filter((p) => p.bookingId);
   const addToCalendar = () => downloadICS(session.name, buildSessionICS({
-    id: session.id, name: session.name, description: session.focus, startsAt: session.startsAt, endsAt: session.endsAt, location: session.address ?? session.area,
+    id: session.id, name: session.name, startsAt: session.startsAt, endsAt: session.endsAt, location: session.address ?? session.mapUrl ?? session.area,
+    description: [session.focus, session.mapUrl && `Map: ${session.mapUrl}`].filter(Boolean).join("\n"),
   }));
 
   return (
@@ -115,12 +116,12 @@ export default function MySession() {
         <Alert className="mt-4"><AlertDescription className="whitespace-pre-line break-words">{organization.messageFull}</AlertDescription></Alert>
       )}
 
-      {session.address && (
+      {(session.address || session.mapUrl) && (
         <div className="mt-4 rounded-lg border bg-white p-4">
-          <p className="break-words font-medium">{session.address}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
+          {session.address && <p className="mb-2 break-words font-medium">{session.address}</p>}
+          <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" className="h-11">
-              <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address)}`} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 h-4 w-4" aria-hidden="true" />Map</a>
+              <a href={session.mapUrl ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address!)}`} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 h-4 w-4" aria-hidden="true" />Map</a>
             </Button>
             <Button variant="outline" className="h-11" onClick={addToCalendar}><CalendarPlus className="mr-2 h-4 w-4" aria-hidden="true" />Add to calendar</Button>
           </div>

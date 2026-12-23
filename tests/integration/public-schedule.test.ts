@@ -78,7 +78,7 @@ beforeEach(async () => {
     { organizationId: org, sessionsEnabled: true, publicPageEnabled: true, publicSlug: slug, timeZone: 'America/Chicago' },
     { organizationId: otherOrg, sessionsEnabled: true, publicPageEnabled: true, publicSlug: otherSlug, timeZone: 'America/Chicago' },
   ]);
-  location = (await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Austin', address: '1 Secret Track Rd' }).returning())[0].id;
+  location = (await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Austin', address: '1 Secret Track Rd', mapUrl: 'https://maps.example.com/secret-track' }).returning())[0].id;
 });
 
 afterEach(() => vi.unstubAllEnvs());

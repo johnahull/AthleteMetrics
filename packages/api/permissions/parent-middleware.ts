@@ -14,7 +14,7 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, isNull } from 'drizzle-orm';
 import { db } from '../db';
 import { users } from '@shared/schema';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
@@ -42,6 +42,7 @@ export async function linkedChildAmong(
       inArray(parentAthleteLinks.athleteUserId, athleteIds),
       eq(parentAthleteLinks.isActive, true),
       eq(users.isEmailVerified, true),
+      isNull(users.deletedAt),
     ))
     .limit(1);
   return link?.athleteUserId;
@@ -52,7 +53,7 @@ export async function linkedChildren(user: { id: string }): Promise<string[]> {
   const links = await db.selectDistinct({ athleteUserId: parentAthleteLinks.athleteUserId })
     .from(parentAthleteLinks)
     .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
-    .where(and(eq(parentAthleteLinks.parentUserId, user.id), eq(parentAthleteLinks.isActive, true), eq(users.isEmailVerified, true)));
+    .where(and(eq(parentAthleteLinks.parentUserId, user.id), eq(parentAthleteLinks.isActive, true), eq(users.isEmailVerified, true), isNull(users.deletedAt)));
   return links.map((link) => link.athleteUserId);
 }
 

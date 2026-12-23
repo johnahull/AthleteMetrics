@@ -65,7 +65,7 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
   let locationId: string | undefined;
   try {
     await saveSettings({ sessionsEnabled: true, timeZone: 'America/Chicago', contactNumber: '512-555-0100', waiverUrl: 'https://example.com/waiver' });
-    const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd, Austin, TX' });
+    const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd, Austin, TX', mapUrl: null });
     locationId = location.id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const mkSession = async (name: string, over: object = {}) => (await post(`/api/organizations/${org.id}/sessions`, {

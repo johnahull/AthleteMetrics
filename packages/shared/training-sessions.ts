@@ -2,7 +2,7 @@ import { z } from "zod";
 import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 import { sessionAgeGroupEnum, sessionBookingModeEnum, trainingSessionStatusEnum } from "./schema/enums";
-import { optionalText } from "./session-settings";
+import { SESSION_URL_MAX, isHttpUrl, optionalText } from "./session-settings";
 
 /** Coach sessions and saved locations (AM-FEAT-038). The same schemas validate the web form and the API. */
 
@@ -20,10 +20,20 @@ const localTime = (message: string) => z.string().regex(/^([01]\d|2[0-3]):[0-5]\
 /** A local calendar date, YYYY-MM-DD */
 export const sessionDateSchema = z.string().regex(/^20\d\d-\d\d-\d\d$/, "Choose a date").refine(isRealDate, "Choose a date");
 
+/** Not with a user name: "https://google.com@example.com" opens example.com */
+const isMapUrl = (value: string) => {
+  if (!isHttpUrl(value)) return false;
+  const { username, password } = new URL(value);
+  return !username && !password;
+};
+
 export const sessionLocationSchema = z.object({
   publicArea: requiredText(SESSION_AREA_MAX, "Enter the public area"),
-  address: requiredText(SESSION_ADDRESS_MAX, "Enter the address"),
-}).strict();
+  address: optionalText(SESSION_ADDRESS_MAX),
+  // Stored as the browser reads it: no spaces or quotes in an email
+  mapUrl: optionalText(SESSION_URL_MAX, isMapUrl, "Paste the full link. It starts with https://")
+    .transform((v) => v && new URL(v).href).pipe(z.string().max(SESSION_URL_MAX).nullable()),
+}).strict().refine((v) => v.address || v.mapUrl, { path: ["address"], message: "Enter an address, a map link, or both" });
 
 const fields = {
   name: requiredText(SESSION_NAME_MAX, "Enter a name"),
@@ -66,7 +76,7 @@ export interface SessionLocationView extends SessionLocationInput {
   retired: boolean;
 }
 
-/** A session as coaches see it. Never send this to a family: it has the address and the number booked. */
+/** A session as coaches see it. Never send this to a family: it has the address, the map link and the number booked. */
 export interface CoachSessionView extends Omit<SessionFormInput, "locationId" | "weeks"> {
   id: string;
   organizationId: string;

@@ -50,7 +50,7 @@ async function setup(page: Page) {
   expect(enabled.ok(), await enabled.text()).toBeTruthy();
 
   const start = localTime(timeZone, new Date(now.getTime() + 20 * 60_000));
-  const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd' });
+  const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd', mapUrl: null });
   const [session] = await post(`/api/organizations/${org.id}/sessions`, {
     name: `Roster ${tag}`, focus: null, ageGroup: 'adult', locationId: location.id, sessionDate: start.sessionDate, startTime: start.time,
     endTime: localTime(timeZone, new Date(now.getTime() + 80 * 60_000)).time, spots: 2, bookingMode: 'coach_assigned', hidden: true, weeks: 1, publish: true,

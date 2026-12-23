@@ -21,7 +21,7 @@ const enrollment = (over: Partial<EnrollmentView> = {}): EnrollmentView => ({
 });
 const program = (over: Partial<ProgramDetail> = {}): ProgramDetail => ({
   id: "p1", organizationId: "o1", name: "Founding", weeks: 8, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago",
-  weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 1, location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", retired: false }, startsOn: null, endsOn: null, groupId: "t1" }], cancelledDates: [],
+  weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 1, location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false }, startsOn: null, endsOn: null, groupId: "t1" }], cancelledDates: [],
   enrolledCount: 1, everEnrolled: true, updatedAt: "2027-01-01T00:00:00.000Z", enrollments: [enrollment()], ...over,
 });
 const renderAt = (path: string, answer: () => Promise<unknown>) => {
@@ -116,7 +116,7 @@ describe("changes to a program (G8-G10, G14)", () => {
     return within(await screen.findByRole("dialog"));
   };
   const L1 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
-  const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", retired: false };
+  const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
   const time = { ...program().weeklyTimes[0], location };
   const serve = (p: ProgramDetail) => renderAt("/programs/p1", (async (url: string) => (url.endsWith("/session-locations") ? [location] : p)) as any);
   const planned = (plan: object) => api.post.mockImplementation(async () => ({ planId: "v1", ...plan }));

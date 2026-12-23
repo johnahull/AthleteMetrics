@@ -588,6 +588,15 @@ describe('renewal and two programs (G13)', () => {
 });
 
 describe('the email (G6, G7)', () => {
+  it('the map link of the location is at every date, also without an address', async () => {
+    const mapUrl = 'https://maps.app.goo.gl/AbC123';
+    await db.update(sessionLocations).set({ address: null, mapUrl }).where(eq(sessionLocations.id, location));
+    await enroll(await mkProgram(), await mkAthlete('mapped'));
+    const mail = (await deliver()).find((m) => m.to === PARENT)!;
+    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time)\n[Map]\n[Cancel Tuesday, January 5, 5:00 PM]\nTuesday, January 12');
+    expect(mail.links.filter((l) => l.label === 'Map').map((l) => l.url)).toEqual([mapUrl, mapUrl, mapUrl]);
+  });
+
   it('one to the parent and one to the athlete, with every date, address, waiver and a cancel link per date', async () => {
     const program = await mkProgram();
     const athlete = await mkAthlete('mail');

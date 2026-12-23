@@ -327,6 +327,19 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     expect((await detail(u.parent, session)).body.sessions[0].address).toBeNull();
   });
 
+  it('B8: the map link follows the address: only while one of their athletes is booked', async () => {
+    const mapUrl = 'https://maps.app.goo.gl/AbC123';
+    await db.update(sessionLocations).set({ address: null, mapUrl }).where(eq(sessionLocations.id, location));
+    const session = await mkSession();
+    const seen = async () => (await detail(u.parent, session)).body.sessions[0];
+    expect(await seen()).toMatchObject({ address: null, mapUrl: null });
+    const { id } = (await book(u.parent, session, u.ana)).body;
+    expect(await seen()).toMatchObject({ address: null, mapUrl });
+    expect((await mine(u.parent)).flatMap((a: any) => a.upcoming)).toEqual([expect.objectContaining({ address: null, mapUrl })]);
+    await cancel(u.parent, id);
+    expect(await seen()).toMatchObject({ address: null, mapUrl: null });
+  });
+
   it('V3: no answer holds another athlete, a number booked, the spots, the youth or adult mark, or who is paused', async () => {
     const session = await mkSession({ spots: 7 });
     for (const athlete of [u.cleo, u.ana]) await seat(session, athlete);

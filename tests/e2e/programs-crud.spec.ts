@@ -52,7 +52,7 @@ async function setup(page: Page) {
   const enabled = await page.request.put(settingsUrl, { data: { ...original, sessionsEnabled: true, timeZone: 'America/Chicago' } });
   expect(enabled.ok(), await enabled.text()).toBeTruthy();
   const area = `E2E City ${tag}`;
-  const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: area, address: '1 Track Rd' });
+  const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: area, address: '1 Track Rd', mapUrl: null });
 
   const restore = async () => {
     await page.context().clearCookies(); // still signed in as the coach

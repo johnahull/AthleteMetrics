@@ -4,6 +4,7 @@ import { ArrowLeft, Check, X } from "lucide-react";
 import type { RosterAthlete, RosterFlag, SessionRoster } from "@shared/session-bookings";
 import { AddAthleteDialog } from "@/components/sessions/AddAthleteDialog";
 import { AthleteCardDialog } from "@/components/sessions/AthleteCardDialog";
+import { MapLink } from "@/components/sessions/MapLink";
 import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +89,7 @@ function Roster({ roster }: { roster: SessionRoster }) {
         <div className="min-w-0 space-y-1">
           <h1 className="break-words text-2xl font-semibold text-gray-900">{s.name}</h1>
           <p>{day(s.sessionDate, "EEEE, MMMM d")}, {clock(s.startTime)} – {clock(s.endTime)} <span className="text-sm text-muted-foreground">({zoneName(s.timeZone)})</span></p>
-          <p className="break-words text-sm text-muted-foreground">{s.location.publicArea}, {s.location.address}</p>
+          <p className="break-words text-sm text-muted-foreground">{s.location.publicArea}{s.location.address && `, ${s.location.address}`}<MapLink area={s.location.publicArea} url={s.location.mapUrl} /></p>
           <div className="flex flex-wrap gap-1 pt-1">
             {s.status === "draft" && <Badge variant="secondary">Draft</Badge>}
             {cancelled && <Badge variant="destructive">Cancelled</Badge>}

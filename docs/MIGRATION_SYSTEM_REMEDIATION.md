@@ -78,6 +78,8 @@
 > 0201 (`session_cancel_tokens`: the SHA-256 hash of every cancel link in a session email, AM-FEAT-038 PR 8; CASCADE on booking and outbox row delete; idempotent; `_down` drops the table, so links already sent stop working, and forgets the tracking row; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0201 first (file, `_down`, tests `0199-session-tables` and `0201-session-cancel-tokens`, tracking row, this line). Needs 0199.
 >
 > 0202 (`account_linking_tokens.provider_email_verified`: whether Google or Apple vouched for the address, AM-FEAT-038 PR 8; default false; idempotent; `_down` drops the column) is provisional: renumber at merge if another branch lands 0202 first (file, `_down`, test `0202-linking-token-email-verified`, tracking row, this line).
+>
+> 0203 (`session_locations.map_url`, `address` optional, CHECK `session_locations_address_or_map`: at least one of them, AM-FEAT-038; idempotent; `_down` copies the link into an empty address, then drops the column, so the link of a location with both is lost) is provisional: renumber at merge if another branch lands 0203 first (file, `_down`, tests `0199-session-tables` and `0203-location-map-link`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 
