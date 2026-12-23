@@ -5047,6 +5047,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
     // Benchmark comparisons
     if (athlete.benchmarkComparisons) {
+      // A code is in one map or the other, never both, so spread order does not matter
       const notes: Record<string, { hidden?: boolean }> = { ...athlete.resultNotes, ...athlete.unratedNotes };
       const { tierRows, tierColors, singleRows: singleValueRows } = buildBenchmarkRows({
         benchmarkComparisons: athlete.benchmarkComparisons,

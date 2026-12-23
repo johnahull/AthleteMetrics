@@ -345,6 +345,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                               )}
                             </div>
                           ))}
+                          {/* Coaches get the editor button in an empty cell, so only readers need the dash */}
                           {benchmarks.length === 0 && !canExportForLlm && !hasResultNote({ result: resultNote, unrated: unratedNote }) && "-"}
                         </div>
                       </TableCell>

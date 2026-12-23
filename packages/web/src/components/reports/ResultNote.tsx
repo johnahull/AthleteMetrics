@@ -15,7 +15,7 @@ interface ResultNoteProps {
   unrated?: UnratedNote;
 }
 
-/** False when ResultNote renders nothing, so a table cell can show a dash instead. */
+/** False when ResultNote renders nothing, so a table cell can show a dash instead. A metric has `result` or `unrated`, never both. */
 export function hasResultNote({ result, unrated }: ResultNoteProps): boolean {
   return result ? !result.hidden : !!unrated?.note && !unrated.hidden;
 }
