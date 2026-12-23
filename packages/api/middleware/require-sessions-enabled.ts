@@ -11,16 +11,18 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { organizations, sessionSettings } from "@shared/schema";
 
+/** The ids of the organizations with Sessions on, as a query; only this one when given */
+export const organizationsWithSessions = (organizationId?: string) => db.select({ organizationId: sessionSettings.organizationId })
+  .from(sessionSettings)
+  .innerJoin(organizations, eq(organizations.id, sessionSettings.organizationId))
+  .where(and(
+    organizationId ? eq(sessionSettings.organizationId, organizationId) : undefined,
+    eq(sessionSettings.sessionsEnabled, true),
+    eq(organizations.isActive, true),
+  ));
+
 export async function areSessionsEnabled(organizationId: string): Promise<boolean> {
-  const [row] = await db.select({ organizationId: sessionSettings.organizationId })
-    .from(sessionSettings)
-    .innerJoin(organizations, eq(organizations.id, sessionSettings.organizationId))
-    .where(and(
-      eq(sessionSettings.organizationId, organizationId),
-      eq(sessionSettings.sessionsEnabled, true),
-      eq(organizations.isActive, true),
-    ));
-  return !!row;
+  return !!organizationId && (await organizationsWithSessions(organizationId)).length > 0;
 }
 
 /**

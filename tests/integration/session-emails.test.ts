@@ -547,6 +547,7 @@ describe('cancelled and removed (E1, E4)', () => {
     expect(to(mails)).toEqual([PARENT, 'teen@example.com']);
     expect(mails[0].text).toContain('This session is cancelled:\nAcceleration\nThursday, January 7, 5:00 PM');
     expect(mails[0].text).toContain('From the coach: Rain. The track is closed.');
+    for (const mail of mails) expect(mail.links['See other sessions']).toMatch(/^https?:\/\/[^/]+\/my-sessions\/schedule$/);
     expect(JSON.stringify(await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, session.id)))).not.toContain('Rain');
   });
 
@@ -761,6 +762,7 @@ describe('sending', () => {
     const mails = await deliver();
     expect(mails.map((m) => m.subject)).toEqual(['Cancelled: Acceleration, Jan 7', 'Cancelled: Acceleration, Jan 7']);
     expect(mails[0].text).toContain('5:00 PM to 6:00 PM (Central Time)');
+    expect(mails[0].links).toEqual({}); // the schedule is off too
   });
 
   it("R8: no email or queued row holds an emergency contact or, to a family, the athlete's name", async () => {

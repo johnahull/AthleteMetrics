@@ -50,6 +50,7 @@ import { registerTrainingSessionRoutes } from "./training-session-routes";
 import { registerTrainingProgramRoutes } from "./training-program-routes";
 import { registerSessionRosterRoutes } from "./session-roster-routes";
 import { registerSessionCancelLinkRoutes } from "./session-cancel-link-routes";
+import { registerFamilySessionRoutes } from "./family-session-routes";
 import { registerSessionAthleteRoutes } from "./session-athlete-routes";
 import { registerMcpRoutes } from "../mcp/server";
 import { registerAthleteFormReviewRoutes } from "./athlete-form-review-routes";
@@ -248,6 +249,7 @@ export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimit
   registerTrainingProgramRoutes(app);
   registerSessionRosterRoutes(app);
   registerSessionCancelLinkRoutes(app);
+  registerFamilySessionRoutes(app);
   registerSessionAthleteRoutes(app);
 
   // LLM export route (athlete → Markdown/JSON for paste-into-LLM program design)

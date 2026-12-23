@@ -15,8 +15,8 @@ import {
 } from "@shared/schema";
 import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
-import { AthleteGoneError, lockAthlete } from "./session-athlete-service";
-import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type Transaction } from "./session-changes";
+import { AthleteGoneError, lockAthlete, type SessionAthlete } from "./session-athlete-service";
+import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueCoachEmails, queueFamilyEmails } from "./session-email-service";
 
 /** email_link: whoever has the cancel link. system: no one person did it, for example consent that was revoked */
@@ -37,6 +37,26 @@ export const lockMember = (tx: Transaction, organizationId: string, id: string) 
   throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not a member of this organization.") : error;
 });
 
+/** What a coach must accept, and a family cannot, before this athlete is booked (B4, B13, C1) */
+function warningsFor(session: SessionRow, athlete: SessionAthlete, full: boolean): BookingOverride[] {
+  const warnings: BookingOverride[] = [];
+  if (full) warnings.push("over_capacity");
+  if (athlete.pausedAt) warnings.push("paused");
+  if (!isAdultOn(athlete, todayIn(session.timeZone)) && !hasParentEmail(athlete)) warnings.push("no_parent_email");
+  return warnings;
+}
+
+/** Why a family cannot book this athlete on a published session they can see, or null. The schedule shows the same answer that booking gives. */
+export function familyRefusal(session: SessionRow, athlete: SessionAthlete, full: boolean): SessionRuleError | null {
+  if (session.startsAt <= new Date()) return started();
+  if (session.bookingMode !== "open") return new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
+  const block = bookingBlock(athlete, session);
+  if (block) return block === "wrong_age_group" ? new SessionRuleError(409, "This session is for a different age group.", block) : contactCoach();
+  const warnings = warningsFor(session, athlete, full);
+  if (warnings.length === 0) return null;
+  return warnings.some((w) => w !== "over_capacity") ? contactCoach() : new SessionRuleError(409, "This session is full.", "full");
+}
+
 /**
  * Books the athlete, or throws a SessionRuleError and writes nothing. The session row is locked, so of two bookings
  * for the last spot the second one sees the first (B9). A coach gets every warning at once (code needs_confirmation)
@@ -50,25 +70,19 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   const family = actor.type === "family";
   if (family && (session.status === "draft" || session.hidden)) throw notFound(); // a family does not learn that it exists
   if (session.status === "cancelled") throw sessionCancelled();
-  if (family && session.startsAt <= new Date()) throw started();
-  if (family && session.bookingMode !== "open") throw new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
 
   const athlete = await lockMember(tx, organizationId, athleteId);
   const active = await tx.select({ athleteId: sessionBookings.athleteId }).from(sessionBookings)
     .where(and(eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active")));
   if (active.some((b) => b.athleteId === athleteId)) throw new SessionRuleError(409, "The athlete is already booked on this session.", "already_booked");
 
+  const full = active.length >= session.spots;
+  const refusal = family ? familyRefusal(session, athlete, full) : null;
+  if (refusal) throw refusal;
   const block = bookingBlock(athlete, session);
-  if (block && family) throw block === "wrong_age_group" ? new SessionRuleError(409, "This session is for a different age group.", block) : contactCoach();
   if (block) throw new SessionRuleError(409, COACH_BLOCKED[block], block);
 
-  const warnings: BookingOverride[] = [];
-  if (active.length >= session.spots) warnings.push("over_capacity");
-  if (athlete.pausedAt) warnings.push("paused");
-  if (!isAdultOn(athlete, todayIn(session.timeZone)) && !hasParentEmail(athlete)) warnings.push("no_parent_email");
-  if (family && warnings.length > 0) {
-    throw warnings.some((w) => w !== "over_capacity") ? contactCoach() : new SessionRuleError(409, "This session is full.", "full");
-  }
+  const warnings = warningsFor(session, athlete, full);
   if (warnings.some((w) => !accept.includes(w))) {
     throw new SessionRuleError(409, "Confirm that you want to add this athlete.", "needs_confirmation", { warnings });
   }
@@ -108,7 +122,7 @@ export async function endBooking(tx: Transaction, { sessionId, bookingId, reason
   const where = and(eq(sessionBookings.id, bookingId), eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active"));
   const [before] = await tx.select({ checkedInAt: sessionBookings.checkedInAt }).from(sessionBookings).where(where);
   if (!before) throw new SessionRuleError(404, "The athlete is not booked on this session any more.");
-  if (before.checkedInAt) throw new SessionRuleError(409, "The athlete is checked in. Undo the check-in first.", "checked_in");
+  if (before.checkedInAt) throw new SessionRuleError(409, byFamily ? "The athlete is already checked in. Contact your coach." : "The athlete is checked in. Undo the check-in first.", "checked_in");
   const [ended] = await endBookings(tx, eq(sessionBookings.id, bookingId), reason, actor);
   if (!ended) throw notFound(); // the athlete left at the same moment
   if (session.status === "published" && !hasStarted) {

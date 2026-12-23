@@ -47,6 +47,15 @@ export async function linkedChildAmong(
   return link?.athleteUserId;
 }
 
+/** Every child this user is the parent of, under the same rules as linkedChildAmong */
+export async function linkedChildren(user: { id: string }): Promise<string[]> {
+  const links = await db.selectDistinct({ athleteUserId: parentAthleteLinks.athleteUserId })
+    .from(parentAthleteLinks)
+    .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
+    .where(and(eq(parentAthleteLinks.parentUserId, user.id), eq(parentAthleteLinks.isActive, true), eq(users.isEmailVerified, true)));
+  return links.map((link) => link.athleteUserId);
+}
+
 /**
  * Require an active parent-to-athlete link for the authenticated user.
  *

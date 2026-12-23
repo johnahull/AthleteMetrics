@@ -13,6 +13,7 @@ import {
   isAdultOn, isWaiverOnFile, sessionClearance, todayIn,
   type AgeFacts, type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverMarkInput,
 } from "@shared/session-athletes";
+import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { notFound } from "./session-changes";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -58,6 +59,14 @@ const memberIs = (organizationId: string, athleteId: string): SQL =>
 export async function getSessionAthlete(organizationId: string, athleteId: string): Promise<SessionAthlete | undefined> {
   const [athlete] = await athleteMembers().where(memberIs(organizationId, athleteId));
   return athlete;
+}
+
+/** These people as members of the organizations with Sessions on, one entry per person and organization, by name */
+export async function listSessionMemberships(athleteIds: string[]): Promise<SessionAthlete[]> {
+  const rows = await athleteMembers()
+    .where(and(isNull(users.deletedAt), inArray(userOrganizations.userId, athleteIds), inArray(userOrganizations.organizationId, organizationsWithSessions())))
+    .orderBy(users.fullName, users.id);
+  return [...new Map(rows.map((r) => [`${r.id} ${r.organizationId}`, r])).values()];
 }
 
 /**

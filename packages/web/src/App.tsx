@@ -136,6 +136,9 @@ const Events = React.lazy(() => import("./pages/events"));
 const EvalTemplates = React.lazy(() => import("./pages/eval-templates"));
 const EvalTemplateEdit = React.lazy(() => import("./pages/eval-template-edit"));
 const MyEvents = React.lazy(() => import("./pages/my-events"));
+const MySessions = React.lazy(() => import("./pages/my-sessions"));
+const MySessionsSchedule = React.lazy(() => import("./pages/my-sessions-schedule"));
+const MySession = React.lazy(() => import("./pages/my-session"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
 const SessionRoster = React.lazy(() => import("./pages/session-roster"));
 const Programs = React.lazy(() => import("./pages/programs"));
@@ -619,6 +622,23 @@ function Router() {
           <MyEvents />
         </RouteWrapper>
       </Route>
+      {/* The family's sessions (AM-FEAT-038) */}
+      <Route path="/my-sessions/schedule">
+        <RouteWrapper loadingText="Loading Sessions...">
+          <MySessionsSchedule />
+        </RouteWrapper>
+      </Route>
+      <Route path="/my-sessions/:id">
+        <RouteWrapper loadingText="Loading Session...">
+          <MySession />
+        </RouteWrapper>
+      </Route>
+      <Route path="/my-sessions">
+        <RouteWrapper loadingText="Loading Sessions...">
+          <MySessions />
+        </RouteWrapper>
+      </Route>
+
       {/* Coach sessions (AM-FEAT-038) */}
       <Route path="/sessions/new">
         <RouteWrapper loadingText="Loading Session...">

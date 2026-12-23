@@ -15,7 +15,7 @@
  */
 
 import type { Express, Response } from "express";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -23,8 +23,9 @@ import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { areSessionsEnabled, requireSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { getPgErrorCode } from "../lib/pg-error";
 import { hasOrgRole } from "../permissions/measurement-helpers";
+import { linkedChildAmong } from "../permissions/parent-middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
-import { organizations, parentAthleteLinks, users } from "@shared/schema";
+import { organizations } from "@shared/schema";
 import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverMarkSchema, type SessionAthleteView } from "@shared/session-athletes";
 import {
   AthleteGoneError, ConsentRevokedError, DuplicateWaiverError, InvalidChangeError, StaleSafetyInfoError, getCoachView,
@@ -39,26 +40,11 @@ const base = "/api/organizations/:organizationId/athletes/:athleteId";
 
 const sessionsEnabled = requireSessionsEnabled((req) => uuid.safeParse(req.params.organizationId).data);
 
-/** An active link that names the user, and a verified email; both read from the database on every request */
-async function isLinkedParent(userId: string, athleteId: string): Promise<boolean> {
-  const [link] = await db.select({ id: parentAthleteLinks.id })
-    .from(parentAthleteLinks)
-    .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
-    .where(and(
-      eq(parentAthleteLinks.parentUserId, userId),
-      eq(parentAthleteLinks.athleteUserId, athleteId),
-      eq(parentAthleteLinks.isActive, true),
-      eq(users.isEmailVerified, true),
-    ))
-    .limit(1);
-  return !!link;
-}
-
 async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdmin?: boolean; role?: string }) {
   // Without the site admin flag: the role this user holds as a member of the organization
   const staff = await hasOrgRole({ id: user.id }, athlete.organizationId, "coach");
   const coach = staff || isSiteAdmin(user);
-  const editor = staff || (await isLinkedParent(user.id, athlete.id));
+  const editor = staff || !!(await linkedChildAmong(user, [athlete.id]));
   const self = user.id === athlete.id;
   // A coach or admin can be a minor too: about themself they write nothing until they are known to be an adult. Without a
   // date of birth someone else sets their group.

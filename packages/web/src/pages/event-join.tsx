@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture } from "@/utils/date-utils";
-import { buildEventICS } from "@/utils/event-calendar";
+import { buildEventICS, downloadICS } from "@/utils/event-calendar";
 
 export default function EventJoin() {
   const { code } = useParams();
@@ -58,15 +58,7 @@ export default function EventJoin() {
     const icsContent = buildEventICS(event);
     if (!icsContent) return;
 
-    const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${event.name.replace(/[^a-zA-Z0-9]/g, "-")}.ics`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadICS(event.name, icsContent);
   };
 
   // Handle code lookup
