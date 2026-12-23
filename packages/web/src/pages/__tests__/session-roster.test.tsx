@@ -31,7 +31,7 @@ const card = (over: object = {}) => ({
         status: "cleared", pausedAt: null, birthDate: "2012-03-04", parents: [{ name: "Pat Lee", phones: ["(512) 555-0177"] }], coachSetGroup: null, canEdit: true,
         waiver: { required: true, currentVersion: 1, oldestAcceptedVersion: 1, onFile: false, records: [] },
       },
-      safety: { emergencyContactName: "Gran", emergencyContactPhone: "512-555-0100", medicalNotes: "Peanut allergy", updatedAt: null, canEdit: true },
+      safety: { emergencyContactName: "Gran", emergencyContactPhone: "512-555-0100", updatedAt: null, canEdit: true },
       ...over,
     },
   ],
@@ -116,17 +116,17 @@ describe("Session roster", () => {
     expect(screen.queryByRole("button", { name: /check in|attendance/i })).toBeNull();
   });
 
-  it("opens the card with date of birth, tap-to-call phones and medical notes of this organization", async () => {
+  it("opens the card with date of birth, tap-to-call phones and the emergency contact of this organization", async () => {
     renderPage(roster());
     await userEvent.click(await screen.findByRole("button", { name: "Open card of Ana Lee" }));
     const dialog = await screen.findByRole("dialog");
-    expect(await within(dialog).findByText("Peanut allergy")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Gran")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("March 4, 2012");
     expect(within(dialog).getByRole("link", { name: "(512) 555-0177" })).toHaveAttribute("href", "tel:5125550177");
     expect(within(dialog).getByRole("link", { name: "512-555-0100" })).toHaveAttribute("href", "tel:5125550100");
   });
 
-  it("tells a site admin without a role why phones and notes are missing", async () => {
+  it("tells a site admin without a role why phones are missing", async () => {
     const { coach } = card().organizations[1];
     info = card({ safety: null, coach: { ...coach, parents: null } });
     renderPage(roster());
@@ -134,7 +134,7 @@ describe("Session roster", () => {
     expect(await within(await screen.findByRole("dialog")).findByText(/only coaches and admins of this organization/i)).toBeInTheDocument();
   });
 
-  it("says so when the card cannot be loaded, so an allergy is never overlooked", async () => {
+  it("says so when the card cannot be loaded, so missing phones are never taken for none", async () => {
     renderPage(roster());
     await row("Ana Lee");
     const get = api.get.getMockImplementation()!;

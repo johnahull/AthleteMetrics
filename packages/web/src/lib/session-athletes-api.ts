@@ -15,7 +15,7 @@ export function useSessionInfo(athleteId: string) {
   return useQuery({
     queryKey: infoKey(athleteId),
     queryFn: () => apiClient.get<{ organizations: SessionAthleteView[] }>(`/athletes/${athleteId}/session-info`),
-    staleTime: 0, // a parent may have just added an allergy
+    staleTime: 0, // a parent may have just changed the emergency contact
     retry: false,
   });
 }

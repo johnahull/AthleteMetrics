@@ -82,7 +82,7 @@ const mark = async (who: any, athlete: any, over: object = {}, org = orgB) =>
   request(app).post(url(org, athlete.id, 'waivers')).set('Cookie', await as(who)).send({ ...WAIVER, ...over });
 const voidWaiver = async (who: any, athlete: any, id: string, org = orgB) =>
   request(app).post(url(org, athlete.id, `waivers/${id}/void`)).set('Cookie', await as(who)).send({});
-const SAFETY = { emergencyContactName: 'Gran Example', emergencyContactPhone: '512-555-0100', medicalNotes: 'Peanut allergy' };
+const SAFETY = { emergencyContactName: 'Gran Example', emergencyContactPhone: '512-555-0100' };
 const saveSafety = async (who: any, athlete: any, over: object = {}, org = orgB) =>
   request(app).put(url(org, athlete.id, 'safety-info')).set('Cookie', await as(who)).send({ ...SAFETY, updatedAt: null, ...over });
 const history = (athlete: any) => db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athlete.id)).orderBy(asc(sessionHistory.createdAt));
@@ -326,7 +326,7 @@ describe('waivers', () => {
 
 describe('safety info', () => {
   it.each(['coach', 'orgadmin', 'mixedReverse', 'parent', 'coachparent'])('%s can write and read it', async (tag) => {
-    expect((await view(u[tag], u.minor)).safety).toEqual({ emergencyContactName: null, emergencyContactPhone: null, medicalNotes: null, updatedAt: null, canEdit: true });
+    expect((await view(u[tag], u.minor)).safety).toEqual({ emergencyContactName: null, emergencyContactPhone: null, updatedAt: null, canEdit: true });
     expect((await saveSafety(u[tag], u.minor)).status).toBe(200);
     expect((await view(u[tag], u.minor)).safety).toEqual({ ...SAFETY, updatedAt: expect.any(String), canEdit: true });
     expect((await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, u.minor.id)))[0].updatedBy).toBe(u[tag].id);
@@ -398,9 +398,9 @@ describe('safety info', () => {
   it('is held per organization: a coach of one never sees or changes the other', async () => {
     await setSettings(orgA);
     await saveSafety(u.coach, u.minor);
-    await saveSafety(u.outsider, u.minor, { medicalNotes: 'Asthma' }, orgA);
-    expect((await read(u.outsider, u.minor)).body.organizations.map((o: any) => [o.organizationId, o.safety.medicalNotes])).toEqual([[orgA, 'Asthma']]);
-    expect((await read(u.parent, u.minor)).body.organizations.map((o: any) => o.safety.medicalNotes)).toEqual(['Asthma', 'Peanut allergy']);
+    await saveSafety(u.outsider, u.minor, { emergencyContactName: 'Aunt Example' }, orgA);
+    expect((await read(u.outsider, u.minor)).body.organizations.map((o: any) => [o.organizationId, o.safety.emergencyContactName])).toEqual([[orgA, 'Aunt Example']]);
+    expect((await read(u.parent, u.minor)).body.organizations.map((o: any) => o.safety.emergencyContactName)).toEqual(['Aunt Example', 'Gran Example']);
     // A coach of orgA who is also the parent: coach there, family in orgB
     const both = await read(u.coachparent, u.minor);
     expect(both.body.organizations.map((o: any) => [o.organizationId, o.coach === null])).toEqual([[orgA, false], [orgB, true]]);
@@ -408,11 +408,11 @@ describe('safety info', () => {
 
   it('refuses a save based on old values, so one writer never silently replaces another', async () => {
     await saveSafety(u.coach, u.minor);
-    expect((await saveSafety(u.parent, u.minor, { medicalNotes: null })).status).toBe(409);
+    expect((await saveSafety(u.parent, u.minor, { emergencyContactName: 'Other' })).status).toBe(409);
     const { updatedAt } = (await view(u.parent, u.minor)).safety;
-    expect((await saveSafety(u.parent, u.minor, { medicalNotes: 'Bee stings', updatedAt })).status).toBe(200);
-    expect((await saveSafety(u.coach, u.minor, { medicalNotes: 'Old', updatedAt })).status).toBe(409);
-    expect((await view(u.coach, u.minor)).safety.medicalNotes).toBe('Bee stings');
+    expect((await saveSafety(u.parent, u.minor, { emergencyContactName: 'Uncle Example', updatedAt })).status).toBe(200);
+    expect((await saveSafety(u.coach, u.minor, { emergencyContactName: 'Old', updatedAt })).status).toBe(409);
+    expect((await view(u.coach, u.minor)).safety.emergencyContactName).toBe('Uncle Example');
   });
 
   it('two first saves at once: one wins, the other gets 409', async () => {
@@ -443,7 +443,7 @@ describe('safety info', () => {
     expect(await stored()).toEqual(before);
     expect(await audits()).toBe(count);
     expect((await saveSafety(u.parent, u.minor, { updatedAt: new Date(0).toISOString() })).status).toBe(409);
-    expect((await saveSafety(u.parent, u.minor, { medicalNotes: 'Asthma', updatedAt })).status).toBe(200);
+    expect((await saveSafety(u.parent, u.minor, { emergencyContactName: 'Aunt Example', updatedAt })).status).toBe(200);
     expect(await audits()).toBe(count + 1);
   });
 
@@ -454,24 +454,24 @@ describe('safety info', () => {
       for (const who of [u.coach, u.parent]) {
         const { safety } = await view(who, u.minor);
         expect(safety).toMatchObject({ ...SAFETY, canEdit: false });
-        expect((await saveSafety(who, u.minor, { medicalNotes: 'New', updatedAt: safety.updatedAt })).status).toBe(403);
+        expect((await saveSafety(who, u.minor, { emergencyContactName: 'New', updatedAt: safety.updatedAt })).status).toBe(403);
       }
       expect((await saveSafety(u.outsider, u.minor)).status).toBe(404);
     } finally {
       await db.update(users).set({ coppaStatus: 'not_applicable' }).where(eq(users.id, u.minor.id));
     }
-    expect((await view(u.coach, u.minor)).safety.medicalNotes).toBe('Peanut allergy');
+    expect((await view(u.coach, u.minor)).safety.emergencyContactName).toBe('Gran Example');
   });
 
   it('a failed save never logs what was entered', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     // Drizzle puts the query parameters in its error message
-    const failing = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('Failed query: params: Peanut allergy, Gran Example'));
+    const failing = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('Failed query: params: 512-555-0100, Gran Example'));
     try {
       expect((await saveSafety(u.coach, u.minor)).status).toBe(500);
       expect(logged).toHaveBeenCalled();
-      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Peanut|Gran/);
-      expect(logged.mock.calls.flat().map(String).join()).not.toMatch(/Peanut|Gran/);
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/555-0100|Gran/);
+      expect(logged.mock.calls.flat().map(String).join()).not.toMatch(/555-0100|Gran/);
     } finally {
       failing.mockRestore();
       logged.mockRestore();
@@ -514,7 +514,7 @@ describe('an athlete who is deleted or leaves while a write is under way', () =>
     let deletion!: Promise<unknown>;
     await db.transaction(async (tx) => {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, athlete.id)).for('share');
-      await tx.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: athlete.id, medicalNotes: 'Asthma' });
+      await tx.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: athlete.id, emergencyContactName: 'Gran Example' });
       deletion = storage.deleteUser(athlete.id);
       await pause();
     });

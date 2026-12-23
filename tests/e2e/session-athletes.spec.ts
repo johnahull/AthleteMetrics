@@ -5,7 +5,7 @@ import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpe
  * PAUSE, WAIVER AND SAFETY INFO E2E Tests (AM-FEAT-038)
  *
  * On the athlete profile a coach pauses and resumes an athlete, marks a waiver on file and voids it, and enters the
- * emergency contact and medical notes. The default E2E user must be a site admin: it creates the coach and the athlete.
+ * emergency contact. The default E2E user must be a site admin: it creates the coach and the athlete.
  * The coach signs in, because a site admin without a role in the organization does not see the safety info. The
  * athlete's and parent's side is covered by tests/integration/session-athletes.test.ts. Run locally until the E2E
  * suite is green (#490).
@@ -81,15 +81,14 @@ test('a coach pauses an athlete, marks and voids a waiver, and enters safety inf
     await expect(card.getByText(/Voided by Casey Coach/)).toBeVisible();
 
     await expect(card.getByText('No emergency contact')).toBeVisible();
-    await card.getByRole('button', { name: 'Edit emergency contact and medical notes' }).click();
+    await card.getByRole('button', { name: 'Edit emergency contact' }).click();
     await dialog.getByLabel('Emergency contact name').fill('Gran Example');
     await dialog.getByLabel('Emergency contact phone').fill('512-555-0100');
-    await dialog.getByLabel('Medical notes').fill('Peanut allergy');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(dialog).toBeHidden();
     await page.reload();
     await expect(card.getByRole('link', { name: '512-555-0100' })).toHaveAttribute('href', 'tel:5125550100');
-    await expect(card.getByText('Peanut allergy')).toBeVisible();
+    await expect(card.getByText(/Gran Example/)).toBeVisible();
   } finally {
     await restore();
   }
