@@ -111,6 +111,7 @@ const ReportTemplateEdit = React.lazy(() => import("./pages/report-template-edit
 const ReportView = React.lazy(() => import("./pages/report-view"));
 const MultiReportView = React.lazy(() => import("./pages/multi-report-view"));
 const CancelBooking = React.lazy(() => import("./pages/cancel-booking"));
+const PublicSchedule = React.lazy(() => import("./pages/public-schedule"));
 const PublicReport = React.lazy(() => import("./pages/public-report"));
 const MyReports = React.lazy(() => import("./pages/my-reports"));
 const MyReportView = React.lazy(() => import("./pages/my-report-view"));
@@ -136,6 +137,9 @@ const Events = React.lazy(() => import("./pages/events"));
 const EvalTemplates = React.lazy(() => import("./pages/eval-templates"));
 const EvalTemplateEdit = React.lazy(() => import("./pages/eval-template-edit"));
 const MyEvents = React.lazy(() => import("./pages/my-events"));
+const MySessions = React.lazy(() => import("./pages/my-sessions"));
+const MySessionsSchedule = React.lazy(() => import("./pages/my-sessions-schedule"));
+const MySession = React.lazy(() => import("./pages/my-session"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
 const SessionRoster = React.lazy(() => import("./pages/session-roster"));
 const Programs = React.lazy(() => import("./pages/programs"));
@@ -248,6 +252,11 @@ function Router() {
       <Route path="/cancel-booking">
         <Suspense fallback={<LoadingSpinner text="Loading..." />}>
           <CancelBooking />
+        </Suspense>
+      </Route>
+      <Route path="/schedule/:slug">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <PublicSchedule />
         </Suspense>
       </Route>
       <Route path="/public/reports/:token">
@@ -619,6 +628,23 @@ function Router() {
           <MyEvents />
         </RouteWrapper>
       </Route>
+      {/* The family's sessions (AM-FEAT-038) */}
+      <Route path="/my-sessions/schedule">
+        <RouteWrapper loadingText="Loading Sessions...">
+          <MySessionsSchedule />
+        </RouteWrapper>
+      </Route>
+      <Route path="/my-sessions/:id">
+        <RouteWrapper loadingText="Loading Session...">
+          <MySession />
+        </RouteWrapper>
+      </Route>
+      <Route path="/my-sessions">
+        <RouteWrapper loadingText="Loading Sessions...">
+          <MySessions />
+        </RouteWrapper>
+      </Route>
+
       {/* Coach sessions (AM-FEAT-038) */}
       <Route path="/sessions/new">
         <RouteWrapper loadingText="Loading Session...">

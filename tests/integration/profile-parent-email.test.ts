@@ -228,4 +228,82 @@ describe("PUT /api/profile — parentEmail field", () => {
 
     expect(res.status).toBe(400);
   });
+
+  describe('a minor cannot change or clear a parent email that is on file', () => {
+    const stored = async (id: string) =>
+      (await db.select({ parentEmail: users.parentEmail, birthDate: users.birthDate }).from(users).where(eq(users.id, id)))[0];
+
+    async function minorWithParent(extra: Record<string, unknown> = {}) {
+      const parentEmail = `${TEST_PREFIX}onfile_${uid()}@example.com`;
+      const athlete = await createAthlete('locked', { birthDate: exactlyAge(15), isMinor: true, parentEmail, ...extra });
+      createdUserIds.push(athlete.id);
+      await db.insert(parentAthleteLinks).values({ parentEmail, athleteUserId: athlete.id });
+      return { athlete, parentEmail, cookie: await loginAs(app, athlete.username) };
+    }
+
+    it.each([
+      ['another address', `${TEST_PREFIX}friend@example.com`],
+      ['null', null],
+    ])('PUT /api/profile with %s -> 403, nothing written', async (_label, value) => {
+      const { athlete, parentEmail, cookie } = await minorWithParent();
+
+      const res = await request(app).put('/api/profile').set('Cookie', cookie).send({ firstName: 'Changed', parentEmail: value });
+
+      expect(res.status).toBe(403);
+      expect((await stored(athlete.id)).parentEmail).toBe(parentEmail);
+      const [row] = await db.select().from(users).where(eq(users.id, athlete.id));
+      expect(row.firstName).toBe('Test');
+      const links = await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, athlete.id));
+      expect(links).toMatchObject([{ parentEmail, isActive: true }]);
+    });
+
+    it('still saves other fields, with the parent email absent or unchanged', async () => {
+      const { athlete, parentEmail, cookie } = await minorWithParent();
+      for (const body of [{ firstName: 'One' }, { firstName: 'Two', parentEmail: parentEmail.toUpperCase() }]) {
+        const res = await request(app).put('/api/profile').set('Cookie', cookie).send(body);
+        expect(res.status).toBe(200);
+        expect(res.body.firstName).toBe(body.firstName);
+      }
+      expect((await stored(athlete.id)).parentEmail).toBe(parentEmail);
+    });
+
+    it('a missing parent email can be supplied once, and must differ from the own email', async () => {
+      const athlete = await createAthlete('once', { birthDate: exactlyAge(15), isMinor: true });
+      createdUserIds.push(athlete.id);
+      const cookie = await loginAs(app, athlete.username);
+      const put = (parentEmail: string) => request(app).put('/api/profile').set('Cookie', cookie).send({ parentEmail });
+
+      expect((await put(athlete.emails[0].toUpperCase())).status).toBe(400);
+      expect((await put(`${TEST_PREFIX}first_${uid()}@example.com`)).status).toBe(200);
+      expect((await put(`${TEST_PREFIX}second_${uid()}@example.com`)).status).toBe(403);
+    });
+
+    it('PUT /api/athletes/:id on the own record cannot change it, nor the birth date that locks it', async () => {
+      const { athlete, parentEmail, cookie } = await minorWithParent();
+      const put = (body: object) => request(app).put(`/api/athletes/${athlete.id}`).set('Cookie', cookie).send(body);
+
+      expect((await put({ parentEmail: `${TEST_PREFIX}friend@example.com` })).status).toBe(403);
+      expect((await put({ birthDate: '1990-01-01' })).status).toBe(403);
+      expect((await put({ birthDate: '' })).status).toBe(403);
+      expect(await stored(athlete.id)).toEqual({ parentEmail, birthDate: athlete.birthDate });
+    });
+
+    it('an adult may clear theirs', async () => {
+      const adult = await minorWithParent({ birthDate: exactlyAge(19) });
+      expect((await request(app).put('/api/profile').set('Cookie', adult.cookie).send({ parentEmail: null })).status).toBe(200);
+      expect((await stored(adult.athlete.id)).parentEmail).toBeNull();
+    });
+
+    it('completing the profile keeps the parent email on file', async () => {
+      const { athlete, parentEmail, cookie } = await minorWithParent({ birthDate: null });
+
+      const res = await request(app).post('/api/profile/complete').set('Cookie', cookie)
+        .send({ birthDate: exactlyAge(15), parentEmail: `${TEST_PREFIX}friend_${uid()}@example.com` });
+
+      expect(res.status).toBe(200);
+      expect((await stored(athlete.id)).parentEmail).toBe(parentEmail);
+      const links = await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, athlete.id));
+      expect(links.map((l) => l.parentEmail)).toEqual([parentEmail]);
+    });
+  });
 });

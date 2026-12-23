@@ -140,7 +140,7 @@ export async function queueFamilyEmails<B extends BookingRef>(
   if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
 }
 
-/** R5: a family cancelled on the day of the session */
+/** R5: a family cancelled on the day of the session. Every cancellation counts; one that no longer stands is dropped when it is sent. */
 export async function queueCoachEmails(tx: Transaction, organizationId: string, booking: BookingRef): Promise<void> {
   const now = new Date();
   const rows = (await coachAddresses(tx, organizationId)).map(({ id, emails: [email] }) => ({
@@ -161,7 +161,7 @@ async function newCancelLink(bookingId: string, emailId: string): Promise<string
 }
 
 /** Null when it is no longer true */
-async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null): Promise<SessionEmailContent | null> {
+async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null, sessionsEnabled: boolean): Promise<SessionEmailContent | null> {
   const { to, bookingIds, earlier, note } = mail.payload as Payload;
   const now = new Date();
   const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, program: trainingPrograms.name })
@@ -173,7 +173,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
   const timesDiffer = (s: typeof trainingSessions.$inferSelect) =>
     !!earlier?.startsAt && (earlier.startsAt !== s.startsAt.toISOString() || earlier.endsAt !== s.endsAt.toISOString());
-  const bookedAgain = new Set((mail.kind !== "removed" ? [] : await db.select({ sessionId: sessionBookings.sessionId }).from(sessionBookings)
+  const bookedAgain = new Set((mail.kind !== "removed" && mail.kind !== "family_cancelled" ? [] : await db.select({ sessionId: sessionBookings.sessionId }).from(sessionBookings)
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
   const items = bookings.filter(({ status, session: s, address }) => {
     const booked = status === "active" && s.status === "published";
@@ -195,6 +195,9 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
 
   const waiverLines = async () => (waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id)
     ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []);
+
+  // The page is gone while Sessions is off
+  const otherSessions = sessionsEnabled ? [{ label: "See other sessions", url: `${appUrl()}/my-sessions/schedule` }] : [];
 
   switch (mail.kind) {
     case "booked":
@@ -236,7 +239,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         ],
       };
     case "cancelled":
-      return { subject: subject("Cancelled"), lines: [items.length === 1 ? "This session is cancelled:" : "These sessions are cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), footer] };
+      return { subject: subject("Cancelled"), lines: [items.length === 1 ? "This session is cancelled:" : "These sessions are cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), ...otherSessions, footer] };
     case "removed":
       return { subject: subject("No longer booked"), lines: [parent ? "Your athlete is no longer booked:" : "You are no longer booked:", ...list, footer] };
     case "cancelled_by_link":
@@ -297,7 +300,7 @@ async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
   // Stored before the cancel link is made: the link works only while this address is on file
   if (email !== mail.recipientEmail) await db.update(sessionEmailOutbox).set({ recipientEmail: email }).where(eq(sessionEmailOutbox.id, mail.id));
 
-  const content = await makeContent(mail, athlete, name, timeZone, waiverUrl);
+  const content = await makeContent(mail, athlete, name, timeZone, waiverUrl, organization.sessionsEnabled);
   if (!content) return dropped("No longer true");
   if (await emailService.sendSessionEmail(email, content, mail.id)) return { sentAt: new Date(), gaveUpAt: null, lastError: null };
   return retry(mail);

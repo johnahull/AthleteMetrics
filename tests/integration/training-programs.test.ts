@@ -1237,6 +1237,8 @@ describe('change or end a weekly time (G14)', () => {
     const mails = (await deliver()).filter((m) => m.to === PARENT);
     expect(mails).toHaveLength(1);
     expect(mails[0].subject).toBe('Cancelled: 2 sessions');
+    expect(mails[0].text).toContain('These sessions are cancelled:');
+    expect(mails[0].links.map((l) => l.label)).toEqual(['See other sessions']);
     const late = await mkAthlete('after');
     expect(list(await plan(program, late))).toEqual(['2027-01-05 book']);
     expect((await preview(program, late, { startDate: '2027-01-11' })).body.code).toBe('no_dates');

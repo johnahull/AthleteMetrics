@@ -547,6 +547,7 @@ describe('cancelled and removed (E1, E4)', () => {
     expect(to(mails)).toEqual([PARENT, 'teen@example.com']);
     expect(mails[0].text).toContain('This session is cancelled:\nAcceleration\nThursday, January 7, 5:00 PM');
     expect(mails[0].text).toContain('From the coach: Rain. The track is closed.');
+    for (const mail of mails) expect(mail.links['See other sessions']).toMatch(/^https?:\/\/[^/]+\/my-sessions\/schedule$/);
     expect(JSON.stringify(await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, session.id)))).not.toContain('Rain');
   });
 
@@ -641,6 +642,35 @@ describe('coaches (R5)', () => {
   });
   it('not on an earlier day', async () => {
     expect(await familyCancel({})).toEqual([]);
+  });
+
+  describe('cancelled and booked again on the day', () => {
+    const TODAY = { sessionDate: '2027-01-04' };
+    const familyEnds = (session: any, bookingId: string) =>
+      db.transaction((tx) => endBooking(tx, { sessionId: session.id, bookingId, reason: 'cancelled_by_family', actor: { type: 'family', id: u.teen.id } }));
+    const toCoaches = (mails: Mail[]) => mails.filter((m) => m.subject.startsWith('Cancelled by family')).map((m) => m.to).sort();
+    const COACHES = ['coach@example.com', 'orgadmin@example.com'];
+
+    it('an email that is not true any more is dropped, and the next cancellation is still told', async () => {
+      const session = await mkSession(TODAY);
+      await familyEnds(session, await add(session, u.teen));
+      const again = await add(session, u.teen);
+      expect(toCoaches(await deliver())).toEqual([]);
+      await familyEnds(session, again);
+      expect(toCoaches(await deliver())).toEqual(COACHES);
+    });
+    it('every cancellation that stands is told, also after an earlier one was sent', async () => {
+      const session = await mkSession(TODAY);
+      for (let i = 0; i < 2; i++) {
+        await familyEnds(session, await add(session, u.teen));
+        expect(toCoaches(await deliver())).toEqual(COACHES);
+      }
+    });
+    it('cancelled, booked and cancelled before anything was sent: the emails that stand say the same', async () => {
+      const session = await mkSession(TODAY);
+      for (let i = 0; i < 2; i++) await familyEnds(session, await add(session, u.teen));
+      expect(new Set(toCoaches(await deliver()))).toEqual(new Set(COACHES));
+    });
   });
 });
 
@@ -761,6 +791,7 @@ describe('sending', () => {
     const mails = await deliver();
     expect(mails.map((m) => m.subject)).toEqual(['Cancelled: Acceleration, Jan 7', 'Cancelled: Acceleration, Jan 7']);
     expect(mails[0].text).toContain('5:00 PM to 6:00 PM (Central Time)');
+    expect(mails[0].links).toEqual({}); // the schedule is off too
   });
 
   it("R8: no email or queued row holds an emergency contact or, to a family, the athlete's name", async () => {

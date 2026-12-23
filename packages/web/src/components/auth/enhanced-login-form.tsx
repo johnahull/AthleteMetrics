@@ -70,7 +70,10 @@ export function EnhancedLoginForm() {
 
     // Clean up URL params after displaying message
     if (errorParam || messageParam) {
-      const newUrl = window.location.pathname;
+      params.delete('error');
+      params.delete('message');
+      const rest = params.toString(); // ?redirect stays for the next try
+      const newUrl = window.location.pathname + (rest && `?${rest}`);
       window.history.replaceState({}, '', newUrl);
     }
   }, []);

@@ -2,7 +2,7 @@ import { useEffect, useState, type HTMLInputTypeAttribute } from "react";
 import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
-import { CalendarClock, Loader2, Save } from "lucide-react";
+import { CalendarClock, Copy, Loader2, Save } from "lucide-react";
 import {
   SESSION_PHONE_MAX, SESSION_SLUG_MAX, SESSION_TEXT_MAX, SESSION_URL_MAX, sessionSettingsSchema,
   type SessionSettingsInput, type SessionSettingsView,
@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
+import { publicScheduleUrl } from "@/lib/public-schedule-api";
 import { isStale, useSaveSessionSettings, useSessionSettings } from "@/lib/session-settings-api";
 import { TIMEZONES } from "@/lib/timezones";
 import { PublishWaiverVersion } from "./PublishWaiverVersion";
@@ -66,6 +67,25 @@ function TextField({ control, name, label, description, maxLength, type = "text"
         </FormItem>
       )}
     />
+  );
+}
+
+/** The saved link: what the form holds is not there yet */
+function PublicLink({ url }: { url: string }) {
+  const { toast } = useToast();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ title: "Link copied" });
+    } catch {
+      toast({ title: "Link not copied", description: "Select the link and copy it yourself.", variant: "destructive" });
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-4">
+      <a href={url} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-sm font-medium underline underline-offset-4">{url}</a>
+      <Button type="button" variant="outline" className="h-11" onClick={copy}><Copy className="mr-2 h-4 w-4" aria-hidden="true" />Copy link</Button>
+    </div>
   );
 }
 
@@ -144,6 +164,7 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
             <legend className="text-base font-semibold">Public page</legend>
             <SwitchField control={control} name="publicPageEnabled" label="Public page" description="Show the schedule to people without an account. It needs Sessions on." />
             <TextField control={control} name="publicSlug" label="Link name" maxLength={SESSION_SLUG_MAX} description="The last part of your public link, for example big-time-athletes. Changing it breaks links you already shared." />
+            {loaded.sessionsEnabled && loaded.publicPageEnabled && loaded.publicSlug && <PublicLink url={publicScheduleUrl(loaded.publicSlug)} />}
             <TextField control={control} name="introSentence" label="One sentence about you" maxLength={SESSION_TEXT_MAX} />
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField control={control} name="websiteUrl" label="Website" type="url" maxLength={SESSION_URL_MAX} />
@@ -194,7 +215,7 @@ export function SessionSettingsCard({ organizationId }: { organizationId: string
           Session schedule
         </CardTitle>
         <CardDescription>
-          Turn Sessions on to plan sessions, take attendance, pause athletes and mark waivers as a coach. Families can enter an emergency contact; they do not see the sessions yet.
+          Turn Sessions on to plan sessions, take attendance, pause athletes and mark waivers as a coach. Its athletes and their parents can then see and book the sessions you publish.
         </CardDescription>
       </CardHeader>
       <CardContent>

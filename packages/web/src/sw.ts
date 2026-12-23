@@ -63,6 +63,9 @@ registerRoute(
 // (the first matching route wins, so this must be registered before the generic /api/ route below).
 registerRoute(/\/api\/membership-requests\//i, new NetworkOnly());
 
+// A cached public schedule would still show a session that was hidden, or a page that was turned off (AM-FEAT-038).
+registerRoute(/\/api\/public\/schedules\//i, new NetworkOnly());
+
 // Network-first for API requests
 registerRoute(
   /\/api\/.*/i,
