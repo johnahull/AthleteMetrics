@@ -154,9 +154,10 @@ export async function queueCoachEmails(tx: Transaction, organizationId: string, 
 
 const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
 
-async function newCancelLink(bookingId: string, emailId: string): Promise<string> {
-  const token = crypto.randomBytes(32).toString("hex");
-  await db.insert(sessionCancelTokens).values({ tokenHash: hashToken(token), bookingId, emailId });
+/** Derived, not random: every try of an email has the same link, so no unsent ones stay valid and one that did arrive works */
+async function cancelLink(bookingId: string, emailId: string): Promise<string> {
+  const token = crypto.createHmac("sha256", process.env.SESSION_SECRET!).update(`session-cancel:${bookingId}:${emailId}`).digest("hex");
+  await db.insert(sessionCancelTokens).values({ tokenHash: hashToken(token), bookingId, emailId }).onConflictDoNothing();
   return `${appUrl()}/cancel-booking?token=${token}`;
 }
 
@@ -206,13 +207,13 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         lines: [
           parent ? "Your athlete is booked:" : "You are booked:", ...list, address,
           ...(await waiverLines()),
-          "Can't make it?", { label: "Cancel here", url: await newCancelLink(bookingId, mail.id) }, footer,
+          "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
       };
     case "enrolled": { // G6: every date with its own link
       const dates: SessionEmailContent["lines"] = [];
       for (const i of items) {
-        dates.push(`${when(i.session)}, ${i.address}`, { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await newCancelLink(i.id, mail.id) });
+        dates.push(`${when(i.session)}, ${i.address}`, { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
       }
       return {
         subject: `Enrolled: ${program}, ${items.length === 1 ? "1 session" : `${items.length} sessions`}`,
