@@ -3642,9 +3642,9 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    // Calculate birth year if birthDate changed
-    if (athlete.birthDate) {
-      updateData.birthYear = new Date(athlete.birthDate).getFullYear();
+    // The birth year follows birthDate; a cleared date must not leave a stale year behind
+    if (athlete.birthDate !== undefined) {
+      updateData.birthYear = athlete.birthDate ? new Date(athlete.birthDate).getFullYear() : null;
     }
 
     // Only issue the UPDATE if there is at least one column to write; otherwise

@@ -38,6 +38,7 @@ import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { MeasurementService } from "../services/measurement-service";
 import { dateStringSchema } from "@shared/date-utils";
+import { isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { z } from "zod";
 import { handleParentEmailUpdate } from "../services/parent-link-helper";
 import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user";
@@ -448,10 +449,15 @@ export function registerAthleteRoutes(app: Express) {
         if (submitted !== null && !isCalendarDay) {
           return res.status(400).json({ message: "Birth date must be a calendar date in the form YYYY-MM-DD" });
         }
-        const stored = (authority?.target ?? (await storage.getUser(athleteId)))?.birthDate ?? null;
+        const target = authority?.target ?? (await storage.getUser(athleteId));
+        const stored = target?.birthDate ?? null;
         if (submitted === stored) {
           delete validatedData.birthDate;
         } else {
+          // Before any role check: a minor who is also a coach or site admin is refused too
+          if (isSelf && target && isOwnBirthDateLocked(target, submitted)) {
+            return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
+          }
           if (!userIsSiteAdmin && !isSelf && !(authority && managesWholeAccount(authority))) {
             return res.status(403).json({
               message: "This user also belongs to organizations you do not manage, so you cannot change their birth date",
