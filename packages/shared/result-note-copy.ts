@@ -14,7 +14,8 @@ export function showGrowthLine(age: number | null | undefined, hasNote: boolean)
 export function reportGrowthLine(
   flag: boolean | undefined,
   resultNotes: Record<string, { note?: string | null; hidden?: boolean }> | undefined,
+  unratedNotes?: Record<string, { note?: string | null; hidden?: boolean }>,
 ): string | null {
-  const visible = Object.values(resultNotes ?? {}).some((r) => !r.hidden && !!r.note);
+  const visible = Object.values({ ...resultNotes, ...unratedNotes }).some((r) => !r.hidden && !!r.note);
   return flag && visible ? UNDER_16_LINE : null;
 }

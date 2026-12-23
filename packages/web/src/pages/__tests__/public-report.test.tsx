@@ -78,6 +78,22 @@ describe('public report: growth line', () => {
   });
 });
 
+describe('public report: coach notes on metrics without a status', () => {
+  const withUnrated = (unrated: unknown) => ({ ...individual, athlete: { ...individual.athlete, resultNotes: {}, unratedNotes: { VERTICAL_JUMP: unrated }, resultNotesGrowthLine: true } });
+  it('shows the note without a chip and counts it for the growth line', () => {
+    show(withUnrated({ note: 'Coach words' }));
+    expect(screen.getByText('Benchmarks and notes')).toBeInTheDocument();
+    expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words');
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
+  });
+  it('shows a dash when the note is hidden', () => {
+    show(withUnrated({ note: null, hidden: true }));
+    expect(screen.queryByTestId('result-note')).not.toBeInTheDocument();
+    expect(screen.getByText('-')).toBeInTheDocument();
+  });
+});
+
 describe('public report: coaching insights', () => {
   it('individual: Athlete Information → Coaching Insights → Performance Summary', () => {
     show({ ...individual, coachingInsights: INSIGHTS, coachingInsightsGeneratedAt: '2026-11-02T12:00:00Z' });

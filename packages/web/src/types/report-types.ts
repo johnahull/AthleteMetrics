@@ -6,6 +6,7 @@ import type { ReportRunMedia } from '@shared/report-run-media-types';
 import type { MetricGroup } from '@shared/metric-order';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import type { ChartSelection, TeamChartSelection } from '@shared/report-charts';
+import type { StoredResultNotes } from '@shared/result-notes';
 import type { DisplayFormat, MeasurementFormat } from '@shared/duration-format';
 
 export interface Benchmark {
@@ -145,6 +146,15 @@ export interface MetricResultNote {
   stale?: boolean;
 }
 
+/** A coach note on a metric that has a result but no status (no benchmark, or a body measure): no chip */
+export interface UnratedNote {
+  note: string | null;
+  /** Coach marked the metric not representative: readers see no note and no Meets/Below badge */
+  hidden?: boolean;
+  /** The note was written when the metric had a status; the text is not shown (coach view only) */
+  stale?: boolean;
+}
+
 export interface IndividualAthleteData {
   userName: string;
   age?: number;
@@ -160,6 +170,8 @@ export interface IndividualAthleteData {
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
   /** Absent on reports and snapshots generated before result notes existed */
   resultNotes?: Record<string, MetricResultNote>;
+  /** Only metrics without a status that the coach wrote something for */
+  unratedNotes?: Record<string, UnratedNote>;
   /** True: show the growth-timing line once under the results */
   resultNotesGrowthLine?: boolean;
 }
@@ -280,6 +292,8 @@ export interface Report {
   coachingInsightsModel?: string | null;
   /** Absent/null for non-writers: the server strips it. */
   coachNotes?: unknown | null;
+  /** The coach's stored result notes, hidden and stale text included. Absent for non-writers: the server strips it. */
+  resultNotes?: StoredResultNotes | null;
   archivedAt?: string | null;
 }
 

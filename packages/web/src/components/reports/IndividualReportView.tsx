@@ -26,7 +26,7 @@ import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
-import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
 import { DraftResultNotesButton } from "@/components/reports/ResultNoteDraftButton";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
@@ -235,7 +235,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                   <TableHead>Best Result</TableHead>
                   {showComparison && <TableHead>Group Average</TableHead>}
                   {showComparison && <TableHead>Percentile</TableHead>}
-                  <TableHead>Benchmark Comparisons</TableHead>
+                  <TableHead>Benchmarks and notes</TableHead>
                 </TableRow>
               </TableHeader>
               {groupedCodes(Object.keys(athlete.measurements), reportData.metricGroups).map((g) => (
@@ -247,6 +247,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
                   const resultNote = athlete.resultNotes?.[metricCode];
+                  const unratedNote = athlete.unratedNotes?.[metricCode];
                   const metricLabel = metricLabels?.[metricCode] || metricCode;
                   const unit = metricUnits?.[metricCode] || '';
                   const durationFormat = metricFormats?.[metricCode];
@@ -289,64 +290,64 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                         </TableCell>
                       )}
                       <TableCell>
-                        {benchmarks.length > 0 ? (
-                          <div className="space-y-2">
-                            <ResultNote result={resultNote} />
-                            {canExportForLlm && resultNote && (
-                              <ResultNoteEditor
-                                reportId={report.id}
-                                metricCode={metricCode}
-                                result={resultNote}
-                                onUpdated={(resultNotes) => setReportData((d: any) => ({ ...d, athlete: { ...d.athlete, resultNotes } }))}
-                              />
-                            )}
-                            {benchmarks.map((b: any, idx: number) => (
-                              <div key={idx}>
-                                {b.tierName ? (
-                                  <div>
-                                    <div className="flex items-center gap-2">
-                                      <span className="text-sm font-medium">{b.tierGroupName || b.benchmarkName}:</span>
-                                      <TierBadge
-                                        tierName={b.tierName}
-                                        tierColor={b.tierColor || 'gray'}
-                                        tierOrder={b.tierOrder}
-                                        nextTierName={b.nextTierName}
-                                        distanceToNextTier={b.distanceToNextTier}
-                                        unit={unit}
-                                        format={durationFormat}
-                                        showProgress={true}
-                                      />
-                                    </div>
-                                    {b.coachingNote && (
-                                      <p className="mt-1 text-xs italic text-muted-foreground">
-                                        {b.coachingNote}
-                                      </p>
-                                    )}
+                        <div className="space-y-2">
+                          <ResultNote result={resultNote} unrated={unratedNote} />
+                          {canExportForLlm && (
+                            <ResultNoteEditor
+                              reportId={report.id}
+                              metricCode={metricCode}
+                              result={resultNote}
+                              unrated={unratedNote}
+                              stored={report.resultNotes?.[metricCode]}
+                              onUpdated={(notes) => setReportData((d: any) => ({ ...d, athlete: { ...d.athlete, ...notes } }))}
+                            />
+                          )}
+                          {benchmarks.map((b: any, idx: number) => (
+                            <div key={idx}>
+                              {b.tierName ? (
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-sm font-medium">{b.tierGroupName || b.benchmarkName}:</span>
+                                    <TierBadge
+                                      tierName={b.tierName}
+                                      tierColor={b.tierColor || 'gray'}
+                                      tierOrder={b.tierOrder}
+                                      nextTierName={b.nextTierName}
+                                      distanceToNextTier={b.distanceToNextTier}
+                                      unit={unit}
+                                      format={durationFormat}
+                                      showProgress={true}
+                                    />
                                   </div>
-                                ) : (
-                                  <div className="text-sm">
-                                    <span className="font-medium">{b.benchmarkName}:</span>{" "}
-                                    {durationFormat
-                                      ? formatMeasurement(b.benchmarkValue, durationFormat)
-                                      : isFly10Metric(metricCode)
-                                      ? formatFly10Dual(b.benchmarkValue)
-                                      : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
-                                    {!resultNote && (
-                                      <Badge
-                                        variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                        className="ml-2"
-                                      >
-                                        {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                      </Badge>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          "-"
-                        )}
+                                  {b.coachingNote && (
+                                    <p className="mt-1 text-xs italic text-muted-foreground">
+                                      {b.coachingNote}
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-sm">
+                                  <span className="font-medium">{b.benchmarkName}:</span>{" "}
+                                  {durationFormat
+                                    ? formatMeasurement(b.benchmarkValue, durationFormat)
+                                    : isFly10Metric(metricCode)
+                                    ? formatFly10Dual(b.benchmarkValue)
+                                    : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
+                                  {!resultNote && !unratedNote?.hidden && (
+                                    <Badge
+                                      variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                      className="ml-2"
+                                    >
+                                      {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                    </Badge>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                          {/* Coaches get the editor button in an empty cell, so only readers need the dash */}
+                          {benchmarks.length === 0 && !canExportForLlm && !hasResultNote({ result: resultNote, unrated: unratedNote }) && "-"}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
