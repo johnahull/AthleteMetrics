@@ -112,7 +112,7 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     session: trainingSessions,
     location: sessionLocations,
     bookedCount: sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active')`.mapWith(Number),
-    everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`,
+    everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`.mapWith(Boolean),
   })
     .from(trainingSessions)
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
