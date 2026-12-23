@@ -59,7 +59,7 @@ async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdm
   return {
     coach,
     readSafety: editor || self,
-    // UTC is close enough for a birthday
+    // Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
     writeSafety: editor || (self && isAdultOn(athlete, todayIn("UTC"))),
   };
 }
