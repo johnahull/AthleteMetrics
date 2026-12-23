@@ -1278,6 +1278,30 @@ describe('change or end a weekly time (G14)', () => {
     expect(saved).toMatchObject({ name: 'Renamed' });
   });
 
+  // The athlete leaves just before, during and just after each change
+  it.each(['times', 'make-up', 'weekly time'])('leaving the organization during a change (%s) neither deadlocks nor leaves a date behind', async (kind) => {
+    for (const delay of [-10, 0, 10]) {
+      const program = await mkProgram();
+      const athlete = await mkAthlete(`leaves${uid()}`);
+      const id = await enroll(program, athlete);
+      const [first] = await sessionsOf(program);
+      if (kind === 'make-up') await cancel(first);
+      const [path, body] = kind === 'times' ? [`enrollments/${id}/weekly-times`, { fromDate: '2027-01-04', weeklyTimeIds: [program.thu] }]
+        : kind === 'make-up' ? ['make-ups', { sessionId: first.id, sessionDate: '2027-01-28', startTime: '09:00', endTime: '10:00', locationId: location, spots: 2 }]
+          : [url(program.tue), { fromWeek: '2027-01-11', weeklyTime: { ...WED, locationId: location } }];
+      const { planId } = await ok(post(program, kind === 'times' ? `${path}/preview` : path, body));
+      const after = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+      const [res] = await Promise.all([
+        after(-delay).then(() => post(program, path, { ...body, planId, ...(kind === 'times' && { fullDates: {} }) })),
+        after(delay).then(() => storage.removeUserFromOrganization(athlete.id, org)),
+      ]);
+      expect([200, 404, 409], JSON.stringify(res.body)).toContain(res.status);
+      expect(await activeDates(athlete)).toEqual([]);
+      expect((await enrollmentsOf(athlete))[0].endedOn).toBe('2027-01-04');
+      expect((await spotsOf(athlete)).every((spot) => spot.toDate !== null && spot.toDate <= spot.fromDate)).toBe(true);
+    }
+  }, 60_000);
+
   it('the weekly times stay locked when the only enrolled athlete was erased: the dates remain', async () => {
     const program = await mkProgram();
     const athlete = await mkAthlete('gone');
