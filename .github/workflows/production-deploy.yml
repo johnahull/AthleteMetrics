@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   integration-tests:
-    name: Integration Tests
+    name: Integration Shards
     permissions:
       contents: read
     uses: ./.github/workflows/integration-tests.yml
@@ -361,7 +361,8 @@ jobs:
     name: Notify test failure
     runs-on: ubuntu-latest
     needs: integration-tests
-    if: failure()
+    # Also reports cancelled and timed-out shards, which failure() would miss
+    if: always() && needs.integration-tests.result != 'success'
     permissions:
       contents: write
     steps:
@@ -373,5 +374,5 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               commit_sha: context.sha,
-              body: `## 🚀 Production Deployment ❌\n\n**Release:** ${context.payload.release.tag_name}\n\nIntegration tests failed, so nothing was deployed. See the Integration Tests shard logs in this run.`
+              body: `## 🚀 Production Deployment ❌\n\n**Release:** ${context.payload.release.tag_name}\n\nIntegration tests did not pass (${{ needs.integration-tests.result }}), so nothing was deployed. See the Integration Shards logs in this run.`
             });
