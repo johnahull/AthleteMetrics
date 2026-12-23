@@ -23,7 +23,7 @@ import {
 } from "@shared/legal-acceptance";
 import { db } from "../db";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { isUnder13, isMinorAge } from "@shared/coppa-utils";
+import { isUnder13, isMinorAge, isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { coppaService } from "../services/coppa-service";
 import { AuthService } from "../services/auth-service";
 import crypto from "crypto";
@@ -1071,6 +1071,10 @@ export function registerInvitationRoutes(app: Express) {
       const acceptingUser = account?.user; // same choice acceptInvitation makes
       if (acceptingUser?.birthDate) {
         effectiveBirthDate = String(acceptingUser.birthDate);
+      } else if (acceptingUser && effectiveBirthDate && !(invitation.role === 'athlete' && invitation.birthDate)
+        && isOwnBirthDateLocked(acceptingUser, effectiveBirthDate)) {
+        // The form value contradicts a minor's birth year on file (a date entered by staff may correct it)
+        return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
       }
 
       // Consent revocation must be resolved through support/org channels, and

@@ -39,6 +39,7 @@ import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { MeasurementService } from "../services/measurement-service";
 import { getApiRateLimit } from "../utils/rate-limit-utils";
 import { dateStringSchema } from "@shared/date-utils";
+import { isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { z } from "zod";
 import { handleParentEmailUpdate, isParentEmailLocked } from "../services/parent-link-helper";
 import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user";
@@ -449,10 +450,15 @@ export function registerAthleteRoutes(app: Express) {
         if (submitted !== null && !isCalendarDay) {
           return res.status(400).json({ message: "Birth date must be a calendar date in the form YYYY-MM-DD" });
         }
-        const stored = (authority?.target ?? (await storage.getUser(athleteId)))?.birthDate ?? null;
+        const target = authority?.target ?? (await storage.getUser(athleteId));
+        const stored = target?.birthDate ?? null;
         if (submitted === stored) {
           delete validatedData.birthDate;
         } else {
+          // Before any role check: a minor who is also a coach or site admin is refused too
+          if (isSelf && target && isOwnBirthDateLocked(target, submitted)) {
+            return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
+          }
           // The birth date decides whether a minor's parent email is locked, so it is locked with it
           if (!userIsSiteAdmin && isSelf && authority?.target && isParentEmailLocked(authority.target)) {
             return res.status(403).json({ message: "Ask your organization admin to change your birth date" });
