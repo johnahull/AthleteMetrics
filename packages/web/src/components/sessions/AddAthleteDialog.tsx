@@ -71,7 +71,7 @@ function AthletePicker({ sessionId, organizationId, bookedIds, onDone }: Props &
 }
 
 /** Adds an athlete to one session, before, during or after it (R4, A4, B13) */
-export function AddAthleteDialog(props: Props) {
+export function AddAthleteDialog({ emailNote, ...props }: Props & { emailNote: string }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -79,7 +79,7 @@ export function AddAthleteDialog(props: Props) {
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add athlete</DialogTitle>
-          <DialogDescription>Athletes of this organization who are not on this session. No email is sent.</DialogDescription>
+          <DialogDescription>Athletes of this organization who are not on this session. {emailNote}</DialogDescription>
         </DialogHeader>
         <AthletePicker {...props} onDone={() => setOpen(false)} />
       </DialogContent>

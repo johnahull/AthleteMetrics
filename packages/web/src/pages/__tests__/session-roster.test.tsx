@@ -154,6 +154,19 @@ describe("Session roster", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/bookings/b1/remove", {}));
   });
 
+  it.each([
+    ["the family is told", {}, {}, /family is told by email/i],
+    ["a draft", {}, { status: "draft" }, /draft, so no email/i],
+    ["a session that started", { checkInOpensAt: "2020-01-05T22:00:00.000Z" }, {}, /has started, so no email/i],
+  ] as Array<[string, Partial<SessionRoster>, Partial<SessionRoster["session"]>, RegExp]>)("says whether an email goes out: %s", async (_name, over, session, text) => {
+    renderPage(roster(over, session));
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ana Lee" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(text);
+    await userEvent.click(screen.getByRole("button", { name: "Keep athlete" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add athlete" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(text);
+  });
+
   it("adds an athlete who is not on the roster, found by name", async () => {
     renderPage(roster());
     await userEvent.click(await screen.findByRole("button", { name: "Add athlete" }));

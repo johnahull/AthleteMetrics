@@ -100,6 +100,13 @@ interface EmailOptions {
   subject: string;
   html: string;
   text?: string;
+  /** The provider sends one email per key within 24 hours, however often it is asked */
+  idempotencyKey?: string;
+}
+
+export interface SessionEmailContent {
+  subject: string;
+  lines: Array<string | { label: string; url: string }>;
 }
 
 interface InvitationEmailData {
@@ -242,8 +249,10 @@ export class EmailService {
         subject: options.subject,
         html: options.html,
         text: options.text || this.stripHtml(options.html)
-      });
+      }, ...(options.idempotencyKey ? [{ idempotencyKey: options.idempotencyKey }] : []));
 
+      // An earlier try with this key arrived, although its answer was lost; the content has changed since
+      if (error?.name === 'invalid_idempotent_request') return true;
       if (error) {
         console.error(`❌ Failed to send email to ${options.to} (subject: "${options.subject}") - Resend API error:`, error);
         return false;
@@ -435,6 +444,26 @@ export class EmailService {
 </body></html>`;
 
     return this.sendEmail({ to: email, subject: 'New form review', html });
+  }
+
+  /**
+   * Session schedule emails (AM-FEAT-038): plain text lines and links, escaped here. False when it was not accepted;
+   * trying again with the same key never sends it twice.
+   */
+  async sendSessionEmail(email: string, { subject, lines }: SessionEmailContent, idempotencyKey: string): Promise<boolean> {
+    const body = lines.map((line) => typeof line === 'string'
+      ? `<p style="margin: 0 0 12px; color: #1a202c; font-size: 16px; line-height: 1.5;">${escapeHtml(line)}</p>`
+      : `<p style="margin: 0 0 16px;"><a href="${escapeHtml(sanitizeUrl(line.url))}" style="color: #2563eb; font-size: 16px; line-height: 1.5;">${escapeHtml(line.label)}</a></p>`);
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
+<body style="margin: 0; padding: 40px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background-color: #f5f5f5;">
+  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 8px; padding: 32px;">
+    ${body.join('\n    ')}
+  </div>
+</body></html>`;
+    const text = lines.map((line) => typeof line === 'string' ? line : `${line.label}: ${sanitizeUrl(line.url)}`).join('\n\n');
+
+    return this.sendEmail({ to: email, subject, html, text, idempotencyKey });
   }
 
   /**

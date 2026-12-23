@@ -23,7 +23,7 @@ import bcrypt from 'bcrypt';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  organizations, sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users,
+  organizations, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -133,6 +133,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.setSystemTime(new Date(NOW));
   await db.delete(sessionBookings).where(inArray(sessionBookings.organizationId, orgIds));
+  await db.delete(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds));
   await db.delete(trainingSessions).where(inArray(trainingSessions.organizationId, orgIds));
   await db.delete(sessionHistory).where(inArray(sessionHistory.organizationId, orgIds));
   await db.delete(sessionLocations).where(eq(sessionLocations.organizationId, orgB));

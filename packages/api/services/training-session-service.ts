@@ -3,10 +3,10 @@
  *
  * The caller's access is checked by the routes. Every change locks the session row, so it cannot cross a booking, and
  * writes session_history in the same transaction. Postgres derives the instants (starts_at, ends_at) from the local
- * date and times.
+ * date and times. The emails to booked families are queued in the same transaction (session-email-service.ts).
  */
 
-import { and, asc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sessionBookings, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import {
@@ -18,6 +18,7 @@ import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
 function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
@@ -54,7 +55,7 @@ export async function createLocation(organizationId: string, actorId: string, in
   });
 }
 
-/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history */
+/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address is sent to the families booked there (M7). */
 async function changeLocation(id: string, actorId: string, action: "edited" | "retired", next: Partial<typeof sessionLocations.$inferInsert>) {
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
@@ -62,6 +63,14 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
     if (before.retiredAt) throw new SessionRuleError(409, "This location is retired.");
     const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
     await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
+    if (row.address !== before.address) {
+      const booked = await tx.select({ id: sessionBookings.id, athleteId: sessionBookings.athleteId, sessionId: sessionBookings.sessionId, startsAt: trainingSessions.startsAt })
+        .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
+        .where(and(eq(trainingSessions.locationId, id), eq(trainingSessions.status, "published"), gt(trainingSessions.endsAt, new Date()), eq(sessionBookings.status, "active")));
+      await queueFamilyEmails(tx, "changed", row.organizationId, booked, {
+        isUrgent: (b) => startsWithin12Hours(b.startsAt), earlier: { address: before.address }, version: row.updatedAt.toISOString(),
+      });
+    }
     return locationView(row);
   });
 }
@@ -194,6 +203,21 @@ async function refuseMoveWithBookings(tx: Transaction, before: SessionRow, after
   }
 }
 
+/** M1: athletes added to a draft are told when it is published. M7: a new date, time or location is sent to booked families; other edits are not. */
+async function queueEditEmails(tx: Transaction, before: SessionRow, after: SessionRow) {
+  const published = before.status === "draft" && after.status === "published";
+  // The instants, so a new time zone that moves the start counts too
+  const moved = after.startsAt.getTime() !== before.startsAt.getTime() || after.endsAt.getTime() !== before.endsAt.getTime() || after.locationId !== before.locationId;
+  if (after.status !== "published" || !(published || moved)) return;
+  const booked = await tx.select().from(sessionBookings).where(and(eq(sessionBookings.sessionId, after.id), eq(sessionBookings.status, "active")));
+  if (published) return queueFamilyEmails(tx, "booked", after.organizationId, booked);
+  const [{ address }] = await tx.select({ address: sessionLocations.address }).from(sessionLocations).where(eq(sessionLocations.id, before.locationId));
+  await queueFamilyEmails(tx, "changed", after.organizationId, booked, {
+    isUrgent: () => startsWithin12Hours(before.startsAt) || startsWithin12Hours(after.startsAt),
+    earlier: { startsAt: before.startsAt.toISOString(), endsAt: before.endsAt.toISOString(), address }, version: after.updatedAt.toISOString(),
+  });
+}
+
 /** Changes one date (M3). Bookings always stay, also with fewer spots (M8) or a switch to coach-assigned (M10). */
 export async function updateSession(id: string, actorId: string, { publish, updatedAt, ...input }: SessionUpdateInput): Promise<CoachSessionView> {
   return db.transaction(async (tx) => {
@@ -222,12 +246,13 @@ export async function updateSession(id: string, actorId: string, { publish, upda
       organizationId: row.organizationId, entityType: "session", entityId: id, sessionId: id, action: row.status === before.status ? "edited" : "published",
       ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,
     });
+    await queueEditEmails(tx, before, row);
     return getSession(id, tx);
   });
 }
 
-/** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. */
-export async function cancelSession(id: string, actorId: string): Promise<CoachSessionView> {
+/** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. note: the coach's line in the email (E4). */
+export async function cancelSession(id: string, actorId: string, note?: string | null): Promise<CoachSessionView> {
   return db.transaction(async (tx) => {
     const before = await lockSession(tx, id);
     requireOpenForChanges(before);
@@ -238,7 +263,10 @@ export async function cancelSession(id: string, actorId: string): Promise<CoachS
       organizationId, entityType: "session", entityId: id, sessionId: id, action: "cancelled",
       ...changes({ status: before.status }, { status: "cancelled" }), actorId,
     });
-    await endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
+    const ended = await endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
+    if (before.status === "published") {
+      await queueFamilyEmails(tx, "cancelled", organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
+    }
     return getSession(id, tx);
   });
 }

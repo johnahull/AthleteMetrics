@@ -97,10 +97,28 @@ describe("Sessions page", () => {
     expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull();
     await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(/4 athletes are booked/i);
+    expect(dialog).toHaveTextContent(/4 athletes are booked. Families with an email address on file are told by email/i);
     expect(api.post).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel session" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/cancel", {}));
+  });
+
+  it("sends the coach's line for the email; a draft and an empty session have no such line", async () => {
+    renderPage([session(), session({ id: "s2", name: "Planned", status: "draft" }), session({ id: "s3", name: "Empty", bookedCount: 0 })]);
+    for (const [name, text] of [["Planned", /draft, so no email is sent/i], ["Empty", /stays in the list as cancelled/i]] as const) {
+      await openMenu(name);
+      await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(text);
+      expect(within(dialog).queryByRole("textbox")).toBeNull();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep session" }));
+    }
+    await openMenu("Acceleration");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Line for the email (optional)" }), "Rain.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel session" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/cancel", { note: "Rain." }));
   });
 
   it("deletes a session nobody was ever booked on, and shows why when the server refuses", async () => {

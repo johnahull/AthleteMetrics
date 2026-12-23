@@ -67,6 +67,12 @@ describe("new session", () => {
     expect(onSaved).toHaveBeenCalledWith(session);
   });
 
+  it("shows the organization's time zone", async () => {
+    api.get.mockImplementation(async (url: string) => (url.endsWith("/sessions") ? { timeZone: "America/Denver", sessions: [] } : [location]));
+    await renderForm();
+    expect(await screen.findByText("Times are in Mountain Time.")).toBeInTheDocument();
+  });
+
   it("saves a draft", async () => {
     await renderForm();
     await fill();
@@ -143,6 +149,21 @@ describe("edit session", () => {
     rerender(form({ ...session, name: "Changed elsewhere", updatedAt: "2027-01-02T00:00:00.000Z" }));
     await click("Save changes");
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", expect.objectContaining({ name: "Acceleration", updatedAt: session.updatedAt })));
+  });
+
+  const inZone = (timeZone: string) => api.get.mockImplementation(async (url: string) => (url.endsWith("/sessions") ? { timeZone, sessions: [] } : [location]));
+
+  it("shows the time zone, and warns when the organization's is another one now", async () => {
+    inZone("America/Denver");
+    await renderForm({});
+    expect(await screen.findByText(/in Central Time, but your organization now uses Mountain Time/)).toBeInTheDocument();
+  });
+
+  it("shows only the time zone when both are the same", async () => {
+    inZone("America/Chicago");
+    await renderForm({});
+    expect(await screen.findByText("Times are in Central Time.")).toBeInTheDocument();
+    expect(screen.queryByText(/organization now uses/)).toBeNull();
   });
 
   it("a draft can be published", async () => {

@@ -4,6 +4,7 @@
  * Tables only; the events tables are separate and unchanged. The SQL migration (0199) must match this file exactly.
  *
  * - Every table has organization_id ON DELETE CASCADE, so deleteOrganization removes everything in one statement.
+ *   session_cancel_tokens has no organization or athlete of its own: it goes with its booking.
  * - Every table about an athlete has athlete_id ON DELETE CASCADE (deleteAthlete, hardDeleteUser). A COPPA deletion only
  *   soft-deletes the user, so services/athlete-session-data.ts deletes, exports and merges these tables. A new table
  *   with an athlete_id must be added there.
@@ -245,6 +246,15 @@ export const sessionBookings = pgTable("session_bookings", {
   overridesValid: check("session_bookings_overrides_valid", overridesValid(table.overrides)),
 }));
 
+/** The cancel links in emails (F3): only the hash of each token. Every email has its own link, so a booking can have several. */
+export const sessionCancelTokens = pgTable("session_cancel_tokens", {
+  tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
+  bookingId: varchar("booking_id", { length: 36 }).notNull().references(() => sessionBookings.id, { onDelete: "cascade" }),
+  createdAt: createdAt(),
+}, (table) => ({
+  bookingIdx: index("session_cancel_tokens_booking_idx").on(table.bookingId),
+}));
+
 /**
  * Who changed what and when, with the earlier values (A7, A8). Append only: the application never updates a row, except
  * that a profile merge moves athlete_id. Never put an athlete's name in a row without athlete_id, and never put medical
@@ -330,7 +340,7 @@ export const waiverRecords = pgTable("waiver_records", {
   versionPositive: check("waiver_records_version_positive", sql`${table.waiverVersion} >= 1`),
 }));
 
-/** Queued emails, written in the transaction of the change they report and sent by a job at send_at. Every email is about one athlete. gave_up_at stops the retries. */
+/** Queued emails, written in the transaction of the change they report and sent by a job at send_at (services/session-email-service.ts). Every email is about one athlete. gave_up_at stops the retries, and is also set while the email is being sent. */
 export const sessionEmailOutbox = pgTable("session_email_outbox", {
   id: id(),
   organizationId: organizationId(),

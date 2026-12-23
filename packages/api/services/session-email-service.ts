@@ -1,0 +1,282 @@
+/**
+ * Session emails (AM-FEAT-038, requirements E1-E7, M1, M7, R5).
+ *
+ * A change queues its emails in its own transaction (queueFamilyEmails, queueCoachEmails). A row holds only ids and what
+ * cannot be read later (the earlier time and address, the coach's line); jobs/session-email-job.ts sends it at send_at.
+ * The text is made then, from what is true at that moment, so an email held for the night never says something old; one
+ * that is no longer true is dropped. Never put medical notes, an emergency contact or, to a family, a name in an email.
+ *
+ * At most once: a row is claimed (gave_up_at is set) in a committed transaction before it is sent, so a second server
+ * skips it, and one whose server stopped halfway is not sent again. A refused email is tried again with the same key.
+ */
+
+import crypto from "crypto";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { db } from "../db";
+import {
+  organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingSessions,
+  userOrganizations, users,
+} from "@shared/schema";
+import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "@shared/coppa-utils";
+import { isAdultOn, todayIn } from "@shared/session-athletes";
+import { hasParentEmail } from "@shared/session-bookings";
+import { addDays } from "@shared/training-sessions";
+import { hashToken } from "../lib/token-hash";
+import { areSessionsEnabled } from "../middleware/require-sessions-enabled";
+import { emailService, type SessionEmailContent } from "./email-service";
+import { waiversOnFile } from "./session-athlete-service";
+import type { Transaction } from "./session-changes";
+
+type FamilyEmailKind = "booked" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
+type Recipient = "parent" | "athlete" | "coach";
+/** What a change replaced; the instants are left out when only the address of a location changed */
+interface Earlier { startsAt?: string; endsAt?: string; address: string }
+interface Payload {
+  to: Recipient;
+  bookingIds: string[];
+  /** Also to the athlete at night: a change to a session that starts within 12 hours (E7) */
+  urgent?: boolean;
+  earlier?: Earlier;
+  note?: string;
+}
+type OutboxRow = typeof sessionEmailOutbox.$inferSelect;
+type BookingRef = Pick<typeof sessionBookings.$inferSelect, "id" | "athleteId" | "sessionId">;
+
+const MAX_ATTEMPTS = 6;
+const HOUR = 60 * 60 * 1000;
+
+export const startsWithin12Hours = (startsAt: Date): boolean => startsAt.getTime() - Date.now() <= 12 * HOUR;
+
+// Time
+
+/** Local date (YYYY-MM-DD) and time (HH:MM:SS) */
+const localParts = (at: Date, timeZone: string) => {
+  const part = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  return { date: `${part.year}-${part.month}-${part.day}`, time: `${part.hour}:${part.minute}:${part.second}` };
+};
+
+/** `now`, or 7:00 local time when it is between 21:00 and 7:00 (E7) */
+export function afterNight(now: Date, timeZone: string): Date {
+  const { date, time } = localParts(now, timeZone);
+  if (time >= "07:00:00" && time < "21:00:00") return now;
+  const seven = Date.parse(`${time < "07:00:00" ? date : addDays(date, 1)}T07:00:00Z`);
+  // The zone's offset at 7:00 itself: the clocks may change during the night
+  const offset = (at: number) => { const local = localParts(new Date(at), timeZone); return Date.parse(`${local.date}T${local.time}Z`) - at; };
+  return new Date(seven - offset(seven - offset(seven)));
+}
+
+/** "Thursday, January 7, 5:00 PM to 6:00 PM (Central Time)" */
+export function sessionTimeText(startsAt: Date, endsAt: Date, timeZone: string): string {
+  const text = (at: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(at).replace(/\u202f/g, " ");
+  const clock = { hour: "numeric", minute: "2-digit" } as const;
+  const zone = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" }).formatToParts(startsAt).find((p) => p.type === "timeZoneName")!.value;
+  return `${text(startsAt, { weekday: "long", month: "long", day: "numeric" })}, ${text(startsAt, clock)} to ${text(endsAt, clock)} (${zone})`;
+}
+
+// Recipients
+
+const athletesOf = (executor: Transaction | typeof db, organizationId: string, ids: string[]) => executor.select({
+  id: users.id, name: users.fullName, emails: users.emails, parentEmail: users.parentEmail, birthDate: users.birthDate, birthYear: users.birthYear,
+  coppaStatus: users.coppaStatus, deletedAt: users.deletedAt, coachSetGroup: sessionAthleteSettings.coachSetGroup,
+}).from(users)
+  .leftJoin(sessionAthleteSettings, and(eq(sessionAthleteSettings.organizationId, organizationId), eq(sessionAthleteSettings.athleteId, users.id)))
+  .where(inArray(users.id, ids)).orderBy(users.id);
+type Athlete = Awaited<ReturnType<typeof athletesOf>>[number];
+
+const isMinor = (athlete: Athlete, timeZone: string) => !isAdultOn(athlete, todayIn(timeZone));
+
+/** An adult; a minor and the parent (E2); or the parent only when the athlete is or may be under 13 (E5) or consent was revoked */
+function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipient; email: string }> {
+  const own = athlete.emails?.[0]?.trim();
+  const athleteCopy = own ? [{ to: "athlete" as const, email: own }] : [];
+  if (!isMinor(athlete, timeZone)) return athleteCopy;
+  const parentCopy = hasParentEmail(athlete) ? [{ to: "parent" as const, email: athlete.parentEmail!.trim() }] : [];
+  const mayBeUnder13 = athlete.birthDate ? isUnder13OrUnknownDob(athlete.birthDate) : !birthYearProvesAge(athlete.birthYear, COPPA_AGE_THRESHOLD);
+  return mayBeUnder13 || athlete.coppaStatus === "consent_revoked" ? parentCopy : [...parentCopy, ...athleteCopy];
+}
+
+/** Coaches and org admins: either may be the one at the session */
+async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; email: string }>> {
+  const coaches = await executor.select({ id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
+    .where(and(eq(userOrganizations.organizationId, organizationId), inArray(userOrganizations.role, ["coach", "org_admin"]), isNull(users.deletedAt), eq(users.isActive, true)));
+  return coaches.flatMap(({ id, emails }) => (emails?.[0]?.trim() ? [{ id, email: emails[0].trim() }] : []));
+}
+
+// Queue
+
+/** One email per recipient and athlete, for all of the athlete's bookings given. version: when the same bookings can change again. */
+export async function queueFamilyEmails<B extends BookingRef>(
+  tx: Transaction, kind: FamilyEmailKind, organizationId: string, bookings: B[],
+  { isUrgent = () => false, earlier, note, version = "" }: { isUrgent?: (booking: B) => boolean; earlier?: Earlier; note?: string; version?: string } = {},
+): Promise<void> {
+  if (bookings.length === 0) return;
+  const [settings] = await tx.select({ timeZone: sessionSettings.timeZone }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
+  const timeZone = settings?.timeZone;
+  if (!timeZone) return;
+  const now = new Date();
+  const athletes = await athletesOf(tx, organizationId, [...new Set(bookings.map((b) => b.athleteId))]);
+  const rows = athletes.flatMap((athlete) => {
+    const own = bookings.filter((b) => b.athleteId === athlete.id).sort((a, b) => a.id.localeCompare(b.id));
+    const urgent = own.some(isUrgent);
+    return familyAddresses(athlete, timeZone).map(({ to, email }) => ({
+      organizationId, athleteId: athlete.id, sessionId: own.length === 1 ? own[0].sessionId : null, recipientEmail: email, kind,
+      payload: { to, bookingIds: own.map((b) => b.id), urgent, earlier, note } satisfies Payload,
+      sendAt: to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(now, timeZone) : now,
+      dedupeKey: [kind, own[0].id, version, to].join(":"),
+      createdAt: now,
+    }));
+  });
+  if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
+}
+
+/** R5: a family cancelled on the day of the session */
+export async function queueCoachEmails(tx: Transaction, organizationId: string, booking: BookingRef): Promise<void> {
+  const now = new Date();
+  const rows = (await coachAddresses(tx, organizationId)).map(({ id, email }) => ({
+    organizationId, athleteId: booking.athleteId, sessionId: booking.sessionId, recipientEmail: email, kind: "family_cancelled",
+    payload: { to: "coach", bookingIds: [booking.id] } satisfies Payload, sendAt: now, dedupeKey: ["family_cancelled", booking.id, id].join(":"), createdAt: now,
+  }));
+  if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
+}
+
+// Content
+
+const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
+
+async function newCancelLink(bookingId: string): Promise<string> {
+  const token = crypto.randomBytes(32).toString("hex");
+  await db.insert(sessionCancelTokens).values({ tokenHash: hashToken(token), bookingId });
+  return `${appUrl()}/cancel-booking?token=${token}`;
+}
+
+/** Null when it is no longer true */
+async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null): Promise<SessionEmailContent | null> {
+  const { to, bookingIds, earlier, note } = mail.payload as Payload;
+  const now = new Date();
+  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address })
+    .from(sessionBookings)
+    .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
+    .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
+    .where(and(inArray(sessionBookings.id, bookingIds), eq(sessionBookings.athleteId, athlete.id)))
+    .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
+  const timesDiffer = (s: typeof trainingSessions.$inferSelect) =>
+    !!earlier?.startsAt && (earlier.startsAt !== s.startsAt.toISOString() || earlier.endsAt !== s.endsAt.toISOString());
+  const bookedAgain = new Set((mail.kind !== "removed" ? [] : await db.select({ sessionId: sessionBookings.sessionId }).from(sessionBookings)
+    .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
+  const items = bookings.filter(({ status, session: s, address }) => {
+    const booked = status === "active" && s.status === "published";
+    if (mail.kind === "booked") return booked && s.startsAt > now;
+    if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address);
+    return !bookedAgain.has(s.id);
+  });
+  if (items.length === 0) return null;
+
+  const [{ id: bookingId, session, address }] = items;
+  const when = (s: typeof session) => sessionTimeText(s.startsAt, s.endsAt, timeZone);
+  const subject = (title: string) => {
+    const date = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(session.startsAt);
+    return `${title}: ${items.length === 1 ? `${session.name}, ${date}` : `${items.length} sessions`}`;
+  };
+  const list = items.flatMap((i) => [i.session.name, when(i.session)]);
+  const parent = to === "parent";
+  const footer = `Sent for ${organizationName} by AthleteMetrics.`;
+
+  switch (mail.kind) {
+    case "booked": {
+      const needsWaiver = !!waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id);
+      return {
+        subject: subject("Booked"),
+        lines: [
+          parent ? "Your athlete is booked:" : "You are booked:", ...list, address,
+          ...(needsWaiver ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []),
+          "Can't make it?", { label: "Cancel here", url: await newCancelLink(bookingId) }, footer,
+        ],
+      };
+    }
+    case "changed":
+      return {
+        subject: subject("Changed"),
+        lines: [
+          `${parent ? "Your athlete's" : "Your"} ${items.length === 1 ? "session has" : "sessions have"} changed. Now:`,
+          ...items.flatMap((i) => [i.session.name, when(i.session), i.address]),
+          `Before: ${[
+            timesDiffer(session) && sessionTimeText(new Date(earlier!.startsAt!), new Date(earlier!.endsAt!), timeZone), earlier!.address !== address && earlier!.address,
+          ].filter(Boolean).join(", ")}`,
+          footer,
+        ],
+      };
+    case "cancelled":
+      return { subject: subject("Cancelled"), lines: ["This session is cancelled:", ...list, ...(note ? [`From the coach: ${note}`] : []), footer] };
+    case "removed":
+      return { subject: subject("No longer booked"), lines: [parent ? "Your athlete is no longer booked:" : "You are no longer booked:", ...list, footer] };
+    case "cancelled_by_link":
+      return { subject: subject("Spot cancelled"), lines: [`${parent ? "Your athlete's" : "Your"} spot was cancelled with the link in the email:`, ...list, footer] };
+    case "family_cancelled":
+      return { subject: subject("Cancelled by family"), lines: [`${athlete.name} is not coming today. The family cancelled:`, ...list, footer] };
+    default:
+      throw new Error(`Unknown session email: ${mail.kind}`);
+  }
+}
+
+// Send
+
+/** The oldest email that is due. SKIP LOCKED and the committed gave_up_at keep every other server away from it. */
+const claim = () => db.transaction(async (tx): Promise<OutboxRow | undefined> => {
+  const now = new Date();
+  const [due] = await tx.select().from(sessionEmailOutbox)
+    .where(and(lte(sessionEmailOutbox.sendAt, now), isNull(sessionEmailOutbox.sentAt), isNull(sessionEmailOutbox.gaveUpAt)))
+    .orderBy(asc(sessionEmailOutbox.sendAt), asc(sessionEmailOutbox.createdAt)).limit(1).for("update", { skipLocked: true });
+  if (due) await tx.update(sessionEmailOutbox).set({ gaveUpAt: now, lastError: "Sending was interrupted" }).where(eq(sessionEmailOutbox.id, due.id));
+  return due;
+});
+
+/** What becomes of a claimed email. Null deletes the row. */
+async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
+  const { to, urgent } = mail.payload as Payload;
+  const dropped = (lastError: string) => ({ lastError });
+  const [athlete] = await athletesOf(db, mail.organizationId, [mail.athleteId]);
+  if (!athlete || athlete.deletedAt) return null;
+  const [organization] = await db.select({ name: organizations.name, timeZone: sessionSettings.timeZone, waiverUrl: sessionSettings.waiverUrl })
+    .from(organizations).innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id)).where(eq(organizations.id, mail.organizationId));
+  if (!organization?.timeZone || !(await areSessionsEnabled(mail.organizationId))) return dropped("Sessions is off");
+  const { name, timeZone, waiverUrl } = organization;
+
+  // The address may have been corrected, the athlete may have turned 18, the coach may have left
+  const allowed = to === "coach" ? await coachAddresses(db, mail.organizationId) : familyAddresses(athlete, timeZone).filter((a) => a.to === to);
+  if (!allowed.some((a) => a.email === mail.recipientEmail)) return dropped("Not an address for this athlete any more");
+  // Also a second try, or one that a stopped server left until the night
+  const sendAt = to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(new Date(), timeZone) : new Date();
+  if (sendAt > new Date()) return { sendAt, gaveUpAt: null, lastError: null };
+
+  const content = await makeContent(mail, athlete, name, timeZone, waiverUrl);
+  if (!content) return dropped("No longer true");
+  if (await emailService.sendSessionEmail(mail.recipientEmail, content, mail.id)) return { attempts: mail.attempts + 1, sentAt: new Date(), gaveUpAt: null, lastError: null };
+  return retry(mail);
+}
+
+/** After 1, 4, 16, 64 and 256 minutes */
+function retry(mail: OutboxRow): Partial<OutboxRow> {
+  const attempts = mail.attempts + 1;
+  if (attempts >= MAX_ATTEMPTS) return { attempts, lastError: "Not accepted" };
+  return { attempts, sendAt: new Date(Date.now() + 4 ** (attempts - 1) * 60_000), gaveUpAt: null, lastError: "Not accepted" };
+}
+
+/** Sends, holds or drops one email that is due. False when there is none. */
+export async function sendNextSessionEmail(): Promise<boolean> {
+  const mail = await claim();
+  if (!mail) return false;
+  let result: Partial<OutboxRow> | null;
+  try {
+    result = await deliver(mail);
+  } catch (error) {
+    // Not the error itself: it can hold an address
+    console.error(`Session email ${mail.id} failed:`, error instanceof Error ? error.name : "unknown error");
+    result = retry(mail);
+  }
+  const row = eq(sessionEmailOutbox.id, mail.id);
+  if (result) await db.update(sessionEmailOutbox).set(result).where(row);
+  else await db.delete(sessionEmailOutbox).where(row);
+  return true;
+}

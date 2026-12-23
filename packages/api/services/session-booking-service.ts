@@ -4,6 +4,7 @@
  *
  * bookAthlete and endBooking run in the caller's transaction, so its other writes commit or fail with them. The caller
  * checks who may act: a coach of the session's organization, the athlete, or a linked parent; and that Sessions is on.
+ * The emails to the family are queued in the same transaction (session-email-service.ts); programs send their own.
  * A booking is never edited back to life: it ends with a reason, and booking again adds a row.
  */
 
@@ -14,9 +15,10 @@ import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason,
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { AthleteGoneError, lockAthlete } from "./session-athlete-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type Transaction } from "./session-changes";
+import { queueCoachEmails, queueFamilyEmails } from "./session-email-service";
 
-/** system: no one person did it, for example consent that was revoked */
-export type BookingActor = { type: "coach" | "family"; id: string } | { type: "system"; id: null };
+/** email_link: whoever has the cancel link. system: no one person did it, for example consent that was revoked */
+export type BookingActor = { type: "coach" | "family"; id: string } | { type: "email_link" | "system"; id: null };
 type BookingRow = typeof sessionBookings.$inferSelect;
 
 const COACH_BLOCKED: Record<BookingBlock, string> = {
@@ -72,26 +74,35 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
     organizationId, entityType: "booking", entityId: booking.id, athleteId, sessionId, action: "booked",
     newValues: { status: "active", overrides: warnings, enrollmentId }, actorType: actor.type, actorId: actor.id,
   });
+  // A draft is announced when it is published (M1), and an enrollment sends one email for all its dates (G6)
+  if (session.status === "published" && session.startsAt > new Date() && !enrollmentId) await queueFamilyEmails(tx, "booked", organizationId, [booking]);
   return booking;
 }
 
-/** Ends one active booking. A family can cancel until the start (B6); a coach also later, as a correction. */
+/** Ends one active booking and tells who should know. A family can cancel until the start (B6); a coach also later, as a correction. */
 export async function endBooking(tx: Transaction, { sessionId, bookingId, reason, actor }: {
   sessionId: string; bookingId: string; reason: BookingEndReason; actor: BookingActor;
 }): Promise<BookingRow> {
   const session = await lockSession(tx, sessionId);
   if (session.status === "cancelled") throw sessionCancelled();
-  if (actor.type === "family" && session.startsAt <= new Date()) throw started();
+  const byFamily = actor.type === "family" || actor.type === "email_link";
+  const hasStarted = session.startsAt <= new Date();
+  if (byFamily && hasStarted) throw started();
   const where = and(eq(sessionBookings.id, bookingId), eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active"));
   const [before] = await tx.select({ checkedInAt: sessionBookings.checkedInAt }).from(sessionBookings).where(where);
   if (!before) throw new SessionRuleError(404, "The athlete is not booked on this session any more.");
   if (before.checkedInAt) throw new SessionRuleError(409, "The athlete is checked in. Undo the check-in first.", "checked_in");
   const [ended] = await endBookings(tx, eq(sessionBookings.id, bookingId), reason, actor);
   if (!ended) throw notFound(); // the athlete left at the same moment
+  if (session.status === "published" && !hasStarted) {
+    if (!byFamily) await queueFamilyEmails(tx, "removed", session.organizationId, [ended]);
+    if (actor.type === "email_link") await queueFamilyEmails(tx, "cancelled_by_link", session.organizationId, [ended]); // F3
+    if (byFamily && session.sessionDate === todayIn(session.timeZone)) await queueCoachEmails(tx, session.organizationId, ended); // R5
+  }
   return ended;
 }
 
-/** Ends the active bookings that match, with their history. The caller holds the session row, or the athlete left. */
+/** Ends the active bookings that match, with their history; queues no email. The caller holds the session row, or the athlete left. */
 export async function endBookings(tx: Transaction, which: SQL | undefined, reason: BookingEndReason, actor: BookingActor): Promise<BookingRow[]> {
   const where = and(which, eq(sessionBookings.status, "active"));
   // The history rows need the athletes; locked before the bookings, like a deletion does
@@ -112,16 +123,23 @@ export async function endBookings(tx: Transaction, which: SQL | undefined, reaso
  * B5 and B11: the athlete left the organization (all of them without organizationId) or has no consent any more.
  * Bookings on sessions that started stay, as history. Call it in the same transaction and AFTER the write that ends
  * the membership or consent: bookAthlete locks those rows, so a booking in progress is then committed and seen here.
+ * The family gets one email per organization that lists the sessions.
  */
 export async function endFutureBookings(
   tx: Transaction, athleteId: string, reason: "left_organization" | "consent_revoked", { organizationId, actorId }: { organizationId?: string; actorId?: string } = {},
 ): Promise<void> {
   const future = tx.select({ id: trainingSessions.id }).from(trainingSessions).where(gt(trainingSessions.startsAt, new Date()));
-  await endBookings(tx, and(
+  const ended = await endBookings(tx, and(
     eq(sessionBookings.athleteId, athleteId),
     organizationId ? eq(sessionBookings.organizationId, organizationId) : undefined,
     inArray(sessionBookings.sessionId, future),
   ), reason, actorId ? { type: "coach", id: actorId } : { type: "system", id: null });
+  if (ended.length === 0) return;
+  const published = new Set((await tx.select({ id: trainingSessions.id }).from(trainingSessions)
+    .where(and(inArray(trainingSessions.id, ended.map((b) => b.sessionId)), eq(trainingSessions.status, "published")))).map((s) => s.id));
+  for (const id of new Set(ended.map((b) => b.organizationId))) {
+    await queueFamilyEmails(tx, "removed", id, ended.filter((b) => b.organizationId === id && published.has(b.sessionId)));
+  }
 }
 
 /**

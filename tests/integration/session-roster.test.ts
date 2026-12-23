@@ -25,7 +25,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   athleteSafetyInfo, auditLogs, membershipRequests, organizations, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory, sessionLocations,
-  sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  sessionEmailOutbox, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -161,7 +161,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   vi.setSystemTime(new Date(NOW));
-  for (const table of [sessionHistory, sessionBookings, trainingSessions, sessionLocations, sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionSettings]) {
+  for (const table of [sessionEmailOutbox, sessionHistory, sessionBookings, trainingSessions, sessionLocations, sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionSettings]) {
     await db.delete(table).where(inArray(table.organizationId, orgIds));
   }
   for (const organizationId of orgIds) await db.insert(sessionSettings).values({ organizationId, sessionsEnabled: true, timeZone: 'America/Chicago' });

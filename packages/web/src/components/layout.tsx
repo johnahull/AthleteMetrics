@@ -46,6 +46,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     '/terms',
     '/wellness/submit',
     '/public/reports',
+    '/cancel-booking',
     '/events/join',
     '/parental-consent',
     '/coppa/collect-parent-email',

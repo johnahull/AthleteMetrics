@@ -1,0 +1,36 @@
+/**
+ * Sends the queued session emails that are due (AM-FEAT-038). Runs every minute on every server: the service claims each
+ * email, so two servers never send the same one.
+ */
+
+import cron, { type ScheduledTask } from 'node-cron';
+import { sendNextSessionEmail } from '../services/session-email-service';
+
+/** Stays under the provider's limit of 2 emails per second */
+const PAUSE_MS = 500;
+
+let scheduledTask: ScheduledTask | null = null;
+let isRunning = false;
+
+export async function sendDueSessionEmails(): Promise<void> {
+  if (isRunning) return; // the previous minute's run is still sending
+  isRunning = true;
+  try {
+    while (scheduledTask && await sendNextSessionEmail()) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+  } catch (error) {
+    // Not the error itself: a database error holds the query parameters
+    console.error('Session email job failed:', error instanceof Error ? error.name : 'unknown error');
+  } finally {
+    isRunning = false;
+  }
+}
+
+export function startSessionEmailJob(): void {
+  scheduledTask ??= cron.schedule('* * * * *', sendDueSessionEmails);
+}
+
+/** A run in progress stops after the email it is sending */
+export function stopSessionEmailJob(): void {
+  scheduledTask?.stop();
+  scheduledTask = null;
+}

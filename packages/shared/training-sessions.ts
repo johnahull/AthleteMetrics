@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 import { sessionAgeGroupEnum, sessionBookingModeEnum, trainingSessionStatusEnum } from "./schema/enums";
+import { optionalText } from "./session-settings";
 
 /** Coach sessions and saved locations (AM-FEAT-038). The same schemas validate the web form and the API. */
 
@@ -11,6 +12,7 @@ export const SESSION_AREA_MAX = 100;
 export const SESSION_ADDRESS_MAX = 300;
 export const SESSION_SPOTS_MAX = 500;
 export const SESSION_WEEKS_MAX = 52;
+export const SESSION_CANCEL_NOTE_MAX = 200;
 
 const requiredText = (max: number, message: string) => z.string().transform(stripControlChars).pipe(z.string().min(1, message).max(max));
 const localTime = (message: string) => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, message);
@@ -50,6 +52,9 @@ export const sessionCreateSchema = z.object({ ...fields, weeks, publish: z.boole
 
 /** publish: false leaves the status as it is. updatedAt is the value the coach loaded; an older one is refused. */
 export const sessionUpdateSchema = z.object({ ...fields, publish: z.boolean(), updatedAt: z.string().datetime() }).strict().superRefine(checkRules);
+
+/** note: one line for the email to the booked families (E4) */
+export const sessionCancelSchema = z.object({ note: optionalText(SESSION_CANCEL_NOTE_MAX).optional() }).strict();
 
 export type SessionLocationInput = z.infer<typeof sessionLocationSchema>;
 export type SessionFormInput = z.infer<typeof sessionFormSchema>;

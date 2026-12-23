@@ -901,8 +901,8 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
       // Emergency contact and medical notes likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
       await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
-      await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt)));
       await endFutureBookings(tx, id, "left_organization");
+      await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt))); // also those just queued
 
       // SOFT DELETE user-team relationships instead of hard delete
       // This preserves historical team membership for audit trail

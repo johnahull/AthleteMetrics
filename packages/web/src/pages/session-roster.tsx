@@ -69,9 +69,14 @@ function Roster({ roster }: { roster: SessionRoster }) {
   const done = !!roster.attendanceDoneAt;
   const failed = (title: string) => (error: Error) => toast({ title, description: error.message, variant: "destructive" });
 
+  // The same rule as the server: a draft and a session that started send none. Check-in opens an hour before the start.
+  const emailNote = s.status === "draft" ? "This is a draft, so no email is sent now."
+    : Date.parse(roster.checkInOpensAt) + 60 * 60 * 1000 <= Date.now() ? "The session has started, so no email is sent."
+    : "The family is told by email, if an address is on file.";
+
   const askRemove = (a: RosterAthlete) => confirm({
     title: `Remove ${a.name} from this session?`,
-    description: "It does not count as an absence. Tell the family yourself: no email is sent.",
+    description: `It does not count as an absence. ${emailNote}`,
     confirmText: "Remove athlete",
     cancelText: "Keep athlete",
     onConfirm: () => mutations.remove.mutate(a.bookingId, { onError: failed("Athlete not removed") }),
@@ -102,7 +107,7 @@ function Roster({ roster }: { roster: SessionRoster }) {
           {!roster.checkInOpen && <p className="mb-3 text-sm text-muted-foreground">Check-in opens at {instantIn(roster.checkInOpensAt, s.timeZone)}.</p>}
           {done && <p className="mb-3 text-sm text-muted-foreground">Attendance is done. Whoever is not checked in counts as not there. You can still correct it.</p>}
           <div className="mb-4 flex flex-wrap gap-2">
-            <AddAthleteDialog sessionId={s.id} organizationId={s.organizationId} bookedIds={athletes.map((a) => a.athleteId)} />
+            <AddAthleteDialog sessionId={s.id} organizationId={s.organizationId} bookedIds={athletes.map((a) => a.athleteId)} emailNote={emailNote} />
             {roster.checkInOpen && (
               <Button variant="outline" className="h-11" disabled={mutations.setDone.isPending} onClick={() => mutations.setDone.mutate(!done, { onError: failed("Attendance not saved") })}>
                 {done ? "Reopen attendance" : "Mark attendance done"}

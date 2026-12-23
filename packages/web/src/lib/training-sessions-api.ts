@@ -42,7 +42,8 @@ export const useCreateSessions = (organizationId: string) =>
   useSessionMutation((input: SessionCreateInput) => apiClient.post<CoachSessionView[]>(`/organizations/${organizationId}/sessions`, input));
 export const useUpdateSession = () =>
   useSessionMutation(({ id, ...input }: SessionUpdateInput & { id: string }) => apiClient.put<CoachSessionView>(`/sessions/${id}`, input));
-export const useCancelSession = () => useSessionMutation((id: string) => apiClient.post<CoachSessionView>(`/sessions/${id}/cancel`, {}));
+export const useCancelSession = () => useSessionMutation(({ id, note }: { id: string; note: string }) =>
+  apiClient.post<CoachSessionView>(`/sessions/${id}/cancel`, note.trim() ? { note } : {}));
 export const useDeleteSession = () => useSessionMutation((id: string) => apiClient.delete<{ id: string }>(`/sessions/${id}`));
 
 export function useSessionLocations(organizationId: string) {

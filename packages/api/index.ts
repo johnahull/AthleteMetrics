@@ -7,6 +7,7 @@ import { shutdownAuditLogQueue } from "./middleware/organization-type-middleware
 import { startWellnessDigestJob, stopWellnessDigestJob } from "./jobs/wellness-digest-job";
 import { startWellnessScheduledJob, stopWellnessScheduledJob } from "./jobs/wellness-scheduled-job";
 import { startCoppaTokenCleanupJob, stopCoppaTokenCleanupJob } from "./jobs/coppa-token-cleanup";
+import { startSessionEmailJob, stopSessionEmailJob } from "./jobs/session-email-job";
 import { registerProcessSafetyHandlers } from "./lib/process-safety";
 import { validateEnvOrExit, DEFAULT_NODE_ENV } from "./config/env";
 
@@ -319,6 +320,13 @@ registerProcessSafetyHandlers({
     } catch (error) {
       console.error('Failed to start COPPA token cleanup job:', error);
     }
+
+    // Start sending queued session emails
+    try {
+      startSessionEmailJob();
+    } catch (error) {
+      console.error('Failed to start session email job:', error);
+    }
   });
 
   // Assign the graceful shutdown implementation - properly close database connections on process termination
@@ -333,6 +341,7 @@ registerProcessSafetyHandlers({
         stopWellnessDigestJob();
         stopWellnessScheduledJob();
         stopCoppaTokenCleanupJob();
+        stopSessionEmailJob();
         log('Scheduled jobs stopped');
 
         // Shutdown organization type singletons to prevent memory leaks

@@ -16,7 +16,7 @@ import {
   sessionOrganizationId, updateLocation, updateSession,
 } from "../services/training-session-service";
 import { SessionRuleError } from "../services/session-changes";
-import { sessionCreateSchema, sessionDateSchema, sessionLocationSchema, sessionUpdateSchema } from "@shared/training-sessions";
+import { sessionCancelSchema, sessionCreateSchema, sessionDateSchema, sessionLocationSchema, sessionUpdateSchema } from "@shared/training-sessions";
 
 const uuid = z.string().uuid();
 
@@ -73,7 +73,7 @@ export function registerTrainingSessionRoutes(app: Express) {
     res.json(await updateSession(req.params.id, req.session.user!.id, sessionUpdateSchema.parse(req.body)));
   }));
   app.post("/api/sessions/:id/cancel", ofSession, handle("cancelling the session", async (req, res) => {
-    res.json(await cancelSession(req.params.id, req.session.user!.id));
+    res.json(await cancelSession(req.params.id, req.session.user!.id, sessionCancelSchema.parse(req.body ?? {}).note));
   }));
   app.delete("/api/sessions/:id", ofSession, handle("deleting the session", async (req, res) => {
     await deleteSession(req.params.id, req.session.user!.id);
