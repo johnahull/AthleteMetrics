@@ -154,9 +154,10 @@ export async function queueCoachEmails(tx: Transaction, organizationId: string, 
 
 const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
 
-async function newCancelLink(bookingId: string, emailId: string): Promise<string> {
-  const token = crypto.randomBytes(32).toString("hex");
-  await db.insert(sessionCancelTokens).values({ tokenHash: hashToken(token), bookingId, emailId });
+/** Derived, not random: every try of an email has the same link, so no unsent ones stay valid and one that did arrive works */
+async function cancelLink(bookingId: string, emailId: string): Promise<string> {
+  const token = crypto.createHmac("sha256", process.env.SESSION_SECRET!).update(`session-cancel:${bookingId}:${emailId}`).digest("hex");
+  await db.insert(sessionCancelTokens).values({ tokenHash: hashToken(token), bookingId, emailId }).onConflictDoNothing();
   return `${appUrl()}/cancel-booking?token=${token}`;
 }
 
@@ -200,7 +201,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         lines: [
           parent ? "Your athlete is booked:" : "You are booked:", ...list, address,
           ...(needsWaiver ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []),
-          "Can't make it?", { label: "Cancel here", url: await newCancelLink(bookingId, mail.id) }, footer,
+          "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
       };
     }
