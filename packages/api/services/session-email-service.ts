@@ -14,7 +14,7 @@
  */
 
 import crypto from "crypto";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { db } from "../db";
 import {
   organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingPrograms, trainingSessions,
@@ -106,9 +106,9 @@ function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipi
   return [{ to: "parent" as const, emails: parent }, { to: "athlete" as const, emails: others }].filter((r) => r.emails.length > 0);
 }
 
-/** Coaches and org admins, each once (a person can hold both roles): either may be the one at the session */
+/** Coaches and org admins: either may be the one at the session */
 async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; emails: string[] }>> {
-  const coaches = await executor.selectDistinctOn([users.id], { id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
+  const coaches = await executor.select({ id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
     .where(and(eq(userOrganizations.organizationId, organizationId), inArray(userOrganizations.role, ["coach", "org_admin"]), isNull(users.deletedAt), eq(users.isActive, true)));
   return coaches.map(({ id, emails }) => ({ id, emails: deliverable(emails) })).filter((c) => c.emails.length > 0);
 }
@@ -140,23 +140,14 @@ export async function queueFamilyEmails<B extends BookingRef>(
   if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
 }
 
-/**
- * R5: a family cancelled on the day of the session. One row per athlete, session, date and coach: a family that books and
- * cancels again does not send a second email, but a row that was not sent (dropped, because they had booked again) is used again.
- */
-export async function queueCoachEmails(tx: Transaction, organizationId: string, booking: BookingRef, sessionDate: string): Promise<void> {
+/** R5: a family cancelled on the day of the session. Every cancellation counts; one that no longer stands is dropped when it is sent. */
+export async function queueCoachEmails(tx: Transaction, organizationId: string, booking: BookingRef): Promise<void> {
   const now = new Date();
   const rows = (await coachAddresses(tx, organizationId)).map(({ id, emails: [email] }) => ({
     organizationId, athleteId: booking.athleteId, sessionId: booking.sessionId, recipientEmail: email, kind: "family_cancelled",
-    payload: { to: "coach", bookingIds: [booking.id] } satisfies Payload, sendAt: now, dedupeKey: ["family_cancelled", booking.athleteId, booking.sessionId, sessionDate, id].join(":"), createdAt: now,
+    payload: { to: "coach", bookingIds: [booking.id] } satisfies Payload, sendAt: now, dedupeKey: ["family_cancelled", booking.id, id].join(":"), createdAt: now,
   }));
-  if (rows.length > 0) {
-    await tx.insert(sessionEmailOutbox).values(rows).onConflictDoUpdate({
-      target: sessionEmailOutbox.dedupeKey,
-      set: { payload: sql`excluded.payload`, recipientEmail: sql`excluded.recipient_email`, sendAt: now, gaveUpAt: null, attempts: 0, lastError: null },
-      setWhere: isNull(sessionEmailOutbox.sentAt),
-    });
-  }
+  if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
 }
 
 // Content
