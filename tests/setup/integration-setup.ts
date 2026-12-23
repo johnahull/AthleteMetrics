@@ -76,6 +76,7 @@ import { closeDatabase } from '../../packages/api/db.js';
 
 // bcrypt cost is the point in production and only dead time here: at cost 14 every registerRoutes() spends most of a
 // second checking the admin password. Run at most 4 rounds; callers still pass (and tests can assert) the real number.
+// Only a numeric cost is capped: a salt string from genSalt() keeps its own cost.
 // The default export is one shared object, so vi.spyOn(bcrypt, ...) in a test also sees production's dynamic import.
 vi.mock('bcrypt', async (importOriginal) => {
   const { default: real } = await importOriginal<{ default: typeof import('bcrypt') }>();
