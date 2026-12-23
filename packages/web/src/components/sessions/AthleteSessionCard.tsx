@@ -30,16 +30,19 @@ function StatusSection({ organizationId, athleteId, coach }: {
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium">Booking</h4>
         <ClearanceLabel status={coach.status} />
-        <Button variant="outline" size="sm" className="ml-auto" disabled={setStatus.isPending} onClick={() => change({ paused: !paused })}>
-          {paused ? "Resume" : "Pause"}
-        </Button>
+        {coach.canEdit && (
+          <Button variant="outline" size="sm" className="ml-auto" disabled={setStatus.isPending} onClick={() => change({ paused: !paused })}>
+            {paused ? "Resume" : "Pause"}
+          </Button>
+        )}
       </div>
       <p className="text-sm text-muted-foreground">
         {paused
           ? "The athlete cannot book. Bookings made before the pause are kept. The family is not told why."
           : "Pausing stops new bookings and keeps existing ones."}
       </p>
-      {!coach.birthDate && (
+      {!coach.canEdit && <p className="text-sm">Another coach or admin must change your status, age group and waiver.</p>}
+      {coach.canEdit && !coach.birthDate && (
         <div className="space-y-1 sm:max-w-xs">
           <Label htmlFor={groupId}>Age group (no date of birth on file)</Label>
           <Select

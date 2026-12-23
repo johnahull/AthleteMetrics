@@ -110,7 +110,7 @@ async function getParents(athleteId: string) {
 }
 
 /** staff: a coach or admin who is a member of the organization, not only a site admin (R3). Undefined when Sessions is off. */
-export async function getCoachView(athlete: SessionAthlete, staff: boolean): Promise<NonNullable<SessionAthleteView["coach"]> | undefined> {
+export async function getCoachView(athlete: SessionAthlete, staff: boolean, canEdit: boolean): Promise<NonNullable<SessionAthleteView["coach"]> | undefined> {
   const [settings] = await settingsOf(db, athlete.organizationId);
   if (!settings) return undefined;
   const marker = alias(users, "marker");
@@ -138,6 +138,7 @@ export async function getCoachView(athlete: SessionAthlete, staff: boolean): Pro
     birthDate: athlete.birthDate,
     parents: staff ? await getParents(athlete.id) : null,
     coachSetGroup: athlete.coachSetGroup,
+    canEdit,
     waiver: {
       required: settings.waiverRequired,
       currentVersion: settings.waiverCurrentVersion,

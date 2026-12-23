@@ -28,7 +28,7 @@ const card = (over: object = {}) => ({
     {
       organizationId: "o1", organizationName: "Big Org",
       coach: {
-        status: "cleared", pausedAt: null, birthDate: "2012-03-04", parents: [{ name: "Pat Lee", phones: ["(512) 555-0177"] }], coachSetGroup: null,
+        status: "cleared", pausedAt: null, birthDate: "2012-03-04", parents: [{ name: "Pat Lee", phones: ["(512) 555-0177"] }], coachSetGroup: null, canEdit: true,
         waiver: { required: true, currentVersion: 1, oldestAcceptedVersion: 1, onFile: false, records: [] },
       },
       safety: { emergencyContactName: "Gran", emergencyContactPhone: "512-555-0100", medicalNotes: "Peanut allergy", updatedAt: null, canEdit: true },

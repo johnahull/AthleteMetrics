@@ -351,6 +351,31 @@ describe('safety info', () => {
     }
   });
 
+  it.each([
+    ['a minor coach', 'coach', { birthDate: '2011-05-01' }], ['a minor org admin', 'org_admin', { birthDate: '2011-05-01' }],
+    ['a coach with no date of birth', 'coach', { birthDate: null }], ['a site admin with no date of birth', 'coach', { birthDate: null, isSiteAdmin: true }],
+  ])('%s changes nothing about themself, but may about others and others about them', async (_label, role, extra) => {
+    const self = await mkUser('selfstaff', extra);
+    await join(self.id, orgB, role);
+    const byCoach = await mark(u.coach, self);
+    expect(byCoach.status).toBe(201);
+    expect((await saveSafety(self, self)).status).toBe(404);
+    expect((await mark(self, self, { signerName: 'Made Up' })).status).toBe(404);
+    expect((await voidWaiver(self, self, byCoach.body.id)).status).toBe(404);
+    expect((await patchStatus(self, self, { paused: true })).status).toBe(404);
+    expect((await patchStatus(self, self, { coachSetGroup: 'adult' })).status).toBe(404);
+    expect(await view(self, self)).toMatchObject({ coach: { canEdit: false }, safety: { canEdit: false } });
+    expect((await mark(self, u.minor)).status).toBe(201);
+    expect((await saveSafety(self, u.minor)).status).toBe(200);
+    expect(await view(self, u.minor)).toMatchObject({ coach: { canEdit: true }, safety: { canEdit: true } });
+    if (extra.birthDate === null) {
+      // Someone else sets the group; then they are an adult like any other
+      expect((await patchStatus(u.orgadmin, self, { coachSetGroup: 'adult' })).status).toBe(200);
+      expect((await mark(self, self, { signedByGuardian: false })).status).toBe(201);
+      expect((await saveSafety(self, self)).status).toBe(200);
+    }
+  });
+
   it('a site admin who is not a coach or admin of the organization neither sees nor writes it', async () => {
     await saveSafety(u.coach, u.minor);
     const seen = await view(u.siteadmin, u.minor);

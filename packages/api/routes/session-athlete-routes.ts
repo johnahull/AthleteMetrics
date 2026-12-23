@@ -6,6 +6,7 @@
  * - Every row belongs to one organization. The caller's rights come from their role in THAT organization (getOrgRole),
  *   an active parent link with a verified email, or being the athlete; never from session.user.role. Others get 404.
  * - Pause, group and waivers: coach / org admin of the organization, site admin. The family never sees them (C4).
+ * - Nobody writes any of this about themself, whatever their role, unless they are an adult (isAdultOn).
  * - Phone numbers of linked parents: coach / org admin who is a member of the organization, nobody else.
  * - Safety info (emergency contact, medical notes): coach / org admin who is a member of the organization, the linked
  *   parent, and the athlete, who may write it only as an adult. NOT a site admin without a role there (R3).
@@ -59,17 +60,21 @@ async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdm
   const coach = staff || isSiteAdmin(user);
   const editor = staff || (await isLinkedParent(user.id, athlete.id));
   const self = user.id === athlete.id;
+  // A coach or admin can be a minor too: about themself they write nothing until they are known to be an adult. Without a
+  // date of birth someone else sets their group.
+  // Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
+  const mayWrite = !self || isAdultOn(athlete, todayIn("UTC"));
   return {
     coach,
+    writeCoach: coach && mayWrite,
     staff,
     readSafety: editor || self,
-    // Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
-    writeSafety: editor || (self && isAdultOn(athlete, todayIn("UTC"))),
+    writeSafety: (editor || self) && mayWrite,
   };
 }
 
 /** The athlete in the URL when the caller has the right; otherwise answers 404 */
-async function athleteFor(req: AuthenticatedRequest, res: Response, right: "coach" | "writeSafety"): Promise<SessionAthlete | undefined> {
+async function athleteFor(req: AuthenticatedRequest, res: Response, right: "writeCoach" | "writeSafety"): Promise<SessionAthlete | undefined> {
   const athleteId = uuid.safeParse(req.params.athleteId);
   const athlete = athleteId.success ? await getSessionAthlete(req.params.organizationId, athleteId.data) : undefined;
   if (athlete && (await rightsOver(athlete, req.session.user!))[right]) return athlete;
@@ -109,7 +114,7 @@ export function registerSessionAthleteRoutes(app: Express) {
         const rights = await rightsOver(athlete, user);
         if (!rights.coach && !rights.readSafety) continue;
         const [organization] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
-        const coach = rights.coach ? await getCoachView(athlete, rights.staff) : null;
+        const coach = rights.coach ? await getCoachView(athlete, rights.staff, rights.writeCoach) : null;
         if (!organization || coach === undefined) continue; // deleted, or Sessions turned off, since the checks above
         views.push({
           organizationId,
@@ -137,7 +142,7 @@ export function registerSessionAthleteRoutes(app: Express) {
 
   app.patch(`${base}/session-status`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
     try {
-      const athlete = await athleteFor(req, res, "coach");
+      const athlete = await athleteFor(req, res, "writeCoach");
       if (!athlete) return;
       await updateSessionStatus(athlete, sessionStatusSchema.parse(req.body), req.session.user!.id);
       res.json({ success: true });
@@ -148,7 +153,7 @@ export function registerSessionAthleteRoutes(app: Express) {
 
   app.post(`${base}/waivers`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
     try {
-      const athlete = await athleteFor(req, res, "coach");
+      const athlete = await athleteFor(req, res, "writeCoach");
       if (!athlete) return;
       const id = await markWaiver(athlete, waiverMarkSchema.parse(req.body), req.session.user!.id);
       res.status(201).json({ id });
@@ -159,7 +164,7 @@ export function registerSessionAthleteRoutes(app: Express) {
 
   app.post(`${base}/waivers/:waiverId/void`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
     try {
-      const athlete = await athleteFor(req, res, "coach");
+      const athlete = await athleteFor(req, res, "writeCoach");
       if (!athlete) return;
       const waiverId = uuid.safeParse(req.params.waiverId);
       if (!waiverId.success || !(await voidWaiver(athlete, waiverId.data, req.session.user!.id))) {
