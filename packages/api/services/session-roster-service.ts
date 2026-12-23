@@ -74,10 +74,10 @@ export async function setCheckIn(sessionId: string, bookingId: string, checkedIn
     const now = new Date();
     const next = checkedIn ? { checkedInAt: now, checkedInBy: actorId } : { checkedInAt: null, checkedInBy: null };
     const updated = await tx.update(sessionBookings).set({ ...next, updatedAt: now })
-      .where(and(which, eq(sessionBookings.status, "active"))).returning({ id: sessionBookings.id });
+      .where(and(which, eq(sessionBookings.status, "active"))).returning({ athleteId: sessionBookings.athleteId }); // another profile, if a merge just finished
     if (updated.length === 0) throw notFound(); // the athlete left at the same moment
     await record(tx, {
-      organizationId, entityType: "booking", entityId: bookingId, athleteId: booking.id, sessionId, action: checkedIn ? "checked_in" : "check_in_undone",
+      organizationId, entityType: "booking", entityId: bookingId, athleteId: updated[0].athleteId, sessionId, action: checkedIn ? "checked_in" : "check_in_undone",
       earlierValues: { checkedInAt: booking.checkedInAt, checkedInBy: booking.checkedInBy }, newValues: next, actorId,
     });
   });

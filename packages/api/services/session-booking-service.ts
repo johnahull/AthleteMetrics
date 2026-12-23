@@ -124,6 +124,21 @@ export async function endFutureBookings(
   ), reason, actorId ? { type: "coach", id: actorId } : { type: "system", id: null });
 }
 
+/**
+ * After a merge or a role repair: ends them in every organization where the user is a coach, an admin or no member.
+ * The membership rows are locked, so a role change or removal in progress is either seen here or sees these bookings.
+ */
+export async function endFutureBookingsWhereNotAthlete(tx: Transaction, athleteId: string): Promise<void> {
+  const memberships = await tx.select({ organizationId: userOrganizations.organizationId, role: userOrganizations.role })
+    .from(userOrganizations).where(eq(userOrganizations.userId, athleteId)).for("share");
+  const athleteIn = new Set(memberships.filter((m) => m.role === "athlete").map((m) => m.organizationId));
+  const booked = await tx.select({ organizationId: sessionBookings.organizationId }).from(sessionBookings)
+    .where(and(eq(sessionBookings.athleteId, athleteId), eq(sessionBookings.status, "active")));
+  for (const organizationId of new Set(booked.map((b) => b.organizationId))) {
+    if (!athleteIn.has(organizationId)) await endFutureBookings(tx, athleteId, "left_organization", { organizationId });
+  }
+}
+
 /** Active bookings with what decides the age group, clearance and waiver, also of athletes who have left since */
 export function activeBookings(executor: Transaction | typeof db, which: SQL | undefined) {
   return executor.select({

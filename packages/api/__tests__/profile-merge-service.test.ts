@@ -53,9 +53,12 @@ vi.mock('../db', () => ({
       const tx: any = {
         select: vi.fn().mockImplementation(() => {
           selectCallCount++;
-          // First call is sourceUserCheck - return non-deleted user
+          // First call locks and re-reads both users
           if (selectCallCount === 1) {
-            return createChainableMock([{ deletedAt: null }]);
+            return createChainableMock([
+              { id: 'source-user-123', deletedAt: null, emails: ['source@example.com'] },
+              { id: 'target-user-123', deletedAt: null, emails: ['target@example.com'] },
+            ]);
           }
           // Subsequent calls return empty arrays
           return createChainableMock([]);
@@ -418,9 +421,7 @@ describe('ProfileMergeService', () => {
       ).rejects.toThrow('Source user not found or has been deleted');
     });
 
-    it('should handle concurrent merge attempts with SERIALIZABLE isolation', async () => {
-      // This test verifies that SERIALIZABLE transaction isolation prevents race conditions
-      // In a real database, the second transaction would fail with a serialization error
+    it('runs the merge in one transaction that is not SERIALIZABLE, whose snapshot would predate the user locks', async () => {
       vi.mocked(mockStorage.getUser).mockImplementation(async (id) => {
         if (id === actorId) return { ...mockOrgAdmin, isSiteAdmin: true } as User;
         if (id === sourceUserId) return mockSourceUser as User;
@@ -450,17 +451,12 @@ describe('ProfileMergeService', () => {
         ];
       });
 
-      // Note: This is a unit test with mocked database
-      // The actual SERIALIZABLE isolation is tested in integration tests
-      // Here we just verify the service calls transaction with correct options
+      // The races themselves are tested in tests/integration/session-roster.test.ts
       const { db } = await import('../db');
 
       await profileMergeService.mergeProfiles(orgId, sourceUserId, targetUserId, actorId);
 
-      // Verify transaction was called with SERIALIZABLE isolation
-      expect(db.transaction).toHaveBeenCalled();
-      const transactionCall = vi.mocked(db.transaction).mock.calls[0];
-      expect(transactionCall[1]).toEqual({ isolationLevel: 'serializable' });
+      expect(vi.mocked(db.transaction).mock.calls).toEqual([[expect.any(Function)]]);
     });
   });
 

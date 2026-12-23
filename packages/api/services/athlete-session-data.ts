@@ -4,7 +4,8 @@
  * Every table in schema/tables/training-sessions.ts with an athlete_id must be handled in all three functions.
  */
 
-import { eq, getTableName, sql } from 'drizzle-orm';
+import { and, eq, getTableName, sql, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
   athleteSafetyInfo, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
@@ -123,14 +124,14 @@ export async function exportAthleteSessionData(athleteId: string) {
  * target. If both ended early, the later end and its reason stay. An open weekly time of the enrollment that ended first
  * gets that end, so joining it to a longer one does not bring it back.
  */
-async function foldOverlappingEnrollments(tx: Tx, sourceId: string, targetId: string): Promise<void> {
+async function foldOverlappingEnrollments(tx: Tx, sourceId: string, targetId: string, inOrganization: SQL): Promise<void> {
   const effectiveEnd = (alias: string) => sql.raw(`COALESCE(${alias}.ended_on, ${alias}.end_date)`);
   for (;;) {
     const [pair] = await tx.execute<{ source: string; target: string }>(sql`
       SELECT s.id AS source, t.id AS target
       FROM program_enrollments s JOIN program_enrollments t ON t.program_id = s.program_id
         AND daterange(t.start_date, ${effectiveEnd('t')}) && daterange(s.start_date, ${effectiveEnd('s')})
-      WHERE s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}
+      WHERE s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}${inOrganization}
       ORDER BY s.start_date, (t.ended_on IS NULL) DESC, t.start_date LIMIT 1`);
     if (!pair) return;
     const { source, target } = pair;
@@ -182,10 +183,14 @@ async function foldOverlappingEnrollments(tx: Tx, sourceId: string, targetId: st
 }
 
 /**
- * Moves the source athlete's rows to the target in EVERY organization. Where a unique rule allows only one row, the
- * target's row stays, takes over what it lacks, and the source's row is dropped. Returns the number of bookings moved.
+ * Moves the source athlete's rows to the target, in EVERY organization unless one is given. Where a unique rule allows
+ * only one row, the target's row stays, takes over what it lacks, and the source's row is dropped. Returns the number of
+ * bookings moved. The caller has locked the source's users row, so none of its bookings can be in progress.
  */
-export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId: string): Promise<number> {
+export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId: string, organizationId?: string): Promise<number> {
+  const inOrganization = organizationId ? sql` AND s.organization_id = ${organizationId}` : sql``; // s: the source's row
+  const ofSource = (table: { athleteId: AnyPgColumn; organizationId: AnyPgColumn }) =>
+    and(eq(table.athleteId, sourceId), organizationId ? eq(table.organizationId, organizationId) : undefined);
   // Both on the same session: one active booking, attended if either was checked in
   await tx.execute(sql`
     UPDATE session_bookings t SET
@@ -194,16 +199,16 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       enrollment_id = COALESCE(t.enrollment_id, s.enrollment_id)
     FROM session_bookings s
     WHERE s.session_id = t.session_id AND s.status = 'active' AND t.status = 'active'
-      AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
+      AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}${inOrganization}`);
   await tx.execute(sql`
     DELETE FROM session_bookings s USING session_bookings t
     WHERE s.session_id = t.session_id AND s.status = 'active' AND t.status = 'active'
-      AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
+      AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}${inOrganization}`);
   const moved = await tx.update(sessionBookings).set({ athleteId: targetId })
-    .where(eq(sessionBookings.athleteId, sourceId)).returning({ id: sessionBookings.id });
+    .where(ofSource(sessionBookings)).returning({ id: sessionBookings.id });
 
-  await foldOverlappingEnrollments(tx, sourceId, targetId);
-  await tx.update(programEnrollments).set({ athleteId: targetId }).where(eq(programEnrollments.athleteId, sourceId));
+  await foldOverlappingEnrollments(tx, sourceId, targetId, inOrganization);
+  await tx.update(programEnrollments).set({ athleteId: targetId }).where(ofSource(programEnrollments));
 
   // Enrollments that do not overlap may both have an open spot in one weekly time: an explicit end date means the same.
   // The enrollments already belong to the target here; the spots still name the source, and only they are filtered on it.
@@ -211,8 +216,8 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
     UPDATE session_standing_spots s SET to_date = GREATEST(s.from_date, COALESCE(e.ended_on, e.end_date))
     FROM program_enrollments e
     WHERE e.id = s.enrollment_id AND s.athlete_id = ${sourceId} AND s.to_date IS NULL
-      AND EXISTS (SELECT 1 FROM session_standing_spots t WHERE t.athlete_id = ${targetId} AND t.series_id = s.series_id AND t.to_date IS NULL)`);
-  await tx.update(sessionStandingSpots).set({ athleteId: targetId }).where(eq(sessionStandingSpots.athleteId, sourceId));
+      AND EXISTS (SELECT 1 FROM session_standing_spots t WHERE t.athlete_id = ${targetId} AND t.series_id = s.series_id AND t.to_date IS NULL)${inOrganization}`);
+  await tx.update(sessionStandingSpots).set({ athleteId: targetId }).where(ofSource(sessionStandingSpots));
 
   // Paused if either was paused
   await tx.execute(sql`
@@ -221,7 +226,7 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
       paused_by = CASE WHEN t.paused_at IS NULL THEN s.paused_by ELSE t.paused_by END,
       coach_set_group = COALESCE(t.coach_set_group, s.coach_set_group)
     FROM session_athlete_settings s
-    WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
+    WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}${inOrganization}`);
   // The contact's name and phone stay together: the source's pair wins only if it has more of the two; both medical notes are kept.
   // updated_at moves past both rows, so saving a form opened before the merge is refused instead of erasing the combined notes.
   const contactParts = (alias: string) => sql.raw(`num_nonnulls(NULLIF(${alias}.emergency_contact_name, ''), NULLIF(${alias}.emergency_contact_phone, ''))`);
@@ -234,15 +239,15 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
         ELSE NULLIF(CONCAT_WS(E'\\n\\n---\\n\\n', NULLIF(t.medical_notes, ''), NULLIF(s.medical_notes, '')), '') END,
       updated_at = GREATEST(t.updated_at, s.updated_at, clock_timestamp()) + INTERVAL '1 millisecond'
     FROM athlete_safety_info s
-    WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}`);
+    WHERE s.organization_id = t.organization_id AND s.athlete_id = ${sourceId} AND t.athlete_id = ${targetId}${inOrganization}`);
   for (const table of [sessionAthleteSettings, athleteSafetyInfo]) {
-    await tx.delete(table).where(sql`${table.athleteId} = ${sourceId}
+    await tx.delete(table).where(sql`${ofSource(table)}
       AND ${table.organizationId} IN (SELECT t.organization_id FROM ${table} t WHERE t.athlete_id = ${targetId})`);
   }
 
   // Settings and safety info too: the delete above dropped only rows the target also had, not those of other organizations
   for (const table of [sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionHistory, sessionEmailOutbox]) {
-    await tx.update(table).set({ athleteId: targetId }).where(eq(table.athleteId, sourceId));
+    await tx.update(table).set({ athleteId: targetId }).where(ofSource(table));
   }
   // The target keeps its consent status, and without consent there are no future bookings (B5)
   const [target] = await tx.select({ coppaStatus: users.coppaStatus }).from(users).where(eq(users.id, targetId));

@@ -416,6 +416,7 @@ describe('profile merge', () => {
 
   it('moves every session record of the source, in every organization, to the target', async () => {
     const { src, dst, merge } = await pair();
+    await join(src, orgB); // else the merge would end the booking there
     await seedAll(orgA, src);
     await seedAll(orgB, src);
     const bystander = await mkUser('by');

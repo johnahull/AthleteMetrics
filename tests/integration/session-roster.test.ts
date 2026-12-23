@@ -20,11 +20,11 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, organizations, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory, sessionLocations,
+  athleteSafetyInfo, auditLogs, membershipRequests, organizations, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionHistory, sessionLocations,
   sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -32,6 +32,8 @@ import { purgeTestRows } from '../helpers/purge-test-rows';
 import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/services/session-booking-service';
 import { getRoster, setCheckIn } from '../../packages/api/services/session-roster-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
+import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
+import { registerProfileRoutes } from '../../packages/api/routes/profile-routes';
 import { coppaService } from '../../packages/api/services/coppa-service';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
@@ -168,6 +170,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   vi.useRealTimers();
+  await db.delete(auditLogs).where(inArray(auditLogs.userId, userIds));
   await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds });
 });
 
@@ -678,6 +681,155 @@ describe('leaving ends future bookings and keeps history (B5, B11)', () => {
     await deletion;
     expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athlete.id))).toEqual([]);
     expect((await db.select().from(users).where(eq(users.id, athlete.id)))[0].deletedAt).not.toBeNull();
+  });
+});
+
+describe('two accounts of one athlete become one', () => {
+  const mkOrgASession = async (over: object = {}) => {
+    const [loc] = await db.insert(sessionLocations).values({ organizationId: orgA, publicArea: 'Waco', address: '2 Rd' }).returning();
+    return mkSession({ organizationId: orgA, locationId: loc.id, ...over });
+  };
+  const bookIn = (session: any, athlete: any) =>
+    db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
+  const merge = (source: any, target: any) => new ProfileMergeService().mergeProfiles(orgB, source.id, target.id, u.orgadmin.id);
+
+  describe('a membership request linked to an existing athlete', () => {
+    const ask = async (requester: any) => (await db.insert(membershipRequests).values({ userId: requester.id, organizationId: orgB }).returning())[0].id;
+    const setup = async () => {
+      const existing = await mkAthlete('unlinked');
+      const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: 'parent@example.com' });
+      return { existing, requester, approve: async () => storage.approveMembershipRequest(await ask(requester), u.orgadmin.id, existing.id) };
+    };
+
+    it("keeps this organization's bookings, attendance, waiver, pause and safety info on the surviving account", async () => {
+      const { existing, requester, approve } = await setup();
+      const ended = await mkSession(ENDED);
+      const past = await added(ended, existing);
+      await checkIn(ended, past);
+      const future = await added(await mkSession(), existing);
+      await giveWaiver(existing);
+      await pauseAthlete(existing);
+      await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: existing.id, medicalNotes: 'Asthma' });
+      await join(existing.id, orgA, 'athlete');
+      const elsewhere = await bookIn(await mkOrgASession(), existing);
+      await db.insert(athleteSafetyInfo).values({ organizationId: orgA, athleteId: existing.id, medicalNotes: 'For the other organization' });
+
+      await approve();
+
+      expect(await booking(future)).toMatchObject({ athleteId: requester.id, status: 'active', endReason: null });
+      expect(await booking(past)).toMatchObject({ athleteId: requester.id, status: 'active', checkedInBy: u.coach.id });
+      expect((await history(future)).every((h) => h.athleteId === requester.id)).toBe(true);
+      for (const table of [waiverRecords, sessionAthleteSettings, athleteSafetyInfo]) {
+        const rows = await db.select({ athleteId: table.athleteId }).from(table).where(eq(table.organizationId, orgB));
+        expect(rows).toEqual([{ athleteId: requester.id }]);
+      }
+      // The other organization did not approve anything
+      expect(await booking(elsewhere.id)).toMatchObject({ athleteId: existing.id, status: 'active' });
+      expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.organizationId, orgA))).toMatchObject([{ athleteId: existing.id }]);
+    });
+
+    it('does not miss a booking that commits during the approval', async () => {
+      const { existing, requester, approve } = await setup();
+      const session = await mkSession();
+      let approval!: Promise<unknown>;
+      const row = await db.transaction(async (tx) => {
+        const made = await bookAthlete(tx, { sessionId: session.id, athleteId: existing.id, actor: { type: 'coach', id: u.coach.id } });
+        approval = approve();
+        approval.catch(() => undefined);
+        await settle();
+        return made;
+      });
+      await approval;
+      expect(await booking(row.id)).toMatchObject({ athleteId: requester.id, status: 'active' });
+    });
+  });
+
+  it.each(['source', 'target'] as const)('a merge does not miss a booking of the %s that commits during it', async (who) => {
+    const pair = { source: await mkAthlete('racesrc'), target: await mkAthlete('racedst') };
+    const session = await mkSession();
+    // The other profile is on the same session: a missed row would be left behind or break the one-active-booking rule
+    await added(session, pair[who === 'source' ? 'target' : 'source']);
+    let merging!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await bookAthlete(tx, { sessionId: session.id, athleteId: pair[who].id, actor: { type: 'coach', id: u.coach.id } });
+      merging = merge(pair.source, pair.target);
+      merging.catch(() => undefined);
+      await settle();
+    });
+    await merging;
+    expect(await bookingsOf(pair.source)).toEqual([]);
+    expect(await bookingsOf(pair.target)).toHaveLength(1);
+  });
+
+  it('two merges into one profile at the same time keep the emails and bookings of both', async () => {
+    const [first, second, target] = [await mkAthlete('two1'), await mkAthlete('two2'), await mkAthlete('two3')];
+    await added(await mkSession(), first);
+    await added(await mkSession(), second);
+    await Promise.all([merge(first, target), merge(second, target)]);
+    const [after] = await db.select().from(users).where(eq(users.id, target.id));
+    expect([...after.emails!].sort()).toEqual([...first.emails, ...second.emails, ...target.emails].sort());
+    expect(await bookingsOf(target)).toHaveLength(2);
+  });
+
+  it('a merge ends the future bookings it brings to an organization where the target is no athlete', async () => {
+    const [source, target] = [await mkAthlete('coachsrc'), await mkAthlete('coachdst')];
+    await join(source.id, orgA, 'athlete');
+    await join(target.id, orgA, 'coach');
+    const past = await bookIn(await mkOrgASession(ENDED), source);
+    const future = await bookIn(await mkOrgASession(), source);
+    const here = await added(await mkSession(), source);
+    await merge(source, target);
+    expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'ended', endReason: 'left_organization' });
+    expect(await booking(past.id)).toMatchObject({ athleteId: target.id, status: 'active' });
+    expect(await booking(here)).toMatchObject({ athleteId: target.id, status: 'active' });
+  });
+
+  it('a merge brings the membership along, so bookings elsewhere stay', async () => {
+    const [source, target] = [await mkAthlete('movesrc'), await mkAthlete('movedst')];
+    await join(source.id, orgA, 'athlete');
+    const future = await bookIn(await mkOrgASession(), source);
+    await merge(source, target);
+    expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'active' });
+  });
+});
+
+describe('a role change', () => {
+  const rolesOf = async (athlete: any) =>
+    (await db.select({ role: userOrganizations.role }).from(userOrganizations).where(and(eq(userOrganizations.userId, athlete.id), eq(userOrganizations.organizationId, orgB)))).map((r) => r.role);
+
+  it('and the end of the bookings are visible together', async () => {
+    const athlete = await mkAthlete('atomic');
+    const id = await added(await mkSession(), athlete);
+    let change!: Promise<unknown>;
+    await db.transaction(async (tx) => {
+      await tx.select().from(sessionBookings).where(eq(sessionBookings.id, id)).for('update');
+      change = storage.updateUserOrganizationRole(athlete.id, orgB, 'coach');
+      await settle();
+      expect(await rolesOf(athlete)).toEqual(['athlete']);
+    });
+    await change;
+    expect(await rolesOf(athlete)).toEqual(['coach']);
+    expect((await booking(id)).endReason).toBe('left_organization');
+  });
+
+  it('by the double-role repair ends the bookings where the athlete role is dropped, and only there', async () => {
+    const [dropped, kept] = [await mkUser('dropped', { birthDate: '2011-05-01', parentEmail: 'p@example.com' }), await mkAthlete('kept')];
+    await join(dropped.id, orgB, 'coach');
+    await join(dropped.id, orgB, 'athlete');
+    await join(kept.id, orgB, 'coach');
+    const session = await mkSession();
+    const ids = [await added(session, dropped), await added(session, kept)];
+    // user-routes.ts answers the same path first in the full app
+    const repair = express();
+    repair.use((req, _res, next) => { (req as any).session = { user: { id: u.siteadmin.id, isSiteAdmin: true } }; next(); });
+    registerProfileRoutes(repair);
+    const getUsers = vi.spyOn(storage, 'getUsers').mockResolvedValue([dropped, kept] as any);
+    const res = await request(repair).get('/api/admin/verify-roles');
+    getUsers.mockRestore();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect([await rolesOf(dropped), await rolesOf(kept)]).toEqual([['coach'], ['athlete']]);
+    expect(await booking(ids[0])).toMatchObject({ status: 'ended', endReason: 'left_organization' });
+    expect((await booking(ids[1])).status).toBe('active');
   });
 });
 

@@ -10,6 +10,7 @@ import rateLimit from "express-rate-limit";
 import { eq, and, or, isNull, ne, sql } from "drizzle-orm";
 import { storage } from "../storage";
 import { db } from "../db";
+import { endFutureBookingsWhereNotAthlete } from "../services/session-booking-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -210,15 +211,15 @@ export function registerProfileRoutes(app: Express) {
           }
 
           // Remove all roles and re-add single role per org
-          await db.delete(userOrganizations)
-            .where(eq(userOrganizations.userId, user.id));
+          await db.transaction(async (tx) => {
+            await tx.delete(userOrganizations)
+              .where(eq(userOrganizations.userId, user.id));
+            await tx.insert(userOrganizations).values(
+              Array.from(orgRoleMap.entries()).map(([organizationId, role]) => ({ userId: user.id, organizationId, role })));
+            await endFutureBookingsWhereNotAthlete(tx, user.id); // AM-FEAT-038, B11
+          });
 
           for (const [orgId, role] of Array.from(orgRoleMap.entries())) {
-            await db.insert(userOrganizations).values({
-              userId: user.id,
-              organizationId: orgId,
-              role
-            });
             // Find any removed roles for this org (duplicates that were deleted)
             const removedRoles = userOrgRelations
               .filter(r => r.organizationId === orgId && r.role !== role)

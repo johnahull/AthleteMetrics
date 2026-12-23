@@ -36,6 +36,7 @@ import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings } from "./services/session-booking-service";
+import { mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -1654,23 +1655,26 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Invalid organization role: ${role}. Must be org_admin, coach, or athlete`);
     }
 
-    // First remove any existing roles for this user in this organization
-    await executor.delete(userOrganizations)
-      .where(and(
-        eq(userOrganizations.userId, userId),
-        eq(userOrganizations.organizationId, organizationId)
-      ));
+    // One transaction (a savepoint inside the caller's): nobody sees the user without a role, or the bookings outlive it
+    return await executor.transaction(async (tx: any) => {
+      // First remove any existing roles for this user in this organization
+      await tx.delete(userOrganizations)
+        .where(and(
+          eq(userOrganizations.userId, userId),
+          eq(userOrganizations.organizationId, organizationId)
+        ));
 
-    // Then insert the new single role
-    const [userOrg] = await executor.insert(userOrganizations).values({
-      userId,
-      organizationId,
-      role
-    }).returning();
-    // Not an athlete here (any more): AM-FEAT-038, B11
-    if (role !== 'athlete') await executor.transaction((tx: any) => endFutureBookings(tx, userId, "left_organization", { organizationId }));
+      // Then insert the new single role
+      const [userOrg] = await tx.insert(userOrganizations).values({
+        userId,
+        organizationId,
+        role
+      }).returning();
+      // Not an athlete here (any more): AM-FEAT-038, B11
+      if (role !== 'athlete') await endFutureBookings(tx, userId, "left_organization", { organizationId });
 
-    return userOrg;
+      return userOrg;
+    });
   }
 
   async addUserToTeam(userId: string, teamId: string): Promise<UserTeam> {
@@ -2654,6 +2658,9 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     executor: any = db
   ): Promise<void> {
+    // Waits for a session booking in progress, so the move below sees it (AM-FEAT-038)
+    await executor.select({ id: users.id }).from(users).where(eq(users.id, existingAthleteId)).for('update');
+
     // 1. Transfer measurements from existing athlete to requester
     await executor.update(measurements)
       .set({ userId: requesterId })
@@ -2747,7 +2754,9 @@ export class DatabaseStorage implements IStorage {
         eq(userOrganizations.userId, existingAthleteId),
         eq(userOrganizations.organizationId, organizationId)
       ));
-    await endFutureBookings(executor, existingAthleteId, "left_organization", { organizationId }); // AM-FEAT-038, B11
+
+    // 6. Bookings, attendance, waivers, pause and safety info of this organization go to the surviving account (AM-FEAT-038)
+    await mergeAthleteSessionData(executor, existingAthleteId, requesterId, organizationId);
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {
