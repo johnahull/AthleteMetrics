@@ -70,6 +70,7 @@ export default function ReportView() {
           <ArrowLeft className="h-4 w-4 mr-2" />
           Back to Reports
         </Button>
+        {/* canManageEvent: same rule as report writes (site admin, or coach / org admin of this organization) */}
         {report.reportType !== "eval" && canManageEvent(user, userOrganizations, report) && (
           <Button variant="outline" onClick={() => setLocation(`/reports/${report.id}/edit`)}>
             <Pencil className="h-4 w-4 mr-2" />

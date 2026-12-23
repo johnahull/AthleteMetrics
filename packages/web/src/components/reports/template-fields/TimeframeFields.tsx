@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -6,16 +7,17 @@ import type { TimeframeConfig } from "@/types/report-types";
 
 /** Preset or custom date range, shared by the report wizard and the report edit page. */
 export function TimeframeFields({ value, onChange }: { value: TimeframeConfig; onChange: (value: TimeframeConfig) => void }) {
+  const id = useId(); // shared by two screens, so ids must not collide
   return (
     <>
       <RadioGroup value={value.type} onValueChange={(type) => onChange({ ...value, type: type as TimeframeConfig["type"] })}>
         <div className="flex items-center gap-x-2">
-          <RadioGroupItem value="preset" id="preset" />
-          <Label htmlFor="preset">Preset</Label>
+          <RadioGroupItem value="preset" id={`${id}-preset`} />
+          <Label htmlFor={`${id}-preset`}>Preset</Label>
         </div>
         <div className="flex items-center gap-x-2">
-          <RadioGroupItem value="custom" id="custom" />
-          <Label htmlFor="custom">Custom Date Range</Label>
+          <RadioGroupItem value="custom" id={`${id}-custom`} />
+          <Label htmlFor={`${id}-custom`}>Custom Date Range</Label>
         </div>
       </RadioGroup>
 
@@ -35,12 +37,12 @@ export function TimeframeFields({ value, onChange }: { value: TimeframeConfig; o
       {value.type === "custom" && (
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <Label htmlFor="timeframeStart">Start Date</Label>
-            <Input id="timeframeStart" type="date" value={value.customStart ?? ""} onChange={(e) => onChange({ ...value, customStart: e.target.value })} />
+            <Label htmlFor={`${id}-timeframeStart`}>Start Date</Label>
+            <Input id={`${id}-timeframeStart`} type="date" value={value.customStart ?? ""} onChange={(e) => onChange({ ...value, customStart: e.target.value })} />
           </div>
           <div>
-            <Label htmlFor="timeframeEnd">End Date</Label>
-            <Input id="timeframeEnd" type="date" value={value.customEnd ?? ""} onChange={(e) => onChange({ ...value, customEnd: e.target.value })} />
+            <Label htmlFor={`${id}-timeframeEnd`}>End Date</Label>
+            <Input id={`${id}-timeframeEnd`} type="date" value={value.customEnd ?? ""} onChange={(e) => onChange({ ...value, customEnd: e.target.value })} />
           </div>
         </div>
       )}

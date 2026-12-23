@@ -141,7 +141,7 @@ function EditForm({ report }: { report: Report }) {
   const unweighted = config.compositeIndex?.enabled
     ? form.metrics.filter((c) => config.compositeIndex?.weights?.[c] === undefined)
     : [];
-  const hasResultNotes = Object.keys((report as { resultNotes?: object | null }).resultNotes ?? {}).length > 0;
+  const hasResultNotes = Object.keys(report.resultNotes ?? {}).length > 0;
   const comparisonOff = !isGroupComparisonOn(report.config as { groupComparison?: boolean });
   const canSave =
     !!form.name.trim() && form.metrics.length > 0 && (!!config.eventId || isTimeframeValid(form.timeframe)) &&
