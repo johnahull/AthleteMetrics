@@ -30,8 +30,9 @@ export function PublishWaiverVersion({ organizationId, currentVersion, oldestAcc
       setOpen(false);
       toast({ title: `Waiver version ${saved.waiverCurrentVersion} published` });
     } catch (err) {
-      if (isStale(err as ApiError)) setOpen(false);
-      toast({ title: "Waiver version not published", description: (err as Error).message, variant: "destructive" });
+      const stale = isStale(err as ApiError);
+      if (stale) setOpen(false);
+      toast({ title: stale ? "Someone else published a newer version" : "Waiver version not published", description: (err as Error).message, variant: "destructive" });
     }
   };
 
