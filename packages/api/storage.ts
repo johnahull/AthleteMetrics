@@ -2342,12 +2342,14 @@ export class DatabaseStorage implements IStorage {
     const existing = await tx.select({ parentUserId: parentAthleteLinks.parentUserId, isActive: parentAthleteLinks.isActive })
       .from(parentAthleteLinks).where(ofAddress);
     if (existing.length === 0) {
-      await tx.insert(parentAthleteLinks).values({
+      const [created] = await tx.insert(parentAthleteLinks).values({
         parentEmail: invitation.email.toLowerCase(),
         parentUserId,
         athleteUserId: invitation.playerId,
         organizationId: invitation.organizationId,
-      });
+      }).onConflictDoNothing().returning({ id: parentAthleteLinks.id });
+      // A consent request wrote the link since the check above: same rules for that one
+      if (!created) await this.linkInvitedParent(parentUserId, invitation, proven, tx);
     } else if (!existing.some((l: { parentUserId: string | null; isActive: boolean }) => l.isActive && l.parentUserId === parentUserId)) {
       throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
     }

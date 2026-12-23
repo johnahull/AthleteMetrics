@@ -1148,8 +1148,8 @@ export function registerInvitationRoutes(app: Express) {
       // the acceptInvitation transaction for atomicity. No need to create them here.
 
       // A parent whose address the invitation does not prove must verify it before seeing the child's data
-      if (invitation.role === 'parent' && result.user.isEmailVerified !== true && result.user.emails?.[0]) {
-        await sendNewEmailVerification(result.user.id, result.user.firstName, result.user.emails[0])
+      if (invitation.role === 'parent' && result.user.isEmailVerified !== true) {
+        await sendNewEmailVerification(result.user.id, result.user.firstName, invitation.email)
           .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
       }
 
