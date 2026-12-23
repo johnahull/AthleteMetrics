@@ -33,6 +33,7 @@ import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
 import { sendNewEmailVerification } from "./profile-routes";
+import { verificationEmailPerAccount, verificationEmailPerAddress } from "../middleware/verification-email-limiters";
 
 // Rate limiting for invitation endpoints
 const invitationLimiter = rateLimit({
@@ -1149,7 +1150,7 @@ export function registerInvitationRoutes(app: Express) {
 
       // A parent whose address the invitation does not prove must verify it before seeing the child's data
       if (invitation.role === 'parent' && result.user.isEmailVerified !== true && result.user.emails?.[0]) {
-        await sendNewEmailVerification(result.user.id, result.user.firstName, result.user.emails[0])
+        await sendNewEmailVerification(result.user, result.user.emails[0])
           .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
       }
 
@@ -1316,11 +1317,15 @@ export function registerInvitationRoutes(app: Express) {
         // Thrown only for the signed-in owner of the invited address; the invitation stays open
         const owner = req.session?.user;
         const invitation = error.code === "EMAIL_NOT_PROVEN" && owner ? await storage.getInvitationByToken(req.params.token) : undefined;
-        if (invitation && owner) {
-          await sendNewEmailVerification(owner.id, owner.firstName, invitation.email)
+        const refuse = () => res.status(error.status).json({ code: error.code, message: error.message });
+        if (!invitation || !owner) return refuse();
+        // The same hourly limits as asking for the email on the profile page; over a limit they answer 429 themselves
+        res.locals.verificationEmail = invitation.email;
+        return verificationEmailPerAccount(req, res, () => verificationEmailPerAddress(req, res, async () => {
+          await sendNewEmailVerification(owner, invitation.email)
             .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
-        }
-        return res.status(error.status).json({ code: error.code, message: error.message });
+          refuse();
+        }));
       }
       console.error("Error accepting invitation:", error);
 

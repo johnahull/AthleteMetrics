@@ -37,10 +37,11 @@ const usernameCheckLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'general'),
 });
 
-export async function sendNewEmailVerification(userId: string, firstName: string, email: string) {
-  const { token } = await storage.createEmailVerificationToken(userId, email);
+export async function sendNewEmailVerification(user: { id: string; firstName: string; username: string }, email: string) {
+  const { token } = await storage.createEmailVerificationToken(user.id, email);
   emailService.sendEmailVerification(email, {
-    userName: firstName,
+    userName: user.firstName,
+    accountName: user.username,
     verificationLink: `${process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app'}/verify-email?token=${token}`,
   }).catch((err: unknown) => console.error("[ProfileComplete] verification email failed:", err));
 }
@@ -522,7 +523,7 @@ export function registerProfileRoutes(app: Express) {
         }
         auditCompletion();
         if (needEmail && updates.emails) {
-          await sendNewEmailVerification(userId, user.firstName, updates.emails[0])
+          await sendNewEmailVerification(user, updates.emails[0])
             .catch((err: unknown) => console.error("[ProfileComplete] verification token failed:", err));
         }
         // Only now end every session of this user, including the current one.
@@ -548,7 +549,7 @@ export function registerProfileRoutes(app: Express) {
 
       if (needEmail && updates.emails) {
         const newEmail = updates.emails[0];
-        await sendNewEmailVerification(userId, user.firstName, newEmail)
+        await sendNewEmailVerification(user, newEmail)
           .catch((err: unknown) => console.error("[ProfileComplete] verification token failed:", err));
         req.session.user = { ...req.session.user!, email: newEmail, emailVerified: false };
       }

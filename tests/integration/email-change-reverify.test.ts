@@ -38,6 +38,9 @@ vi.mock('../../packages/api/services/email-service', () => ({
   EmailService: vi.fn().mockImplementation(() => emailMocks),
 }));
 
+const limits = vi.hoisted(() => ({ on: false }));
+vi.mock('../../packages/api/utils/rate-limit-utils', async (original) => ({ ...(await original<object>()), shouldSkipRateLimiting: () => !limits.on }));
+
 import { registerRoutes } from '../../packages/api/routes';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -202,6 +205,21 @@ describe('verifying again', () => {
     expect(await holderOf(link.id)).toBe(parent.id);
   });
 
+  it.each([[true, 'keeps'], [false, 'loses']])('a parent whose Google address is verified: %s, %s the child after a change', async (oauthEmailVerified, _result) => {
+    const old = mail();
+    const parent = await makeUser({ emails: [old], oauthEmail: old.toUpperCase(), oauthEmailVerified });
+    const link = await linkTo(parent.id, old);
+    const next = mail();
+    await storage.updateUser(parent.id, { emails: [next] });
+    if (oauthEmailVerified) {
+      const other = await makeUser({ isEmailVerified: false, emails: [old] });
+      await prove(other.id, old);
+      expect(await holderOf(link.id)).toBe(parent.id);
+    }
+    await prove(parent.id, next);
+    expect(await holderOf(link.id)).toBe(oauthEmailVerified ? parent.id : null);
+  });
+
   it('a placeholder in first place does not stop the real address from verifying the account', async () => {
     const real = mail();
     const user = await makeUser({ isEmailVerified: false, emails: [`${id()}@temp.local`, real] });
@@ -245,11 +263,44 @@ describe('an existing account accepts a parent invitation only with proof of the
     expect(await childStatus(agent)).toBe(403);
 
     // The refusal emailed a link to the invited address; the invitation is still open
-    const [to, { verificationLink }] = emailMocks.sendEmailVerification.mock.calls.at(-1)!;
+    const [to, { verificationLink, accountName }] = emailMocks.sendEmailVerification.mock.calls.at(-1)!;
     expect(to).toBe(invited);
+    expect(accountName).toBe(coach.username); // the owner of the mailbox can tell whose account it is
     expect((await storage.verifyEmailToken(verificationLink.split('token=')[1])).success).toBe(true);
     expect((await accept(agent, raw)).status).toBe(200);
     expect(await childStatus(agent)).toBe(200);
+  });
+
+  it('the refusal shares the hourly limits of the verification email, per account and per address', async () => {
+    const ask = (agent: Awaited<ReturnType<typeof signedIn>>, email: string) =>
+      agent.post('/api/enhanced-auth/request-email-verification').send({ email });
+    const tooMany = [429, 'Too many verification emails, please try again in an hour'];
+    const [first, second, shared] = [mail(), mail(), mail()];
+    const byAccount = await makeUser({ role: 'coach', emails: [first, second] });
+    const accountAgent = await signedIn(byAccount);
+    const raw = await invite(second, false);
+    const asker = await makeUser({ emails: [shared] });
+    const askerAgent = await signedIn(asker);
+    const byAddress = await makeUser({ role: 'coach' });
+    const addressAgent = await signedIn(byAddress);
+    const sharedRaw = await invite(shared, false);
+
+    limits.on = true;
+    try {
+      for (let i = 0; i < 3; i++) expect((await ask(accountAgent, first)).status).toBe(200);
+      for (let i = 0; i < 2; i++) expect((await accept(accountAgent, raw)).body.code).toBe('EMAIL_NOT_PROVEN');
+      const overAccount = await accept(accountAgent, raw);
+      expect([overAccount.status, overAccount.body.message]).toEqual(tooMany);
+
+      for (let i = 0; i < 5; i++) expect((await ask(askerAgent, shared)).status).toBe(200);
+      await storage.updateUser(asker.id, { emails: [mail()] });
+      await storage.updateUser(byAddress.id, { emails: [byAddress.emails[0], shared] });
+      const overAddress = await accept(addressAgent, sharedRaw);
+      expect([overAddress.status, overAddress.body.message]).toEqual(tooMany);
+    } finally {
+      limits.on = false;
+    }
+    expect(emailMocks.sendEmailVerification).toHaveBeenCalledTimes(10);
   });
 
   it('an invitation emailed to the second address is its proof', async () => {

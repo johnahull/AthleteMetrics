@@ -1101,14 +1101,25 @@ export class DatabaseStorage implements IStorage {
     return !asChild;
   }
 
-  /** The linked account redeemed an emailed link for the link's address, whatever its own address is now */
+  /**
+   * The linked account redeemed an emailed link for the link's address, or signed in with Google or Apple with it,
+   * whatever its own address is now
+   */
   private linkAddressProven(tx: any) {
-    return exists(tx.select({ one: sql`1` }).from(emailVerificationTokens)
-      .where(and(
-        eq(emailVerificationTokens.userId, parentAthleteLinks.parentUserId),
-        eq(emailVerificationTokens.isUsed, true),
-        sql`lower(${emailVerificationTokens.email}) = lower(${parentAthleteLinks.parentEmail})`,
-      )));
+    return or(
+      exists(tx.select({ one: sql`1` }).from(emailVerificationTokens)
+        .where(and(
+          eq(emailVerificationTokens.userId, parentAthleteLinks.parentUserId),
+          eq(emailVerificationTokens.isUsed, true),
+          sql`lower(${emailVerificationTokens.email}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+      exists(tx.select({ one: sql`1` }).from(users)
+        .where(and(
+          eq(users.id, parentAthleteLinks.parentUserId),
+          eq(users.oauthEmailVerified, true),
+          sql`lower(${users.oauthEmail}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+    )!;
   }
 
   /** A link nobody proved: no account, or an unverified account that never proved the link's address */
@@ -2599,21 +2610,22 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * Approve a user's pending requests to organizations that auto-approve, called once their
-   * email is verified. Organization state is re-read here (not at request time), so an org that
-   * has since gone manual, closed, expired the request or been deactivated leaves it pending for
-   * a coach. Returns how many requests were approved.
+   * Approve a user's pending requests to organizations that auto-approve. Does nothing until the account is
+   * verified (a redeemed link can prove only a second address). Organization state is re-read here (not at
+   * request time), so an org that has since gone manual, closed, expired the request or been deactivated leaves
+   * it pending for a coach. Returns how many requests were approved.
    */
   async approvePendingAutoJoinRequests(userId: string): Promise<number> {
     const [user] = await db.select({
       isActive: users.isActive,
       deletedAt: users.deletedAt,
       coppaStatus: users.coppaStatus,
+      isEmailVerified: users.isEmailVerified,
     }).from(users).where(eq(users.id, userId));
 
     // Never auto-join a deactivated/deleted account, or one the login gate would refuse (consent pending, parent
     // email missing, consent revoked); see coppaStatusAllowsJoining.
-    if (!user || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
+    if (!user || !user.isEmailVerified || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
       return 0;
     }
 
