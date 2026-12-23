@@ -9,7 +9,7 @@ import { WaiverSection } from "./WaiverSection";
 function AthleteCard({ athleteId, organizationId }: { athleteId: string; organizationId: string }) {
   const { data, isError } = useSessionInfo(athleteId);
   const info = data?.organizations.find((o) => o.organizationId === organizationId);
-  // An error also when old data is shown: a new allergy must not be missed
+  // An error also when old data is shown: a new emergency contact must not be missed
   if (isError || (data && !info?.coach)) {
     return <Alert variant="destructive"><AlertDescription>This card could not be loaded. The athlete may have left the organization. Close it and try again.</AlertDescription></Alert>;
   }
@@ -32,7 +32,7 @@ function AthleteCard({ athleteId, organizationId }: { athleteId: string; organiz
         )}
       </dl>
       {safety ? <SafetyInfoSection organizationId={organizationId} athleteId={athleteId} safety={safety} />
-        : <p className="text-sm text-muted-foreground">Only coaches and admins of this organization see phone numbers and medical notes.</p>}
+        : <p className="text-sm text-muted-foreground">Only coaches and admins of this organization see phone numbers.</p>}
       <WaiverSection organizationId={organizationId} athleteId={athleteId} coach={coach} />
     </div>
   );

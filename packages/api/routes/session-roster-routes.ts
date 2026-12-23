@@ -3,7 +3,7 @@
  *
  * SECURITY MODEL: as in training-session-routes.ts: a coach or org admin of the ROW's organization or a site admin, with
  * Sessions on; everyone else gets 404. The answers name athletes: never reuse them for a family or the public page.
- * Date of birth, phones and medical notes are not here: GET /api/athletes/:athleteId/session-info decides who sees them.
+ * Date of birth and phones are not here: GET /api/athletes/:athleteId/session-info decides who sees them.
  */
 
 import type { Express } from "express";

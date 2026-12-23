@@ -864,7 +864,7 @@ export class DatabaseStorage implements IStorage {
    * - Sessions (security requirement - explicit revocation)
    * - Email verification tokens (no longer needed)
    * - Athlete profiles (personal metadata)
-   * - Emergency contact and medical notes, and session emails not sent yet (AM-FEAT-038)
+   * - Emergency contact, and session emails not sent yet (AM-FEAT-038)
    *
    * PRESERVED DATA (nullified foreign keys):
    * - User record (soft deleted with deletedAt timestamp)
@@ -899,7 +899,7 @@ export class DatabaseStorage implements IStorage {
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
-      // Emergency contact and medical notes likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
+      // Emergency contact likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
       await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
       await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt)));
       await endFutureBookings(tx, id, "left_organization");

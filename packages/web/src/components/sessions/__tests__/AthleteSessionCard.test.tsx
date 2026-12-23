@@ -13,7 +13,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const safety = { emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", medicalNotes: "Peanut allergy", updatedAt: "2026-12-01T10:00:00.000Z", canEdit: true };
+const safety = { emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", updatedAt: "2026-12-01T10:00:00.000Z", canEdit: true };
 const record = {
   id: "w1", signerName: "Pat Parent", signedOn: "2026-01-10", waiverVersion: 2, copyLocation: "Drive", markedByName: "Coach K", signedByGuardian: true,
   createdAt: "2026-01-11T10:00:00.000Z", voidedAt: null, voidedByName: null,
@@ -60,22 +60,22 @@ describe("AthleteSessionCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("shows the family only the safety info", async () => {
+  it("shows the family only the emergency contact", async () => {
     renderCard(org({ coach: null }));
-    expect(await screen.findByText("Peanut allergy")).toBeVisible();
+    expect(await screen.findByText(/Gran Example/)).toBeVisible();
     expect(screen.queryByText(/cleared|paused|waiver/i)).toBeNull();
     expect(screen.getByRole("link", { name: "(512) 555-0100" })).toHaveAttribute("href", "tel:5125550100");
   });
 
-  it("shows a minor the safety info without an edit button", async () => {
+  it("shows a minor the emergency contact without an edit button", async () => {
     renderCard(org({ coach: null, safety: { ...safety, canEdit: false } }));
-    await screen.findByText("Peanut allergy");
+    await screen.findByText(/Gran Example/);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says when there is no emergency contact, and hides safety info the viewer may not see", async () => {
     renderCard(
-      org({ safety: { emergencyContactName: null, emergencyContactPhone: null, medicalNotes: null, updatedAt: null, canEdit: true } }),
+      org({ safety: { emergencyContactName: null, emergencyContactPhone: null, updatedAt: null, canEdit: true } }),
       org({ organizationId: "o2", organizationName: "Other Org", safety: null }),
     );
     expect(await screen.findByText("No emergency contact")).toBeVisible();
@@ -165,21 +165,21 @@ describe("waiver", () => {
   });
 });
 
-describe("safety info form", () => {
+describe("emergency contact form", () => {
   it("saves with the time it was loaded", async () => {
     renderCard(org({ coach: null }));
-    await screen.findByText("Peanut allergy");
+    await screen.findByText(/Gran Example/);
     click(/edit/i);
-    type("Medical notes", "Bee stings");
+    type(/contact name/i, "Uncle Example");
     click("Save");
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/organizations/o1/athletes/a1/safety-info", {
-      emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", medicalNotes: "Bee stings", updatedAt: safety.updatedAt,
+      emergencyContactName: "Uncle Example", emergencyContactPhone: "(512) 555-0100", updatedAt: safety.updatedAt,
     }));
   });
 
   it("needs a phone number with the name, and shows a conflict in the form", async () => {
     renderCard(org({ coach: null }));
-    await screen.findByText("Peanut allergy");
+    await screen.findByText(/Gran Example/);
     click(/edit/i);
     type(/contact phone/i, "");
     click("Save");
