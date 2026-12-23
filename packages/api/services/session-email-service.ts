@@ -9,6 +9,8 @@
  * At most once: a row is claimed (gave_up_at is set) in a committed transaction before it is sent, so a second server
  * skips it. A refused email, and one whose server stopped halfway, is tried again with the same key while the provider
  * remembers that key (24 hours): it sends one email per key.
+ *
+ * Only to a verified address (verified-address.ts), checked when it is sent; anyone else gets nothing.
  */
 
 import crypto from "crypto";
@@ -26,6 +28,7 @@ import { hashToken } from "../lib/token-hash";
 import { emailService, type SessionEmailContent } from "./email-service";
 import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
+import { firstVerifiedAddress } from "./verified-address";
 
 type FamilyEmailKind = "booked" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
 type Recipient = "parent" | "athlete" | "coach";
@@ -90,29 +93,24 @@ type Athlete = Awaited<ReturnType<typeof athletesOf>>[number];
 
 const isMinor = (athlete: Athlete, timeZone: string) => !isAdultOn(athlete, todayIn(timeZone));
 
-/** The first address that can receive mail */
-const deliverable = (emails: Array<string | null>) => emails.map((e) => e?.trim() ?? "").find((e) => !isPlaceholderEmail(e));
+/** The addresses that can receive mail. Only a verified one gets any: that is checked when the email is sent. */
+const deliverable = (emails: Array<string | null> | null) => (emails ?? []).map((e) => e?.trim() ?? "").filter((e) => !isPlaceholderEmail(e));
 
 /** An adult; a minor and the parent (E2); or the parent only when the athlete is or may be under 13 (E5), consent was revoked, or both have the same address */
-function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipient; email: string }> {
-  const own = deliverable(athlete.emails ?? []);
-  const athleteCopy = own ? [{ to: "athlete" as const, email: own }] : [];
-  if (!isMinor(athlete, timeZone)) return athleteCopy;
+function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipient; emails: string[] }> {
+  const own = deliverable(athlete.emails);
+  if (!isMinor(athlete, timeZone)) return own.length > 0 ? [{ to: "athlete", emails: own }] : [];
   const parent = deliverable([athlete.parentEmail]);
-  const parentCopy = parent ? [{ to: "parent" as const, email: parent }] : [];
   const mayBeUnder13 = athlete.birthDate ? isUnder13OrUnknownDob(athlete.birthDate) : !birthYearProvesAge(athlete.birthYear, COPPA_AGE_THRESHOLD);
-  const sameAddress = own?.toLowerCase() === parent?.toLowerCase();
-  return mayBeUnder13 || athlete.coppaStatus === "consent_revoked" || sameAddress ? parentCopy : [...parentCopy, ...athleteCopy];
+  const others = mayBeUnder13 || athlete.coppaStatus === "consent_revoked" ? [] : own.filter((email) => email.toLowerCase() !== parent[0]?.toLowerCase());
+  return [{ to: "parent" as const, emails: parent }, { to: "athlete" as const, emails: others }].filter((r) => r.emails.length > 0);
 }
 
 /** Coaches and org admins: either may be the one at the session */
-async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; email: string }>> {
+async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; emails: string[] }>> {
   const coaches = await executor.select({ id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
     .where(and(eq(userOrganizations.organizationId, organizationId), inArray(userOrganizations.role, ["coach", "org_admin"]), isNull(users.deletedAt), eq(users.isActive, true)));
-  return coaches.flatMap(({ id, emails }) => {
-    const email = deliverable(emails ?? []);
-    return email ? [{ id, email }] : [];
-  });
+  return coaches.map(({ id, emails }) => ({ id, emails: deliverable(emails) })).filter((c) => c.emails.length > 0);
 }
 
 // Queue
@@ -131,7 +129,7 @@ export async function queueFamilyEmails<B extends BookingRef>(
   const rows = athletes.flatMap((athlete) => {
     const own = bookings.filter((b) => b.athleteId === athlete.id).sort((a, b) => a.id.localeCompare(b.id));
     const urgent = own.some(isUrgent);
-    return familyAddresses(athlete, timeZone).map(({ to, email }) => ({
+    return familyAddresses(athlete, timeZone).map(({ to, emails: [email] }) => ({
       organizationId, athleteId: athlete.id, sessionId: own.length === 1 ? own[0].sessionId : null, recipientEmail: email, kind,
       payload: { to, bookingIds: own.map((b) => b.id), urgent, earlier, note } satisfies Payload,
       sendAt: to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(now, timeZone) : now,
@@ -145,7 +143,7 @@ export async function queueFamilyEmails<B extends BookingRef>(
 /** R5: a family cancelled on the day of the session */
 export async function queueCoachEmails(tx: Transaction, organizationId: string, booking: BookingRef): Promise<void> {
   const now = new Date();
-  const rows = (await coachAddresses(tx, organizationId)).map(({ id, email }) => ({
+  const rows = (await coachAddresses(tx, organizationId)).map(({ id, emails: [email] }) => ({
     organizationId, athleteId: booking.athleteId, sessionId: booking.sessionId, recipientEmail: email, kind: "family_cancelled",
     payload: { to: "coach", bookingIds: [booking.id] } satisfies Payload, sendAt: now, dedupeKey: ["family_cancelled", booking.id, id].join(":"), createdAt: now,
   }));
@@ -268,15 +266,21 @@ async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
   const { name, waiverUrl } = organization;
 
   // The address may have been corrected, the athlete may have turned 18, the coach may have left
-  const allowed = to === "coach" ? await coachAddresses(db, mail.organizationId) : familyAddresses(athlete, timeZone).filter((a) => a.to === to);
-  if (!allowed.some((a) => a.email === mail.recipientEmail)) return dropped("Not an address for this athlete any more");
+  const coach = to === "coach" ? (await coachAddresses(db, mail.organizationId)).find((c) => c.emails.includes(mail.recipientEmail)) : undefined;
+  const emails = to === "coach" ? coach?.emails : familyAddresses(athlete, timeZone).find((a) => a.to === to)?.emails;
+  if (!emails) return dropped("Not an address for this athlete any more");
   // Also a second try, or one that a stopped server left until the night
   const sendAt = to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(new Date(), timeZone) : new Date();
   if (sendAt > new Date()) return { attempts: mail.attempts - 1, sendAt, gaveUpAt: null, lastError: null };
 
+  const email = await firstVerifiedAddress(emails, to === "parent" ? { parentOf: athlete.id } : { userId: coach?.id ?? athlete.id });
+  if (!email) return dropped("No verified address");
+  // Stored before the cancel link is made: the link works only while this address is on file
+  if (email !== mail.recipientEmail) await db.update(sessionEmailOutbox).set({ recipientEmail: email }).where(eq(sessionEmailOutbox.id, mail.id));
+
   const content = await makeContent(mail, athlete, name, timeZone, waiverUrl);
   if (!content) return dropped("No longer true");
-  if (await emailService.sendSessionEmail(mail.recipientEmail, content, mail.id)) return { sentAt: new Date(), gaveUpAt: null, lastError: null };
+  if (await emailService.sendSessionEmail(email, content, mail.id)) return { sentAt: new Date(), gaveUpAt: null, lastError: null };
   return retry(mail);
 }
 

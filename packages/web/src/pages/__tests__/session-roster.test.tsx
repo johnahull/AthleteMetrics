@@ -155,7 +155,7 @@ describe("Session roster", () => {
   });
 
   it.each([
-    ["the family is told", {}, {}, /family is told by email/i],
+    ["the family is told", {}, {}, /family is told by email, if their address is verified/i],
     ["a draft", {}, { status: "draft" }, /draft, so no email/i],
     ["a session that started", { checkInOpensAt: "2020-01-05T22:00:00.000Z" }, {}, /has started, so no email/i],
   ] as Array<[string, Partial<SessionRoster>, Partial<SessionRoster["session"]>, RegExp]>)("says whether an email goes out: %s", async (_name, over, session, text) => {

@@ -98,7 +98,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
 
     // The coach reads who is told
     await page.getByRole('button', { name: `Remove Ben Mail${tag}` }).click();
-    await expect(page.getByRole('dialog')).toContainText('The family is told by email, if an address is on file.');
+    await expect(page.getByRole('dialog')).toContainText('The family is told by email, if their address is verified.');
     await shoot(page, 'remove-athlete');
     await page.getByRole('button', { name: 'Keep athlete' }).click();
 
@@ -114,7 +114,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     await page.getByRole('button', { name: `Actions for ${session.name}` }).click();
     await page.getByRole('menuitem', { name: 'Cancel session' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('1 athlete is booked. Families with an email address on file are told by email.');
+    await expect(dialog).toContainText('1 athlete is booked. Families with a verified email address are told by email.');
     await dialog.getByLabel('Line for the email (optional)').fill('The track is closed.');
     await shoot(page, 'cancel-session');
     await dialog.getByRole('button', { name: 'Cancel session' }).click();

@@ -21,7 +21,7 @@ import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, auditLogs, organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionHistory,
+  athleteSafetyInfo, auditLogs, emailVerificationTokens, invitations, organizations, parentalConsents, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionHistory,
   sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -55,13 +55,18 @@ const u: Record<string, any> = {};
 const cookies: Record<string, string> = {};
 
 let hash: string;
-const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
+/** What redeeming the emailed link leaves behind */
+const prove = (userId: string, email: string) =>
+  db.insert(emailVerificationTokens).values({ userId, email, token: crypto.randomUUID(), isUsed: true, expiresAt: new Date('2027-01-01') });
+/** Every address is verified, unless told otherwise */
+const mkUser = async (tag: string, { proven = true, ...extra }: Record<string, unknown> = {}) => {
   const id = uid();
   const [row] = await db.insert(users).values({
     birthDate: '1990-01-01', username: `${PREFIX}${tag}_${id}`, firstName: `First${tag}`, lastName: `Last${tag}`, fullName: `First${tag} Last${tag}`,
     emails: [`${tag}@example.com`], password: hash, isEmailVerified: true, isSiteAdmin: false, ...extra,
   } as any).returning();
   userIds.push(row.id);
+  if (proven) for (const email of row.emails ?? []) await prove(row.id, email);
   return row;
 };
 const mkOrg = async (label: string) => {
@@ -148,6 +153,7 @@ beforeAll(async () => {
   await join(u.coach.id, org, 'coach');
   await join(u.orgadmin.id, org, 'org_admin');
   await join(u.othercoach.id, otherOrg, 'coach');
+  u.parent = await mkUser('parent');
   u.teen = await mkAthlete('teen');
   u.adult = await mkAthlete('adult', { birthDate: '1995-01-01' }); // the parent email is still on file
 });
@@ -245,6 +251,110 @@ describe('who gets it (E2, E5)', () => {
       await add(await mkSession({ ageGroup: coachSetGroup }), athlete);
     }
     expect(to(await deliver())).toEqual(['byyear@example.com', 'grown@example.com', PARENT, PARENT]);
+  });
+});
+
+describe('only verified addresses', () => {
+  /** Books, then cancels the session; the addresses of the emails that went out */
+  const mailedTo = async (athlete: any, ageGroup = 'youth') => {
+    const session = await mkSession({ ageGroup });
+    await add(session, athlete, { accept: ['no_parent_email'] });
+    const booked = to(await deliver());
+    await cancel(session);
+    expect(to(await deliver()), 'cancellation').toEqual(booked);
+    return booked;
+  };
+  const adult = { birthDate: '1995-01-01' };
+
+  it('nobody else gets anything, whatever the account says: athlete, parent and coaches', async () => {
+    expect(await mailedTo(await mkAthlete('unproven', { ...adult, proven: false }), 'adult')).toEqual([]);
+    const teen = await mkAthlete('unproven', { proven: false, parentEmail: 'unproven_parent@example.com' });
+    expect(await mailedTo(teen)).toEqual([]);
+    expect((await queued()).every((m) => m.gaveUpAt && !m.sentAt)).toBe(true);
+
+    const newCoach = await mkUser('newcoach', { proven: false });
+    await join(newCoach.id, org, 'coach');
+    try {
+      await clearQueue();
+      await useLink(await tokenFor(await mkSession({ sessionDate: '2027-01-04' }), u.teen));
+      expect(to(await deliver())).toEqual(['coach@example.com', 'orgadmin@example.com', PARENT, 'teen@example.com']);
+    } finally {
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, newCoach.id));
+    }
+  });
+
+  it('verification does not carry over to a new address; verifying that one does it', async () => {
+    const athlete = await mkAthlete('changed', adult);
+    expect(await mailedTo(athlete, 'adult')).toEqual(['changed@example.com']);
+    await storage.updateUser(athlete.id, { emails: ['new@example.com'] });
+    expect((await storage.getUser(athlete.id))!.isEmailVerified).toBe(true);
+    const { token } = await storage.createEmailVerificationToken(athlete.id, 'new@example.com');
+    expect(await mailedTo(athlete, 'adult')).toEqual([]); // sent, not redeemed
+    expect((await storage.verifyEmailToken(token)).success).toBe(true);
+    expect(await mailedTo(athlete, 'adult')).toEqual(['new@example.com']);
+  });
+
+  it('is checked when the email is sent, not when it is queued', async () => {
+    const athlete = await mkAthlete('later', { ...adult, proven: false });
+    await add(await mkSession({ ageGroup: 'adult' }), athlete);
+    await prove(athlete.id, 'Later@Example.com');
+    expect(to(await deliver())).toEqual(['later@example.com']);
+  });
+
+  it('a verified second address is used when the first is not', async () => {
+    const athlete = await mkAthlete('two', { ...adult, proven: false, emails: ['two@example.com', 'second@example.com'] });
+    await prove(athlete.id, 'second@example.com');
+    expect(await mailedTo(athlete, 'adult')).toEqual(['second@example.com']);
+  });
+
+  it("another account's proof does not verify the athlete's own address", async () => {
+    const athlete = await mkAthlete('borrowed', { ...adult, proven: false, emails: [PARENT] });
+    expect(await mailedTo(athlete, 'adult')).toEqual([]);
+  });
+
+  it('the address of a Google or Apple account counts, until it is another one', async () => {
+    const athlete = await mkAthlete('oauth', { ...adult, proven: false, oauthEmail: 'OAuth@example.com', oauthEmailVerified: true });
+    expect(await mailedTo(athlete, 'adult')).toEqual(['oauth@example.com']);
+    await storage.updateUser(athlete.id, { emails: ['other@example.com'] });
+    expect(await mailedTo(athlete, 'adult')).toEqual([]);
+  });
+
+  it('a parent address: by the consent the parent confirmed for this child, not by a denial or a consent for another child', async () => {
+    const consent = (athleteUserId: string, parentEmail: string, confirmedAt: Date | null) =>
+      db.insert(parentalConsents).values({
+        athleteUserId, parentEmail, tokenHash: crypto.randomUUID(), status: confirmedAt ? 'confirmed' : 'revoked', confirmedAt, revokedAt: confirmedAt ? null : new Date(), expiresAt: new Date('2028-01-01'),
+      });
+    const child = await mkAthlete('consented', { emails: [], parentEmail: 'Consent@example.com' });
+    const sibling = await mkAthlete('sibling', { emails: [], parentEmail: 'consent@example.com' });
+    await consent(sibling.id, 'consent@example.com', null);
+    await consent(child.id, 'consent@example.com', new Date());
+    expect(await mailedTo(child)).toEqual(['Consent@example.com']);
+    expect(await mailedTo(sibling)).toEqual([]);
+    await db.update(users).set({ parentEmail: 'typo@example.com' }).where(eq(users.id, child.id));
+    expect(await mailedTo(child)).toEqual([]);
+  });
+
+  it('a parent address: by an account that verified it and still has it', async () => {
+    const parent = await mkUser('mum');
+    const child = await mkAthlete('child', { emails: [], parentEmail: 'mum@example.com' });
+    expect(await mailedTo(child)).toEqual(['mum@example.com']);
+    await storage.updateUser(parent.id, { emails: ['mum2@example.com'] });
+    expect(await mailedTo(child)).toEqual([]);
+  });
+
+  it('a parent address: by an emailed invitation whose acceptance verified the account (PR #926)', async () => {
+    const parent = await mkUser('invited', { proven: false });
+    const child = await mkAthlete('invitedchild', { emails: [], parentEmail: 'invited@example.com' });
+    await db.insert(invitations).values({
+      email: 'Invited@example.com', organizationId: org, role: 'parent', playerId: child.id, token: crypto.randomUUID(), isUsed: true, emailSent: true, acceptedBy: parent.id,
+      acceptedAt: new Date(), expiresAt: new Date('2028-01-01'),
+    });
+    expect(await mailedTo(child)).toEqual(['invited@example.com']);
+    await db.update(users).set({ isEmailVerified: false }).where(eq(users.id, parent.id));
+    expect(await mailedTo(child)).toEqual([]); // accepted before #926: the inviter saw the link too
+    await db.update(users).set({ isEmailVerified: true }).where(eq(users.id, parent.id));
+    await db.update(invitations).set({ emailSent: false }).where(eq(invitations.acceptedBy, parent.id));
+    expect(await mailedTo(child)).toEqual([]);
   });
 });
 

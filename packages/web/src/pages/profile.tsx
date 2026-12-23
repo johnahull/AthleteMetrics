@@ -92,8 +92,10 @@ export default function Profile() {
 
   const sendVerificationEmailMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", "/api/auth/send-verification-email");
-      return response.json();
+      const response = await apiRequest("POST", "/api/enhanced-auth/request-email-verification", {});
+      const result = await response.json();
+      if (!result.success) throw new Error(result.message);
+      return result;
     },
     onSuccess: () => {
       toast({
@@ -302,20 +304,19 @@ export default function Profile() {
                 </div>
               </div>
 
-              {!user.emailVerified && (
-                <>
-                  <Separator />
-                  <Button
-                    onClick={() => sendVerificationEmailMutation.mutate()}
-                    disabled={sendVerificationEmailMutation.isPending}
-                    variant="outline"
-                    className="w-full"
-                  >
-                    <Mail className="h-4 w-4 mr-2" />
-                    {sendVerificationEmailMutation.isPending ? "Sending..." : "Send Verification Email"}
-                  </Button>
-                </>
+              <Separator />
+              {user.emailVerified && (
+                <p className="text-sm text-gray-600">Did your email address change? Verify the new one to get session emails.</p>
               )}
+              <Button
+                onClick={() => sendVerificationEmailMutation.mutate()}
+                disabled={sendVerificationEmailMutation.isPending}
+                variant="outline"
+                className="w-full"
+              >
+                <Mail className="h-4 w-4 mr-2" />
+                {sendVerificationEmailMutation.isPending ? "Sending..." : "Send Verification Email"}
+              </Button>
 
               <Separator />
 

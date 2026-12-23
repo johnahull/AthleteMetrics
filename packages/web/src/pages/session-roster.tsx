@@ -72,7 +72,7 @@ function Roster({ roster }: { roster: SessionRoster }) {
   // The same rule as the server: a draft and a session that started send none. Check-in opens an hour before the start.
   const emailNote = s.status === "draft" ? "This is a draft, so no email is sent now."
     : Date.parse(roster.checkInOpensAt) + 60 * 60 * 1000 <= Date.now() ? "The session has started, so no email is sent."
-    : "The family is told by email, if an address is on file.";
+    : "The family is told by email, if their address is verified.";
 
   const askRemove = (a: RosterAthlete) => confirm({
     title: `Remove ${a.name} from this session?`,

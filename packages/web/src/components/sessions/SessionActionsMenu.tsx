@@ -28,7 +28,7 @@ export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSe
     action.then(() => { toast({ title: done }); return true; }, (err: Error) => { toast({ title: failed, description: err.message, variant: "destructive" }); return false; });
 
   const emailed = s.bookedCount > 0 && s.status === "published"; // families never heard of a draft
-  const booked = s.bookedCount > 0 && `${s.bookedCount} ${s.bookedCount === 1 ? "athlete is" : "athletes are"} booked. ${emailed ? "Families with an email address on file are told by email." : "This is a draft, so no email is sent."} `;
+  const booked = s.bookedCount > 0 && `${s.bookedCount} ${s.bookedCount === 1 ? "athlete is" : "athletes are"} booked. ${emailed ? "Families with a verified email address are told by email." : "This is a draft, so no email is sent."} `;
   const confirmCancel = () => {
     setCancelling(false);
     run(cancel.mutateAsync({ id: s.id, note }), "Session cancelled", "Session not cancelled");

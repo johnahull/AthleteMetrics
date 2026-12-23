@@ -97,7 +97,7 @@ describe("Sessions page", () => {
     expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull();
     await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent(/4 athletes are booked. Families with an email address on file are told by email/i);
+    expect(dialog).toHaveTextContent(/4 athletes are booked. Families with a verified email address are told by email/i);
     expect(api.post).not.toHaveBeenCalled();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel session" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/cancel", {}));
