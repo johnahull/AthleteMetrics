@@ -6,7 +6,7 @@
  * date and times.
  */
 
-import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import {
@@ -167,7 +167,7 @@ export async function createSessions(organizationId: string, actorId: string, { 
       organizationId, entityType: "session" as const, entityId: row.id, sessionId: row.id, action: "created",
       newValues: { ...input, sessionDate: row.sessionDate, timeZone, status: row.status }, actorId,
     })));
-    return selectViews(tx, sql`${trainingSessions.id} IN ${rows.map((row) => row.id)}`);
+    return selectViews(tx, inArray(trainingSessions.id, rows.map((row) => row.id)));
   });
 }
 
