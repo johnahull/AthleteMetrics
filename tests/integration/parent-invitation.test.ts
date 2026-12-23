@@ -25,7 +25,7 @@ import { db } from '../../packages/api/db';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
-import { invitations } from '@shared/schema';
+import { emailVerificationTokens, invitations } from '@shared/schema';
 import { eq, like } from 'drizzle-orm';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -265,5 +265,9 @@ describe('POST /api/invitations/:token/accept — parent role', () => {
     // Track created user for cleanup
     const [createdParent] = await db.select().from(users).where(like(users.username, newParentUsername));
     if (createdParent) createdIds.push(createdParent.id);
+
+    // The proof names the address: isEmailVerified alone would survive a change of address
+    const proof = await db.select().from(emailVerificationTokens).where(eq(emailVerificationTokens.userId, link.parentUserId!));
+    expect(proof.filter((t) => t.isUsed)).toEqual([expect.objectContaining({ email: parentEmail, identityProofAt: null })]);
   });
 });

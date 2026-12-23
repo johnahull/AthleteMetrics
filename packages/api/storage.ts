@@ -2202,6 +2202,10 @@ export class DatabaseStorage implements IStorage {
         const proven = invitation.emailSent && user.emails?.[0]?.toLowerCase() === invitation.email.toLowerCase();
         if (proven) {
           await this.markEmailVerified(user.id, invitation.email, tx);
+          // Kept as a redeemed link: isEmailVerified does not say which address was proven
+          await tx.insert(emailVerificationTokens).values({
+            userId: user.id, email: invitation.email, token: hashToken(crypto.randomBytes(32).toString('hex')), isUsed: true, expiresAt: new Date(),
+          });
           user = { ...user, isEmailVerified: true };
         }
         // A parent gets a link to the child and never an organization membership; memberships the account
