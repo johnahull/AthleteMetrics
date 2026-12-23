@@ -18,7 +18,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
-import { eq, like } from 'drizzle-orm';
+import { eq, inArray, like } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
@@ -59,7 +59,7 @@ let orgA: string;
 let orgB: string;
 const u: Record<string, any> = {};
 let adminOnly: any;
-let createdMetric = false;
+const createdMetrics: string[] = [];
 
 const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
   const id = uid();
@@ -83,7 +83,7 @@ const mkReport = async (organizationId: string, reportType = 'individual', athle
   const benchmark = 1.5;
   const [r] = await db.insert(reports).values({
     name: `${PREFIX}report_${uid()}`, organizationId, createdBy: u.coach.id, reportType,
-    config: { athleteId, timeframe: { type: 'preset', preset: 'all_time' }, metrics: ['FLY10_TIME'] },
+    config: { athleteId, timeframe: { type: 'preset', preset: 'all_time' }, metrics: ['FLY10_TIME', 'WEIGHT_LBS'] },
   } as any).returning();
   await db.insert(reportBenchmarks).values({
     reportId: r.id, metricCode: 'FLY10_TIME', name: 'Target', benchmarkValue: String(benchmark), comparisonOperator: 'lte',
@@ -123,25 +123,30 @@ beforeAll(async () => {
   await join(u.mixed.id, orgA, 'coach'); // coach in the primary org ...
   await join(u.mixed.id, orgB, 'athlete'); // ... but only an athlete in the report org
 
-  // The CI database has no seeded metrics: create the one this file needs
-  const inserted = await db.insert(siteMetrics).values({ code: 'FLY10_TIME', label: '10-Yard Fly', unit: 's', metricType: 'lower_is_better' } as any)
-    .onConflictDoNothing().returning({ id: siteMetrics.id });
-  createdMetric = inserted.length > 0;
-  await db.insert(measurements).values({
-    userId: u.athlete.id, submittedBy: u.coach.id, date: '2024-03-15', age: 24, metric: 'FLY10_TIME', value: '1.200', units: 's',
-    organizationId: orgB, isVerified: true,
-  } as any);
+  // The CI database has no seeded metrics: create the ones this file needs
+  const inserted = await db.insert(siteMetrics).values([
+    { code: 'FLY10_TIME', label: '10-Yard Fly', unit: 's', metricType: 'lower_is_better' },
+    { code: 'WEIGHT_LBS', label: 'Weight', unit: 'lbs', metricType: 'tracking' },
+  ] as any).onConflictDoNothing().returning({ code: siteMetrics.code });
+  createdMetrics.push(...inserted.map((m) => m.code));
+  // WEIGHT_LBS has a result but no status: it must never reach the generator
+  await db.insert(measurements).values([
+    { metric: 'FLY10_TIME', value: '1.200', units: 's' },
+    { metric: 'WEIGHT_LBS', value: '150.000', units: 'lbs' },
+  ].map((m) => ({
+    userId: u.athlete.id, submittedBy: u.coach.id, date: '2024-03-15', age: 24, organizationId: orgB, isVerified: true, ...m,
+  })) as any);
 });
 
 afterAll(async () => {
   await db.delete(reports).where(like(reports.name, `${PREFIX}%`)).catch(() => {});
   await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds });
-  if (createdMetric) await db.delete(siteMetrics).where(eq(siteMetrics.code, 'FLY10_TIME')).catch(() => {});
+  if (createdMetrics.length) await db.delete(siteMetrics).where(inArray(siteMetrics.code, createdMetrics)).catch(() => {});
 });
 
 // The route shares the AI limiter (10 per window): keep this file at 9 requests
 describe('POST /api/reports/:id/result-notes/generate', () => {
-  it('a writer gets the drafts, the band reaches the generator, coach notes do not, and nothing is saved', async () => {
+  it('a writer gets the drafts, only metrics with a status reach the generator, coach notes do not, and nothing is saved', async () => {
     generateResultNotes.mockReset().mockResolvedValue({ FLY10_TIME: 'Top speed is a strength we keep building.' });
     const r = await mkReport(orgB);
     await db.update(reports).set({ coachNotes: { whatISaw: 'secret', restriction: { area: 'knee' } } } as any).where(eq(reports.id, r.id));

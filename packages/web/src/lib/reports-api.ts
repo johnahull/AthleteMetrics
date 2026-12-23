@@ -5,8 +5,8 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CoachNotes } from "@shared/coach-notes";
-import type { StoredResultNotes } from "@shared/result-notes";
-import type { MetricResultNote } from "@/types/report-types";
+import type { ResultNotesPatch, StoredResultNotes } from "@shared/result-notes";
+import type { MetricResultNote, UnratedNote } from "@/types/report-types";
 
 // ============================================================================
 // API Response Types
@@ -165,9 +165,13 @@ export function useUpdateCoachNotes(reportId: string) {
   });
 }
 
-export type ResultNotesChange = Record<string, { text?: string; hidden?: boolean } | null>;
+/** The resolved notes of every metric, as the report data carries them */
+export interface ResolvedNotes {
+  resultNotes: Record<string, MetricResultNote>;
+  unratedNotes: Record<string, UnratedNote>;
+}
 
-async function updateResultNotes(reportId: string, change: ResultNotesChange): Promise<{ stored: StoredResultNotes | null; resultNotes: Record<string, MetricResultNote> }> {
+async function updateResultNotes(reportId: string, change: ResultNotesPatch): Promise<ResolvedNotes & { stored: StoredResultNotes | null }> {
   const response = await fetch(`/api/reports/${reportId}/result-notes`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -188,7 +192,7 @@ async function updateResultNotes(reportId: string, change: ResultNotesChange): P
 export function useUpdateResultNotes(reportId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (change: ResultNotesChange) => updateResultNotes(reportId, change),
+    mutationFn: (change: ResultNotesPatch) => updateResultNotes(reportId, change),
     onSuccess: (data) => {
       queryClient.setQueryData(["/api/reports", reportId], (old: any) => (old ? { ...old, resultNotes: data.stored } : old));
     },

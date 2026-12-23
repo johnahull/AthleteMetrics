@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IndividualReportView } from '../IndividualReportView';
@@ -45,7 +45,7 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; runMedia?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; runMedia?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; unratedNotes?: Record<string, unknown>; stored?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
@@ -72,6 +72,7 @@ function renderWith(
       teamAverages: extra.teamAverages ?? { VERTICAL_JUMP: 24 },
       benchmarkComparisons: extra.benchmarkComparisons ?? {},
       resultNotes: extra.resultNotes,
+      unratedNotes: extra.unratedNotes,
       resultNotesGrowthLine: extra.resultNotesGrowthLine,
     },
   };
@@ -82,7 +83,7 @@ function renderWith(
   } as any);
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <IndividualReportView report={report} />
+      <IndividualReportView report={extra.stored ? { ...report, resultNotes: extra.stored } as Report : report} />
     </QueryClientProvider>,
   );
 }
@@ -135,7 +136,7 @@ describe('IndividualReportView — group comparison columns', () => {
     expect(screen.queryByText('Group Average')).not.toBeInTheDocument();
     expect(screen.queryByText('Percentile')).not.toBeInTheDocument();
     expect(screen.queryByText(/th percentile/)).not.toBeInTheDocument();
-    expect(screen.getByText('Benchmark Comparisons')).toBeInTheDocument();
+    expect(screen.getByText('Benchmarks and notes')).toBeInTheDocument();
   });
 
   it('shows the columns when the key is missing (legacy report)', () => {
@@ -418,7 +419,7 @@ describe('IndividualReportView — result note editing', () => {
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words'));
     expect(fetchMock).toHaveBeenCalledWith('/api/reports/report-1/result-notes', expect.objectContaining({
-      method: 'PATCH', body: JSON.stringify({ VERTICAL_JUMP: { text: 'Coach words', hidden: false } }),
+      method: 'PATCH', body: JSON.stringify({ VERTICAL_JUMP: { text: 'Coach words', hidden: false, band: 'behind' } }),
     }));
     vi.unstubAllGlobals();
   });
@@ -457,6 +458,102 @@ describe('IndividualReportView — result note editing', () => {
     });
     expect(screen.getByTestId('result-chip')).toBeInTheDocument();
     expect(screen.queryByText('Edit note')).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView — notes on metrics without a status', () => {
+  const missed = [{ benchmarkName: 'D1 Jump', benchmarkValue: 30, athleteValue: 27.5, meetsOrExceeds: false, percentageDiff: -8, comparisonOperator: 'gte' }];
+  const as = (role: string) => { authState.value = { user: { role }, userOrganizations: [{ organizationId: 'org-1', role }] }; };
+  const box = () => screen.getByLabelText('Result note for VERTICAL_JUMP') as HTMLTextAreaElement;
+  const entry = (over: Record<string, unknown>) => ({ VERTICAL_JUMP: { text: 'My words', status: null, editedBy: 'u', editedAt: '2026-01-01T00:00:00.000Z', ...over } });
+  const reply = (body: unknown) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => body });
+    vi.stubGlobal('fetch', fetchMock);
+    return () => JSON.parse(fetchMock.mock.calls.find((c) => String(c[0]).includes('result-notes'))![1].body);
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a coach adds a note to a metric with no benchmark; it shows without a chip and can be removed', async () => {
+    as('coach');
+    const sent = reply({ stored: entry({}), resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: 'My words' } } });
+    renderWith({}, undefined, { resultNotes: {} });
+    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
+    expect(box().placeholder).toBe('Write a note about this result');
+    expect(screen.queryByRole('button', { name: 'Remove note' })).not.toBeInTheDocument();
+    fireEvent.change(box(), { target: { value: 'My words' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('My words'));
+    expect(sent()).toEqual({ VERTICAL_JUMP: { text: 'My words', hidden: false, band: null } });
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    expect(box().value).toBe('My words');
+    expect(screen.getByRole('button', { name: 'Remove note' })).toBeInTheDocument();
+    expect(screen.queryByText('Reset to automatic')).not.toBeInTheDocument();
+  });
+
+  it('a reader sees the note, or a dash when there is nothing to show', () => {
+    as('athlete');
+    const { unmount } = renderWith({}, undefined, { resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: 'My words' } } });
+    expect(screen.getByTestId('result-note-text')).toHaveTextContent('My words');
+    expect(screen.queryByRole('button', { name: /note/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('-')).not.toBeInTheDocument();
+    unmount();
+    renderWith({}, undefined, { resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: null, hidden: true } } });
+    expect(screen.getByText('-')).toBeInTheDocument();
+    expect(screen.queryByTestId('result-note')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Meets/Below badge next to an unrated note, and drops it when the metric is hidden', () => {
+    const { unmount } = renderWith({}, undefined, { benchmarkComparisons: { VERTICAL_JUMP: missed }, resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: 'My words' } } });
+    expect(screen.getByText(/Below/)).toBeInTheDocument();
+    unmount();
+    renderWith({}, undefined, { benchmarkComparisons: { VERTICAL_JUMP: missed }, resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: null, hidden: true } } });
+    expect(screen.queryByText(/Below/)).not.toBeInTheDocument();
+    expect(screen.getByText('D1 Jump:')).toBeInTheDocument();
+  });
+
+  it('a stale note is prefilled, so saving it again keeps it', async () => {
+    as('coach');
+    const sent = reply({ stored: entry({}), resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: 'My words' } } });
+    renderWith({}, undefined, { resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: null, stale: true } }, stored: entry({ status: 'near' }) });
+    expect(screen.getByTestId('result-note-stale')).toHaveTextContent(/your note is not shown/);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    expect(box().value).toBe('My words');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByTestId('result-note-stale')).not.toBeInTheDocument());
+    expect(sent()).toEqual({ VERTICAL_JUMP: { text: 'My words', hidden: false, band: null } });
+  });
+
+  it('un-hiding a metric keeps the text that was written before it was hidden', async () => {
+    as('coach');
+    const sent = reply({ stored: entry({ status: 'behind' }), resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'My words', autoNote: 'Auto' } }, unratedNotes: {} });
+    renderWith({}, undefined, {
+      benchmarkComparisons: { VERTICAL_JUMP: missed },
+      resultNotes: { VERTICAL_JUMP: { band: 'behind', note: 'Auto', autoNote: 'Auto', hidden: true } },
+      stored: entry({ status: 'behind', hidden: true }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    expect(box().value).toBe('My words');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not representative of this day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('My words'));
+    // Only the checkbox changed: no text, so the server keeps the status the note was written at
+    expect(sent()).toEqual({ VERTICAL_JUMP: { hidden: false, band: 'behind' } });
+  });
+
+  it('hiding a stale note does not send its old text, so it is not restamped as current', async () => {
+    as('coach');
+    const sent = reply({ stored: entry({ status: 'near', hidden: true }), resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: null, hidden: true } } });
+    renderWith({}, undefined, { resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: null, stale: true } }, stored: entry({ status: 'near' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not representative of this day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent()).toEqual({ VERTICAL_JUMP: { hidden: true, band: null } }));
+  });
+
+  it('counts an unrated note for the growth line', () => {
+    renderWith({}, undefined, { resultNotes: {}, unratedNotes: { VERTICAL_JUMP: { note: 'My words' } }, resultNotesGrowthLine: true });
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
   });
 });
 

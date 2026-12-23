@@ -23,7 +23,7 @@ import { Lock } from "lucide-react";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useToast } from "@/hooks/use-toast";
 import { MetricExplanation } from "@/components/reports/MetricExplanation";
-import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "@/components/reports/MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
 import { sortCodesByGroups, type MetricGroup } from "@shared/metric-order";
@@ -499,7 +499,7 @@ export default function PublicReport() {
                         <TableHead>Best Result</TableHead>
                         {showComparison && <TableHead>{labels.team} Average</TableHead>}
                         {showComparison && <TableHead>Percentile</TableHead>}
-                        <TableHead>Benchmark Comparisons</TableHead>
+                        <TableHead>Benchmarks and notes</TableHead>
                       </TableRow>
                     </TableHeader>
                     {groupedCodes(Object.keys(athlete.measurements), metricGroups).map((g) => (
@@ -511,6 +511,7 @@ export default function PublicReport() {
                         const teamAverage = athlete.teamAverages?.[metricCode];
                         const benchmarks = athlete.benchmarkComparisons?.[metricCode] || [];
                         const resultNote = athlete.resultNotes?.[metricCode];
+                        const unratedNote = athlete.unratedNotes?.[metricCode];
                         const metricLabel = metricLabels[metricCode] || metricCode;
                         const unit = metricUnits[metricCode] || '';
 
@@ -548,47 +549,44 @@ export default function PublicReport() {
                               </TableCell>
                             )}
                             <TableCell>
-                              {benchmarks.length > 0 ? (
-                                <div className="space-y-2">
-                                  <ResultNote result={resultNote} />
-                                  {benchmarks.map((b: any, idx: number) => (
-                                    <div key={idx}>
-                                      {b.tierName ? (
-                                        <div className="flex items-center gap-2">
-                                          <span className="text-sm font-medium">{b.tierGroupName || b.benchmarkName}:</span>
-                                          <TierBadge
-                                            tierName={b.tierName}
-                                            tierColor={b.tierColor || 'gray'}
-                                            tierOrder={b.tierOrder}
-                                            nextTierName={b.nextTierName}
-                                            distanceToNextTier={b.distanceToNextTier}
-                                            unit={unit}
-                                            format={metricFormats?.[metricCode]}
-                                            showProgress={true}
-                                          />
-                                        </div>
-                                      ) : (
-                                        <div className="text-sm">
-                                          <span className="font-medium">{b.benchmarkName}:</span>{" "}
-                                          {isFly10Metric(metricCode)
-                                            ? formatFly10Dual(b.benchmarkValue)
-                                            : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
-                                          {!resultNote && (
-                                            <Badge
-                                              variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                              className="ml-2"
-                                            >
-                                              {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                            </Badge>
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                "-"
-                              )}
+                              <div className="space-y-2">
+                                <ResultNote result={resultNote} unrated={unratedNote} />
+                                {benchmarks.map((b: any, idx: number) => (
+                                  <div key={idx}>
+                                    {b.tierName ? (
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-sm font-medium">{b.tierGroupName || b.benchmarkName}:</span>
+                                        <TierBadge
+                                          tierName={b.tierName}
+                                          tierColor={b.tierColor || 'gray'}
+                                          tierOrder={b.tierOrder}
+                                          nextTierName={b.nextTierName}
+                                          distanceToNextTier={b.distanceToNextTier}
+                                          unit={unit}
+                                          format={metricFormats?.[metricCode]}
+                                          showProgress={true}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <div className="text-sm">
+                                        <span className="font-medium">{b.benchmarkName}:</span>{" "}
+                                        {isFly10Metric(metricCode)
+                                          ? formatFly10Dual(b.benchmarkValue)
+                                          : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
+                                        {!resultNote && !unratedNote?.hidden && (
+                                          <Badge
+                                            variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                            className="ml-2"
+                                          >
+                                            {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                          </Badge>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                                {benchmarks.length === 0 && !hasResultNote({ result: resultNote, unrated: unratedNote }) && "-"}
+                              </div>
                             </TableCell>
                           </TableRow>
                         );

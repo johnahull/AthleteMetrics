@@ -86,6 +86,11 @@ describe('buildBenchmarkRows', () => {
     DASH_10YD: [tier('Varsity', 2, 'blue')],
   };
 
+  it('prints no Yes/No verdict for a metric marked not representative', () => {
+    const { singleRows } = buildBenchmarkRows({ benchmarkComparisons: { BODY_WEIGHT: [single] }, labels, units, durationText, hidden: new Set(['BODY_WEIGHT']) });
+    expect((singleRows[0] as any[])[4]).toBe('-');
+  });
+
   it('groups tier and single rows with headings and aligned color array', () => {
     const { tierRows, tierColors, singleRows } = buildBenchmarkRows({
       benchmarkComparisons, labels, units, durationText, metricGroups: groups,
@@ -220,6 +225,14 @@ describe('buildMeasurementRows result notes', () => {
       resultNotes: { DASH_10YD: { band: 'behind', note: 'auto', hidden: true } },
     });
     expect(rows).toEqual([['10 yd', '1.70 s']]);
+  });
+
+  it('prints an unrated note under the label without a chip; nothing when hidden or empty', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.7, DASH_20YD: 2.9, JUMP_CMJ_HOH: 20 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+      unratedNotes: { DASH_10YD: { note: 'Smooth and tall today.' }, DASH_20YD: { note: null, hidden: true }, JUMP_CMJ_HOH: { note: null, stale: true } },
+    });
+    expect(rows.map((r) => r[0])).toEqual(['10 yd\nSmooth and tall today.', '20 yd', labels.JUMP_CMJ_HOH ?? 'JUMP_CMJ_HOH']);
   });
 
   it('ignores resultNotes when absent', () => {
