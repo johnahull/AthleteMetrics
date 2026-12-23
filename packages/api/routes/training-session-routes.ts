@@ -21,7 +21,7 @@ import { sessionCancelSchema, sessionCreateSchema, sessionDateSchema, sessionLoc
 const uuid = z.string().uuid();
 
 /** Signed in, and a coach of the organization that owns the row in the URL, which has Sessions on */
-const coachOf = (organizationOf: (id: string) => string | Promise<string | undefined>) => [
+export const coachOf = (organizationOf: (id: string) => string | Promise<string | undefined>) => [
   requireAuth,
   requireSessionsEnabled(async (req: Request) => {
     const id = uuid.safeParse(req.params.id);

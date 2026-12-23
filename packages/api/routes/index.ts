@@ -47,6 +47,7 @@ import { registerAthleteNoteRoutes } from "./athlete-note-routes";
 import { registerApiTokenRoutes } from "./api-token-routes";
 import { registerSessionSettingsRoutes } from "./session-settings-routes";
 import { registerTrainingSessionRoutes } from "./training-session-routes";
+import { registerTrainingProgramRoutes } from "./training-program-routes";
 import { registerSessionRosterRoutes } from "./session-roster-routes";
 import { registerSessionCancelLinkRoutes } from "./session-cancel-link-routes";
 import { registerSessionAthleteRoutes } from "./session-athlete-routes";
@@ -241,9 +242,10 @@ export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimit
   registerMcpRoutes(app);
   registerAthleteFormReviewRoutes(app, { uploadLimiter });
 
-  // Session schedule: organization settings, coach sessions and locations, roster and check-in, pause / waivers / safety info (AM-FEAT-038)
+  // Session schedule: organization settings, coach sessions and locations, programs, roster and check-in, pause / waivers / safety info (AM-FEAT-038)
   registerSessionSettingsRoutes(app);
   registerTrainingSessionRoutes(app);
+  registerTrainingProgramRoutes(app);
   registerSessionRosterRoutes(app);
   registerSessionCancelLinkRoutes(app);
   registerSessionAthleteRoutes(app);

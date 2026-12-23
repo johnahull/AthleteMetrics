@@ -138,6 +138,9 @@ const EvalTemplateEdit = React.lazy(() => import("./pages/eval-template-edit"));
 const MyEvents = React.lazy(() => import("./pages/my-events"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
 const SessionRoster = React.lazy(() => import("./pages/session-roster"));
+const Programs = React.lazy(() => import("./pages/programs"));
+const ProgramDetail = React.lazy(() => import("./pages/program-detail"));
+const ProgramEdit = React.lazy(() => import("./pages/program-edit"));
 const SessionEdit = React.lazy(() => import("./pages/session-edit"));
 const EventNew = React.lazy(() => import("./pages/event-new"));
 const EventEdit = React.lazy(() => import("./pages/event-edit"));
@@ -635,6 +638,26 @@ function Router() {
       <Route path="/sessions">
         <RouteWrapper loadingText="Loading Sessions...">
           <Sessions />
+        </RouteWrapper>
+      </Route>
+      <Route path="/programs/new">
+        <RouteWrapper loadingText="Loading Program...">
+          <ProgramEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/programs/:id/edit">
+        <RouteWrapper loadingText="Loading Program...">
+          <ProgramEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/programs/:id">
+        <RouteWrapper loadingText="Loading Program...">
+          <ProgramDetail />
+        </RouteWrapper>
+      </Route>
+      <Route path="/programs">
+        <RouteWrapper loadingText="Loading Programs...">
+          <Programs />
         </RouteWrapper>
       </Route>
       {/* Component test pages (development) */}

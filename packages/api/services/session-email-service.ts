@@ -17,7 +17,7 @@ import crypto from "crypto";
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { db } from "../db";
 import {
-  organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingSessions,
+  organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingPrograms, trainingSessions,
   userOrganizations, users,
 } from "@shared/schema";
 import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "@shared/coppa-utils";
@@ -30,7 +30,7 @@ import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
 import { firstVerifiedAddress } from "./verified-address";
 
-type FamilyEmailKind = "booked" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
+type FamilyEmailKind = "booked" | "enrolled" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
 type Recipient = "parent" | "athlete" | "coach";
 /** What a change replaced; the instants are left out when only the address of a location changed */
 interface Earlier { startsAt?: string; endsAt?: string; address: string }
@@ -164,10 +164,11 @@ async function newCancelLink(bookingId: string, emailId: string): Promise<string
 async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null): Promise<SessionEmailContent | null> {
   const { to, bookingIds, earlier, note } = mail.payload as Payload;
   const now = new Date();
-  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address })
+  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, program: trainingPrograms.name })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
+    .leftJoin(trainingPrograms, eq(trainingPrograms.id, trainingSessions.programId))
     .where(and(inArray(sessionBookings.id, bookingIds), eq(sessionBookings.athleteId, athlete.id)))
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
   const timesDiffer = (s: typeof trainingSessions.$inferSelect) =>
@@ -176,13 +177,13 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
   const items = bookings.filter(({ status, session: s, address }) => {
     const booked = status === "active" && s.status === "published";
-    if (mail.kind === "booked") return booked && s.startsAt > now;
+    if (mail.kind === "booked" || mail.kind === "enrolled") return booked && s.startsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address);
     return !bookedAgain.has(s.id);
   });
   if (items.length === 0) return null;
 
-  const [{ id: bookingId, session, address }] = items;
+  const [{ id: bookingId, session, address, program }] = items;
   const when = (s: typeof session) => sessionTimeText(s.startsAt, s.endsAt, timeZone);
   const subject = (title: string) => {
     const date = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(session.startsAt);
@@ -192,15 +193,29 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
 
+  const waiverLines = async () => (waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id)
+    ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []);
+
   switch (mail.kind) {
-    case "booked": {
-      const needsWaiver = !!waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id);
+    case "booked":
       return {
         subject: subject("Booked"),
         lines: [
           parent ? "Your athlete is booked:" : "You are booked:", ...list, address,
-          ...(needsWaiver ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []),
+          ...(await waiverLines()),
           "Can't make it?", { label: "Cancel here", url: await newCancelLink(bookingId, mail.id) }, footer,
+        ],
+      };
+    case "enrolled": { // G6: every date with its own link
+      const dates: SessionEmailContent["lines"] = [];
+      for (const i of items) {
+        dates.push(`${when(i.session)}, ${i.address}`, { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await newCancelLink(i.id, mail.id) });
+      }
+      return {
+        subject: `Enrolled: ${program}, ${items.length === 1 ? "1 session" : `${items.length} sessions`}`,
+        lines: [
+          `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`, ...(await waiverLines()),
+          "Can't make a date? Cancel only that one with its link.", ...dates, footer,
         ],
       };
     }

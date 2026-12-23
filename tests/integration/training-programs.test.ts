@@ -1,0 +1,678 @@
+/**
+ * Integration tests: programs, create and enroll (AM-FEAT-038, PR 9; requirements G1-G7, G11-G13, B5, B11, B13, M6, M9).
+ *
+ * The email sender is always mocked. Only Date is faked, so the 2027 dates never expire.
+ *
+ * Run: npm run test:integration -- tests/integration/training-programs.test.ts
+ */
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
+process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import crypto from 'crypto';
+import bcrypt from 'bcrypt';
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
+import {
+  auditLogs, emailVerificationTokens, organizations, parentalConsents, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
+  sessionLocations, sessionSeries, sessionSettings, sessionStandingSpots, trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
+} from '@shared/schema';
+import type { EnrollmentPlan } from '@shared/training-programs';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { purgeTestRows } from '../helpers/purge-test-rows';
+import { emailService } from '../../packages/api/services/email-service';
+import { coppaService } from '../../packages/api/services/coppa-service';
+import { bookAthlete } from '../../packages/api/services/session-booking-service';
+import { sendNextSessionEmail } from '../../packages/api/services/session-email-service';
+import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
+
+vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
+
+import { registerRoutes } from '../../packages/api/routes';
+
+const PREFIX = 'pr9prog_';
+const PASSWORD = 'CoachPassword1!';
+const NOW = '2027-01-04T15:00:00Z'; // a Monday, 9:00 in Chicago
+const PARENT = 'pr9parent@example.com';
+const uid = () => crypto.randomBytes(4).toString('hex');
+
+let app: Express;
+let hash: string;
+const orgIds: string[] = [];
+const userIds: string[] = [];
+let org: string;
+let otherOrg: string;
+let location: string;
+const u: Record<string, any> = {};
+const cookies: Record<string, string> = {};
+
+const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
+  const [row] = await db.insert(users).values({
+    birthDate: '1990-01-01', username: `${PREFIX}${tag}_${uid()}`, firstName: `First${tag}`, lastName: `Last${tag}`, fullName: `First${tag} Last${tag}`,
+    emails: [`pr9${tag}@example.com`], password: hash, isEmailVerified: true, isSiteAdmin: false, ...extra,
+  } as any).returning();
+  userIds.push(row.id);
+  for (const email of row.emails ?? []) {
+    await db.insert(emailVerificationTokens).values({ userId: row.id, email, token: crypto.randomUUID(), isUsed: true, expiresAt: new Date('2027-01-01') });
+  }
+  return row;
+};
+const mkOrg = async (label: string) => {
+  const [row] = await db.insert(organizations).values({ name: `${PREFIX}${label}_${uid()}`, isActive: true } as any).returning({ id: organizations.id });
+  orgIds.push(row.id);
+  return row.id;
+};
+const join = (userId: string, organizationId: string, role: string) => db.insert(userOrganizations).values({ userId, organizationId, role } as any);
+/** 15 years old with a verified parent email, unless told otherwise */
+const mkAthlete = async (tag: string, extra: Record<string, unknown> = {}, organizationId = org) => {
+  const athlete = await mkUser(tag, { birthDate: '2011-05-01', parentEmail: PARENT, ...extra });
+  await join(athlete.id, organizationId, 'athlete');
+  return athlete;
+};
+/** Sessions end after a day, so everyone signs in again */
+const travel = (now: string) => { vi.setSystemTime(new Date(now)); for (const id of Object.keys(cookies)) delete cookies[id]; };
+const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) => {
+  if (!cookies[who.id]) {
+    const res = await request(app).post('/api/auth/login').send({ username: who.username, password: PASSWORD });
+    if (res.status !== 200) throw new Error(`login failed (${res.status})`);
+    cookies[who.id] = res.headers['set-cookie'][0] as string;
+  }
+  return request(app)[method](url).set('Cookie', cookies[who.id]).send(body);
+};
+
+// Tuesday and Thursday, 17:00 to 18:00
+const TUE = { dayOfWeek: 2, startTime: '17:00', endTime: '18:00', spots: 2 };
+const THU = { ...TUE, dayOfWeek: 4 };
+const programInput = (over: object = {}) => ({
+  name: 'Founding 8-Week', weeks: 3, ageGroup: 'youth', shownPublicly: false, publish: true,
+  weeklyTimes: [TUE, THU].map((t) => ({ ...t, locationId: location })), ...over,
+});
+const create = (over: object = {}, who = u.coach) => send(who, 'post', `/api/organizations/${org}/programs`, programInput(over));
+const mkProgram = async (over: object = {}) => {
+  const res = await create(over);
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return { ...res.body, tue: res.body.weeklyTimes[0]?.id, thu: res.body.weeklyTimes[1]?.id };
+};
+const get = async (program: any) => (await send(u.coach, 'get', `/api/programs/${program.id}`)).body;
+/** The first Tuesday is January 5, the last one January 19; the end is January 25 */
+const wish = (program: any, athlete: any, over: object = {}) => ({ athleteId: athlete.id, startDate: '2027-01-04', weeklyTimeIds: [program.tue], ...over });
+const preview = (program: any, athlete: any, over: object = {}, who = u.coach) => send(who, 'post', `/api/programs/${program.id}/enrollments/preview`, wish(program, athlete, over));
+const plan = async (program: any, athlete: any, over: object = {}): Promise<EnrollmentPlan> => {
+  const res = await preview(program, athlete, over);
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+};
+const save = (program: any, athlete: any, planId: string, over: object = {}, fullDates: object = {}, who = u.coach) =>
+  send(who, 'post', `/api/programs/${program.id}/enrollments`, { ...wish(program, athlete, over), planId, fullDates });
+const enroll = async (program: any, athlete: any, over: object = {}, fullDates: object = {}) => {
+  const res = await save(program, athlete, (await plan(program, athlete, over)).planId, over, fullDates);
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body.id as string;
+};
+const list = (p: EnrollmentPlan) => p.dates.map((d) => `${d.sessionDate} ${d.status}`);
+const sessionsOf = (program: any) => db.select().from(trainingSessions).where(eq(trainingSessions.programId, program.id)).orderBy(asc(trainingSessions.sessionDate));
+const bookingsOf = async (athlete: any) => (await db.select({ booking: sessionBookings, date: trainingSessions.sessionDate })
+  .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
+  .where(eq(sessionBookings.athleteId, athlete.id)).orderBy(asc(trainingSessions.startsAt))).map(({ booking, date }) => ({ ...booking, date }));
+const activeDates = async (athlete: any) => (await bookingsOf(athlete)).filter((b) => b.status === 'active').map((b) => b.date);
+const enrollmentsOf = (athlete: any) => db.select().from(programEnrollments).where(eq(programEnrollments.athleteId, athlete.id)).orderBy(asc(programEnrollments.startDate));
+const spotsOf = (athlete: any) => db.select().from(sessionStandingSpots).where(eq(sessionStandingSpots.athleteId, athlete.id)).orderBy(asc(sessionStandingSpots.fromDate));
+const queued = () => db.select().from(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds));
+const nothingSaved = async (program: any, athlete: any) => {
+  expect(await enrollmentsOf(athlete)).toEqual([]);
+  expect(await spotsOf(athlete)).toEqual([]);
+  expect((await bookingsOf(athlete)).filter((b) => b.enrollmentId)).toEqual([]);
+  expect(await queued()).toEqual([]);
+};
+/** Another athlete takes the two spots of every Tuesday */
+const fillTuesdays = async (program: any) => { for (const tag of ['f1', 'f2']) await enroll(program, await mkAthlete(tag)); await db.delete(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds)); };
+
+const sender = vi.spyOn(emailService, 'sendSessionEmail');
+const deliver = async () => {
+  sender.mockClear();
+  while (await sendNextSessionEmail());
+  return sender.mock.calls.map(([to, { subject, lines }]) => ({
+    to, subject, text: lines.map((l) => (typeof l === 'string' ? l : `[${l.label}]`)).join('\n'), links: lines.flatMap((l) => (typeof l === 'string' ? [] : [l])),
+  }));
+};
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
+  hash = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
+  app = express();
+  app.use(express.json());
+  await registerRoutes(app);
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) }); // after registerRoutes, see session-emails.test.ts
+  org = await mkOrg('org');
+  otherOrg = await mkOrg('other');
+  for (const tag of ['coach', 'orgadmin', 'othercoach']) u[tag] = await mkUser(tag);
+  await join(u.coach.id, org, 'coach');
+  await join(u.orgadmin.id, org, 'org_admin');
+  await join(u.othercoach.id, otherOrg, 'coach');
+  u.parent = await mkUser('parent');
+});
+
+beforeEach(async () => {
+  travel(NOW);
+  vi.stubEnv('APP_URL', 'https://app.example.com');
+  sender.mockReset().mockResolvedValue(true);
+  for (const table of [
+    sessionEmailOutbox, sessionHistory, sessionBookings, sessionStandingSpots, programEnrollments, trainingSessions, sessionSeries, trainingPrograms,
+    sessionLocations, sessionAthleteSettings, waiverRecords, sessionSettings,
+  ]) await db.delete(table).where(inArray(table.organizationId, orgIds));
+  for (const organizationId of orgIds) {
+    await db.insert(sessionSettings).values({ organizationId, sessionsEnabled: true, timeZone: 'America/Chicago', waiverUrl: 'https://waiver.example.com/sign' });
+  }
+  location = (await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Austin', address: '1 Track Rd' }).returning())[0].id;
+});
+
+afterAll(async () => {
+  vi.useRealTimers();
+  await db.delete(auditLogs).where(inArray(auditLogs.userId, userIds));
+  await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds, orgIds });
+});
+
+describe('programs (G1, M1, M6, M9)', () => {
+  it('a coach creates one with weekly times; no dates exist until someone is enrolled', async () => {
+    const program = await mkProgram({ publish: false });
+    expect(program).toMatchObject({
+      name: 'Founding 8-Week', weeks: 3, ageGroup: 'youth', shownPublicly: false, status: 'draft', enrolledCount: 0, everEnrolled: false, timeZone: 'America/Chicago',
+      weeklyTimes: [{ dayOfWeek: 2, startTime: '17:00', endTime: '18:00', spots: 2, location: { publicArea: 'Austin' } }, { dayOfWeek: 4 }],
+    });
+    expect(await sessionsOf(program)).toEqual([]);
+    expect((await send(u.orgadmin, 'get', `/api/organizations/${org}/programs`)).body).toMatchObject([{ id: program.id }]);
+    expect(await db.select().from(sessionHistory).where(eq(sessionHistory.entityId, program.id))).toMatchObject([{ entityType: 'program', action: 'created', actorId: u.coach.id }]);
+  });
+
+  it('refuses a location that is retired or of another organization', async () => {
+    const [foreign] = await db.insert(sessionLocations).values({ organizationId: otherOrg, publicArea: 'X', address: 'Y' }).returning();
+    expect((await create({ weeklyTimes: [{ ...TUE, locationId: foreign.id }] })).status).toBe(400);
+    await db.update(sessionLocations).set({ retiredAt: new Date() }).where(eq(sessionLocations.id, location));
+    expect((await create()).status).toBe(400);
+  });
+
+  it('everything can change until the first enrollment; then length, group and weekly times are fixed', async () => {
+    const program = await mkProgram({ publish: false });
+    const put = async (over: object) => send(u.coach, 'put', `/api/programs/${program.id}`, { ...programInput({ publish: false, ...over }), updatedAt: (await get(program)).updatedAt });
+    const edited = await put({ name: 'Speed', weeks: 2, ageGroup: 'adult', weeklyTimes: [{ ...TUE, dayOfWeek: 1, locationId: location }], publish: true });
+    expect(edited.body).toMatchObject({ name: 'Speed', weeks: 2, ageGroup: 'adult', status: 'published', weeklyTimes: [{ dayOfWeek: 1 }] });
+    expect((await put({})).body).toMatchObject({ weeks: 3, status: 'published' });
+
+    const changed = await get(program);
+    await enroll({ ...program, tue: changed.weeklyTimes[0].id }, await mkAthlete('first'));
+    for (const over of [{ weeks: 4 }, { ageGroup: 'adult' }, { weeklyTimes: [{ ...TUE, locationId: location }] }]) expect((await put(over)).status, JSON.stringify(over)).toBe(409);
+    expect((await put({ name: 'Renamed' })).body).toMatchObject({ name: 'Renamed', everEnrolled: true, weeklyTimes: changed.weeklyTimes });
+  });
+
+  it('a new name or public mark reaches the dates to come, but not a date the coach renamed or one that ended', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('shown'));
+    const [first, second] = await sessionsOf(program);
+    await db.update(trainingSessions).set({ name: 'Special day' }).where(eq(trainingSessions.id, second.id));
+    travel('2027-01-06T15:00:00Z');
+    const { updatedAt } = await get(program);
+    expect((await send(u.coach, 'put', `/api/programs/${program.id}`, { ...programInput({ name: 'New name', shownPublicly: true, publish: false }), updatedAt })).status).toBe(200);
+    expect((await sessionsOf(program)).map((s) => [s.name, s.hidden])).toEqual([['Founding 8-Week', true], ['Special day', false], ['New name', false]]);
+    expect(first.hidden).toBe(true);
+  });
+
+  it('refuses a save over someone else\'s change', async () => {
+    const program = await mkProgram();
+    const res = await send(u.coach, 'put', `/api/programs/${program.id}`, { ...programInput(), updatedAt: '2026-01-01T00:00:00.000Z' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('stale');
+  });
+
+  it('M6: deleted only when nobody was ever enrolled; otherwise retired, which takes no new athletes and keeps the dates', async () => {
+    const empty = await mkProgram();
+    expect((await send(u.coach, 'delete', `/api/programs/${empty.id}`)).status).toBe(200);
+    expect((await send(u.coach, 'get', `/api/programs/${empty.id}`)).status).toBe(404);
+
+    const program = await mkProgram();
+    const athlete = await mkAthlete('kept');
+    await enroll(program, athlete);
+    expect((await send(u.coach, 'delete', `/api/programs/${program.id}`)).status).toBe(409);
+    expect((await send(u.coach, 'post', `/api/programs/${program.id}/retire`)).body.status).toBe('retired');
+    expect((await send(u.coach, 'post', `/api/programs/${program.id}/retire`)).status).toBe(409);
+    expect(await activeDates(athlete)).toHaveLength(3);
+    expect((await preview(program, await mkAthlete('late'))).status).toBe(409);
+  });
+
+  it('a program whose only athlete was deleted has dates, so it is not deleted either', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('erased');
+    await enroll(program, athlete);
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, athlete.id));
+    await db.delete(users).where(eq(users.id, athlete.id));
+    expect((await send(u.coach, 'delete', `/api/programs/${program.id}`)).status).toBe(409);
+  });
+
+  it('a draft takes no enrollment (G3) and is not retired', async () => {
+    const program = await mkProgram({ publish: false });
+    expect((await preview(program, await mkAthlete('early'))).status).toBe(409);
+    expect((await send(u.coach, 'post', `/api/programs/${program.id}/retire`)).status).toBe(409);
+  });
+});
+
+describe('access', () => {
+  it('coaches of the program\'s organization only, and only with Sessions on', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('nosy');
+    await enroll(program, athlete);
+    const { planId } = await plan(program, await mkAthlete('next'));
+    const calls = (who: any) => [
+      send(who, 'get', `/api/organizations/${org}/programs`), create({}, who), send(who, 'get', `/api/programs/${program.id}`),
+      send(who, 'put', `/api/programs/${program.id}`, {}), send(who, 'delete', `/api/programs/${program.id}`), send(who, 'post', `/api/programs/${program.id}/retire`),
+      preview(program, athlete, {}, who), save(program, athlete, planId, {}, {}, who),
+    ];
+    for (const who of [u.othercoach, athlete]) {
+      await send(who, 'get', '/api/auth/me'); // signs in once
+      for (const res of await Promise.all(calls(who))) expect(res.status).toBe(404);
+    }
+    await db.update(sessionSettings).set({ sessionsEnabled: false }).where(eq(sessionSettings.organizationId, org));
+    for (const res of await Promise.all(calls(u.coach))) expect(res.status).toBe(404);
+  });
+});
+
+describe('enroll (G2, G3, G11, G12)', () => {
+  it('places the athlete on every date from the start up to, not including, start plus N weeks', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('mid');
+    const over = { startDate: '2027-01-06', weeklyTimeIds: [program.tue, program.thu] }; // a Wednesday
+    const p = await plan(program, athlete, over);
+    expect(p).toMatchObject({ endDate: '2027-01-27', warnings: [], otherPrograms: [], missingWaiver: true });
+    expect(list(p)).toEqual(['2027-01-07', '2027-01-12', '2027-01-14', '2027-01-19', '2027-01-21', '2027-01-26'].map((d) => `${d} book`));
+    expect(await sessionsOf(program)).toEqual([]); // a preview writes nothing
+
+    const id = await enroll(program, athlete, over);
+    expect(await activeDates(athlete)).toEqual(p.dates.map((d) => d.sessionDate));
+    expect((await bookingsOf(athlete)).every((b) => b.enrollmentId === id && b.bookedBy === u.coach.id)).toBe(true);
+    for (const s of await sessionsOf(program)) {
+      expect(s).toMatchObject({ name: 'Founding 8-Week', ageGroup: 'youth', status: 'published', bookingMode: 'coach_assigned', hidden: true, spots: 2, timeZone: 'America/Chicago' });
+    }
+    expect((await spotsOf(athlete)).map((s) => [s.seriesId, s.fromDate, s.toDate]).sort()).toEqual([[program.tue, '2027-01-06', null], [program.thu, '2027-01-06', null]].sort());
+    expect(await get(program)).toMatchObject({
+      enrolledCount: 1, everEnrolled: true,
+      enrollments: [{ athleteId: athlete.id, name: 'Firstmid Lastmid', startDate: '2027-01-06', endDate: '2027-01-27', endedOn: null, current: true }],
+    });
+    expect((await get(program)).enrollments[0].weeklyTimeIds.sort()).toEqual([program.tue, program.thu].sort());
+  });
+
+  it('a second athlete uses the same dates and adds the missing ones', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('one'));
+    await enroll(program, await mkAthlete('two'), { startDate: '2027-01-11' });
+    expect((await sessionsOf(program)).map((s) => s.sessionDate)).toEqual(['2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26']);
+  });
+
+  it('two coaches enroll at the same moment: each date exists once', async () => {
+    const program = await mkProgram();
+    const pair = [await mkAthlete('p1'), await mkAthlete('p2')];
+    const plans = await Promise.all(pair.map((a) => plan(program, a)));
+    const results = await Promise.all(pair.map((a, i) => save(program, a, plans[i].planId)));
+    expect(results.map((r) => r.status)).toEqual([201, 201]);
+    expect(await sessionsOf(program)).toHaveLength(3);
+  });
+
+  it('skips and lists past and cancelled dates, and never creates a moved or cancelled one again', async () => {
+    const program = await mkProgram({ weeks: 4 });
+    await enroll(program, await mkAthlete('before'));
+    const sessions = await sessionsOf(program);
+    expect((await send(u.coach, 'post', `/api/sessions/${sessions[1].id}/cancel`, {})).status).toBe(200);
+    const view = (await send(u.coach, 'get', `/api/sessions/${sessions[2].id}`)).body;
+    const { name, focus, ageGroup, startTime, endTime, spots, bookingMode, hidden, updatedAt } = view;
+    expect((await send(u.coach, 'put', `/api/sessions/${view.id}`, {
+      name, focus, ageGroup, startTime, endTime, spots, bookingMode, hidden, updatedAt, locationId: location, sessionDate: '2027-01-20', publish: false,
+    })).status).toBe(200);
+    travel('2027-01-05T23:30:00Z'); // Tuesday 17:30, the first date has started
+    const late = await mkAthlete('late');
+    expect(list(await plan(program, late))).toEqual(['2027-01-05 past', '2027-01-12 cancelled', '2027-01-20 book', '2027-01-26 book']);
+    await enroll(program, late);
+    expect(await activeDates(late)).toEqual(['2027-01-20', '2027-01-26']);
+    expect(await sessionsOf(program)).toHaveLength(4);
+  });
+
+  it('a start date in the past skips those dates without creating them', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('retro');
+    const over = { startDate: '2026-12-28' };
+    expect(list(await plan(program, athlete, over))).toEqual(['2026-12-29 past', '2027-01-05 book', '2027-01-12 book']);
+    await enroll(program, athlete, over);
+    expect(await sessionsOf(program)).toHaveLength(2);
+    expect((await preview(program, await mkAthlete('allpast'), { startDate: '2026-11-02' })).body.code).toBe('no_dates');
+  });
+
+  it('a date the coach had already added the athlete to joins the enrollment', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('starter'));
+    const athlete = await mkAthlete('trial');
+    const [first] = await sessionsOf(program);
+    await db.transaction((tx) => bookAthlete(tx, { sessionId: first.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
+    expect(list(await plan(program, athlete))[0]).toBe('2027-01-05 already_booked');
+    const id = await enroll(program, athlete);
+    const bookings = await bookingsOf(athlete);
+    expect(bookings).toHaveLength(3);
+    expect(bookings.every((b) => b.enrollmentId === id)).toBe(true);
+  });
+
+  it('refuses weekly times that are not of this program and a person who is not a member', async () => {
+    const [program, other] = [await mkProgram(), await mkProgram({ name: 'Other' })];
+    expect((await preview(program, await mkAthlete('mix'), { weeklyTimeIds: [other.tue] })).status).toBe(400);
+    expect((await preview(program, u.othercoach)).status).toBe(404);
+  });
+
+  it('G12: a program date cannot be opened, and a family cannot book one (G7)', async () => {
+    const program = await mkProgram({ shownPublicly: true });
+    const athlete = await mkAthlete('family');
+    await enroll(program, await mkAthlete('someone'));
+    const [first] = await sessionsOf(program);
+    expect(first.hidden).toBe(false);
+    await expect(db.transaction((tx) => bookAthlete(tx, { sessionId: first.id, athleteId: athlete.id, actor: { type: 'family', id: athlete.id } }))).rejects.toMatchObject({ code: 'coach_assigned' });
+    const s = (await send(u.coach, 'get', `/api/sessions/${first.id}`)).body;
+    const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, hidden, updatedAt } = s;
+    expect((await send(u.coach, 'put', `/api/sessions/${first.id}`, { name, focus, ageGroup, sessionDate, startTime, endTime, spots, hidden, updatedAt, locationId: location, bookingMode: 'open', publish: false })).status).toBe(409);
+  });
+});
+
+describe('full dates (G4)', () => {
+  it('nothing is saved until each full date is resolved', async () => {
+    const program = await mkProgram();
+    await fillTuesdays(program);
+    const athlete = await mkAthlete('third');
+    const p = await plan(program, athlete);
+    expect(list(p)).toEqual(['2027-01-05 full', '2027-01-12 full', '2027-01-19 full']);
+    expect(p.dates[0].alternatives).toMatchObject([{ weeklyTimeId: program.thu, sessionDate: '2027-01-07', status: 'book' }]);
+    const res = await save(program, athlete, p.planId, {}, { [p.dates[0].key]: 'add', [p.dates[1].key]: 'skip' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('unresolved');
+    await nothingSaved(program, athlete);
+
+    const id = await enroll(program, athlete, {}, { [p.dates[0].key]: 'add', [p.dates[1].key]: 'skip', [p.dates[2].key]: program.thu });
+    const bookings = await bookingsOf(athlete);
+    expect(bookings.map((b) => [b.date, b.overrides, b.enrollmentId])).toEqual([['2027-01-05', ['over_capacity'], id], ['2027-01-21', [], id]]);
+    expect((await enrollmentsOf(athlete))[0].overrides).toEqual(['over_capacity']);
+    expect((await spotsOf(athlete)).map((s) => s.seriesId)).toEqual([program.tue]);
+  });
+
+  it('another time must be one that was offered', async () => {
+    const program = await mkProgram();
+    await fillTuesdays(program);
+    const athlete = await mkAthlete('wrong');
+    const p = await plan(program, athlete);
+    const answers = Object.fromEntries(p.dates.map((d) => [d.key, 'skip']));
+    expect((await save(program, athlete, p.planId, {}, { ...answers, [p.dates[0].key]: program.tue })).status).toBe(400);
+    expect((await save(program, athlete, p.planId, {}, answers)).body.code).toBe('no_dates'); // all skipped
+    await nothingSaved(program, athlete);
+  });
+
+  it('a spot taken since the preview: nothing is written and the new list comes back', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('a'));
+    const athlete = await mkAthlete('slow');
+    const seen = await plan(program, athlete);
+    const [first] = await sessionsOf(program);
+    const quick = await mkAthlete('quick');
+    await db.transaction((tx) => bookAthlete(tx, { sessionId: first.id, athleteId: quick.id, actor: { type: 'coach', id: u.coach.id } }));
+    await db.delete(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds));
+    const res = await save(program, athlete, seen.planId);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('plan_changed');
+    expect(list(res.body.plan)).toEqual(['2027-01-05 full', '2027-01-12 book', '2027-01-19 book']);
+    await nothingSaved(program, athlete);
+    expect((await save(program, athlete, res.body.plan.planId, {}, { [res.body.plan.dates[0].key]: 'add' })).status).toBe(201);
+  });
+
+  it('two enrollments race for the last spot of a date: one is saved, the other sees the new list', async () => {
+    const program = await mkProgram({ weeklyTimes: [{ ...TUE, spots: 1, locationId: location }] });
+    const pair = [await mkAthlete('r1'), await mkAthlete('r2')];
+    const plans = await Promise.all(pair.map((a) => plan(program, a)));
+    const results = await Promise.all(pair.map((a, i) => save(program, a, plans[i].planId)));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(results.find((r) => r.status === 409)!.body.code).toBe('plan_changed');
+  });
+
+  it('a plan made for another athlete or start date is refused', async () => {
+    const program = await mkProgram();
+    const { planId } = await plan(program, await mkAthlete('x1'));
+    expect((await save(program, await mkAthlete('x2'), planId)).body.code).toBe('plan_changed');
+  });
+});
+
+describe('who can be enrolled (G5, B13)', () => {
+  it('a pause and a missing parent email are warnings; they are stored', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('paused', { parentEmail: null });
+    const clear = await plan(program, athlete);
+    await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: athlete.id, pausedAt: new Date() });
+    expect((await save(program, athlete, clear.planId)).body.code).toBe('plan_changed'); // the coach never saw the pause
+    expect((await plan(program, athlete)).warnings).toEqual(['paused', 'no_parent_email']);
+    await enroll(program, athlete);
+    expect((await enrollmentsOf(athlete))[0].overrides).toEqual(['paused', 'no_parent_email']);
+    expect((await bookingsOf(athlete))[0].overrides).toEqual(['paused', 'no_parent_email']);
+  });
+
+  it('under 13 without consent and an unknown age group always block', async () => {
+    const program = await mkProgram();
+    const child = await mkAthlete('child', { birthDate: '2017-03-01', coppaStatus: 'pending_consent' });
+    const res = await preview(program, child);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('needs_consent');
+    expect((await save(program, child, 'x')).body.code).toBe('needs_consent');
+    expect((await preview(program, await mkAthlete('nodob', { birthDate: null, birthYear: null }))).body.code).toBe('needs_age_group');
+    expect((await preview(program, await mkAthlete('grown', { birthDate: '1995-01-01' }))).body.code).toBe('wrong_age_group');
+  });
+
+  it('dates from the 18th birthday are not booked in a youth program, dates before it not in an adult program', async () => {
+    const birthday = { birthDate: '2009-01-12' }; // 18 on the second Tuesday
+    const youth = await mkProgram();
+    const adult = await mkProgram({ name: 'Adult', ageGroup: 'adult' });
+    const [a, b] = [await mkAthlete('bday1', birthday), await mkAthlete('bday2', birthday)];
+    expect(list(await plan(youth, a))).toEqual(['2027-01-05 book', '2027-01-12 wrong_age_group', '2027-01-19 wrong_age_group']);
+    await enroll(youth, a);
+    expect(await activeDates(a)).toEqual(['2027-01-05']);
+    await enroll(adult, b);
+    expect(await activeDates(b)).toEqual(['2027-01-12', '2027-01-19']);
+    expect(await sessionsOf(youth)).toHaveLength(1); // no empty dates
+  });
+
+  it('a coach of the organization can be enrolled too, and stays enrolled when a role changes', async () => {
+    const program = await mkProgram({ ageGroup: 'adult' });
+    const athlete = await mkAthlete('promoted', { birthDate: '1995-01-01' });
+    await enroll(program, athlete);
+    await storage.updateUserRole(athlete.id, org, 'coach');
+    expect((await enrollmentsOf(athlete))[0].endedOn).toBeNull();
+    await enroll(program, u.orgadmin);
+    expect(await activeDates(u.orgadmin)).toHaveLength(3);
+  });
+
+  it('a missing waiver is flagged only when there is none', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('signed');
+    expect((await plan(program, athlete)).missingWaiver).toBe(true);
+    await db.insert(waiverRecords).values({ organizationId: org, athleteId: athlete.id, signerName: 'Pat', signedOn: '2026-12-01', waiverVersion: 1, copyLocation: 'Binder', signedByGuardian: true });
+    expect((await plan(program, athlete)).missingWaiver).toBe(false);
+  });
+});
+
+describe('renewal and two programs (G13)', () => {
+  it('refuses an overlap in the same program; a renewal closes the old weekly time and starts a new one', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('renews');
+    await enroll(program, athlete);
+    const overlap = await preview(program, athlete, { startDate: '2027-01-24' });
+    expect(overlap.status).toBe(409);
+    expect(overlap.body.code).toBe('overlap');
+    expect(overlap.body.message).toContain('from Jan 4, 2027 until Jan 24, 2027');
+    await enroll(program, athlete, { startDate: '2027-01-25' });
+    expect((await spotsOf(athlete)).map((s) => [s.fromDate, s.toDate])).toEqual([['2027-01-04', '2027-01-25'], ['2027-01-25', null]]);
+    expect(await activeDates(athlete)).toHaveLength(6);
+    expect((await get(program)).enrolledCount).toBe(2);
+  });
+
+  it('the same athlete enrolled twice at once is saved once', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('double');
+    const { planId } = await plan(program, athlete);
+    const results = await Promise.all([save(program, athlete, planId), save(program, athlete, planId)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await enrollmentsOf(athlete)).toHaveLength(1);
+  });
+
+  it('warns about another program in the same weeks, and allows it', async () => {
+    const [first, second] = [await mkProgram({ name: 'First' }), await mkProgram({ name: 'Second' })];
+    const athlete = await mkAthlete('busy');
+    await enroll(first, athlete);
+    expect((await plan(second, athlete)).otherPrograms).toEqual(['First']);
+    expect((await plan(second, athlete, { startDate: '2027-01-25' })).otherPrograms).toEqual([]);
+    await enroll(second, athlete);
+    expect(await enrollmentsOf(athlete)).toHaveLength(2);
+  });
+});
+
+describe('the email (G6, G7)', () => {
+  it('one to the parent and one to the athlete, with every date, address, waiver and a cancel link per date', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('mail');
+    await enroll(program, athlete);
+    const mails = await deliver();
+    expect(mails.map((m) => m.to).sort()).toEqual(['pr9mail@example.com', PARENT]);
+    const mail = mails.find((m) => m.to === PARENT)!;
+    expect(mail.subject).toBe('Enrolled: Founding 8-Week, 3 sessions');
+    expect(mail.text).toContain('Your athlete is enrolled in Founding 8-Week:');
+    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time), 1 Track Rd\n[Cancel Tuesday, January 5, 5:00 PM]\nTuesday, January 12');
+    expect(mail.text).toContain('Sign the waiver before training:');
+    expect(mail.text).not.toContain('Firstmail');
+    expect(mail.links.filter((l) => l.label.startsWith('Cancel'))).toHaveLength(3);
+
+    // One date is cancelled, the program goes on
+    const token = new URL(mail.links.find((l) => l.label.includes('January 12'))!.url).searchParams.get('token');
+    expect((await request(app).post('/api/public/session-cancel').send({ token })).status).toBe(200);
+    expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-19']);
+    expect((await enrollmentsOf(athlete))[0].endedOn).toBeNull();
+  });
+
+  it('under 13: the parent only; at night the athlete copy of a minor waits until 7:00', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('kid', { birthDate: '2017-03-01', coppaStatus: 'consented' }));
+    expect((await deliver()).map((m) => m.to)).toEqual([PARENT]);
+    travel('2027-01-05T04:00:00Z');
+    await enroll(program, await mkAthlete('teen'));
+    expect((await deliver()).map((m) => m.to)).toEqual([PARENT]);
+    travel('2027-01-05T13:00:00Z');
+    expect((await deliver()).map((m) => m.to)).toEqual(['pr9teen@example.com']);
+  });
+
+  it('leaves out a date that was cancelled before the email went out', async () => {
+    const program = await mkProgram();
+    await enroll(program, await mkAthlete('rain'));
+    const [first] = await sessionsOf(program);
+    await send(u.coach, 'post', `/api/sessions/${first.id}/cancel`, {});
+    const mail = (await deliver()).find((m) => m.subject.startsWith('Enrolled') && m.to === PARENT)!;
+    expect(mail.subject).toBe('Enrolled: Founding 8-Week, 2 sessions');
+    expect(mail.text).not.toContain('January 5');
+  });
+});
+
+describe('leaving and consent (B5, B11)', () => {
+  const enrolled = async (tag: string, extra: object = {}) => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete(tag, extra);
+    await enroll(program, athlete);
+    travel('2027-01-06T15:00:00Z'); // the first date is over
+    return { program, athlete };
+  };
+  const expectEnded = async (athlete: any, endReason: string) => {
+    expect(await enrollmentsOf(athlete)).toMatchObject([{ startDate: '2027-01-04', endDate: '2027-01-25', endedOn: '2027-01-06', endReason }]);
+    expect((await spotsOf(athlete)).map((s) => s.toDate)).toEqual(['2027-01-06']);
+    expect((await bookingsOf(athlete)).map((b) => b.endReason)).toEqual([null, endReason, endReason]);
+    expect(await db.select().from(sessionHistory).where(and(eq(sessionHistory.athleteId, athlete.id), eq(sessionHistory.entityType, 'enrollment'), eq(sessionHistory.action, 'ended'))))
+      .toMatchObject([{ newValues: { endedOn: '2027-01-06', endReason } }]);
+  };
+
+  it('leaving the organization ends enrollments and weekly times, and keeps the history', async () => {
+    const { program, athlete } = await enrolled('leaver');
+    await storage.removeUserFromOrganization(athlete.id, org, false, u.orgadmin.id);
+    await expectEnded(athlete, 'left_organization');
+    expect(await get(program)).toMatchObject({ enrolledCount: 0, enrollments: [{ endedOn: '2027-01-06', endReason: 'left_organization', current: false }] });
+  });
+
+  it('also when no future booking is left, before the start, and only in that organization', async () => {
+    const { athlete } = await enrolled('canceller');
+    await join(athlete.id, otherOrg, 'athlete');
+    const [foreign] = await db.insert(trainingPrograms).values({ organizationId: otherOrg, name: 'Elsewhere', weeks: 9, ageGroup: 'youth', status: 'published' }).returning();
+    await db.insert(programEnrollments).values({ organizationId: otherOrg, programId: foreign.id, athleteId: athlete.id, startDate: '2027-01-04', endDate: '2027-03-08' });
+    const later = await mkProgram({ name: 'Later' });
+    await enroll(later, athlete, { startDate: '2027-02-01' });
+    await db.delete(sessionBookings).where(eq(sessionBookings.athleteId, athlete.id));
+    await storage.removeUserFromOrganization(athlete.id, org);
+    expect((await enrollmentsOf(athlete)).map((e) => [e.organizationId === org, e.startDate, e.endedOn]).sort()).toEqual([
+      [false, '2027-01-04', null], [true, '2027-01-04', '2027-01-06'], [true, '2027-02-01', '2027-02-01'],
+    ]);
+  });
+
+  it('an enrollment that was complete stays complete', async () => {
+    const { athlete } = await enrolled('finished');
+    travel('2027-02-01T15:00:00Z');
+    await storage.removeUserFromOrganization(athlete.id, org);
+    expect(await enrollmentsOf(athlete)).toMatchObject([{ endedOn: null, endReason: null }]);
+  });
+
+  it('deleting the user', async () => {
+    const { athlete } = await enrolled('deleted');
+    await storage.deleteUser(athlete.id);
+    await expectEnded(athlete, 'left_organization');
+  });
+
+  it('revoked consent; restored consent does not enroll again', async () => {
+    const { athlete } = await enrolled('revoked', { birthDate: '2017-03-01', coppaStatus: 'consented' });
+    await db.insert(parentalConsents).values({ athleteUserId: athlete.id, parentEmail: PARENT, tokenHash: crypto.randomUUID(), status: 'confirmed', confirmedAt: new Date(), expiresAt: new Date('2028-01-01') });
+    await coppaService.revokeConsent(athlete.id, false, u.orgadmin.id);
+    await expectEnded(athlete, 'consent_revoked');
+    await db.update(users).set({ coppaStatus: 'consented' }).where(eq(users.id, athlete.id));
+    expect((await enrollmentsOf(athlete))[0].endedOn).toBe('2027-01-06');
+  });
+
+  it('a merge moves the enrollment, and ends it when the surviving profile has no consent', async () => {
+    const { athlete } = await enrolled('src');
+    const kept = await mkAthlete('dst');
+    await db.transaction((tx) => mergeAthleteSessionData(tx, athlete.id, kept.id));
+    expect(await enrollmentsOf(kept)).toMatchObject([{ endedOn: null }]);
+    const revoked = await mkAthlete('dst2', { coppaStatus: 'consent_revoked' });
+    await db.transaction((tx) => mergeAthleteSessionData(tx, kept.id, revoked.id));
+    await expectEnded(revoked, 'consent_revoked');
+  });
+
+  it('an account link moves the enrollment to the surviving account', async () => {
+    const { athlete } = await enrolled('imported');
+    const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: PARENT });
+    await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester.id, athlete.id, org, tx));
+    expect(await enrollmentsOf(athlete)).toEqual([]);
+    expect(await enrollmentsOf(requester)).toMatchObject([{ endedOn: null }]);
+    expect((await spotsOf(requester)).map((s) => s.toDate)).toEqual([null]);
+  });
+
+  it('an athlete who leaves during the enrollment is not left enrolled', async () => {
+    const program = await mkProgram();
+    const athlete = await mkAthlete('racer');
+    const { planId } = await plan(program, athlete);
+    const [saved] = await Promise.all([save(program, athlete, planId), storage.removeUserFromOrganization(athlete.id, org)]);
+    expect([201, 404]).toContain(saved.status);
+    expect((await enrollmentsOf(athlete)).every((e) => e.endReason === 'left_organization')).toBe(true);
+    expect(await activeDates(athlete)).toEqual([]);
+  });
+
+  it('after leaving, the athlete can be enrolled again the same day', async () => {
+    const { program, athlete } = await enrolled('returns');
+    await storage.removeUserFromOrganization(athlete.id, org);
+    await join(athlete.id, org, 'athlete');
+    await enroll(program, athlete, { startDate: '2027-01-06' });
+    expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26']);
+  });
+});

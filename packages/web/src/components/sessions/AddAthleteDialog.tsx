@@ -4,14 +4,12 @@ import type { BookingOverride } from "@shared/session-bookings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { useSessionClearance } from "@/lib/session-athletes-api";
 import { useRosterMutations } from "@/lib/session-roster-api";
-import { ClearanceLabel } from "./ClearanceBadge";
+import { AthleteList } from "./AthleteList";
 
-const WARNING: Record<BookingOverride, string> = {
+export const WARNING: Record<BookingOverride, string> = {
   over_capacity: "The session is full.",
   paused: "The athlete is paused.",
   no_parent_email: "The athlete is a minor with no parent email on file.",
@@ -21,9 +19,7 @@ interface Props { sessionId: string; organizationId: string; bookedIds: string[]
 
 function AthletePicker({ sessionId, organizationId, bookedIds, onDone }: Props & { onDone: () => void }) {
   const { toast } = useToast();
-  const { data, isError } = useSessionClearance(organizationId);
   const { add } = useRosterMutations(sessionId);
-  const [search, setSearch] = useState("");
   const [refusal, setRefusal] = useState<{ athlete: { athleteId: string; name: string }; message: string; code?: string; warnings?: BookingOverride[] } | null>(null);
 
   const submit = (athlete: { athleteId: string; name: string }, accept: BookingOverride[]) => add.mutate({ athleteId: athlete.athleteId, accept }, {
@@ -49,27 +45,7 @@ function AthletePicker({ sessionId, organizationId, bookedIds, onDone }: Props &
     );
   }
 
-  const found = data?.athletes.filter((a) => !bookedIds.includes(a.athleteId) && a.name.toLowerCase().includes(search.trim().toLowerCase()));
-  return (
-    <div className="space-y-3">
-      <Input aria-label="Search athletes" placeholder="Search by name" className="h-11" value={search} onChange={(e) => setSearch(e.target.value)} autoComplete="off" />
-      {isError ? <Alert variant="destructive"><AlertDescription>The athletes could not be loaded. Close this window and try again.</AlertDescription></Alert>
-        : !found ? <p role="status" className="text-muted-foreground">Loading athletes...</p>
-        : found.length === 0 ? <p role="status" className="text-muted-foreground">No athlete found.</p>
-        : (
-          <ul className="max-h-[50vh] divide-y overflow-y-auto rounded-md border">
-            {found.map((a) => (
-              <li key={a.athleteId}>
-                <Button variant="ghost" className="h-auto min-h-12 w-full justify-between gap-2 whitespace-normal rounded-none text-left" disabled={add.isPending} onClick={() => submit(a, [])}>
-                  <span className="min-w-0 break-words">{a.name}</span>
-                  {a.status !== "cleared" && <ClearanceLabel status={a.status} />}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-    </div>
-  );
+  return <AthleteList organizationId={organizationId} excludedIds={bookedIds} disabled={add.isPending} onChoose={(a) => submit(a, [])} />;
 }
 
 /** Adds an athlete to one session, before, during or after it (R4, A4, B13) */

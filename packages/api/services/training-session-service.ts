@@ -10,7 +10,7 @@ import { and, asc, eq, gt, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sessionBookings, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import {
-  addDays, type CoachSessionView, type CoachSessionWeek, type SessionCreateInput, type SessionLocationInput, type SessionLocationView,
+  addDays, mondayOf, type CoachSessionView, type CoachSessionWeek, type SessionCreateInput, type SessionLocationInput, type SessionLocationView,
   type SessionUpdateInput,
 } from "@shared/training-sessions";
 import { checkInOpensAt } from "@shared/session-bookings";
@@ -21,7 +21,7 @@ import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
-function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
+export function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
   const keys = Object.keys(next).filter((key) => next[key] !== before[key]);
   return {
     earlierValues: Object.fromEntries(keys.map((key) => [key, before[key]])),
@@ -31,7 +31,7 @@ function changes<T extends Record<string, unknown>>(before: Record<string, unkno
 
 // Locations
 
-const locationView = (row: typeof sessionLocations.$inferSelect): SessionLocationView =>
+export const locationView = (row: typeof sessionLocations.$inferSelect): SessionLocationView =>
   ({ id: row.id, publicArea: row.publicArea, address: row.address, retired: row.retiredAt !== null });
 
 /** The organization a location belongs to */
@@ -78,7 +78,7 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
 export const updateLocation = (id: string, actorId: string, input: SessionLocationInput) => changeLocation(id, actorId, "edited", input);
 export const retireLocation = (id: string, actorId: string) => changeLocation(id, actorId, "retired", { retiredAt: new Date() });
 
-async function requireUsableLocation(tx: Transaction, organizationId: string, locationId: string) {
+export async function requireUsableLocation(tx: Transaction, organizationId: string, locationId: string) {
   const [row] = await tx.select({ id: sessionLocations.id }).from(sessionLocations)
     .where(and(eq(sessionLocations.id, locationId), eq(sessionLocations.organizationId, organizationId), isNull(sessionLocations.retiredAt)));
   if (!row) throw new SessionRuleError(400, "Choose another location. This one is retired or does not exist.");
@@ -87,10 +87,10 @@ async function requireUsableLocation(tx: Transaction, organizationId: string, lo
 // Sessions
 
 const hasEnded = (row: SessionRow) => row.endsAt <= new Date();
-const hhmm = (time: string) => time.slice(0, 5); // Postgres returns seconds
+export const hhmm = (time: string) => time.slice(0, 5); // Postgres returns seconds
 
 /** Checks the instants Postgres derived, so after the write and inside its transaction */
-function refuseBadTimes(row: SessionRow) {
+export function refuseBadTimes(row: SessionRow) {
   // A local time in the spring clock change does not exist and moves an hour later, which can pass the end time
   if (row.endsAt <= row.startsAt) {
     throw new SessionRuleError(400, `The clocks change during these times on ${row.sessionDate}. Choose other times.`);
@@ -99,7 +99,7 @@ function refuseBadTimes(row: SessionRow) {
 }
 
 /** The time zone in the organization's settings. Set whenever Sessions is on (a database CHECK). */
-async function organizationTimeZone(tx: Transaction | typeof db, organizationId: string): Promise<string> {
+export async function organizationTimeZone(tx: Transaction | typeof db, organizationId: string): Promise<string> {
   const [settings] = await tx.select({ timeZone: sessionSettings.timeZone }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
   if (!settings?.timeZone) throw notFound();
   return settings.timeZone;
@@ -152,8 +152,7 @@ export async function getSession(id: string, tx: Transaction | typeof db = db): 
 export async function listWeek(organizationId: string, date?: string): Promise<CoachSessionWeek> {
   const timeZone = await organizationTimeZone(db, organizationId);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const day = date ?? today;
-  const weekStart = addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const weekStart = mondayOf(date ?? today);
   const sessions = await selectViews(db, and(
     eq(trainingSessions.organizationId, organizationId),
     gte(trainingSessions.sessionDate, weekStart),

@@ -8,9 +8,11 @@
  * A booking is never edited back to life: it ends with a reason, and booking again adds a row.
  */
 
-import { and, eq, gt, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { sessionAthleteSettings, sessionBookings, trainingSessions, userOrganizations, users } from "@shared/schema";
+import {
+  programEnrollments, sessionAthleteSettings, sessionBookings, sessionSettings, sessionStandingSpots, trainingSessions, userOrganizations, users,
+} from "@shared/schema";
 import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { AthleteGoneError, lockAthlete } from "./session-athlete-service";
@@ -21,7 +23,7 @@ import { queueCoachEmails, queueFamilyEmails } from "./session-email-service";
 export type BookingActor = { type: "coach" | "family"; id: string } | { type: "email_link" | "system"; id: null };
 type BookingRow = typeof sessionBookings.$inferSelect;
 
-const COACH_BLOCKED: Record<BookingBlock, string> = {
+export const COACH_BLOCKED: Record<BookingBlock, string> = {
   needs_consent: "Parental consent is not confirmed for this athlete, so they cannot be booked.",
   needs_age_group: "This athlete has no date of birth. Set youth or adult on their profile first.",
   wrong_age_group: "This session is for a different age group than the athlete is in on that date.",
@@ -29,6 +31,11 @@ const COACH_BLOCKED: Record<BookingBlock, string> = {
 
 const contactCoach = () => new SessionRuleError(409, "Contact your coach.", "contact_coach"); // C4: no reason
 const started = () => new SessionRuleError(409, "This session has started.", "started");
+
+/** lockAthlete, with an answer for the coach when the person is not (or no longer) a member */
+export const lockMember = (tx: Transaction, organizationId: string, id: string) => lockAthlete(tx, { organizationId, id }).catch((error) => {
+  throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not a member of this organization.") : error;
+});
 
 /**
  * Books the athlete, or throws a SessionRuleError and writes nothing. The session row is locked, so of two bookings
@@ -46,9 +53,7 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   if (family && session.startsAt <= new Date()) throw started();
   if (family && session.bookingMode !== "open") throw new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
 
-  const athlete = await lockAthlete(tx, { organizationId, id: athleteId }).catch((error) => {
-    throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not a member of this organization.") : error;
-  });
+  const athlete = await lockMember(tx, organizationId, athleteId);
   const active = await tx.select({ athleteId: sessionBookings.athleteId }).from(sessionBookings)
     .where(and(eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active")));
   if (active.some((b) => b.athleteId === athleteId)) throw new SessionRuleError(409, "The athlete is already booked on this session.", "already_booked");
@@ -77,6 +82,18 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   // A draft is announced when it is published (M1), and an enrollment sends one email for all its dates (G6)
   if (session.status === "published" && session.startsAt > new Date() && !enrollmentId) await queueFamilyEmails(tx, "booked", organizationId, [booking]);
   return booking;
+}
+
+/** Dates the coach added the athlete to before enrolling them become part of the enrollment. The caller holds the sessions and the athlete. */
+export async function adoptBookings(tx: Transaction, sessionIds: string[], athleteId: string, enrollmentId: string, actorId: string): Promise<BookingRow[]> {
+  const rows = await tx.update(sessionBookings).set({ enrollmentId, updatedAt: new Date() }).where(and(
+    inArray(sessionBookings.sessionId, sessionIds), eq(sessionBookings.athleteId, athleteId), eq(sessionBookings.status, "active"), isNull(sessionBookings.enrollmentId),
+  )).returning();
+  await record(tx, rows.map((b) => ({
+    organizationId: b.organizationId, entityType: "booking" as const, entityId: b.id, athleteId, sessionId: b.sessionId, action: "enrolled",
+    earlierValues: { enrollmentId: null }, newValues: { enrollmentId }, actorId,
+  })));
+  return rows;
 }
 
 /** Ends one active booking and tells who should know. A family can cancel until the start (B6); a coach also later, as a correction. */
@@ -120,20 +137,46 @@ export async function endBookings(tx: Transaction, which: SQL | undefined, reaso
 }
 
 /**
+ * Ends the enrollments that are not over yet, and their weekly times: from today, or from the start when that is later.
+ * Today is the first day without the athlete, although they may have trained this morning, so they can be enrolled again today.
+ */
+async function endEnrollments(tx: Transaction, athleteId: string, endReason: "left_organization" | "consent_revoked", organizationId: string | undefined, actor: BookingActor) {
+  const rows = await tx.select({ enrollment: programEnrollments, timeZone: sessionSettings.timeZone }).from(programEnrollments)
+    .leftJoin(sessionSettings, eq(sessionSettings.organizationId, programEnrollments.organizationId))
+    .where(and(eq(programEnrollments.athleteId, athleteId), organizationId ? eq(programEnrollments.organizationId, organizationId) : undefined))
+    .orderBy(programEnrollments.id);
+  for (const { enrollment: e, timeZone } of rows) {
+    const today = todayIn(timeZone ?? "UTC"); // the zone may be cleared while Sessions is off
+    const endedOn = today > e.startDate ? today : e.startDate;
+    if ((e.endedOn ?? e.endDate) <= endedOn) continue;
+    const now = new Date();
+    await tx.update(programEnrollments).set({ endedOn, endReason, updatedAt: now }).where(eq(programEnrollments.id, e.id));
+    await tx.update(sessionStandingSpots).set({ toDate: sql`GREATEST(${sessionStandingSpots.fromDate}, ${endedOn}::date)`, updatedAt: now })
+      .where(and(eq(sessionStandingSpots.enrollmentId, e.id), or(isNull(sessionStandingSpots.toDate), gt(sessionStandingSpots.toDate, endedOn))));
+    await record(tx, {
+      organizationId: e.organizationId, entityType: "enrollment", entityId: e.id, athleteId, action: "ended",
+      earlierValues: { endedOn: e.endedOn, endReason: e.endReason }, newValues: { endedOn, endReason }, actorType: actor.type, actorId: actor.id,
+    });
+  }
+}
+
+/**
  * B5 and B11: the athlete left the organization (all of them without organizationId) or has no consent any more.
- * A role change is not leaving. Bookings on sessions that started stay, as history. Call it in the same transaction and AFTER the write that ends
- * the membership or consent: bookAthlete locks those rows, so a booking in progress is then committed and seen here.
+ * Their program enrollments and weekly times end too. A role change is not leaving. Bookings on sessions that started
+ * stay, as history. Call it in the same transaction and AFTER the write that ends the membership or consent: bookAthlete locks those rows, so a booking in progress is then committed and seen here.
  * The family gets one email per organization that lists the sessions.
  */
 export async function endFutureBookings(
   tx: Transaction, athleteId: string, reason: "left_organization" | "consent_revoked", { organizationId, actorId }: { organizationId?: string; actorId?: string } = {},
 ): Promise<void> {
+  const actor: BookingActor = actorId ? { type: "coach", id: actorId } : { type: "system", id: null };
+  await endEnrollments(tx, athleteId, reason, organizationId, actor);
   const future = tx.select({ id: trainingSessions.id }).from(trainingSessions).where(gt(trainingSessions.startsAt, new Date()));
   const ended = await endBookings(tx, and(
     eq(sessionBookings.athleteId, athleteId),
     organizationId ? eq(sessionBookings.organizationId, organizationId) : undefined,
     inArray(sessionBookings.sessionId, future),
-  ), reason, actorId ? { type: "coach", id: actorId } : { type: "system", id: null });
+  ), reason, actor);
   if (ended.length === 0) return;
   const published = new Set((await tx.select({ id: trainingSessions.id }).from(trainingSessions)
     .where(and(inArray(trainingSessions.id, ended.map((b) => b.sessionId)), eq(trainingSessions.status, "published")))).map((s) => s.id));

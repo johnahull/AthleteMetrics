@@ -5,6 +5,8 @@ import { toCalendarDate } from "@/utils/date-utils";
 /** Dates and times of sessions (AM-FEAT-038): a session has a local date (YYYY-MM-DD) and times (HH:MM) in its own zone */
 
 export const day = (date: string, pattern: string) => format(toCalendarDate(date)!, pattern);
+/** 0 = Sunday */
+export const weekday = (dayOfWeek: number) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dayOfWeek];
 export const clock = (time: string) => format(new Date(`2000-01-01T${time}`), "h:mm a");
 export const zoneName = (zone: string) => TIMEZONES.find((tz) => tz.value === zone)?.label ?? zone;
 

@@ -65,6 +65,7 @@ export default function Sessions() {
         <h1 className="text-2xl font-semibold text-gray-900">Sessions</h1>
         {!error && (
           <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline"><Link href="/programs">Programs</Link></Button>
             <LocationsDialog organizationId={organizationId} />
             <Button asChild><Link href="/sessions/new"><Plus className="mr-2 h-4 w-4" aria-hidden="true" />New session</Link></Button>
           </div>

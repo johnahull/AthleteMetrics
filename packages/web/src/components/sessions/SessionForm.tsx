@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { useForm, type Control } from "react-hook-form";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import {
@@ -7,65 +7,15 @@ import {
 } from "@shared/training-sessions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel } from "@/components/ui/form";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { zoneName } from "@/lib/session-format";
 import { useCreateSessions, useSessionLocations, useSessionWeek, useUpdateSession } from "@/lib/training-sessions-api";
+import { InputField, LocationField, RadioField } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
 
 type FormInput = z.input<typeof sessionFormSchema>;
-type FormControlType = Control<FormInput, unknown, SessionFormInput>;
-
-function InputField({ control, name, label, description, ...input }: {
-  control: FormControlType; name: "name" | "focus" | "sessionDate" | "startTime" | "endTime" | "spots" | "weeks"; label: string; description?: string;
-} & Pick<React.ComponentProps<"input">, "type" | "maxLength" | "min" | "max">) {
-  return (
-    <FormField control={control} name={name} render={({ field }) => (
-      <FormItem>
-        <FormLabel>{label}</FormLabel>
-        <FormControl>
-          <Input
-            {...field}
-            {...input}
-            value={field.value ?? ""}
-            onChange={(e) => field.onChange(input.type !== "number" ? e : e.target.value === "" ? undefined : Number(e.target.value))}
-          />
-        </FormControl>
-        {description && <FormDescription>{description}</FormDescription>}
-        <FormMessage />
-      </FormItem>
-    )} />
-  );
-}
-
-function RadioField({ control, name, label, description, options, onChange }: {
-  control: FormControlType; name: "ageGroup" | "bookingMode"; label: string; description?: ReactNode; onChange?: (value: string) => void;
-  options: Array<{ value: string; label: string; disabled?: boolean }>;
-}) {
-  return (
-    <FormField control={control} name={name} render={({ field }) => (
-      <FormItem>
-        <FormLabel>{label}</FormLabel>
-        <FormControl>
-          <RadioGroup value={field.value ?? ""} onValueChange={(value) => { field.onChange(value); onChange?.(value); }} aria-label={label}>
-            {options.map((option) => (
-              <label key={option.value} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 text-sm">
-                <RadioGroupItem value={option.value} disabled={option.disabled} />
-                {option.label}
-              </label>
-            ))}
-          </RadioGroup>
-        </FormControl>
-        {description && <FormDescription>{description}</FormDescription>}
-        <FormMessage />
-      </FormItem>
-    )} />
-  );
-}
 
 /** Creates sessions, or edits one date (AM-FEAT-038). Give it a key per session: it is filled once. */
 export function SessionForm({ organizationId, session, onSaved }: {
@@ -125,23 +75,10 @@ export function SessionForm({ organizationId, session, onSaved }: {
           />
 
           <div className="space-y-2">
-            <FormField control={control} name="locationId" render={({ field }) => (
-              <FormItem>
-                <FormLabel>Location</FormLabel>
-                {/* Radix sends "" when the chosen option is not in the list yet */}
-                <Select value={field.value} onValueChange={(value) => value && field.onChange(value)} disabled={pending}>
-                  <FormControl>
-                    <SelectTrigger ref={field.ref} onBlur={field.onBlur}><SelectValue placeholder="Select a location" /></SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {options.map((l) => <SelectItem key={l.id} value={l.id}>{l.publicArea}, {l.address}{l.retired && " (retired)"}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                {locations?.length === 0 && !session && <FormDescription>There are no locations yet. Add the first one.</FormDescription>}
-                {locationsFailed && <p role="alert" className="text-sm text-destructive">The locations could not be loaded. Reload the page.</p>}
-                <FormMessage />
-              </FormItem>
-            )} />
+            <LocationField
+              control={control} name="locationId" options={options} disabled={pending} failed={locationsFailed}
+              description={locations?.length === 0 && !session && "There are no locations yet. Add the first one."}
+            />
             <LocationsDialog organizationId={organizationId} onAdded={(location) => form.setValue("locationId", location.id, { shouldDirty: true, shouldValidate: true })} />
           </div>
 
