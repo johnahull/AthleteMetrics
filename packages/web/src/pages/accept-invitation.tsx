@@ -228,8 +228,8 @@ export default function AcceptInvitation() {
       });
 
       // Redirect to appropriate page (full reload after joining with an existing account, so the
-      // new membership is loaded)
-      if (signInMode) {
+      // new membership is loaded, and for a parent, whose page needs the new session)
+      if (signInMode || invitation?.role === 'parent') {
         window.location.href = data.redirectUrl || '/';
         return;
       }

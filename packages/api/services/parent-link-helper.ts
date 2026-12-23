@@ -22,6 +22,42 @@ import { isMinorAge } from '@shared/coppa-utils';
 import { emailService } from './email-service';
 import { storage } from '../storage';
 
+/**
+ * A parent email on file is locked for its owner unless the birth date shows an adult: only an organization admin or
+ * site admin may change or clear it. An unknown or unreadable birth date counts as a minor.
+ */
+export function isParentEmailLocked(user: { parentEmail?: string | null; birthDate?: string | null }): boolean {
+  if (!user.parentEmail) return false;
+  try {
+    return !user.birthDate || isMinorAge(user.birthDate);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * For the routes where users edit their own profile. Removes an unchanged parentEmail from the body, and returns the
+ * refusal when the user may not store the submitted one; undefined means go on.
+ */
+export async function refuseOwnParentEmailChange(
+  userId: string,
+  body: { parentEmail?: unknown },
+): Promise<{ status: number; message: string } | undefined> {
+  if (body?.parentEmail === undefined) return undefined;
+  const user = await storage.getUser(userId);
+  if (!user) return undefined;
+  const submitted = String(body.parentEmail ?? '').trim().toLowerCase();
+  if (isParentEmailLocked(user)) {
+    if (submitted !== user.parentEmail!.trim().toLowerCase()) {
+      return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin to change it.' };
+    }
+    delete body.parentEmail;
+  } else if (submitted && user.emails?.some((e) => e.toLowerCase() === submitted)) {
+    return { status: 400, message: "Parent email must differ from the athlete's email." };
+  }
+  return undefined;
+}
+
 export async function handleParentEmailUpdate(
   athleteUserId: string,
   parentEmail: string | null | undefined,

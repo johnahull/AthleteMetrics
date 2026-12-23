@@ -88,6 +88,14 @@ export function registerCoppaRoutes(app: Express) {
         });
       }
 
+      // Same rule as update-parent-email: a parent address on file is never redirected by the athlete
+      if (user.parentEmail && user.parentEmail.toLowerCase() !== parentEmail) {
+        return res.status(403).json({
+          code: 'parent_email_on_file',
+          message: "A parent or guardian email is already on file. Ask your organization admin to change it.",
+        });
+      }
+
       const result = await coppaService.initiateConsent({
         athleteUserId,
         parentEmail,

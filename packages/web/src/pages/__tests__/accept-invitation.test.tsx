@@ -80,4 +80,30 @@ describe('AcceptInvitation page', () => {
     expect(screen.getByRole('link', { name: /already have an account/i }))
       .toHaveAttribute('href', `/login?redirect=${encodeURIComponent('/accept-invitation?token=abc123')}`);
   });
+
+  it('reloads the app for a new parent, so their session is loaded before the parent page opens', async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      json: async () => init?.method === 'POST'
+        ? { success: true, redirectUrl: '/parent-dashboard' }
+        : { email: 'p@example.com', role: 'parent', organizationId: 'o1', requiresSignIn: false },
+    }));
+    const assigned: string[] = [];
+    vi.stubGlobal('location', new Proxy(window.location, {
+      get: (t, k) => { const v = Reflect.get(t, k, t); return typeof v === 'function' ? v.bind(t) : v; },
+      set: (_t, k, v) => { if (k === 'href') assigned.push(v); return true; },
+    }));
+    render(<AcceptInvitation />);
+
+    fireEvent.change(await screen.findByTestId('input-username'), { target: { value: 'newparent' } });
+    fireEvent.change(screen.getByTestId('input-first-name'), { target: { value: 'P' } });
+    fireEvent.change(screen.getByTestId('input-last-name'), { target: { value: 'Q' } });
+    fireEvent.change(screen.getByLabelText('Date of Birth'), { target: { value: '1985-01-01' } });
+    fireEvent.change(screen.getByTestId('input-password'), { target: { value: 'RealPass123!x' } });
+    fireEvent.change(screen.getByTestId('input-confirm-password'), { target: { value: 'RealPass123!x' } });
+    fireEvent.click(screen.getByTestId('checkbox-terms-accepted'));
+    fireEvent.click(screen.getByTestId('button-accept-invitation'));
+
+    await waitFor(() => expect(assigned).toEqual(['/parent-dashboard']));
+  });
 });

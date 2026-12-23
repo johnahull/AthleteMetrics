@@ -10,7 +10,7 @@ import { UserService } from "../services/user-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { sanitizeSearchTerm, validateSearchTerm } from "@shared/input-sanitization";
 import { storage } from "../storage";
-import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 import { toSafeUser, visibilityForRole, withoutPrivateMemberDetails, type UserVisibility } from "../lib/safe-user";
 import { updateProfileSchema } from "@shared/schema";
 // Session types are loaded globally
@@ -245,6 +245,8 @@ export function registerUserRoutes(app: Express) {
   app.put("/api/profile", requireAuth, async (req, res) => {
     try {
       const userId = req.session.user!.id;
+      const refusal = await refuseOwnParentEmailChange(userId, req.body);
+      if (refusal) return res.status(refusal.status).json({ message: refusal.message });
       const updatedUser = await userService.updateProfile(userId, req.body);
 
       // Handle parentEmail: create parentAthleteLinks row for minor athletes

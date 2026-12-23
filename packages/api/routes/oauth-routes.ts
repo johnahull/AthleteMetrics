@@ -130,6 +130,7 @@ export function registerOAuthRoutes(app: Express) {
               isSiteAdmin: user.isSiteAdmin === true,
               primaryOrganizationId: roleContext.primaryOrganizationId,
               athleteId: roleContext.role === 'athlete' ? user.id : undefined,
+              emailVerified: user.isEmailVerified === true,
             };
 
             // Save session before redirect
@@ -162,6 +163,7 @@ export function registerOAuthRoutes(app: Express) {
               // Redirect based on role
               const redirectUrl = user.isSiteAdmin ? '/admin' :
                                  roleContext.role === 'athlete' ? '/my-dashboard' :
+                                 roleContext.role === 'parent' ? '/parent-dashboard' :
                                  '/dashboard';
 
               res.redirect(redirectUrl);
@@ -254,6 +256,7 @@ export function registerOAuthRoutes(app: Express) {
               isSiteAdmin: user.isSiteAdmin === true,
               primaryOrganizationId: roleContext.primaryOrganizationId,
               athleteId: roleContext.role === 'athlete' ? user.id : undefined,
+              emailVerified: user.isEmailVerified === true,
             };
 
             // Save session before redirect
@@ -286,6 +289,7 @@ export function registerOAuthRoutes(app: Express) {
               // Redirect based on role
               const redirectUrl = user.isSiteAdmin ? '/admin' :
                                  roleContext.role === 'athlete' ? '/my-dashboard' :
+                                 roleContext.role === 'parent' ? '/parent-dashboard' :
                                  '/dashboard';
 
               res.redirect(redirectUrl);

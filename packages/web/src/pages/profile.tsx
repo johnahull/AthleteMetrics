@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
@@ -29,8 +30,13 @@ export default function Profile() {
     defaultValues: {
       firstName: user?.firstName || "",
       lastName: user?.lastName || "",
-      parentEmail: (user as any)?.parentEmail ?? null,
+      parentEmail: null,
     },
+  });
+
+  const { data: details } = useQuery<{ isMinor?: boolean | null; parentEmail?: string | null }>({
+    queryKey: [`/api/users/${user?.id}/profile`],
+    enabled: !!user?.id,
   });
 
   const passwordForm = useForm<ChangePassword>({
@@ -49,6 +55,7 @@ export default function Profile() {
     },
     onSuccess: (updatedUser) => {
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/users/${user?.id}/profile`] });
       toast({
         title: "Success",
         description: "Profile updated successfully",
@@ -57,7 +64,7 @@ export default function Profile() {
       profileForm.reset({
         firstName: updatedUser.firstName,
         lastName: updatedUser.lastName,
-        parentEmail: updatedUser.parentEmail ?? null,
+        parentEmail: null,
       });
     },
     onError: () => {
@@ -114,7 +121,8 @@ export default function Profile() {
   });
 
   const onProfileSubmit = (data: UpdateProfile) => {
-    updateProfileMutation.mutate(data);
+    // Sent only when filled in: null would clear the address on file
+    updateProfileMutation.mutate({ ...data, parentEmail: data.parentEmail || undefined });
   };
 
   const onPasswordSubmit = (data: ChangePassword) => {
@@ -209,7 +217,22 @@ export default function Profile() {
                 />
 
                 {/* Only show for minor athletes */}
-                {(user as any)?.isMinor && (
+                {details?.isMinor && details.parentEmail && (
+                  <div>
+                    <Label htmlFor="profile-parentEmail">Parent/Guardian Email</Label>
+                    <Input
+                      id="profile-parentEmail"
+                      value={details.parentEmail}
+                      disabled
+                      className="bg-gray-50"
+                      data-testid="input-profile-parentEmail"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Ask your organization admin to change this address
+                    </p>
+                  </div>
+                )}
+                {details?.isMinor && !details.parentEmail && (
                   <FormField
                     control={profileForm.control}
                     name="parentEmail"

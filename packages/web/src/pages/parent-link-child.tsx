@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { UserPlus, Search, AlertCircle, Loader2, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { canUseParentPages } from '@/lib/types/user';
 
 export default function ParentLinkChild() {
   const [, setLocation] = useLocation();
@@ -25,16 +26,16 @@ export default function ParentLinkChild() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
 
-  // Role guard — only parents can access this page
+  // Only parents can access this page
   useEffect(() => {
     if (!user) {
       setLocation('/login');
-    } else if (user.role !== 'parent') {
+    } else if (!canUseParentPages(user)) {
       setLocation('/dashboard');
     }
   }, [user, setLocation]);
 
-  if (!user || user.role !== 'parent') return null;
+  if (!canUseParentPages(user)) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

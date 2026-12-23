@@ -22,7 +22,7 @@ import { consumeRegistrationToken } from "../services/registration-token-store";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { db } from "../db";
 import { parentalConsents, parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 // Rate limiting for registration endpoints (stricter than normal auth)
 const registrationLimiter = rateLimit({
@@ -409,7 +409,7 @@ export function registerRegistrationRoutes(app: Express) {
    *
    * Creates a user with role 'parent' and no organization membership.
    * If a consentId is provided, validates the consent record belongs to the
-   * same parentEmail and then calls linkParentAccount() to upgrade the
+   * same parentEmail; verifying that address later upgrades the
    * email-only parentAthleteLinks rows to a full FK reference.
    *
    * Security invariants:
@@ -568,11 +568,14 @@ export function registerRegistrationRoutes(app: Express) {
         return res.status(500).json({ success: false, message: "Registration failed due to system error. Please try again." });
       }
 
-      // Link parent account to existing parentAthleteLinks rows (upgrade email → FK)
-      const linkedCount = await coppaService.linkParentAccount(userId, email);
-      if (linkedCount > 0) {
-        console.log(`[ParentRegistration] Linked ${linkedCount} athlete(s) to parent ${username}${consentId ? ' via consentId' : ' by email'}`);
-      }
+      // The children linked to this address are attached when the address is verified (storage.markEmailVerified),
+      // not here: anyone can register with somebody else's address
+      const linkedCount = (await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+        .where(and(
+          sql`lower(${parentAthleteLinks.parentEmail}) = lower(${email})`,
+          isNull(parentAthleteLinks.parentUserId),
+          eq(parentAthleteLinks.isActive, true),
+        ))).length;
 
       // Send email verification
       const { token: verificationToken } = await storage.createEmailVerificationToken(userId, email);
@@ -588,7 +591,7 @@ export function registerRegistrationRoutes(app: Express) {
       return res.status(201).json({
         success: true,
         message: "Parent account created. Please check your email to verify your account.",
-        linkedAthletes: linkedCount,
+        linkedAthletes: linkedCount, // waiting for the email verification, not attached yet; the web app does not show it
         emailSent,
       });
 

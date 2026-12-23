@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, isNull, sql, inArray } from 'drizzle-orm';
+import { eq, and, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -372,14 +372,15 @@ export class CoppaService extends BaseService {
           // Mark email as verified when consent is confirmed — the parent's
           // email-link verification of the VPC token is equivalent to email
           // ownership proof for the athlete's account. Under-13 athletes can't
-          // log in to trigger resend-verification, so we set it here.
+          // log in to trigger resend-verification, so we set it here. It proves the
+          // parent's mailbox, not the athlete's, so no child links come with it (null).
           await tx.update(users)
             .set({
               coppaStatus: 'consented',
               coppaConsentConfirmedAt: new Date(),
-              isEmailVerified: true,
             })
             .where(eq(users.id, consent.athleteUserId));
+          await this.storage.markEmailVerified(consent.athleteUserId, null, tx);
 
           return consent;
         });
@@ -711,29 +712,6 @@ export class CoppaService extends BaseService {
       details: detailsJson,
       retainUntil,
     });
-  }
-
-  /**
-   * Link a registered parent user account to all parentAthleteLinks matching their email.
-   *
-   * Called after a parent registers via POST /api/auth/register/parent.
-   * Finds all rows where parentEmail matches AND parentUserId is null, then
-   * sets parentUserId so session-based access checks work for the parent.
-   *
-   * @param parentUserId - The newly registered parent user's ID
-   * @param parentEmail  - The email that was used during consent flow
-   * @returns Number of rows updated
-   */
-  async linkParentAccount(parentUserId: string, parentEmail: string): Promise<number> {
-    const result = await db.update(parentAthleteLinks)
-      .set({ parentUserId })
-      .where(and(
-        eq(parentAthleteLinks.parentEmail, parentEmail),
-        isNull(parentAthleteLinks.parentUserId),
-      ))
-      .returning({ id: parentAthleteLinks.id });
-
-    return result.length;
   }
 
   /**

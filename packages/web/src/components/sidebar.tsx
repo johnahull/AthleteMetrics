@@ -184,6 +184,11 @@ const getNavigation = (role: string, isSiteAdmin: boolean, isInOrganizationConte
     }
   }
 
+  // A user of any other role who has a linked child gets the parent links too
+  if (role !== "parent" && user?.hasLinkedChildren) {
+    navigation = [...navigation, ...NAVIGATION_CONFIGS.parent];
+  }
+
   return navigation;
 };
 

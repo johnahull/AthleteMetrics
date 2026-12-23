@@ -34,7 +34,7 @@ type ReportRow = { id: string; reportType: string; organizationId: string; creat
  * Team reports ignore the athleteId.
  */
 export async function resolveReportAccess(
-  user: Viewer & { emailVerified?: boolean },
+  user: Viewer,
   report: ReportRow,
   requestedAthleteId?: string,
 ): Promise<{ athleteId?: string } | { error: string } | null> {
