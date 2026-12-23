@@ -215,6 +215,21 @@ describe('Admin User Initialization', () => {
       expect(passwordMatches).toBe(true);
     });
 
+    // The setup file caps the rounds bcrypt really runs, so assert what production asks for
+    it('should request 14 bcrypt rounds on create and on password sync (tests store 4)', async () => {
+      const hashSpy = vi.spyOn(bcrypt, 'hash');
+      process.env.ADMIN_USER = 'test-admin';
+
+      process.env.ADMIN_PASSWORD = 'InitialPass123!';
+      await initializeDefaultUser();
+      process.env.ADMIN_PASSWORD = 'NewPassword456!';
+      await initializeDefaultUser();
+
+      expect(hashSpy.mock.calls.map(([, rounds]) => rounds)).toEqual([14, 14]);
+      const user = await storage.getUserByUsername('test-admin');
+      expect(user?.password).toMatch(/^\$2[aby]\$04\$/);
+    });
+
     it('should use ADMIN_EMAIL when provided', async () => {
       process.env.ADMIN_USER = 'test-admin';
       process.env.ADMIN_PASSWORD = 'TestPassword123!';

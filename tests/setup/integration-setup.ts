@@ -71,8 +71,22 @@ const sanitizedUrl = dbUrl.replace(/:[^:@]*@/, ':***@');
 console.log('✅ Integration test database validated:', sanitizedUrl);
 console.log('   Environment:', process.env.NODE_ENV || 'test');
 
-import { beforeAll, afterAll } from 'vitest';
+import { beforeAll, afterAll, vi } from 'vitest';
 import { closeDatabase } from '../../packages/api/db.js';
+
+// bcrypt cost is the point in production and only dead time here: at cost 14 every registerRoutes() spends most of a
+// second checking the admin password. Run at most 4 rounds; callers still pass (and tests can assert) the real number.
+// The default export is one shared object, so vi.spyOn(bcrypt, ...) in a test also sees production's dynamic import.
+vi.mock('bcrypt', async (importOriginal) => {
+  const { default: real } = await importOriginal<{ default: typeof import('bcrypt') }>();
+  const cap = (rounds: string | number) => (typeof rounds === 'number' ? Math.min(rounds, 4) : rounds);
+  const capped = {
+    ...real,
+    hash: (data: string | Buffer, rounds: string | number) => real.hash(data, cap(rounds)),
+    hashSync: (data: string | Buffer, rounds: string | number) => real.hashSync(data, cap(rounds)),
+  };
+  return { ...capped, default: capped };
+});
 
 // Store original console methods
 const originalConsoleLog = console.log;
