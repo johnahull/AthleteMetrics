@@ -24,6 +24,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { ReportService } from '../../packages/api/services/report-service';
 
 const stamp = Date.now();
 const PASSWORD = 'TestAthlete123!';
@@ -194,6 +195,19 @@ describe('PUT /api/reports/:id individual report target and timeframe', () => {
     const res = await putIndividual({ config: { ...BASE_CONFIG, ...target() } });
     expect(res.status).toBe(400);
     expect((await stored()).config).toEqual(config());
+  });
+
+  it('answers 404, not a conflict, when a team report is deleted during the save', async () => {
+    const [team] = await db.insert(reports).values({
+      name: 'Gone', organizationId: org.id, reportType: 'team', config: BASE_CONFIG, createdBy: athlete.id,
+    }).returning();
+    const spy = vi.spyOn(ReportService.prototype as any, 'validateOrganizationAccess').mockImplementationOnce(async () => {
+      await db.delete(reports).where(eq(reports.id, team.id));
+      return true;
+    });
+    const res = await request(app).put(`/api/reports/${team.id}`).set('Cookie', cookie).send({ name: 'Renamed' });
+    spy.mockRestore();
+    expect(res.status).toBe(404);
   });
 
   it('keeps the stored athlete and drops athleteIds on a same-athlete edit', async () => {

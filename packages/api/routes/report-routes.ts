@@ -743,7 +743,11 @@ export function registerReportRoutes(app: Express) {
         .where(and(...conditions))
         .returning();
 
-      if (!updated) return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
+      if (!updated) {
+        // Only the individual guard adds a second condition; without it, no row means the report was deleted
+        if (conditions.length === 1) return res.status(404).json(REPORT_NOT_FOUND);
+        return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
+      }
       res.json(await forViewer(user, updated));
     } catch (error) {
       if (error instanceof ZodError) {
