@@ -197,6 +197,6 @@ describe("SessionSettingsCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Publish version 3" }));
     expect(await screen.findByText(/current waiver version: 3/i)).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive", description: "A new waiver version was already published." }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Someone else published a newer version", description: "A new waiver version was already published." }));
   });
 });
