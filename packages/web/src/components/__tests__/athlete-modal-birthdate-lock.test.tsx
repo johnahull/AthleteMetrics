@@ -29,9 +29,9 @@ describe('AthleteModal birth date', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  const open = (userId: string, birthDate: string | null) => {
+  const open = (userId: string, birthDate: string | null, birthYear?: number) => {
     auth.userId = userId;
-    const athlete = { id: 'ath-1', firstName: 'Ann', lastName: 'One', emails: ['ann@test.com'], birthDate, teams: [] } as any;
+    const athlete = { id: 'ath-1', firstName: 'Ann', lastName: 'One', emails: ['ann@test.com'], birthDate, birthYear, teams: [] } as any;
     render(
       <QueryClientProvider client={new QueryClient()}>
         <AthleteModal isOpen onClose={vi.fn()} athlete={athlete} />
@@ -56,5 +56,20 @@ describe('AthleteModal birth date', () => {
   ])('is editable for %s', (_label, userId, birthDate) => {
     expect(open(userId, birthDate)).not.toHaveAttribute('readonly');
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('tells a minor with only a birth year on file which year the date must be in', () => {
+    const year = new Date().getFullYear() - 14;
+    const input = open('ath-1', null, year);
+    expect(input).not.toHaveAttribute('readonly');
+    expect(input).toHaveAccessibleDescription(`Your birth date must be in ${year}, the birth year on file.`);
+  });
+
+  it.each([
+    ['a coach', 'coach-1', new Date().getFullYear() - 14],
+    ['an adult', 'ath-1', 1990],
+  ])('shows no year hint to %s', (_label, userId, birthYear) => {
+    open(userId, null, birthYear);
+    expect(screen.queryByText(/birth year on file/i)).not.toBeInTheDocument();
   });
 });
