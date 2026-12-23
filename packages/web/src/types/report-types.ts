@@ -201,7 +201,7 @@ export interface IndividualReportData {
   flyRunsCapped?: boolean;
   /** Oldest date kept, only when flyRunsCapped. The views read this one; the ...Capped booleans are informational */
   flyRunsFrom?: string;
-  /** Form reviews the coach opted into the report (AM-FEAT-035); never present on public links */
+  /** Form reviews the coach opted into the report (AM-FEAT-035); public links carry the video items only */
   runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
   /** Metric groups in display order; absent on data from before grouping existed */

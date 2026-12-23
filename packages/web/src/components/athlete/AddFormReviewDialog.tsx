@@ -432,7 +432,7 @@ export function AddFormReviewDialog({ open, onOpenChange, athlete, review, defau
               />
               <Label htmlFor="review-include" className="leading-snug">Include on individual reports</Label>
             </div>
-            <p className="text-xs text-muted-foreground">Off by default. A report shows the title, focus cue, video link and kinogram, never the summary.</p>
+            <p className="text-xs text-muted-foreground">Off by default. A report shows the title, focus cue, video link and kinogram, never the summary. Public report links show the video link too. Unticking does not change links already created.</p>
           </div>
 
           <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">

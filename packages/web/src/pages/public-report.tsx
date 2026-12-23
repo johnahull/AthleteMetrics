@@ -52,6 +52,8 @@ import type { TeamReportConfig, AthleteRanking } from "@/types/report-types";
 import { EvalReportBody } from "@/components/reports/EvalReportView";
 import { ReadOnlyCoachingInsights } from "@/components/reports/ReadOnlyCoachingInsights";
 import { formatDateRange } from "@/components/reports/report-utils";
+import { RunMediaReportCard } from "@/components/reports/RunMediaReportCard";
+import type { ReportRunMedia } from "@shared/report-run-media-types";
 
 export default function PublicReport() {
   const labels = useContextualLabels();
@@ -695,6 +697,10 @@ export default function PublicReport() {
 
             {runDetail.flyRuns !== 'off' && (flyRunMeasurements?.length ?? 0) > 0 && (
               <FlyingRunsCard flyRows={flyRunMeasurements} reportMode cappedFrom={flyRunsFrom} />
+            )}
+
+            {(runDetail.sprintRuns !== 'off' || runDetail.flyRuns !== 'off') && snapshotData.runMedia && (
+              <RunMediaReportCard items={snapshotData.runMedia as ReportRunMedia[]} />
             )}
 
             {/* Glossary of metrics (Individual) */}
