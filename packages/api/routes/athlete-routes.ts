@@ -37,6 +37,7 @@ import { hasOrganizationAccess, validateOrganizationAccess } from "../helpers/or
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { MeasurementService } from "../services/measurement-service";
+import { getApiRateLimit } from "../utils/rate-limit-utils";
 import { dateStringSchema } from "@shared/date-utils";
 import { z } from "zod";
 import { handleParentEmailUpdate, isParentEmailLocked } from "../services/parent-link-helper";
@@ -46,7 +47,7 @@ import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user
 // Rate limiting for athlete endpoints
 const athleteLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  limit: 100, // Limit each IP to 100 athlete requests per windowMs
+  limit: getApiRateLimit(process.env.ATHLETE_RATE_LIMIT, 100), // Per IP per windowMs
   message: { message: "Too many athlete requests, please try again later." },
   standardHeaders: 'draft-7',
   legacyHeaders: false,
