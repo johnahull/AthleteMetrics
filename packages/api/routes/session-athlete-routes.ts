@@ -105,10 +105,12 @@ export function registerSessionAthleteRoutes(app: Express) {
         const rights = await rightsOver(athlete, user);
         if (!rights.coach && !rights.readSafety) continue;
         const [organization] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, organizationId));
+        const coach = rights.coach ? await getCoachView(athlete) : null;
+        if (!organization || coach === undefined) continue; // deleted, or Sessions turned off, since the checks above
         views.push({
           organizationId,
           organizationName: organization.name,
-          coach: rights.coach ? await getCoachView(athlete) : null,
+          coach,
           safety: rights.readSafety ? { ...(await getSafetyInfo(athlete)), canEdit: rights.writeSafety && !isConsentRevoked(athlete) } : null,
         });
       }

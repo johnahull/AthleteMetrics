@@ -22,7 +22,7 @@ export class InvalidChangeError extends Error {}
 export class StaleSafetyInfoError extends Error {}
 /** The same waiver is already on file */
 export class DuplicateWaiverError extends Error {}
-/** The athlete was deleted or left the organization */
+/** The athlete was deleted or left the organization, or Sessions was turned off */
 export class AthleteGoneError extends Error {}
 /** Parental consent was revoked or denied */
 export class ConsentRevokedError extends Error {}
@@ -82,13 +82,14 @@ export async function listClearance(organizationId: string) {
   return athletes.map((athlete) => ({ athleteId: athlete.id, status: sessionClearance(athlete) }));
 }
 
-async function settingsOf(organizationId: string) {
-  const [settings] = await db.select().from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
-  return settings;
-}
+/** No row when Sessions is off, which can happen after the route checked it */
+const settingsOf = (executor: typeof db | Tx, organizationId: string) => executor.select().from(sessionSettings)
+  .where(and(eq(sessionSettings.organizationId, organizationId), eq(sessionSettings.sessionsEnabled, true)));
 
-export async function getCoachView(athlete: SessionAthlete): Promise<NonNullable<SessionAthleteView["coach"]>> {
-  const settings = await settingsOf(athlete.organizationId);
+/** Undefined when Sessions is off */
+export async function getCoachView(athlete: SessionAthlete): Promise<NonNullable<SessionAthleteView["coach"]> | undefined> {
+  const [settings] = await settingsOf(db, athlete.organizationId);
+  if (!settings) return undefined;
   const marker = alias(users, "marker");
   const voider = alias(users, "voider");
   const records = await db.select({
@@ -156,14 +157,16 @@ export async function updateSessionStatus(member: SessionAthlete, input: Session
 }
 
 export async function markWaiver(member: SessionAthlete, input: WaiverMarkInput, actorId: string): Promise<string> {
-  const settings = await settingsOf(member.organizationId);
-  if (input.waiverVersion < settings.waiverOldestAcceptedVersion || input.waiverVersion > settings.waiverCurrentVersion) {
-    throw new InvalidChangeError("That waiver version is not accepted");
-  }
-  // Sessions cannot be on without a time zone (session_settings_enabled_needs_time_zone)
-  if (input.signedOn > todayIn(settings.timeZone!)) throw new InvalidChangeError("The date signed cannot be in the future");
   return db.transaction(async (tx) => {
     const athlete = await lockAthlete(tx, member);
+    // Locked, so the accepted versions cannot change before this commits
+    const [settings] = await settingsOf(tx, athlete.organizationId).for("share");
+    if (!settings) throw new AthleteGoneError();
+    if (input.waiverVersion < settings.waiverOldestAcceptedVersion || input.waiverVersion > settings.waiverCurrentVersion) {
+      throw new InvalidChangeError("That waiver version is not accepted");
+    }
+    // Sessions cannot be on without a time zone (session_settings_enabled_needs_time_zone)
+    if (input.signedOn > todayIn(settings.timeZone!)) throw new InvalidChangeError("The date signed cannot be in the future");
     if (athlete.birthDate && input.signedOn < athlete.birthDate) throw new InvalidChangeError("The date signed is before the athlete's date of birth");
     if (isAdultOn(athlete, input.signedOn) === input.signedByGuardian) {
       throw new InvalidChangeError(input.signedByGuardian
