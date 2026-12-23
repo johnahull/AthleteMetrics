@@ -127,7 +127,7 @@ export function WaiverSection({ organizationId, athleteId, coach }: Props) {
         <h4 className="font-medium">Waiver</h4>
         <Badge variant={waiver.onFile ? "outline" : "secondary"}>{waiver.onFile ? "On file" : "Missing"}</Badge>
         {!waiver.required && <span className="text-xs text-muted-foreground">Not required for check-in</span>}
-        <Button variant="outline" size="sm" className="ml-auto" onClick={() => setMarking(true)}>Mark waiver on file</Button>
+        {coach.canEdit && <Button variant="outline" size="sm" className="ml-auto" onClick={() => setMarking(true)}>Mark waiver on file</Button>}
       </div>
       {waiver.records.length > 0 && (
         <ul className="divide-y text-sm">
@@ -153,7 +153,7 @@ export function WaiverSection({ organizationId, athleteId, coach }: Props) {
                   <p className="text-xs text-muted-foreground">This version is no longer accepted. The waiver must be signed again.</p>
                 )}
               </div>
-              {!r.voidedAt && (
+              {coach.canEdit && !r.voidedAt && (
                 <ConfirmationDialog
                   title="Void this waiver?"
                   description="It no longer counts as on file. The record stays in the list, with your name and the date."

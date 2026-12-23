@@ -110,6 +110,8 @@ export interface SessionAthleteView {
     /** Linked parents and their phone numbers. Null for a site admin who is not a coach or admin of the organization (R3). */
     parents: null | Array<{ name: string; phones: string[] }>;
     coachSetGroup: SessionAgeGroup | null;
+    /** False for a coach or admin who looks at themself and is not (known to be) an adult */
+    canEdit: boolean;
     waiver: { required: boolean; currentVersion: number; oldestAcceptedVersion: number; onFile: boolean; records: WaiverRecordView[] };
   };
   /** Null for a site admin who is not a coach or admin of the organization (R3) */

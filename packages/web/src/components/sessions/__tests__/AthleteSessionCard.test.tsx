@@ -19,7 +19,7 @@ const record = {
   createdAt: "2026-01-11T10:00:00.000Z", voidedAt: null, voidedByName: null,
 };
 const coach: NonNullable<SessionAthleteView["coach"]> = {
-  status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null,
+  status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null, canEdit: true,
   waiver: { required: true, currentVersion: 3, oldestAcceptedVersion: 2, onFile: false, records: [] },
 };
 const org = (over: Partial<SessionAthleteView> = {}): SessionAthleteView => ({ organizationId: "o1", organizationName: "Big Org", coach, safety, ...over });
@@ -43,6 +43,14 @@ describe("AthleteSessionCard", () => {
     api.get.mockRejectedValue(Object.assign(new Error("boom"), { status: 500 }));
     wrap(<AthleteSessionCard athleteId="a1" />);
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+
+  it("offers no change of status, group or waiver when the server does not allow one, and says who can", async () => {
+    renderCard(org({ coach: { ...coach, birthDate: null, canEdit: false, waiver: { ...coach.waiver, records: [record] } } }));
+    expect(await screen.findByText(/another coach or admin/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pause|resume|mark waiver|void/i })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText(/signed by Pat Parent/)).toBeInTheDocument();
   });
 
   it("shows nothing when the server refuses", async () => {
