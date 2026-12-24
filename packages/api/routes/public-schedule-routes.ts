@@ -39,7 +39,7 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
     id: organizations.id,
     organization: {
       name: organizations.name, logoUrl: organizations.brandLogoUrl, introSentence: sessionSettings.introSentence, websiteUrl: sessionSettings.websiteUrl,
-      contactNumber: sessionSettings.contactNumber, evaluationUrl: sessionSettings.evaluationUrl, messageNewVisitor: sessionSettings.messageNewVisitor,
+      contactNumber: sessionSettings.contactNumber, evaluationUrl: sessionSettings.evaluationUrl, evaluationAsksInjury: sessionSettings.evaluationAsksInjury, messageNewVisitor: sessionSettings.messageNewVisitor,
       messageFull: sessionSettings.messageFull, messageEmpty: sessionSettings.messageEmpty,
     },
   })

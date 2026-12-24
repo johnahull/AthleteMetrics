@@ -110,7 +110,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
   const token = crypto.randomBytes(32).toString("hex");
   const saved = await db.transaction(async (tx) => {
     // Locked like lockSession, before the lock of the limits: the coach may be cancelling or changing the session
-    const [slot] = await tx.select({ session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled })
+    const [slot] = await tx.select({ session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled, asksInjury: sessionSettings.evaluationAsksInjury })
       .from(trainingSessions)
       .innerJoin(organizations, eq(organizations.id, trainingSessions.organizationId))
       .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
@@ -123,6 +123,9 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
     if (relation === "self" && !adult) throw new SessionRuleError(400, "An athlete under 18 needs a parent or guardian to send the request.", "needs_parent");
     if (relation === "parent" && adult) throw new SessionRuleError(400, "An athlete who is 18 or over sends their own request.", "not_a_minor");
     if (adult !== (session.ageGroup === "adult")) throw new SessionRuleError(400, "This session is for a different age group.", "wrong_age_group");
+
+    if (slot.asksInjury && !input.injuryAnswer) throw new SessionRuleError(400, "Answer the question about injuries. If you do not see it, reload the page.", "needs_injury_answer");
+    const injuryAnswer = slot.asksInjury ? input.injuryAnswer : null;
 
     // One at a time per organization, so requests sent at once cannot pass the limits
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${session.organizationId}`}))`);
@@ -137,7 +140,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
         or(waiting(), linkWorks),
       ));
     if (live >= EVALUATION_MAX_LIVE) return undefined; // not said: it would tell that the address is in use
-    const [row] = await tx.insert(evaluationRequests).values({ ...input, organizationId: session.organizationId, confirmTokenHash: hashToken(token), createdAt: new Date() })
+    const [row] = await tx.insert(evaluationRequests).values({ ...input, injuryAnswer, organizationId: session.organizationId, confirmTokenHash: hashToken(token), createdAt: new Date() })
       .returning({ id: evaluationRequests.id });
     return { id: row.id, session, organization };
   });

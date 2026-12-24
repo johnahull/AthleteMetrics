@@ -25,6 +25,8 @@ export interface PublicScheduleView {
     websiteUrl: string | null;
     contactNumber: string | null;
     evaluationUrl: string | null;
+    /** Whether the request form has the injury question */
+    evaluationAsksInjury: boolean;
     messageNewVisitor: string;
     messageFull: string;
     messageEmpty: string;

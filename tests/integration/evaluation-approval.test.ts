@@ -27,7 +27,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   emailVerificationTokens, evaluationRequests, invitations, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
-  measurements, parentalConsents, sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  evaluationRefundChecks, measurements, parentalConsents, sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -168,7 +168,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   vi.setSystemTime(new Date(NOW));
   for (const spy of [sender, parentInvite, athleteInvite, consentEmail]) spy.mockReset().mockResolvedValue(true);
-  for (const table of [evaluationRequests, sessionEmailOutbox, sessionBookings, sessionHistory, sessionAthleteSettings, waiverRecords, trainingSessions, sessionLocations, sessionSettings, invitations]) {
+  for (const table of [evaluationRefundChecks, evaluationRequests, sessionEmailOutbox, sessionBookings, sessionHistory, sessionAthleteSettings, waiverRecords, trainingSessions, sessionLocations, sessionSettings, invitations]) {
     await db.delete(table).where(inArray(table.organizationId, orgIds));
   }
   await db.insert(sessionSettings).values([org, otherOrg].map((organizationId) => ({
@@ -299,6 +299,20 @@ describe('approve', () => {
     expect(JSON.stringify(mail)).not.toMatch(/Sam|injur|Track Rd/i);
     const history = await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, slot.id));
     expect(history).toMatchObject([{ entityType: 'session', action: 'request_approved', actorId: u.coach.id, newValues: { requestId: r.id } }]);
+  });
+
+  it('holds the place for the hours the organization chose, and tells the coach how many; parental consent keeps its 72', async () => {
+    await settings({ evaluationHoldHours: 24 });
+    const r = await ask(await mkSlot(FAR), UNDER_13);
+    expect((await list()).body.holdHours).toBe(24);
+    expect((await approve(r)).status).toBe(200);
+    expect((await row(r)).holdUntil).toEqual(new Date(Date.parse(NOW) + 24 * HOUR));
+    await sent(1);
+    expect(mails()[0].text).toContain('Tuesday, January 5 at 9:00 AM Central Time');
+    await settings({ evaluationHoldHours: 168 }); // only for later approvals
+    expect((await row(r)).holdUntil).toEqual(new Date(Date.parse(NOW) + 24 * HOUR));
+    expect((await complete(r)).body.status).toBe('awaiting_consent');
+    expect((await row(r)).holdUntil).toEqual(new Date(Date.now() + 72 * HOUR));
   });
 
   it('never holds the place past the start of the session', async () => {
@@ -913,6 +927,62 @@ describe('the cleanup job', () => {
       later(31 * 24 * HOUR);
       await cleanUpEvaluationRequests();
       expect(await exists(b.id)).toBe(false);
+    });
+
+    describe('and keeps what the coach needs for a refund', () => {
+      const kept = () => db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, orgIds));
+      const dismiss = (id: string, who = u.coach) => send(who, 'delete', `/api/evaluation-refunds/${id}`);
+
+      it('the parent email, paid or waived, and the date; nothing about the child', async () => {
+        const { r, id } = await waiting();
+        await db.update(users).set({ parentEmail: 'corrected@example.com' }).where(eq(users.id, id)); // the family paid from the address of the request
+        await decline(r);
+        await cleanUpEvaluationRequests();
+        await cleanUpEvaluationRequests();
+        expect(await kept()).toEqual([{ id: expect.any(String), organizationId: org, contactEmail: 'pat@example.com', payment: 'paid', markedAt: expect.any(Date) }]);
+        const [{ id: check, markedAt }] = await kept();
+        for (const who of [u.coach, u.admin]) {
+          expect((await list(who)).body.refunds).toEqual([{ id: check, contactEmail: 'pat@example.com', payment: 'paid', markedAt: markedAt.toISOString() }]);
+        }
+      });
+
+      it('also when the session, and the request with it, was deleted first', async () => {
+        const slot = await mkSlot(FAR);
+        const r = await approved(slot, UNDER_13);
+        await complete(r, { payment: 'waived' });
+        later(73 * HOUR);
+        expect((await send(u.coach, 'delete', `/api/sessions/${slot.id}`)).status).toBe(200);
+        await cleanUpEvaluationRequests();
+        expect(await kept()).toMatchObject([{ contactEmail: 'pat@example.com', payment: 'waived' }]);
+      });
+
+      it('nothing when the account stays, or the deletion fails', async () => {
+        const { r, id } = await waiting();
+        await decline(r);
+        vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+        const failing = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('down'));
+        await cleanUpEvaluationRequests();
+        failing.mockRestore();
+        expect([await exists(id), await kept()]).toEqual([true, []]);
+        await db.insert(measurements).values({ userId: id, submittedBy: u.coach.id, organizationId: org, date: '2027-01-04', metric: 'VERTICAL_JUMP', value: '20', units: 'in', age: 10 } as any);
+        await cleanUpEvaluationRequests();
+        expect([await exists(id), await kept()]).toEqual([true, []]);
+      });
+
+      it('a coach or admin of that organization dismisses it; everyone else gets 404', async () => {
+        const add = async (organizationId: string) =>
+          (await db.insert(evaluationRefundChecks).values({ organizationId, contactEmail: 'pat@example.com', payment: 'paid', markedAt: new Date() }).returning())[0].id;
+        const [mine, second, theirs] = [await add(org), await add(org), await add(otherOrg)];
+        expect((await dismiss(mine, u.otherCoach)).status).toBe(404);
+        expect((await dismiss(theirs)).status).toBe(404);
+        expect((await dismiss(crypto.randomUUID())).status).toBe(404);
+        expect((await request(app).delete(`/api/evaluation-refunds/${mine}`)).status).toBe(401);
+        expect(await kept()).toHaveLength(3);
+        expect((await dismiss(mine)).status).toBe(200);
+        expect((await dismiss(mine)).status).toBe(404);
+        expect((await dismiss(second, u.admin)).status).toBe(200);
+        expect((await kept()).map((k) => k.id)).toEqual([theirs]);
+      });
     });
 
     it('never one with consent, with other data, or that is booked', async () => {

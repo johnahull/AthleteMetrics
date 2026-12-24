@@ -56,10 +56,13 @@ test('a family without an account requests an evaluation, and the coach approves
     await card.getByLabel('Link after a request').fill('https://example.com/application');
     await card.getByLabel('Message after approval').fill('You are in. Pay to keep the time.');
     await card.getByLabel('Payment link').fill('https://example.com/pay');
+    await card.getByLabel('Hours to pay').fill('48');
+    await expect(card.getByRole('switch', { name: 'Ask about injuries' })).toBeChecked();
     await card.getByRole('button', { name: 'Save session settings' }).click();
     await expect(page.getByText('Session settings saved', { exact: true }).first()).toBeVisible();
     await page.reload();
     await expect(card.getByLabel('Message after a request')).toHaveValue('Next, fill in our application.\nIt takes 5 minutes.');
+    await expect(card.getByLabel('Hours to pay')).toHaveValue('48');
     if (process.env.SCREENSHOTS) await card.getByRole('group', { name: 'Evaluation requests' }).screenshot({ path: 'screenshots/am038-evaluation-settings-section.png' });
     await shoot(page, 'settings');
 
@@ -87,6 +90,12 @@ test('a family without an account requests an evaluation, and the coach approves
     await shoot(family, 'schedule');
     await family.getByRole('link', { name: 'Request Evaluation' }).click();
     await expect(family).toHaveURL(`${BASE_URL}/schedule/${slug}/request/${sessionId}`);
+    await sql`UPDATE session_settings SET evaluation_asks_injury = false WHERE organization_id = ${org.id}`;
+    await family.reload();
+    await expect(family.getByLabel('Phone')).toBeVisible();
+    await expect(family.getByText(/injured/)).toHaveCount(0);
+    await sql`UPDATE session_settings SET evaluation_asks_injury = true WHERE organization_id = ${org.id}`;
+    await family.reload();
     await family.getByRole('button', { name: 'Send request' }).click();
     await expect(family.getByText('Choose who the evaluation is for')).toBeVisible();
     await family.getByRole('radio', { name: /My child/ }).click();
@@ -146,6 +155,7 @@ test('a family without an account requests an evaluation, and the coach approves
     await expect(request).toContainText('Call first');
     await shoot(coach, 'requests');
     await request.getByRole('button', { name: 'Approve' }).click();
+    await expect(coach.getByRole('dialog')).toContainText('48 hours to pay');
     await coach.getByRole('dialog').getByRole('button', { name: 'Approve' }).click();
     await expect(request).toContainText('Waiting for payment');
     await expect(request).toContainText('Held until');
@@ -178,6 +188,17 @@ test('a family without an account requests an evaluation, and the coach approves
     expect(athlete).toMatchObject({ parent_email: email, is_active: false, paused_at: expect.any(Date), status: 'active' });
     await coach.goto(`${BASE_URL}/sessions/${sessionId}`);
     await expect(coach.getByRole('listitem').filter({ hasText: 'Sam Lee' })).toContainText('Paused');
+
+    // What the cleanup job leaves of a paid request without parental consent
+    await sql`INSERT INTO evaluation_refund_checks (organization_id, contact_email, payment, marked_at) VALUES (${org.id}, 'refund@example.com', 'paid', now())`;
+    await coach.goto(`${BASE_URL}/sessions/requests`);
+    const refunds = coach.getByRole('region', { name: 'Refunds to check' });
+    await expect(refunds).toContainText('refund@example.com');
+    await shoot(coach, 'refunds');
+    await refunds.getByRole('button', { name: /Dismiss/ }).click();
+    await coach.getByRole('dialog').getByRole('button', { name: 'Dismiss' }).click();
+    await expect(refunds).toHaveCount(0);
+    expect([...await sql`SELECT 1 FROM evaluation_refund_checks WHERE organization_id = ${org.id}`]).toEqual([]);
     await coachContext.close();
   } finally {
     await sql`UPDATE organizations SET is_active = false WHERE id = ${org.id}`;

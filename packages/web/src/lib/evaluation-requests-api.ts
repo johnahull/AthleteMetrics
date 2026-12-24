@@ -1,7 +1,7 @@
 /** Evaluation requests for the coach (AM-FEAT-038): React Query hooks. Coaches and admins only; others, and everyone while Sessions is off, get 404. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CoachEvaluationRequest, EvaluationCompleteInput, EvaluationOutcome } from "@shared/evaluation-requests";
+import type { CoachEvaluationRequests, EvaluationCompleteInput, EvaluationOutcome } from "@shared/evaluation-requests";
 import { apiClient } from "@/lib/api";
 import { SESSIONS } from "@/lib/training-sessions-api";
 
@@ -9,7 +9,7 @@ import { SESSIONS } from "@/lib/training-sessions-api";
 export function useEvaluationRequests(organizationId: string | null) {
   return useQuery({
     queryKey: [SESSIONS, "evaluation-requests", organizationId],
-    queryFn: () => apiClient.get<{ requests: CoachEvaluationRequest[] }>(`/organizations/${organizationId}/evaluation-requests`),
+    queryFn: () => apiClient.get<CoachEvaluationRequests>(`/organizations/${organizationId}/evaluation-requests`),
     enabled: !!organizationId,
     staleTime: 0,
     refetchInterval: 60_000,
@@ -27,5 +27,6 @@ export function useEvaluationAnswers() {
     complete: useMutation({ mutationFn: ({ id, ...body }: EvaluationCompleteInput & { id: string }) => apiClient.post<EvaluationOutcome>(url(id, "complete"), body), onSettled }),
     sendConsent: useMutation({ mutationFn: (id: string) => apiClient.post<EvaluationOutcome>(url(id, "send-consent"), {}), onSettled }),
     book: useMutation({ mutationFn: (id: string) => apiClient.post<EvaluationOutcome>(url(id, "book"), {}), onSettled }),
+    dismissRefund: useMutation({ mutationFn: (id: string) => apiClient.delete(`/evaluation-refunds/${id}`), onSettled }),
   };
 }

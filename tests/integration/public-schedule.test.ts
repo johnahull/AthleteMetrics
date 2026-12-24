@@ -99,7 +99,7 @@ describe('what a visitor receives (P1-P4)', () => {
     expect(res.body).toEqual({
       organization: {
         name: expect.stringContaining(`${PREFIX}org`), logoUrl: 'https://example.com/logo.png', introSentence: 'Speed for field athletes.', websiteUrl: 'https://example.com',
-        contactNumber: '512-555-0100', evaluationUrl: 'https://example.com/start', ...SESSION_MESSAGE_DEFAULTS,
+        contactNumber: '512-555-0100', evaluationUrl: 'https://example.com/start', evaluationAsksInjury: true, ...SESSION_MESSAGE_DEFAULTS,
       },
       sessions: [{
         id: session.id, name: 'Acceleration', focus: 'First steps', sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago',

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, Redirect } from "wouter";
+import { format } from "date-fns";
 import { ArrowLeft, Phone } from "lucide-react";
-import { EVALUATION_HOLD_HOURS, type CoachEvaluationRequest, type EvaluationOutcome } from "@shared/evaluation-requests";
+import type { CoachEvaluationRequest, CoachEvaluationRequests, EvaluationOutcome, EvaluationRefundCheck } from "@shared/evaluation-requests";
 import { CompleteRequestDialog } from "@/components/sessions/CompleteRequestDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,7 @@ const CONSENT = {
   confirmed: "The parent gave consent. Book the evaluation now.",
   refused: "The parent refused consent, so this athlete cannot be booked.",
 };
+const PAYMENT = { paid: "Paid", waived: "Waived" };
 const INJURY = { yes: "Yes", not_sure: "Not sure", no: "No" };
 const isOpen = (r: CoachEvaluationRequest) => r.status === "requested" || r.status === "awaiting_payment" || r.status === "awaiting_consent";
 
@@ -40,7 +42,7 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         <div className="flex flex-wrap gap-1">
           <Badge variant={r.status === "requested" ? "default" : "secondary"}>{STATUS[r.status]}</Badge>
           {open && (r.injuryAnswer === "yes" || r.injuryAnswer === "not_sure") && <Badge variant="destructive"><Phone className="mr-1 h-3 w-3" aria-hidden="true" />Call first</Badge>}
-          {r.payment && <Badge variant="outline">{r.payment === "paid" ? "Paid" : "Waived"}</Badge>}
+          {r.payment && <Badge variant="outline">{PAYMENT[r.payment]}</Badge>}
         </div>
       </div>
       <div className="space-y-1 break-words text-sm">
@@ -70,17 +72,38 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
   );
 }
 
-function Requests({ requests, organizationId }: { requests: CoachEvaluationRequest[]; organizationId: string }) {
+/** The accounts and requests are gone, so this is all that is left to refund by */
+function Refunds({ refunds, busy, onDismiss }: { refunds: EvaluationRefundCheck[]; busy: boolean; onDismiss: (r: EvaluationRefundCheck) => void }) {
+  return (
+    <section className="mb-8" aria-labelledby="refunds">
+      <h2 id="refunds" className="mb-1 text-base font-semibold">Refunds to check</h2>
+      <p className="mb-2 text-sm text-muted-foreground">The parent did not give consent, so the athlete's account and the request were deleted. Refund what the family paid, then dismiss the note.</p>
+      <ul className="space-y-3">
+        {refunds.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-4 text-sm">
+            <div className="min-w-0 space-y-1">
+              <a href={`mailto:${r.contactEmail}`} className="inline-flex min-h-11 items-center break-all underline underline-offset-4">{r.contactEmail}</a>
+              <p className="flex flex-wrap items-center gap-2"><Badge variant="outline">{PAYMENT[r.payment]}</Badge>Marked on {format(new Date(r.markedAt), "MMM d, yyyy")}</p>
+            </div>
+            <Button variant="outline" className="h-11" disabled={busy} aria-label={`Dismiss the note about ${r.contactEmail}`} onClick={() => onDismiss(r)}>Dismiss</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Requests({ requests, refunds, holdHours, organizationId }: CoachEvaluationRequests & { organizationId: string }) {
   const { toast } = useToast();
   const { confirm, ConfirmationComponent } = useConfirmation();
-  const { approve, decline, sendConsent, book } = useEvaluationAnswers();
+  const { approve, decline, sendConsent, book, dismissRefund } = useEvaluationAnswers();
   const [completing, setCompleting] = useState<CoachEvaluationRequest | null>(null);
-  const busy = approve.isPending || decline.isPending || sendConsent.isPending || book.isPending;
+  const busy = approve.isPending || decline.isPending || sendConsent.isPending || book.isPending || dismissRefund.isPending;
   const failed = (title: string) => (error: Error) => toast({ title, description: error.message, variant: "destructive" });
 
   const askApprove = (r: CoachEvaluationRequest) => confirm({
     title: `Approve ${r.athleteName}?`,
-    description: `The family gets an email with your message and the payment link, and has ${EVALUATION_HOLD_HOURS} hours to pay, at most until the session starts. When the session is full, the other requests for it are declined by email.`,
+    description: `The family gets an email with your message and the payment link, and has ${holdHours} hours to pay, at most until the session starts. When the session is full, the other requests for it are declined by email.`,
     confirmText: "Approve", cancelText: "Not now", variant: "default",
     onConfirm: () => approve.mutate(r.id, { onSuccess: () => toast({ title: "Request approved" }), onError: failed("Request not approved") }),
   });
@@ -89,6 +112,12 @@ function Requests({ requests, organizationId }: { requests: CoachEvaluationReque
     description: "The family gets an email with a link to your other times. This cannot be undone.",
     confirmText: "Decline request", cancelText: "Not now",
     onConfirm: () => decline.mutate(r.id, { onSuccess: () => toast({ title: "Request declined" }), onError: failed("Request not declined") }),
+  });
+  const askDismiss = (r: EvaluationRefundCheck) => confirm({
+    title: "Dismiss this note?",
+    description: `The address ${r.contactEmail} is deleted from AthleteMetrics. Refund the family first if they paid.`,
+    confirmText: "Dismiss", cancelText: "Not now",
+    onConfirm: () => dismissRefund.mutate(r.id, { onSuccess: () => toast({ title: "Note dismissed" }), onError: failed("Note not dismissed") }),
   });
   const tell = ({ status, emailed }: EvaluationOutcome) => {
     setCompleting(null);
@@ -116,6 +145,7 @@ function Requests({ requests, organizationId }: { requests: CoachEvaluationReque
   const closed = requests.filter((r) => !isOpen(r)).reverse();
   return (
     <>
+      {refunds.length > 0 && <Refunds refunds={refunds} busy={busy} onDismiss={askDismiss} />}
       <section className="mb-8" aria-label="Open requests">
         {open.length > 0 ? list(open) : <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No requests wait for you.</p>}
       </section>
@@ -153,7 +183,7 @@ export default function SessionRequests() {
               : "The requests could not be loaded. Reload the page to try again."}
           </AlertDescription>
         </Alert>
-      ) : !data ? <p role="status" className="text-muted-foreground">Loading requests...</p> : <Requests requests={data.requests} organizationId={organizationId} />}
+      ) : !data ? <p role="status" className="text-muted-foreground">Loading requests...</p> : <Requests {...data} organizationId={organizationId} />}
     </div>
   );
 }

@@ -56,7 +56,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0198: against a disposable DB (r
         expect((await shape(tx)).columns).toEqual([]);
         await tx.unsafe(UP);
         await tx.unsafe(UP);
-        await tx.unsafe(read('0204_add_evaluation_requests.sql')); // adds columns to session_settings
+        for (const later of ['0204_add_evaluation_requests.sql', '0207_add_evaluation_policies.sql']) await tx.unsafe(read(later)); // add columns to session_settings
         expect(await shape(tx)).toEqual(pushed);
         throw ROLLBACK;
       });

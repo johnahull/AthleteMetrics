@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import { CalendarClock, Copy, Loader2, Save } from "lucide-react";
 import {
-  SESSION_LONG_TEXT_MAX, SESSION_PHONE_MAX, SESSION_SLUG_MAX, SESSION_TEXT_MAX, SESSION_URL_MAX, sessionSettingsSchema,
+  EVALUATION_HOLD_HOURS_MAX, EVALUATION_HOLD_HOURS_MIN, SESSION_LONG_TEXT_MAX, SESSION_PHONE_MAX, SESSION_SLUG_MAX, SESSION_TEXT_MAX, SESSION_URL_MAX, sessionSettingsSchema,
   type SessionSettingsInput, type SessionSettingsView,
 } from "@shared/session-settings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -20,12 +20,13 @@ import type { ApiError } from "@/lib/api";
 import { publicScheduleUrl } from "@/lib/public-schedule-api";
 import { isStale, useSaveSessionSettings, useSessionSettings } from "@/lib/session-settings-api";
 import { TIMEZONES } from "@/lib/timezones";
+import { InputField } from "./form-fields";
 import { PublishWaiverVersion } from "./PublishWaiverVersion";
 
 type FormInput = z.input<typeof sessionSettingsSchema>;
 type FormControlType = Control<FormInput, unknown, SessionSettingsInput>;
-type SwitchName = "sessionsEnabled" | "publicPageEnabled" | "waiverRequired";
-type TextName = Exclude<keyof FormInput, SwitchName | "timeZone">;
+type SwitchName = "sessionsEnabled" | "publicPageEnabled" | "evaluationAsksInjury" | "waiverRequired";
+type TextName = Exclude<keyof FormInput, SwitchName | "timeZone" | "evaluationHoldHours">;
 
 /** The settings the form edits: everything the API returns except the waiver versions and the time of the last save */
 const formValues = ({ waiverCurrentVersion, waiverOldestAcceptedVersion, updatedAt, ...values }: SessionSettingsView): FormInput => values;
@@ -190,6 +191,8 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
             <TextField control={control} name="afterRequestUrl" label="Link after a request" type="url" maxLength={SESSION_URL_MAX} />
             <TextField control={control} name="messageAfterApproval" label="Message after approval" multiline maxLength={SESSION_LONG_TEXT_MAX} description="Only for families whose request you approved." />
             <TextField control={control} name="paymentUrl" label="Payment link" type="url" maxLength={SESSION_URL_MAX} description="Goes with the message after approval. It is never on the public page." />
+            <InputField control={control} name="evaluationHoldHours" label="Hours to pay" type="number" min={EVALUATION_HOLD_HOURS_MIN} max={EVALUATION_HOLD_HOURS_MAX} description={`An approved time is held this long for the family, at most until the session starts. From ${EVALUATION_HOLD_HOURS_MIN} to ${EVALUATION_HOLD_HOURS_MAX} hours. A change counts for later approvals.`} />
+            <SwitchField control={control} name="evaluationAsksInjury" label="Ask about injuries" description="The request form asks if the athlete is injured or not cleared by a doctor. Off: the form does not ask, and you must ask the family yourself." />
           </fieldset>
 
           <fieldset className="space-y-4">

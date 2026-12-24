@@ -47,7 +47,7 @@ const handle = (handler: (req: Request, res: Response) => Promise<unknown>) => a
 export function registerEvaluationRequestRoutes(app: Express) {
   // Each one sends an email to an address nobody has proven yet
   app.post("/api/public/evaluation-requests", limiter(10), handle(async (req, res) => {
-    await submitRequest(evaluationRequestSchema.parse(req.body));
+    await submitRequest(evaluationRequestSchema.parse({ injuryAnswer: null, ...req.body }));
     res.status(202).json({});
   }));
 

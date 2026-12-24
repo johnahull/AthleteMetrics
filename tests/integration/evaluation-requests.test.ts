@@ -215,6 +215,21 @@ describe('submit', () => {
     for (let i = 0; i < 3; i += 1) await asked(slot, { athleteFirstName: `Kid${i}` });
   });
 
+  it('needs the injury answer while the organization asks for it', async () => {
+    const slot = await mkSlot();
+    for (const injuryAnswer of [undefined, null]) {
+      const res = await submit(slot, { injuryAnswer });
+      expect([res.status, res.body.code]).toEqual([400, 'needs_injury_answer']);
+    }
+    expect(await rows()).toEqual([]);
+  });
+
+  it('with the injury question off, needs no answer and never stores one', async () => {
+    await settings({ evaluationAsksInjury: false });
+    for (const injuryAnswer of [undefined, null, 'yes']) await confirmed(await mkSlot(), { injuryAnswer });
+    expect((await rows()).map((r) => [r.status, r.injuryAnswer, r.sport])).toEqual(Array(3).fill(['requested', null, 'Soccer']));
+  });
+
   it('400 for bad input, without repeating what was typed', async () => {
     const res = await submit(await mkSlot(), { injuryAnswer: 'a torn knee', contactPhone: 'SECRET' });
     expect(res.status).toBe(400);

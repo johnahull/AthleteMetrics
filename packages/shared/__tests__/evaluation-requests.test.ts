@@ -9,6 +9,11 @@ const problems = (over: Record<string, unknown>) =>
   evaluationRequestSchema.safeParse({ ...valid, ...over }).error?.issues.map((i) => i.path.join(".")) ?? [];
 
 describe("evaluation request form", () => {
+  it("takes no injury answer only when it says so: the organization may not ask", () => {
+    expect(evaluationRequestSchema.parse({ ...valid, injuryAnswer: null }).injuryAnswer).toBeNull();
+    expect(evaluationRequestSchema.safeParse({ ...valid, injuryAnswer: undefined }).error?.issues[0]).toMatchObject({ path: ["injuryAnswer"], message: "Choose an answer" });
+  });
+
   it("trims names and stores the address in lower case", () => {
     expect(evaluationRequestSchema.parse(valid)).toMatchObject({ parentFirstName: "Pat", contactEmail: "pat.lee@example.com" });
   });
