@@ -24,7 +24,15 @@ async function fillAndSubmitRegistration(page: Page) {
   await submit.click();
 }
 
+// A service worker would answer requests before page.route sees them
+test.use({ serviceWorkers: 'block' });
+
 test.describe('Join link signup', () => {
+  // Signed out, whatever the target environment (or none) says
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401, json: {} }));
+  });
+
   test('register from /join/:code requests membership and shows the result', async ({ page }) => {
     let membershipBody: unknown = null;
 
@@ -63,6 +71,12 @@ test.describe('Join link signup', () => {
     await expect(
       page.getByText("Verify your email and you'll be added to Big Time Athletes automatically."),
     ).toBeVisible();
+  });
+
+  test('join link survives the detour through login to "Sign up"', async ({ page }) => {
+    await page.goto(`${BASE_URL}/login?redirect=/join/JOINBTA`);
+    await page.getByRole('link', { name: 'Sign up' }).click();
+    await expect(page).toHaveURL(/\/register\?redirect=\/join\/JOINBTA/);
   });
 
   test('login honors a safe ?redirect and ignores an unsafe one', async ({ page }) => {
