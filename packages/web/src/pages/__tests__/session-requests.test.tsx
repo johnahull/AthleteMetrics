@@ -157,6 +157,7 @@ describe("Evaluation requests page", () => {
     ] });
     const list = await screen.findByRole("region", { name: "Refunds to check" });
     expect(list).toHaveTextContent(/did not give consent/);
+    expect(list).toHaveTextContent(/deleted 180 days after/);
     const [paid, waived] = within(list).getAllByRole("listitem");
     for (const text of ["pat@example.com", "Paid", "Jan 4, 2027"]) expect(paid).toHaveTextContent(text);
     expect(waived).toHaveTextContent("Waived");

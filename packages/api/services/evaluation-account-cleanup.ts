@@ -1,7 +1,7 @@
 /**
  * Deletes the accounts that "mark paid" made for children under 13 whose parent never gave consent (AM-FEAT-038):
- * without consent, their data must not stay. Part of the hourly evaluation request job. What stays is a note for a refund:
- * the parent email, paid or waived, and the date (evaluation_refund_checks).
+ * without consent, their data must not stay. Part of the hourly evaluation request job. What stays, when it was marked
+ * paid and not waived, is a note for a refund: the parent email and the date (evaluation_refund_checks).
  */
 
 import { and, eq, inArray, is, isNotNull, notExists, or, sql, type SQL } from "drizzle-orm";
@@ -22,7 +22,7 @@ export const EVALUATION_ACCOUNT_PREFIX = "athlete_pending_eval_";
 
 /** Made with the account, or derived from it */
 const OWN_TABLES: PgTable[] = [evaluationRequests, parentalConsents, parentAthleteLinks, sessionAthleteSettings, sessionHistory, userGlobalAthleteLinks, userOrganizations];
-/** Every other column that names a user, so a new table protects the account without a change here */
+/** Every other column with a foreign key to users, so such a new table protects the account without a change here. One without a foreign key goes in hasOtherData. */
 const otherColumns = Object.values(schema as Record<string, unknown>)
   .filter((table): table is PgTable => is(table, PgTable) && !OWN_TABLES.includes(table))
   .flatMap((table) => getTableConfig(table).foreignKeys.map((key) => key.reference()))
@@ -67,7 +67,7 @@ async function keepForRefund(tx: Transaction, id: string): Promise<void> {
     .from(sessionHistory)
     .innerJoin(users, eq(users.id, sessionHistory.athleteId))
     .leftJoin(evaluationRequests, sql`${evaluationRequests.id} = ${sessionHistory.newValues}->>'requestId'`)
-    .where(and(eq(users.id, id), isNotNull(payment), or(isNotNull(evaluationRequests.contactEmail), isNotNull(users.parentEmail))));
+    .where(and(eq(users.id, id), eq(payment, "paid"), or(isNotNull(evaluationRequests.contactEmail), isNotNull(users.parentEmail))));
   if (rows.length > 0) await tx.insert(evaluationRefundChecks).values(rows);
 }
 

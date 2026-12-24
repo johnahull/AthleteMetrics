@@ -9,8 +9,8 @@
 import crypto from "crypto";
 import { and, count, eq, exists, gt, inArray, isNotNull, lte, ne, notExists, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { evaluationRequests, organizations, parentalConsents, sessionSettings, trainingSessions, users } from "@shared/schema";
-import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
+import { evaluationRefundChecks, evaluationRequests, organizations, parentalConsents, sessionSettings, trainingSessions, users } from "@shared/schema";
+import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, EVALUATION_REFUND_DAYS, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
@@ -334,5 +334,6 @@ export async function cleanUpEvaluationRequests(): Promise<void> {
   await db.update(evaluationRequests)
     .set({ contactEmail: null, contactPhone: null, parentFirstName: null, parentLastName: null, injuryAnswer: null, updatedAt: now })
     .where(and(eq(evaluationRequests.status, "booked"), isNotNull(evaluationRequests.contactEmail), ofSessionsBefore(ago(KEEP_CLOSED))));
+  await db.delete(evaluationRefundChecks).where(lte(evaluationRefundChecks.markedAt, ago(EVALUATION_REFUND_DAYS * 24 * HOUR)));
   await deleteUnconsentedAccounts();
 }

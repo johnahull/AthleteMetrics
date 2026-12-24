@@ -933,7 +933,7 @@ describe('the cleanup job', () => {
       const kept = () => db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, orgIds));
       const dismiss = (id: string, who = u.coach) => send(who, 'delete', `/api/evaluation-refunds/${id}`);
 
-      it('the parent email, paid or waived, and the date; nothing about the child', async () => {
+      it('the parent email and the date it was marked paid; nothing about the child', async () => {
         const { r, id } = await waiting();
         await db.update(users).set({ parentEmail: 'corrected@example.com' }).where(eq(users.id, id)); // the family paid from the address of the request
         await decline(r);
@@ -949,11 +949,29 @@ describe('the cleanup job', () => {
       it('also when the session, and the request with it, was deleted first', async () => {
         const slot = await mkSlot(FAR);
         const r = await approved(slot, UNDER_13);
-        await complete(r, { payment: 'waived' });
+        await complete(r);
         later(73 * HOUR);
         expect((await send(u.coach, 'delete', `/api/sessions/${slot.id}`)).status).toBe(200);
         await cleanUpEvaluationRequests();
-        expect(await kept()).toMatchObject([{ contactEmail: 'pat@example.com', payment: 'waived' }]);
+        expect(await kept()).toMatchObject([{ contactEmail: 'pat@example.com', payment: 'paid' }]);
+      });
+
+      it('nothing when the payment was waived: there is no money to give back', async () => {
+        const r = await approved(await mkSlot(FAR), UNDER_13);
+        await complete(r, { payment: 'waived' });
+        const id = (await row(r)).athleteId!;
+        await decline(r);
+        await cleanUpEvaluationRequests();
+        expect([await exists(id), await kept()]).toEqual([false, []]);
+      });
+
+      it('for 180 days after it was marked paid', async () => {
+        const add = async (days: number) => (await db.insert(evaluationRefundChecks)
+          .values({ organizationId: org, contactEmail: 'pat@example.com', payment: 'paid', markedAt: new Date(Date.now() - days * 24 * HOUR) }).returning())[0].id;
+        await add(180);
+        const recent = await add(179);
+        await cleanUpEvaluationRequests();
+        expect((await kept()).map((k) => k.id)).toEqual([recent]);
       });
 
       it('nothing when the account stays, or the deletion fails', async () => {

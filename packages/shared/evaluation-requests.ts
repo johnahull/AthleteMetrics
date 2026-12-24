@@ -18,6 +18,9 @@ export const EVALUATION_MAX_UNCONFIRMED = 50;
 /** The place is kept this long for parental consent, but not past the start of the session. The time to pay is a setting (evaluationHoldHours). */
 export const EVALUATION_CONSENT_HOURS = 72;
 
+/** A refund note is deleted this long after it was marked paid. Provisional: the owner decides. */
+export const EVALUATION_REFUND_DAYS = 180;
+
 /** A list, not free text: nobody can type health details about a child into it */
 export const EVALUATION_SPORTS = [
   "Baseball", "Basketball", "Football", "Hockey", "Lacrosse", "Soccer", "Softball", "Tennis", "Track & Field", "Volleyball", "Other",
