@@ -9,7 +9,7 @@ import type { Express } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth, requireSiteAdmin } from "../middleware";
-import { coppaService } from "../services/coppa-service";
+import { coppaService, restrictPublicLinks } from "../services/coppa-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { storage } from "../storage";
 import { db } from "../db";
@@ -386,9 +386,13 @@ export function registerCoppaRoutes(app: Express) {
           if (!minor.parentEmail) {
             // Flag as needs_parent_email instead
             try {
-              await db.update(users)
-                .set({ coppaStatus: 'needs_parent_email', isMinor: true })
-                .where(eq(users.id, minor.id));
+              // One transaction: a flagged athlete is skipped by later runs, so a failed restrict would never retry
+              await db.transaction(async (tx) => {
+                await tx.update(users)
+                  .set({ coppaStatus: 'needs_parent_email', isMinor: true })
+                  .where(eq(users.id, minor.id));
+                await restrictPublicLinks(tx, minor.id);
+              });
               skipped++;
             } catch (e) {
               console.error(`[COPPA] Failed to update user ${minor.id} to needs_parent_email:`, e);

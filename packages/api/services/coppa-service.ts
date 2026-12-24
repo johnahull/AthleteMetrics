@@ -24,6 +24,7 @@ import {
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users } from '@shared/schema/tables/core';
+import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
@@ -99,6 +100,16 @@ export interface AuditParams {
 // ============================================================================
 // Service
 // ============================================================================
+
+/** Public links are frozen copies (name, results, review videos): without consent they need a sign-in. */
+export async function restrictPublicLinks(tx: Pick<typeof db, 'select' | 'update'>, athleteUserId: string): Promise<void> {
+  await tx.update(reportSnapshots)
+    .set({ publicAccessRestricted: true })
+    .where(inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(and(
+      eq(reports.reportType, 'individual'),
+      sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+    ))));
+}
 
 export class CoppaService extends BaseService {
   private emailService = new EmailService();
@@ -176,6 +187,8 @@ export class CoppaService extends BaseService {
             parentConsentId: consent.id,
           })
           .where(eq(users.id, athleteUserId));
+
+        await restrictPublicLinks(tx, athleteUserId);
 
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
         await tx.insert(parentAthleteLinks).values({
@@ -477,6 +490,8 @@ export class CoppaService extends BaseService {
             .set({ coppaStatus: 'consent_revoked' })
             .where(eq(users.id, consent.athleteUserId));
 
+          await restrictPublicLinks(tx, consent.athleteUserId);
+
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })
             .where(and(
@@ -590,6 +605,7 @@ export class CoppaService extends BaseService {
 
           // End live sessions so the revocation takes effect immediately.
           await deleteUserSessions(athleteUserId, tx);
+          await restrictPublicLinks(tx, athleteUserId);
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })
