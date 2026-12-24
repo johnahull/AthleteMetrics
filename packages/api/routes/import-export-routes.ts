@@ -1120,8 +1120,9 @@ export function registerImportExportRoutes(app: Express) {
                 if (athleteMode === 'smart_import' || athleteMode === 'match_and_update') {
                   // Update athlete info
                   if (options.updateExisting !== false) {
-                    // The importer's own row: a minor cannot change their birth date this way either
-                    const birthDateLocked = athlete.id === req.session.user!.id && !!athleteData.birthDate
+                    // The importer's own row (also while impersonating): a minor cannot change their birth date this way either
+                    const isOwnRow = [req.session.user!.id, req.session.originalUser?.id].includes(athlete.id);
+                    const birthDateLocked = isOwnRow && !!athleteData.birthDate
                       && isOwnBirthDateLocked(athlete, athleteData.birthDate);
                     if (birthDateLocked) {
                       warnings.push({
