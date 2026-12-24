@@ -3,6 +3,7 @@ import { useLocation } from 'wouter';
 import { EnhancedUser, ImpersonationStatus, UserOrganization } from './types/user';
 import { apiClient } from './api';
 import { clearFormStorageForUser } from './form-storage';
+import { clearPendingJoinCode } from './pending-join-code';
 import { queryClient, setSessionExpiredHandler } from './queryClient';
 
 interface AuthContextType {
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!active) return;
       // Same clean-up as logout (shared devices)
       clearFormStorageForUser(user.id);
+      clearPendingJoinCode();
       setUser(null);
       setUserOrganizations(null);
       setOrganizationContext(null);
@@ -218,6 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    clearPendingJoinCode();
     try {
       // Clear form storage before logout (for security on shared devices)
       if (user?.id) {

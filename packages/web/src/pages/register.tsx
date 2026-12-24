@@ -25,6 +25,7 @@ import { validateUsername, getUsernameRequirementsText } from '@shared/username-
 import { OAuthButtons } from '@/components/auth/oauth-buttons';
 import { isUnder13, isMinorAge } from '@shared/coppa-utils';
 import { joinCodeFromRedirect } from '@/utils/safe-redirect';
+import { clearPendingJoinCode } from '@/lib/pending-join-code';
 
 /** `join` in the POST /api/auth/register response */
 interface JoinResult {
@@ -282,6 +283,7 @@ export default function Register() {
 
       // The server requested membership. A failed join must not undo the account: show it.
       if (joinCode) {
+        clearPendingJoinCode();
         if (data.join?.organizationName) setJoinResult(data.join);
         else setJoinError(data.join?.error || 'Could not join the organization');
       }

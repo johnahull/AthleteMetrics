@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import Layout from '../layout';
 import * as authModule from '@/lib/auth';
+import { getPendingJoinCode, savePendingJoinCode } from '@/lib/pending-join-code';
 
 const mockSetLocation = vi.fn();
 let mockLocation = '/wellness/my-requests';
@@ -50,6 +51,7 @@ describe('Layout signed-out redirect', () => {
   beforeEach(() => {
     mockSetLocation.mockReset();
     sidebarMock.mockClear();
+    localStorage.clear();
   });
 
   it('keeps the app shell for a signed-in user on a join link', () => {
@@ -61,6 +63,7 @@ describe('Layout signed-out redirect', () => {
   it('still sends an incomplete profile from a join link to complete-profile', () => {
     renderAs({ id: 'u1', missingProfileFields: ['birthDate'] }, '/join/JOINBTA');
     expect(mockSetLocation).toHaveBeenCalledWith('/complete-profile');
+    expect(getPendingJoinCode()).toBe('JOINBTA');
   });
 
   it('still protects bare /join', () => {
@@ -83,5 +86,57 @@ describe('Layout signed-out redirect', () => {
   it('lets a signed-out visitor see a join link page', () => {
     renderSignedOut('/join/JOINBTA');
     expect(mockSetLocation).not.toHaveBeenCalled();
+    expect(getPendingJoinCode()).toBe('JOINBTA');
+  });
+
+  describe('stored join code', () => {
+    beforeEach(() => savePendingJoinCode('JOINBTA'));
+
+    it('takes a signed-in user to the join page once', () => {
+      renderAs({ id: 'u1' }, '/my-dashboard');
+      expect(mockSetLocation).toHaveBeenCalledTimes(1);
+      expect(mockSetLocation).toHaveBeenCalledWith('/join/JOINBTA');
+      mockSetLocation.mockReset();
+      renderAs({ id: 'u1' }, '/my-dashboard');
+      expect(mockSetLocation).not.toHaveBeenCalled();
+    });
+
+    it('is used up when the user is already on a join page', () => {
+      renderAs({ id: 'u1' }, '/join/OTHER1');
+      expect(mockSetLocation).not.toHaveBeenCalled();
+      expect(getPendingJoinCode()).toBeNull();
+    });
+
+    it.each([
+      ['an incomplete profile', { missingProfileFields: ['birthDate'] }, '/complete-profile'],
+      ['pending consent', { coppaStatus: 'pending_consent' }, '/parental-consent'],
+      ['revoked consent', { coppaStatus: 'consent_revoked' }, '/login'],
+    ])('waits for %s', (_label, extra, target) => {
+      renderAs({ id: 'u1', ...extra }, '/my-dashboard');
+      expect(mockSetLocation).toHaveBeenCalledTimes(1);
+      expect(mockSetLocation).toHaveBeenCalledWith(target);
+      expect(getPendingJoinCode()).toBe('JOINBTA');
+    });
+
+    it.each(['/dashboard', '/admin'])('is also used on the default landing page %s', (landing) => {
+      renderAs({ id: 'u1' }, landing);
+      expect(mockSetLocation).toHaveBeenCalledWith('/join/JOINBTA');
+    });
+
+    it('does not take over a deep link, and waits for the next landing page', () => {
+      renderAs({ id: 'u1' }, '/reports/r1');
+      expect(mockSetLocation).not.toHaveBeenCalled();
+      expect(getPendingJoinCode()).toBe('JOINBTA');
+    });
+
+    it.each(['pending_consent', 'needs_parent_email', 'consent_revoked'])('survives a join page that %s blocks', (coppaStatus) => {
+      renderAs({ id: 'u1', coppaStatus }, '/join/JOINBTA');
+      expect(getPendingJoinCode()).toBe('JOINBTA');
+    });
+
+    it('does not move a signed-in user away from a public page', () => {
+      renderAs({ id: 'u1' }, '/privacy');
+      expect(mockSetLocation).not.toHaveBeenCalled();
+    });
   });
 });

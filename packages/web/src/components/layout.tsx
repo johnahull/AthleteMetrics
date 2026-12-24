@@ -20,8 +20,13 @@ import {
 import { OfflineStatusIndicator } from "./offline-status-indicator";
 import { backgroundSync } from "@/lib/background-sync";
 import { Footer } from "./footer";
+import { joinCodeFromRedirect } from "@/utils/safe-redirect";
+import { clearPendingJoinCode, getPendingJoinCode, savePendingJoinCode } from "@/lib/pending-join-code";
 
 const COMPLETE_PROFILE_ROUTE = '/complete-profile';
+/** Where sign-in lands without a ?redirect */
+const DEFAULT_LANDING_ROUTES = ['/dashboard', '/my-dashboard', '/admin'];
+const BLOCKING_COPPA_STATUSES = ['pending_consent', 'needs_parent_email', 'consent_revoked'];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, userOrganizations, isLoading, logout } = useAuth();
@@ -80,6 +85,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }, [user, isPublicRoute]); // Dependencies ensure cleanup on user/route changes
 
   useEffect(() => {
+    // Keep a join link through sign-in and profile completion. Done here, not on the (lazy) join page, because the
+    // redirect to /complete-profile below can happen before that page mounts.
+    const openJoinCode = joinCodeFromRedirect(location);
+    if (!isLoading && openJoinCode) {
+      if (!user || user.missingProfileFields?.length) savePendingJoinCode(openJoinCode);
+      else if (!BLOCKING_COPPA_STATUSES.includes(user.coppaStatus ?? '')) clearPendingJoinCode();
+    }
     if (!isLoading && !user && !isPublicRoute) {
       // Return here after sign-in; the login form only follows same-origin paths (safeRedirectPath)
       setLocation(`/login?redirect=${encodeURIComponent(location + window.location.search)}`);
@@ -94,6 +106,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         setLocation("/parental-consent");
       } else if (user.coppaStatus === 'consent_revoked') {
         setLocation("/login");
+      } else if (DEFAULT_LANDING_ROUTES.includes(location)) {
+        // Once, and never in place of a deep link: the join page names the organization and the user decides there
+        const pendingJoinCode = getPendingJoinCode();
+        if (pendingJoinCode) {
+          clearPendingJoinCode();
+          setLocation(`/join/${pendingJoinCode}`);
+        }
       }
     }
   }, [user, isLoading, location, setLocation, isPublicRoute]);

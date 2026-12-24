@@ -1544,6 +1544,8 @@ export const completeProfileSchema = z.object({
   birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "birthDate must be in YYYY-MM-DD format").optional(),
   email: z.string().trim().toLowerCase().email("Invalid email format").max(255).optional(),
   parentEmail: z.string().trim().toLowerCase().email("Invalid email format").max(255).optional(),
+  // From a /join/CODE link; a malformed code is dropped, never a reason to refuse the profile
+  joinCode: z.string().max(20).optional().catch(undefined),
 });
 
 export const changePasswordSchema = z.object({

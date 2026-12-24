@@ -1,4 +1,4 @@
-/** Requests membership for a user who signed up from a /join/CODE link. Never throws: the account must survive a bad code. */
+/** Requests membership for a user who signed up (by email or Google) from a /join/CODE link. Never throws: the account must survive a bad code. */
 
 import { storage } from '../storage';
 import { coppaStatusAllowsJoining } from '@shared/coppa-utils';
@@ -27,11 +27,11 @@ export async function requestMembershipByJoinCode(params: {
   joinCode: string;
   ip?: string;
   userAgent?: string;
-}): Promise<JoinByCodeResult> {
+}): Promise<{ join: JoinByCodeResult; /** Set when a request was saved; not for the client */ request?: { id: string; organizationId: string } }> {
   const { userId, joinCode, ip, userAgent } = params;
   try {
     const org = await storage.getOrganizationByJoinCode(joinCode);
-    if (!org) return { error: 'Organization not found or join code is invalid' };
+    if (!org) return { join: { error: 'Organization not found or join code is invalid' } };
 
     // Read before the request is saved: a failure after that must not report the join as failed
     const requester = await storage.getUser(userId);
@@ -64,14 +64,17 @@ export async function requestMembershipByJoinCode(params: {
     }
 
     return {
-      status: request.status === 'approved' ? 'approved' : 'pending',
-      organizationName: org.name,
-      ...(awaitingParentalConsent && { awaitingParentalConsent: true as const }),
-      ...(awaitingEmailVerification && { awaitingEmailVerification: true as const }),
+      request: { id: request.id, organizationId: org.id },
+      join: {
+        status: request.status === 'approved' ? 'approved' : 'pending',
+        organizationName: org.name,
+        ...(awaitingParentalConsent && { awaitingParentalConsent: true as const }),
+        ...(awaitingEmailVerification && { awaitingEmailVerification: true as const }),
+      },
     };
   } catch (error) {
-    if (error instanceof Error && KNOWN_ERRORS.has(error.message)) return { error: error.message };
+    if (error instanceof Error && KNOWN_ERRORS.has(error.message)) return { join: { error: error.message } };
     console.error('[Membership] Join by code failed:', error);
-    return { error: 'Could not join the organization' };
+    return { join: { error: 'Could not join the organization' } };
   }
 }
