@@ -2353,6 +2353,16 @@ export class DatabaseStorage implements IStorage {
       insertValues.processedAt = new Date();
     }
 
+    // An expired row is still 'pending', and the unique index allows one pending row per user and organization
+    await db.update(membershipRequests)
+      .set({ status: 'cancelled' })
+      .where(and(
+        eq(membershipRequests.userId, data.userId),
+        eq(membershipRequests.organizationId, data.organizationId),
+        eq(membershipRequests.status, 'pending'),
+        lte(membershipRequests.expiresAt, new Date()),
+      ));
+
     const [request] = await db.insert(membershipRequests).values(insertValues).returning();
 
     // If auto-approved, add user to organization immediately
@@ -2506,11 +2516,15 @@ export class DatabaseStorage implements IStorage {
     return request;
   }
 
+  /** Staff list: a requester without parental consent is never shown (same rule as the pending list above). */
   async getMembershipRequestsByOrganization(
     organizationId: string,
     filters?: { status?: string }
   ): Promise<(MembershipRequest & { user: User })[]> {
-    const conditions = [eq(membershipRequests.organizationId, organizationId)];
+    const conditions = [
+      eq(membershipRequests.organizationId, organizationId),
+      inArray(users.coppaStatus, ['not_applicable', 'consented']),
+    ];
     if (filters?.status) {
       conditions.push(eq(membershipRequests.status, filters.status as any));
     }
@@ -2740,6 +2754,11 @@ export class DatabaseStorage implements IStorage {
     if (request.status !== 'pending') {
       throw new Error('Only pending requests can be rejected');
     }
+    // Staff may not see or decide a child's request before parental consent (approve has the same rule)
+    const requester = await this.getUser(request.userId);
+    if (requester && !coppaStatusAllowsJoining(requester.coppaStatus)) {
+      throw new Error('This request can no longer be rejected');
+    }
 
     const [updated] = await db.update(membershipRequests)
       .set({
@@ -2778,7 +2797,8 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(membershipRequests.userId, userId),
         eq(membershipRequests.organizationId, organizationId),
-        eq(membershipRequests.status, 'pending')
+        eq(membershipRequests.status, 'pending'),
+        or(isNull(membershipRequests.expiresAt), gt(membershipRequests.expiresAt, new Date()))
       ))
       .limit(1);
     return !!existing;

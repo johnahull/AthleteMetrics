@@ -24,6 +24,7 @@ import {
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users } from '@shared/schema/tables/core';
+import { membershipRequests } from '@shared/schema/tables/membership';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
@@ -124,7 +125,7 @@ export class CoppaService extends BaseService {
    * 2. Expire any existing pending consents (deduplication)
    * 3. Store consent record (hash only) — within transaction
    * 4. Update user coppaStatus → 'pending_consent' — within transaction
-   * 5. Upsert parent-athlete link — within transaction
+   * 5. Upsert parent-athlete link, move pending join requests to the token's expiry — within transaction
    * 6. Write audit log
    * 7. Send parental consent email (with raw token in link)
    *
@@ -176,6 +177,11 @@ export class CoppaService extends BaseService {
             parentConsentId: consent.id,
           })
           .where(eq(users.id, athleteUserId));
+
+        // A join request waits on this consent, so it must live as long as the new token (also after a resend)
+        await tx.update(membershipRequests)
+          .set({ expiresAt })
+          .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
 
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
         await tx.insert(parentAthleteLinks).values({
@@ -477,6 +483,11 @@ export class CoppaService extends BaseService {
             .set({ coppaStatus: 'consent_revoked' })
             .where(eq(users.id, consent.athleteUserId));
 
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, consent.athleteUserId), eq(membershipRequests.status, 'pending')));
+
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })
             .where(and(
@@ -590,6 +601,11 @@ export class CoppaService extends BaseService {
 
           // End live sessions so the revocation takes effect immediately.
           await deleteUserSessions(athleteUserId, tx);
+
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })

@@ -18,7 +18,7 @@
  * 5b. Eval reports (code STEP 4c; reports.report_type = 'eval' with config.athleteId = athlete; shares/snapshots cascade)
  * 6.  Global athlete links (unlink from cross-org profile)
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
- * 7.  Organization memberships + team memberships
+ * 7.  Organization memberships + membership requests (code STEP 6a) + team memberships
  * 8.  Parent-athlete links
  * 9.  Parental consent records (marked revoked — NOT deleted; retained for audit)
  * 10. User profile data → soft-delete (isActive=false, deletedAt=now)
@@ -44,7 +44,7 @@ import {
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users, userTeams, athleteProfiles } from '@shared/schema/tables/core';
-import { userOrganizations } from '@shared/schema/tables/membership';
+import { userOrganizations, membershipRequests } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
@@ -422,6 +422,14 @@ export class CoppaDeletionService extends BaseService {
           .returning({ id: userOrganizations.id });
         if (deletedOrgMemberships.length > 0) {
           deletedCategories.push(`organization_memberships (${deletedOrgMemberships.length})`);
+        }
+
+        // STEP 6a: Delete requests to join an organization, whatever their status
+        const deletedMembershipRequests = await tx.delete(membershipRequests)
+          .where(eq(membershipRequests.userId, athleteUserId))
+          .returning({ id: membershipRequests.id });
+        if (deletedMembershipRequests.length > 0) {
+          deletedCategories.push(`membership_requests (${deletedMembershipRequests.length})`);
         }
 
         // STEP 6b: Delete team memberships

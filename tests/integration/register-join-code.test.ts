@@ -1,0 +1,328 @@
+/**
+ * Integration tests — signing up with a join code (POST /api/auth/register { joinCode }).
+ *
+ * The server creates the membership request at registration, so an under-13 athlete (who gets no session) keeps
+ * the join link through parental consent. Until consent the row is hidden from staff; it is cancelled on denial or
+ * revocation, deleted with the child's data, and included in the parent's export.
+ *
+ * Run:
+ *   npx dotenv -e <env file> -- npx vitest run --config vitest.integration.config.ts tests/integration/register-join-code.test.ts
+ */
+
+process.env.NODE_ENV = 'test';
+process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import bcrypt from 'bcrypt';
+import crypto from 'crypto';
+import { and, desc, eq } from 'drizzle-orm';
+import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
+import { users, organizations } from '@shared/schema/tables/core';
+import { userOrganizations, membershipRequests } from '@shared/schema/tables/membership';
+import { parentalConsents, dataDeletionRequests, dataExportRequests } from '@shared/schema/tables/coppa';
+import { auditLogs } from '@shared/schema';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { exactlyAge } from '../shared/age-helpers';
+import { purgeTestRows } from '../helpers/purge-test-rows';
+
+vi.mock('../../packages/api/vite.js', () => ({
+  setupVite: vi.fn().mockResolvedValue(undefined),
+  serveStatic: vi.fn(),
+}));
+
+const emailMocks = vi.hoisted(() => ({
+  sendParentalConsentRequest: vi.fn().mockResolvedValue(true),
+  sendConsentConfirmedNotification: vi.fn().mockResolvedValue(true),
+  sendParentNotification: vi.fn().mockResolvedValue(true),
+  sendEmailVerification: vi.fn().mockResolvedValue(true),
+  sendDeletionCompletedNotification: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock('../../packages/api/services/email-service', () => ({
+  emailService: emailMocks,
+  EmailService: vi.fn().mockImplementation(() => emailMocks),
+}));
+
+import { registerRoutes } from '../../packages/api/routes';
+import { coppaService } from '../../packages/api/services/coppa-service';
+import { coppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
+import { coppaExportService } from '../../packages/api/services/coppa-export-service';
+
+const PREFIX = 'regjoin_';
+const PASSWORD = 'TestPassword1!';
+const run = crypto.randomBytes(3).toString('hex');
+const DAY = 86_400_000;
+
+let app: Express;
+let autoOrg: typeof organizations.$inferSelect;
+let manualOrg: typeof organizations.$inferSelect;
+let closedOrg: typeof organizations.$inferSelect;
+let adminId: string;
+let coachCookie: string;
+let counter = 0;
+
+async function register(age: number, extra: Record<string, unknown> = {}) {
+  const username = `${PREFIX}${run}_${++counter}`;
+  const res = await request(app).post('/api/auth/register').send({
+    firstName: 'Join',
+    lastName: 'Tester',
+    email: `${username}@example.com`,
+    username,
+    password: PASSWORD,
+    legalAcceptedAt: new Date().toISOString(),
+    birthDate: exactlyAge(age),
+    ...(age < 13 && { parentEmail: `parent_${username}@example.com` }),
+    ...extra,
+  });
+  const [user] = await db.select().from(users).where(eq(users.username, username));
+  return { res, user };
+}
+
+const requestsOf = (userId: string) => db.select().from(membershipRequests).where(eq(membershipRequests.userId, userId));
+const membershipOf = async (userId: string, orgId: string) => (await db.select().from(userOrganizations)
+  .where(and(eq(userOrganizations.userId, userId), eq(userOrganizations.organizationId, orgId))))[0];
+const newestConsent = async (userId: string) => (await db.select().from(parentalConsents)
+  .where(eq(parentalConsents.athleteUserId, userId)).orderBy(desc(parentalConsents.createdAt)).limit(1))[0];
+const confirm = async (userId: string) =>
+  coppaService.confirmConsent({ consentId: (await newestConsent(userId)).id, aiConsentGranted: false });
+const coachList = async (orgId: string) =>
+  (await request(app).get(`/api/membership-requests/organization/${orgId}`).set('Cookie', coachCookie)).body
+    .requests.map((r: { userId: string }) => r.userId);
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
+  app = express();
+  app.use(express.json());
+  await registerRoutes(app);
+
+  const mk = async (label: string, extra: Partial<typeof organizations.$inferInsert>) =>
+    (await db.insert(organizations).values({
+      name: `RegJoin ${label} ${run}`, orgType: 'club', joinCode: `${label}${run}`.toUpperCase(), ...extra,
+    }).returning())[0];
+  autoOrg = await mk('AUTO', { autoApproveRequests: true });
+  manualOrg = await mk('MAN', { autoApproveRequests: false });
+  closedOrg = await mk('SHUT', { allowMembershipRequests: false });
+
+  const staff = async (label: string, role: 'coach' | 'org_admin') => {
+    const username = `${PREFIX}${run}_${label}`;
+    const [u] = await db.insert(users).values({
+      username, firstName: label, lastName: 'Staff', fullName: `${label} Staff`, emails: [`${username}@example.com`],
+      password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS), isEmailVerified: true, birthDate: '1990-01-01',
+    }).returning();
+    for (const org of [autoOrg, manualOrg]) {
+      await db.insert(userOrganizations).values({ userId: u.id, organizationId: org.id, role });
+    }
+    return u;
+  };
+  adminId = (await staff('admin', 'org_admin')).id;
+  const coach = await staff('coach', 'coach');
+  const login = await request(app).post('/api/auth/login').send({ username: coach.username, password: PASSWORD });
+  coachCookie = login.headers['set-cookie'][0];
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+afterAll(async () => {
+  await purgeTestRows({
+    usernameLike: [`${PREFIX}${run}%`],
+    userIds: deletedIds,
+    orgIds: [autoOrg?.id, manualOrg?.id, closedOrg?.id],
+  });
+});
+
+/** Users whose username the deletion service rewrote */
+const deletedIds: string[] = [];
+
+describe('under-13 signup with a join code', () => {
+  it('auto-approve org: hidden pending request before consent, membership after', async () => {
+    const { res, user } = await register(10, { joinCode: autoOrg.joinCode });
+
+    expect(res.status).toBe(201);
+    expect(res.body.requiresParentalConsent).toBe(true);
+    expect(res.body.join).toEqual({
+      status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true,
+    });
+    const [row] = await requestsOf(user.id);
+    expect(row).toMatchObject({ status: 'pending', organizationId: autoOrg.id, discoveryMethod: 'direct_link' });
+    expect(await membershipOf(user.id, autoOrg.id)).toBeUndefined();
+    expect(await coachList(autoOrg.id)).not.toContain(user.id);
+
+    const audit = await db.select().from(auditLogs).where(eq(auditLogs.resourceId, row.id));
+    expect(audit.map((a) => a.action)).toContain('membership_request_created');
+
+    expect((await confirm(user.id)).success).toBe(true);
+    expect((await membershipOf(user.id, autoOrg.id))?.role).toBe('athlete');
+  });
+
+  it('manual org: staff see the request only after consent', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    const pendingIds = async () =>
+      (await storage.getPendingMembershipRequestsForOrganizations([manualOrg.id])).map((r) => r.userId);
+    expect(await coachList(manualOrg.id)).not.toContain(user.id);
+    expect(await pendingIds()).not.toContain(user.id);
+
+    await confirm(user.id);
+
+    expect(await coachList(manualOrg.id)).toContain(user.id);
+    expect(await pendingIds()).toContain(user.id);
+    expect(await membershipOf(user.id, manualOrg.id)).toBeUndefined();
+  });
+
+  it('staff cannot approve or reject the request before consent', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    const [row] = await requestsOf(user.id);
+
+    for (const action of ['approve', 'reject']) {
+      const res = await request(app).post(`/api/membership-requests/${row.id}/${action}`).set('Cookie', coachCookie).send({});
+      expect(res.status, action).toBe(400);
+      expect(res.body.message, action).toMatch(/can no longer be/);
+    }
+    expect((await requestsOf(user.id))[0].status).toBe('pending');
+  });
+
+  it('a consent resent after the request expired still joins', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    await db.update(membershipRequests).set({ expiresAt: new Date(Date.now() - DAY) }).where(eq(membershipRequests.userId, user.id));
+
+    await coppaService.initiateConsent({ athleteUserId: user.id, parentEmail: user.parentEmail! });
+
+    const consent = await newestConsent(user.id);
+    expect((await requestsOf(user.id))[0].expiresAt).toEqual(consent.expiresAt);
+    await confirm(user.id);
+    expect(await membershipOf(user.id, autoOrg.id)).toBeDefined();
+  });
+
+  it('denied consent cancels the request, and a later consent does not join', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    expect((await coppaService.denyConsent((await newestConsent(user.id)).id)).success).toBe(true);
+    expect((await requestsOf(user.id))[0].status).toBe('cancelled');
+
+    await coppaService.initiateConsent({ athleteUserId: user.id, parentEmail: user.parentEmail! });
+    expect((await confirm(user.id)).success).toBe(true);
+    expect(await membershipOf(user.id, autoOrg.id)).toBeUndefined();
+  });
+
+  it('full revocation cancels a pending request; revoking only AI consent does not', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    await confirm(user.id);
+
+    expect((await coppaService.revokeConsent(user.id, true, adminId)).success).toBe(true);
+    expect((await requestsOf(user.id))[0].status).toBe('pending');
+    expect((await coppaService.revokeConsent(user.id, false, adminId)).success).toBe(true);
+    expect((await requestsOf(user.id))[0].status).toBe('cancelled');
+  });
+
+  it('the parent data export includes the request', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await db.insert(dataExportRequests).values({
+      athleteUserId: user.id, requestedByEmail: user.parentEmail!, status: 'ready',
+      downloadToken: crypto.createHash('sha256').update(rawToken).digest('hex'),
+      downloadExpiresAt: new Date(Date.now() + DAY),
+    });
+
+    const result = await coppaExportService.downloadExport(rawToken);
+
+    expect(result.bundle?.membershipRequests).toEqual([
+      expect.objectContaining({ organizationId: manualOrg.id, organizationName: manualOrg.name, status: 'pending' }),
+    ]);
+  });
+
+  it('COPPA deletion removes the request', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    deletedIds.push(user.id);
+    const [deletion] = await db.insert(dataDeletionRequests)
+      .values({ athleteUserId: user.id, requestedByEmail: user.parentEmail!, status: 'pending' }).returning();
+
+    const result = await coppaDeletionService.processDeletion(deletion.id, adminId);
+
+    expect(result.success).toBe(true);
+    expect(result.deletedCategories).toContain('membership_requests (1)');
+    expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+});
+
+describe('13+ signup with a join code', () => {
+  it('auto-approve org: pending until the email is verified, then a member (no second request needed)', async () => {
+    const { res, user } = await register(16, { joinCode: autoOrg.joinCode!.toLowerCase() });
+    expect(res.status).toBe(201);
+    expect(res.body.join).toEqual({
+      status: 'pending', organizationName: autoOrg.name, awaitingEmailVerification: true,
+    });
+
+    const { token } = await storage.createEmailVerificationToken(user.id, user.emails![0]);
+    await request(app).post('/api/enhanced-auth/verify-email').send({ token });
+
+    expect((await membershipOf(user.id, autoOrg.id))?.role).toBe('athlete');
+  });
+
+  it('manual org: pending with no "awaiting" flag', async () => {
+    const { res } = await register(30, { joinCode: manualOrg.joinCode });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+  });
+
+  it('without a code there is no join result and no request', async () => {
+    const { res, user } = await register(30);
+    expect(res.body).not.toHaveProperty('join');
+    expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+});
+
+describe('a bad code never fails account creation', () => {
+  it.each([['too long', 'X'.repeat(21)], ['not a string', { a: 1 }], ['null', null]])('malformed (%s)', async (_label, joinCode) => {
+    const { res, user } = await register(30, { joinCode });
+    expect(res.status).toBe(201);
+    expect(user).toBeDefined();
+    expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+
+  it.each([10, 30])('unknown or closed (age %i)', async (age) => {
+    const unknown = await register(age, { joinCode: 'NOSUCHCODE' });
+    expect(unknown.res.status).toBe(201);
+    expect(unknown.res.body.join).toEqual({ error: 'Organization not found or join code is invalid' });
+
+    const closed = await register(age, { joinCode: closedOrg.joinCode });
+    expect(closed.res.status).toBe(201);
+    expect(closed.res.body.join).toEqual({ error: 'Organization does not accept membership requests' });
+  });
+
+  it('an unexpected failure is reported without its text', async () => {
+    vi.spyOn(storage, 'createMembershipRequest').mockRejectedValueOnce(new Error('relation "secret" does not exist'));
+    const { res } = await register(30, { joinCode: autoOrg.joinCode });
+    expect(res.status).toBe(201);
+    expect(res.body.join).toEqual({ error: 'Could not join the organization' });
+  });
+
+  it('a failed join audit does not report the join as failed', async () => {
+    const real = storage.createAuditLog.bind(storage);
+    vi.spyOn(storage, 'createAuditLog').mockImplementation(async (log) => {
+      if (log.action === 'membership_request_created') throw new Error('audit down');
+      return real(log);
+    });
+    const { res, user } = await register(30, { joinCode: manualOrg.joinCode });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+    expect(await requestsOf(user.id)).toHaveLength(1);
+  });
+});
+
+describe('expired requests', () => {
+  it('an expired request does not block a new one, and only one stays pending', async () => {
+    const { user } = await register(30, { joinCode: manualOrg.joinCode });
+    const [old] = await requestsOf(user.id);
+    await db.update(membershipRequests).set({ expiresAt: new Date(Date.now() - DAY) }).where(eq(membershipRequests.id, old.id));
+    expect(await storage.hasPendingMembershipRequest(user.id, manualOrg.id)).toBe(false);
+
+    const fresh = await storage.createMembershipRequest({ userId: user.id, organizationId: manualOrg.id });
+
+    // the unique index on pending rows (migration 0069) allows one pending row per user and organization
+    const rows = await requestsOf(user.id);
+    expect(rows.find((r) => r.id === old.id)?.status).toBe('cancelled');
+    expect(rows.filter((r) => r.status === 'pending').map((r) => r.id)).toEqual([fresh.id]);
+    await expect(storage.createMembershipRequest({ userId: user.id, organizationId: manualOrg.id }))
+      .rejects.toThrow(/already have a pending/);
+  });
+});

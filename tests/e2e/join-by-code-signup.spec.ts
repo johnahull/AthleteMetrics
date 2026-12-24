@@ -34,16 +34,15 @@ test.describe('Join link signup', () => {
   });
 
   test('register from /join/:code requests membership and shows the result', async ({ page }) => {
-    let membershipBody: unknown = null;
+    let registerBody: Record<string, unknown> = {};
 
     await page.route('**/api/organizations/join/JOINBTA', (route) =>
       route.fulfill({ json: { organization: { id: 'org-1', name: 'Big Time Athletes', description: null, location: null, orgType: 'club', autoApproveRequests: true } } }),
     );
     await page.route('**/api/auth/check-**', (route) => route.fulfill({ json: { available: true } }));
-    await page.route('**/api/auth/register', (route) => route.fulfill({ status: 201, json: { success: true } }));
-    await page.route('**/api/membership-requests', (route) => {
-      membershipBody = route.request().postDataJSON();
-      return route.fulfill({ status: 201, json: { request: { status: 'approved' }, message: 'ok' } });
+    await page.route('**/api/auth/register', (route) => {
+      registerBody = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: { success: true, join: { status: 'approved', organizationName: 'Big Time Athletes' } } });
     });
 
     await page.goto(`${BASE_URL}/join/JOINBTA`);
@@ -51,7 +50,7 @@ test.describe('Join link signup', () => {
     await fillAndSubmitRegistration(page);
 
     await expect(page.getByText("You've joined Big Time Athletes.")).toBeVisible();
-    expect(membershipBody).toEqual({ organizationId: 'org-1', discoveryMethod: 'direct_link' });
+    expect(registerBody.joinCode).toBe('JOINBTA');
   });
 
   test('an unverified signup to an auto-approve org is told it will join once the email is verified', async ({ page }) => {
@@ -59,9 +58,11 @@ test.describe('Join link signup', () => {
       route.fulfill({ json: { organization: { id: 'org-1', name: 'Big Time Athletes', description: null, location: null, orgType: 'club', autoApproveRequests: true } } }),
     );
     await page.route('**/api/auth/check-**', (route) => route.fulfill({ json: { available: true } }));
-    await page.route('**/api/auth/register', (route) => route.fulfill({ status: 201, json: { success: true } }));
-    await page.route('**/api/membership-requests', (route) =>
-      route.fulfill({ status: 201, json: { request: { status: 'pending' }, awaitingEmailVerification: true, message: 'ok' } }),
+    await page.route('**/api/auth/register', (route) =>
+      route.fulfill({
+        status: 201,
+        json: { success: true, join: { status: 'pending', organizationName: 'Big Time Athletes', awaitingEmailVerification: true } },
+      }),
     );
 
     await page.goto(`${BASE_URL}/join/JOINBTA`);
