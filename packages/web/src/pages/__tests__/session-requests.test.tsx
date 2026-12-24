@@ -133,6 +133,19 @@ describe("Evaluation requests page", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r2/book", {}));
   });
 
+  it("shows an open invitation, which the coach can only withdraw", async () => {
+    renderPage([request({ status: "invited", confirmedAt: null, holdUntil: "2027-01-05T15:00:00.000Z", contactPhone: null, sport: null, injuryAnswer: null })]);
+    const item = await card();
+    for (const text of ["Invited", "Can be accepted until Jan 5, 9:00 AM", "Born Mar 1, 2012", "injury question was not asked"]) expect(item).toHaveTextContent(text);
+    expect(item).not.toHaveTextContent(/held until|null/i);
+    expect(within(item).getAllByRole("button").map((b) => b.textContent)).toEqual(["Withdraw"]);
+    await press("Withdraw", item);
+    expect(screen.getByRole("dialog")).toHaveTextContent(/link stops working.*no email/);
+    await press("Withdraw invitation");
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r1/decline", {}));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Invitation withdrawn" }));
+  });
+
   it("keeps closed requests apart, without buttons", async () => {
     renderPage([request({ status: "declined" }), request({ id: "r2", athleteName: "Ana Doe", status: "expired", injuryAnswer: "yes" }), request({ id: "r3", athleteName: "Ben Doe", status: "booked", athleteId: "a1", payment: "waived" })]);
     expect(await screen.findByText("No requests wait for you.")).toBeInTheDocument();

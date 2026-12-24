@@ -7,6 +7,7 @@ A family without an account asks for an evaluation on the public schedule. The c
 | Status | What happened | Takes the place |
 |---|---|---|
 | `unconfirmed` | The family sent the form. Nobody but the family knows. Deleted after 48 hours. | No |
+| `invited` | A coach invited the family, who has not accepted yet. See "Invite a family". | No |
 | `requested` | The family confirmed with the emailed link. Every coach and org admin with a verified address gets an email, without a name or an answer. | No |
 | `awaiting_payment` | The coach approved. The family gets the "after approval" message, the payment link and the waiver link. | Until `hold_until` |
 | `awaiting_consent` | Marked paid or waived, and the athlete is under 13: the parent gets the consent email. | Until `hold_until` |
@@ -16,6 +17,20 @@ A family without an account asks for an evaluation on the public schedule. The c
 - `hold_until` is 72 hours after the approval, but not later than the start of the session. The time for consent is another 72 hours.
 - **The clock decides, not the job.** `holdsPlace()` and `isFull()` in `services/session-changes.ts` compare `hold_until` with now; the hourly job only stores the result. `isFull()` is the one count of taken places, for bookings, the family schedule and the public page. Read it under `lockSession` before a write that takes a place.
 - Approving declines the other requests for the session once it is full. With one spot, that is always.
+
+## Invite a family
+
+On the page of a published evaluation session, "Invite a family" takes the parent's name (youth session) or none (adult session), the contact email, and the athlete's name and birth date. The coach also chooses: send the payment link after they accept, or waive the payment.
+
+- The family gets one email, without the athlete's name. Until they press "Accept the invitation" there is no account, no booking and **no held place**: another family can still get it, and the link then says so. Opening the link changes nothing.
+- It works for 72 hours (`EVALUATION_INVITE_HOURS`), at most until the session starts; `invitationEnds()` goes by the clock. The job deletes it 30 days after it was sent.
+- **Accepting does what an approval does** (`takePlace`): 72 hours to pay, the "after approval" message with the payment and waiver links, and the other requests are declined once the session is full. The coach then marks it paid.
+- **With a waived payment it also does what "waived" does** (`complete`): it books a new, paused athlete at once, or waits for parental consent under 13. So the coach decides about a possible duplicate when inviting: the server answers 409 `maybe_member` with the names of the members, and the coach can send it again with `newAthlete: true`. A member is added to the session with "Add athlete" instead.
+- The coaches get an email when a family accepts, without a name.
+- The coach withdraws an open invitation on the requests page. That, and cancelling the session, deletes it without an email.
+- The answer to the coach never says whether the address has an account. If the email does not go out, nothing is kept (`not_sent`).
+- Limits: 20 invitations per coach in 15 minutes, 3 open ones per mailbox and 50 per organization, and one per athlete and session.
+- The phone, sport and injury answer are empty, because the coach does not enter them. **Ask about injuries before the evaluation**; the page says so. `sport IS NULL` marks an invitation in the database.
 
 ## Mark paid or waived
 
@@ -44,8 +59,10 @@ Child data requests (export, deletion, profile merge) cover the requests: `servi
 | Method and path | |
 |---|---|
 | `GET /api/organizations/:id/evaluation-requests` | The list |
+| `POST /api/sessions/:id/evaluation-invitations` | Invite a family; 409 `full`, `unavailable`, `already_invited`, `too_many_invitations`, `maybe_member` or `not_sent` |
+| `POST /api/public/evaluation-invitations/lookup`, `/accept` | `{ token }`, no sign-in; 404 when it is over, 409 `unavailable` when the place is taken |
 | `POST /api/evaluation-requests/:id/approve` | 409 `full` or `answered` |
-| `POST /api/evaluation-requests/:id/decline` | |
+| `POST /api/evaluation-requests/:id/decline` | Withdraws an open invitation |
 | `POST /api/evaluation-requests/:id/complete` | `{ payment: "paid" \| "waived", athleteId: uuid \| null, accept?: [] }`; 409 `needs_confirmation` with `warnings` |
 | `POST /api/evaluation-requests/:id/send-consent` | Sends the consent email again |
 | `POST /api/evaluation-requests/:id/book` | After consent; 409 `needs_consent` before it |
@@ -54,7 +71,7 @@ Child data requests (export, deletion, profile merge) cover the requests: `servi
 
 ## Files and tests
 
-- `services/evaluation-request-service.ts` (family, decline, job), `services/evaluation-approval-service.ts` (coach), `routes/evaluation-request-routes.ts`, `routes/evaluation-approval-routes.ts`
-- `packages/web/src/pages/session-requests.tsx`, `components/sessions/CompleteRequestDialog.tsx`
-- Migrations 0204 and 0205 (numbers provisional)
-- `tests/integration/evaluation-requests.test.ts`, `evaluation-approval.test.ts`; `tests/e2e/evaluation-requests.spec.ts` (run locally until #490)
+- `services/evaluation-request-service.ts` (family, decline, job), `services/evaluation-approval-service.ts` (coach), `services/evaluation-invitation-service.ts` (invite and accept), `routes/evaluation-request-routes.ts`, `routes/evaluation-approval-routes.ts`
+- `packages/web/src/pages/session-requests.tsx`, `accept-evaluation.tsx`, `components/sessions/CompleteRequestDialog.tsx`, `InviteFamilyDialog.tsx`
+- Migrations 0204, 0205 and 0206 (numbers provisional)
+- `tests/integration/evaluation-requests.test.ts`, `evaluation-approval.test.ts`, `evaluation-invitations.test.ts`; `tests/e2e/evaluation-requests.spec.ts` (run locally until #490)

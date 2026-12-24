@@ -16,7 +16,7 @@ import { canManageEvent } from "@/lib/event-permissions";
 import { clock, day, instantIn, zoneNote } from "@/lib/session-format";
 
 const STATUS: Record<CoachEvaluationRequest["status"], string> = {
-  requested: "New", awaiting_payment: "Waiting for payment", awaiting_consent: "Waiting for parental consent", booked: "Booked", declined: "Declined", expired: "Expired",
+  invited: "Invited", requested: "New", awaiting_payment: "Waiting for payment", awaiting_consent: "Waiting for parental consent", booked: "Booked", declined: "Declined", expired: "Expired",
 };
 const CONSENT = {
   waiting: "The parent got an email that asks for consent. You can book when it is confirmed.",
@@ -24,7 +24,7 @@ const CONSENT = {
   refused: "The parent refused consent, so this athlete cannot be booked.",
 };
 const INJURY = { yes: "Yes", not_sure: "Not sure", no: "No" };
-const isOpen = (r: CoachEvaluationRequest) => r.status === "requested" || r.status === "awaiting_payment" || r.status === "awaiting_consent";
+const isOpen = (r: CoachEvaluationRequest) => r.status === "invited" || r.status === "requested" || r.status === "awaiting_payment" || r.status === "awaiting_consent";
 
 function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSendConsent, onBook }: {
   request: CoachEvaluationRequest; busy: boolean; onApprove: () => void; onDecline: () => void; onComplete: () => void; onSendConsent: () => void; onBook: () => void;
@@ -44,14 +44,15 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         </div>
       </div>
       <div className="space-y-1 break-words text-sm">
-        <p>Born {day(r.birthDate, "MMM d, yyyy")} · {r.sport}</p>
+        <p>Born {day(r.birthDate, "MMM d, yyyy")}{r.sport && ` · ${r.sport}`}</p>
         {r.injuryAnswer && <p>Injured or not cleared by a doctor: {INJURY[r.injuryAnswer]}</p>}
-        <p>{r.parentName ? `Parent: ${r.parentName}` : "Asked for themself"}</p>
+        {open && !r.sport && <p>A coach invited this family, so the injury question was not asked. Ask it before the evaluation.</p>}
+        <p>{r.parentName ? `Parent: ${r.parentName}` : r.sport ? "Asked for themself" : "Adult athlete"}</p>
         <p className="flex flex-wrap gap-x-4">
-          <a href={`tel:${r.contactPhone}`} className="inline-flex min-h-11 items-center underline underline-offset-4">{r.contactPhone}</a>
+          {r.contactPhone && <a href={`tel:${r.contactPhone}`} className="inline-flex min-h-11 items-center underline underline-offset-4">{r.contactPhone}</a>}
           <a href={`mailto:${r.contactEmail}`} className="inline-flex min-h-11 min-w-0 items-center break-all underline underline-offset-4">{r.contactEmail}</a>
         </p>
-        {open && r.holdUntil && <p className="font-medium">Held until {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>}
+        {open && r.holdUntil && <p className="font-medium">{r.status === "invited" ? "Can be accepted until" : "Held until"} {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>}
         {r.consent && <p>{CONSENT[r.consent]}</p>}
       </div>
       {open && (
@@ -60,7 +61,7 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
           {r.status === "awaiting_payment" && <Button className="h-11" disabled={busy} onClick={onComplete}>Mark paid or waived</Button>}
           {r.consent === "waiting" && <Button variant="outline" className="h-11" disabled={busy} onClick={onSendConsent}>Send consent email again</Button>}
           {r.consent === "confirmed" && <Button className="h-11" disabled={busy} onClick={onBook}>Book</Button>}
-          <Button variant="outline" className="h-11" disabled={busy} onClick={onDecline}>Decline</Button>
+          <Button variant="outline" className="h-11" disabled={busy} onClick={onDecline}>{r.status === "invited" ? "Withdraw" : "Decline"}</Button>
         </div>
       )}
       {r.athleteId && <Link href={`/athletes/${r.athleteId}`} className="inline-flex min-h-11 items-center text-sm underline underline-offset-4">Open profile</Link>}
@@ -82,7 +83,12 @@ function Requests({ requests, organizationId }: { requests: CoachEvaluationReque
     confirmText: "Approve", cancelText: "Not now", variant: "default",
     onConfirm: () => approve.mutate(r.id, { onSuccess: () => toast({ title: "Request approved" }), onError: failed("Request not approved") }),
   });
-  const askDecline = (r: CoachEvaluationRequest) => confirm({
+  const askDecline = (r: CoachEvaluationRequest) => confirm(r.status === "invited" ? {
+    title: `Withdraw the invitation of ${r.athleteName}?`,
+    description: "The link stops working. The family gets no email about it.",
+    confirmText: "Withdraw invitation", cancelText: "Not now",
+    onConfirm: () => decline.mutate(r.id, { onSuccess: () => toast({ title: "Invitation withdrawn" }), onError: failed("Invitation not withdrawn") }),
+  } : {
     title: `Decline ${r.athleteName}?`,
     description: "The family gets an email with a link to your other times. This cannot be undone.",
     confirmText: "Decline request", cancelText: "Not now",
@@ -120,7 +126,7 @@ function Requests({ requests, organizationId }: { requests: CoachEvaluationReque
       {closed.length > 0 && (
         <section>
           <h2 className="mb-1 text-base font-semibold">Closed</h2>
-          <p className="mb-2 text-sm text-muted-foreground">Declined and expired requests are deleted after 30 days, booked ones leave this list 30 days after the session.</p>
+          <p className="mb-2 text-sm text-muted-foreground">Declined and expired ones are deleted after 30 days, booked ones leave this list 30 days after the session.</p>
           {list(closed)}
         </section>
       )}

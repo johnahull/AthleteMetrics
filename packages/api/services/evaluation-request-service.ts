@@ -10,7 +10,7 @@ import crypto from "crypto";
 import { and, count, eq, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRequests, organizations, sessionSettings, trainingSessions } from "@shared/schema";
-import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
+import { EVALUATION_CONFIRM_HOURS, EVALUATION_INVITE_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
@@ -25,6 +25,9 @@ const KEEP_CLOSED = 30 * 24 * HOUR;
 const PAUSE_MS = 500;
 /** Confirmed, not booked or closed, and its time to pay or to get consent is not over */
 const waiting = () => or(eq(evaluationRequests.status, "requested"), holdsPlace("evaluation_requests"));
+
+/** A coach's invitation that nobody accepted yet. It holds no place, and its email promises this time. */
+export const openInvitation = () => and(eq(evaluationRequests.status, "invited"), gt(evaluationRequests.createdAt, ago(EVALUATION_INVITE_HOURS * HOUR)));
 
 const ago = (ms: number) => new Date(Date.now() - ms);
 const linkExpired = (createdAt: Date) => createdAt <= ago(EVALUATION_CONFIRM_HOURS * HOUR);
@@ -43,7 +46,7 @@ export async function sendAll(mails: Array<{ to: string; content: SessionEmailCo
 }
 
 /** False when it was not sent. Never throws: the change it reports is already saved. The log has only the id, not the address or the content. */
-async function send(to: string, content: SessionEmailContent, key: string): Promise<boolean> {
+export async function send(to: string, content: SessionEmailContent, key: string): Promise<boolean> {
   // shortcut: one try, so a provider outage loses the email; queue them when session_email_outbox can hold an email without an athlete
   try {
     if (await emailService.sendSessionEmail(to, content, key)) return true;
@@ -96,10 +99,14 @@ const nextStepEmail = ({ organization, session, when, next }: EvaluationRequestL
 const canBeRequested = async (tx: Transaction | typeof db, session: SessionRow, publicPageEnabled: boolean) =>
   publicPageEnabled && session.status === "published" && session.bookingMode === "request" && session.startsAt > new Date() && !(await isSessionFull(tx, session.id));
 
-const isAdult = (birthDate: string, session: SessionRow) => isAdultOn({ birthDate, coachSetGroup: null }, session.sessionDate);
+export const isAdult = (birthDate: string, session: SessionRow) => isAdultOn({ birthDate, coachSetGroup: null }, session.sessionDate);
 
 /** pat+1@ and pat+2@ reach one mailbox, so they share the limit */
-const mailbox = (address: string | typeof evaluationRequests.contactEmail) => sql`regexp_replace(${address}, '[+][^@]*@', '@')`;
+export const mailbox = (address: string | typeof evaluationRequests.contactEmail) => sql`regexp_replace(${address}, '[+][^@]*@', '@')`;
+
+/** One at a time per organization, so requests sent at once cannot pass the limits */
+export const lockLimits = (tx: Transaction, organizationId: string) =>
+  tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${organizationId}`}))`);
 
 /** Saves the request and emails its confirm link. The caller answers the same whatever happens here, except for a refusal of the form or the time. */
 export async function submitRequest({ relation, ...input }: EvaluationRequestInput): Promise<void> {
@@ -118,8 +125,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
 
   const token = crypto.randomBytes(32).toString("hex");
   const id = await db.transaction(async (tx) => {
-    // One at a time per organization, so requests sent at once cannot pass the limits
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${session.organizationId}`}))`);
+    await lockLimits(tx, session.organizationId);
     const linkWorks = and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)));
     // Before the limit per address, so this answer says nothing about the address
     const [{ unconfirmed }] = await tx.select({ unconfirmed: count() }).from(evaluationRequests).where(and(eq(evaluationRequests.organizationId, session.organizationId), linkWorks));
@@ -140,7 +146,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
 }
 
 /** The other requests of this family for the same athlete and session. The newest answers count. */
-const sameAthleteAndSession = ({ id, sessionId, contactEmail, athleteFirstName, birthDate }: typeof evaluationRequests.$inferSelect) => and(
+export const sameAthleteAndSession = ({ id, sessionId, contactEmail, athleteFirstName, birthDate }: Pick<typeof evaluationRequests.$inferSelect, "id" | "sessionId" | "contactEmail" | "athleteFirstName" | "birthDate">) => and(
   eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail!), ne(evaluationRequests.id, id),
   sql`lower(${evaluationRequests.athleteFirstName}) = lower(${athleteFirstName})`, eq(evaluationRequests.birthDate, birthDate),
 );
@@ -155,7 +161,8 @@ async function requestOf(tx: Transaction | typeof db, token: string) {
     .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
     .innerJoin(organizations, eq(organizations.id, evaluationRequests.organizationId))
     .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
-    .where(and(eq(evaluationRequests.confirmTokenHash, hashToken(token)), inArray(organizations.id, organizationsWithSessions())));
+    // The link of an invitation (no sport) works only on its own page
+    .where(and(eq(evaluationRequests.confirmTokenHash, hashToken(token)), isNotNull(evaluationRequests.sport), inArray(organizations.id, organizationsWithSessions())));
   if (!row) throw notFound();
   const { status, createdAt, holdUntil } = row.request;
   if (status === "declined" || status === "expired" || (holdUntil && holdUntil <= new Date()) || (status === "unconfirmed" && linkExpired(createdAt))) throw notFound();
@@ -203,13 +210,17 @@ export async function confirmRequest(token: string): Promise<EvaluationRequestLi
   return view;
 }
 
+async function tellFamilyAndCoaches(row: LinkedRequest, view: EvaluationRequestLinkView): Promise<void> {
+  await send(row.request.contactEmail!, nextStepEmail(view), `evalreq-next:${row.request.id}`);
+  await tellCoaches(row, "New evaluation request", "A family requested an evaluation and waits for your answer.");
+}
+
 /** The coaches get no name and no answer: an inbox is no place for them */
-async function tellFamilyAndCoaches({ request, session, organization }: LinkedRequest, view: EvaluationRequestLinkView): Promise<void> {
-  await send(request.contactEmail!, nextStepEmail(view), `evalreq-next:${request.id}`);
+export async function tellCoaches({ request, session, organization }: Pick<LinkedRequest, "request" | "session" | "organization">, title: string, line: string): Promise<void> {
   const content: SessionEmailContent = {
-    subject: `New evaluation request: ${session.name}`,
+    subject: `${title}: ${session.name}`,
     lines: [
-      "A family requested an evaluation and waits for your answer.",
+      line,
       `${session.name}: ${whenText(session)}`,
       { label: "See the requests", url: `${appUrl()}/sessions/requests` },
       footer(organization),
@@ -231,7 +242,7 @@ async function tellFamilyAndCoaches({ request, session, organization }: LinkedRe
 // The coach changes the session. The caller holds its lock, so no request can be confirmed meanwhile.
 
 export async function hasWaitingRequests(tx: Transaction, sessionId: string): Promise<boolean> {
-  return (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), waiting())).limit(1)).length > 0;
+  return (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), or(waiting(), openInvitation()))).limit(1)).length > 0;
 }
 
 type Declined = { id: string; contactEmail: string | null };
@@ -243,9 +254,9 @@ export function decline(tx: Transaction, which: SQL | undefined): Promise<Declin
     .returning({ id: evaluationRequests.id, contactEmail: evaluationRequests.contactEmail });
 }
 
-/** The session is cancelled. Unconfirmed requests are deleted: their address is not proven. */
+/** The session is cancelled. Unconfirmed requests and invitations nobody accepted are deleted: their address is not proven. */
 export async function declineRequests(tx: Transaction, sessionId: string): Promise<Declined[]> {
-  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.status, "unconfirmed")));
+  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), inArray(evaluationRequests.status, ["unconfirmed", "invited"])));
   return decline(tx, eq(evaluationRequests.sessionId, sessionId));
 }
 
@@ -289,6 +300,7 @@ export async function cleanUpEvaluationRequests(): Promise<void> {
   await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "unconfirmed"), lte(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR))));
   await db.update(evaluationRequests).set({ status: "expired", holdUntil: null, closedAt: now, updatedAt: now })
     .where(or(lte(evaluationRequests.holdUntil, now), and(eq(evaluationRequests.status, "requested"), ofSessionsBefore(now))));
+  await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "invited"), lte(evaluationRequests.createdAt, ago(KEEP_CLOSED))));
   // Only declined and expired requests have closed_at
   await db.delete(evaluationRequests).where(lte(evaluationRequests.closedAt, ago(KEEP_CLOSED)));
   // The athlete's profile has what is still needed. Its address then needs another proof (verified-address.ts).

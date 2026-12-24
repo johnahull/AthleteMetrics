@@ -47,6 +47,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0205: against a disposable DB (r
 
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
+      await tx.unsafe(read('0206_add_evaluation_invitations_down.sql'));
       await tx.unsafe(read(`${NAME}_down.sql`));
       expect((await shape()).columns.map((c) => c.column_name)).not.toContain('hold_until');
       expect([...await tx`SELECT status, contact_email FROM evaluation_requests WHERE organization_id = ${org} ORDER BY 2`])
@@ -55,6 +56,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0205: against a disposable DB (r
 
       await tx.unsafe(read(`${NAME}.sql`));
       await tx.unsafe(read(`${NAME}.sql`));
+      await tx.unsafe(read('0206_add_evaluation_invitations.sql')); // changes evaluation_requests
       expect(await shape()).toEqual(declared);
       throw ROLLBACK;
     }).catch((e) => { if (e !== ROLLBACK) throw e; });

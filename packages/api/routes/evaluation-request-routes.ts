@@ -10,6 +10,7 @@ import type { Express, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { evaluationRequestSchema } from "@shared/evaluation-requests";
+import { acceptInvitation, lookUpInvitation } from "../services/evaluation-invitation-service";
 import { confirmRequest, lookUpRequest, submitRequest } from "../services/evaluation-request-service";
 import { notFound, SessionRuleError } from "../services/session-changes";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -57,5 +58,13 @@ export function registerEvaluationRequestRoutes(app: Express) {
   }));
   app.post("/api/public/evaluation-requests/confirm", linkLimiter, handle(async (req, res) => {
     res.json(await confirmRequest(tokenOf(req.body)));
+  }));
+
+  // The link of a coach's invitation
+  app.post("/api/public/evaluation-invitations/lookup", linkLimiter, handle(async (req, res) => {
+    res.json(await lookUpInvitation(tokenOf(req.body)));
+  }));
+  app.post("/api/public/evaluation-invitations/accept", linkLimiter, handle(async (req, res) => {
+    res.json(await acceptInvitation(tokenOf(req.body), { ip: req.ip, userAgent: req.get("user-agent") }));
   }));
 }

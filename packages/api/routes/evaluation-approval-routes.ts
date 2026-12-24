@@ -8,15 +8,29 @@
  */
 
 import type { Express, Response } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
-import { evaluationCompleteSchema } from "@shared/evaluation-requests";
+import { evaluationCompleteSchema, evaluationInvitationSchema } from "@shared/evaluation-requests";
 import { hasOrgRole } from "../permissions/measurement-helpers";
 import { approveRequest, bookRequest, completeRequest, declineRequest, listRequests, requestOrganizationId, resendConsent } from "../services/evaluation-approval-service";
+import { inviteFamily } from "../services/evaluation-invitation-service";
 import type { AuthenticatedRequest } from "../middleware";
 import { SessionRuleError } from "../services/session-changes";
-import { coachOf, handle, ofOrganization } from "./training-session-routes";
+import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
+import { coachOf, handle, ofOrganization, ofSession } from "./training-session-routes";
 
 const ofRequest = coachOf(requestOrganizationId);
+// Each one sends an email to an address the coach typed
+const inviteLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => req.session?.user?.id ?? ipKeyGenerator(req.ip ?? "unknown"),
+  message: { message: "Too many invitations, please try again later." },
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: (req) => shouldSkipRateLimiting(req, "general"),
+});
+
 const clientOf = (req: AuthenticatedRequest) => ({ ip: req.ip, userAgent: req.get("user-agent") });
 
 /** Only the name of an unexpected error is logged: a database error holds the query parameters, here a child's name and birth date */
@@ -34,6 +48,10 @@ export function registerEvaluationApprovalRoutes(app: Express) {
     const staff = await hasOrgRole({ id: req.session.user!.id }, req.params.id, "coach");
     res.set("Cache-Control", "private, no-store");
     res.json({ requests: await listRequests(req.params.id, staff) });
+  }));
+  app.post("/api/sessions/:id/evaluation-invitations", ofSession, inviteLimiter, guarded("sending the invitation", async (req, res) => {
+    await inviteFamily(req.params.id, req.session.user!.id, evaluationInvitationSchema.parse(req.body));
+    res.status(201).json({});
   }));
   app.post("/api/evaluation-requests/:id/approve", ofRequest, guarded("approving the request", async (req, res) => {
     await approveRequest(req.params.id, req.session.user!.id);

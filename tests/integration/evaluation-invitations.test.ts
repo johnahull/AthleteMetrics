@@ -1,0 +1,526 @@
+/**
+ * Integration tests: a coach invites a family to an evaluation slot (AM-FEAT-038, evaluation requests part C, Q10).
+ *
+ * One email; no account, no booking and no held place until the family accepts with the button behind the link. Then
+ * the rules of an approved request apply. Only a coach or org admin of the session's organization, or a site admin;
+ * everyone else gets 404. No email is sent: the senders are spies.
+ *
+ * Only Date is faked, so the 2027 dates never expire.
+ *
+ * Run: npm run test:integration -- tests/integration/evaluation-invitations.test.ts
+ */
+process.env.NODE_ENV = 'test';
+process.env.APP_URL = 'https://app.example.com'; // Vite sets BASE_URL to "/"
+process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
+process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
+process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
+process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
+
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import request from 'supertest';
+import express, { type Express } from 'express';
+import crypto from 'crypto';
+import bcrypt from 'bcrypt';
+import { and, asc, eq, inArray, like } from 'drizzle-orm';
+import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
+import {
+  emailVerificationTokens, evaluationRequests, invitations, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
+  sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+} from '@shared/schema';
+import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { purgeTestRows } from '../helpers/purge-test-rows';
+import { cleanUpEvaluationRequests } from '../../packages/api/services/evaluation-request-service';
+import { sendNextSessionEmail } from '../../packages/api/services/session-email-service';
+import { coppaService } from '../../packages/api/services/coppa-service';
+import { EmailService, emailService } from '../../packages/api/services/email-service';
+
+vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
+
+// Limits are off in tests; one test turns them on
+const limits = vi.hoisted(() => ({ on: false }));
+vi.mock('../../packages/api/utils/rate-limit-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../packages/api/utils/rate-limit-utils')>();
+  return { ...actual, shouldSkipRateLimiting: (...args: Parameters<typeof actual.shouldSkipRateLimiting>) => !limits.on && actual.shouldSkipRateLimiting(...args) };
+});
+
+import { registerRoutes } from '../../packages/api/routes';
+
+const PREFIX = 'evinv_';
+const PASSWORD = 'CoachPassword1!';
+const NOW = '2027-01-04T15:00:00Z'; // a Monday, 9:00 in Chicago
+const HOUR = 60 * 60 * 1000;
+const uid = () => crypto.randomBytes(4).toString('hex');
+const slug = `evinv-${uid()}`;
+
+let app: Express;
+let hash: string;
+let org: string;
+let otherOrg: string;
+let location: string;
+const orgIds: string[] = [];
+const userIds: string[] = [];
+const u: Record<string, any> = {};
+const cookies: Record<string, { cookie: string; at: number }> = {};
+const sender = vi.spyOn(emailService, 'sendSessionEmail');
+const parentInvite = vi.spyOn(emailService, 'sendParentInvitation');
+const athleteInvite = vi.spyOn(emailService, 'sendInvitation');
+const consentEmail = vi.spyOn(EmailService.prototype, 'sendParentalConsentRequest');
+
+const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
+  const id = uid();
+  const [row] = await db.insert(users).values({
+    birthDate: '1990-01-01', username: `${PREFIX}${tag}_${id}`, firstName: 'Test', lastName: tag, fullName: `Test ${tag}`,
+    emails: [`${PREFIX}${tag}_${id}@example.com`], password: hash, isEmailVerified: true, isSiteAdmin: false, ...extra,
+  } as any).returning();
+  userIds.push(row.id);
+  return row;
+};
+const mkOrg = async (label: string) => {
+  const [row] = await db.insert(organizations).values({ name: `${PREFIX}${label}_${uid()}`, isActive: true } as any).returning({ id: organizations.id });
+  orgIds.push(row.id);
+  return row.id;
+};
+const join = (userId: string, organizationId: string, role: string) => db.insert(userOrganizations).values({ userId, organizationId, role } as any);
+const verify = (user: any) => db.insert(emailVerificationTokens).values({ userId: user.id, email: user.emails[0], token: uid() + uid(), isUsed: true, expiresAt: new Date() });
+
+const as = async (who: any) => {
+  // A login ends after some hours, and the tests move the clock
+  if (Math.abs(Date.now() - (cookies[who.id]?.at ?? 0)) > HOUR) {
+    const res = await request(app).post('/api/auth/login').send({ username: who.username, password: PASSWORD });
+    if (res.status !== 200) throw new Error(`login failed (${res.status})`);
+    cookies[who.id] = { cookie: res.headers['set-cookie'][0] as string, at: Date.now() };
+  }
+  return cookies[who.id].cookie;
+};
+const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) => request(app)[method](url).set('Cookie', await as(who)).send(body);
+
+/** Default: tomorrow, 17:00 to 18:05 in Chicago (starts 32 hours from now) */
+const mkSlot = async (over: Record<string, unknown> = {}) =>
+  (await db.insert(trainingSessions).values({
+    organizationId: org, name: 'Evaluation', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
+    timeZone: 'America/Chicago', spots: 1, bookingMode: 'request', status: 'published', ...over,
+  } as any).returning())[0];
+const FAR = { sessionDate: '2027-01-20' };
+/** A confirmed request, straight into the table */
+const ask = async (slot: any, over: Record<string, unknown> = {}) =>
+  (await db.insert(evaluationRequests).values({
+    organizationId: slot.organizationId, sessionId: slot.id, status: 'requested', confirmedAt: new Date(), createdAt: new Date(), parentFirstName: 'Pat', parentLastName: 'Lee',
+    contactEmail: 'pat@example.com', contactPhone: '512-555-0100', athleteFirstName: 'Sam', athleteLastName: `Eval${uid()}`, birthDate: '2011-03-01', sport: 'Soccer',
+    injuryAnswer: 'yes', confirmTokenHash: uid() + uid(), ...over,
+  } as any).returning())[0];
+
+const INVITED = { status: 'invited', confirmedAt: null, contactPhone: null, injuryAnswer: null, sport: null };
+const FAMILY = {
+  relation: 'parent', parentFirstName: 'Pat', parentLastName: 'Lee', contactEmail: 'pat@example.com', athleteFirstName: 'Sam', birthDate: '2011-03-01', payment: 'link',
+};
+const SELF = { relation: 'self', birthDate: '1995-03-01', parentFirstName: null, parentLastName: null };
+const invite = (slot: any, over: object = {}, who = u.coach) =>
+  send(who, 'post', `/api/sessions/${slot.id}/evaluation-invitations`, { ...FAMILY, athleteLastName: `Eval${uid()}`, ...over });
+const post = (action: string, token: string) => request(app).post(`/api/public/evaluation-invitations/${action}`).send({ token });
+const lookUp = (token: string) => post('lookup', token);
+const accept = (token: string) => post('accept', token);
+/** The saved invitation and the token of its email, which is then gone from the spy */
+const invited = async (slot: any, over: object = {}) => {
+  // The athletes of earlier tests are members with this name
+  const res = await invite(slot, { newAthlete: true, ...over });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  const token = new URL(mails().at(-1)!.links['Accept the invitation']).searchParams.get('token')!;
+  sender.mockClear();
+  const [r] = await db.select().from(evaluationRequests).where(eq(evaluationRequests.confirmTokenHash, crypto.createHash('sha256').update(token).digest('hex')));
+  return { r, token };
+};
+const reqUrl = (r: any, action: string) => `/api/evaluation-requests/${r.id}/${action}`;
+const act = (r: any, action: string, body: object = {}, who = u.coach) => send(who, 'post', reqUrl(r, action), body);
+const list = async (who = u.coach) => send(who, 'get', `/api/organizations/${org}/evaluation-requests`);
+const shown = async (r: any) => (await list()).body.requests.find((x: any) => x.id === r.id);
+const row = async (r: any) => (await db.select().from(evaluationRequests).where(eq(evaluationRequests.id, r.id)))[0];
+const athleteOf = async (r: any) => (await db.select().from(users).where(eq(users.lastName, r.athleteLastName)));
+const bookings = (slot: any) => db.select().from(sessionBookings).where(eq(sessionBookings.sessionId, slot.id)).orderBy(asc(sessionBookings.bookedAt));
+const availability = async (slot: any) =>
+  (await request(app).get(`/api/public/schedules/${slug}`)).body.sessions.find((s: any) => s.id === slot.id)?.availability;
+const later = (ms: number) => vi.setSystemTime(new Date(Date.now() + ms));
+const settings = (values: object) => db.update(sessionSettings).set(values).where(eq(sessionSettings.organizationId, org));
+const mails = () => sender.mock.calls.map(([to, { subject, lines }]) => ({
+  to, subject, text: lines.map((l) => (typeof l === 'string' ? l : `[${l.label}]`)).join('\n'),
+  links: Object.fromEntries(lines.flatMap((l) => (typeof l === 'string' ? [] : [[l.label, l.url]]))),
+}));
+const sent = (n: number) => vi.waitFor(() => expect(sender).toHaveBeenCalledTimes(n), { timeout: 5000 });
+const sendQueued = async () => { while (await sendNextSessionEmail()); };
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL must be set to run integration tests.');
+  hash = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
+  app = express();
+  app.use(express.json());
+  await registerRoutes(app);
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+  otherOrg = await mkOrg('a_other'); // first by name, so it sets the session role
+  org = await mkOrg('b_org');
+  u.coach = await mkUser('coach');
+  await join(u.coach.id, otherOrg, 'athlete');
+  await join(u.coach.id, org, 'coach');
+  u.admin = await mkUser('admin');
+  await join(u.admin.id, org, 'org_admin');
+  u.otherCoach = await mkUser('othercoach');
+  await join(u.otherCoach.id, otherOrg, 'coach');
+  await join(u.otherCoach.id, org, 'athlete');
+  u.site = await mkUser('site', { isSiteAdmin: true });
+  await verify(u.coach);
+  for (const who of [u.coach, u.admin, u.otherCoach, u.site]) await as(who);
+});
+
+beforeEach(async () => {
+  vi.setSystemTime(new Date(NOW));
+  for (const spy of [sender, parentInvite, athleteInvite, consentEmail]) spy.mockReset().mockResolvedValue(true);
+  for (const table of [evaluationRequests, sessionEmailOutbox, sessionBookings, sessionHistory, sessionAthleteSettings, waiverRecords, trainingSessions, sessionLocations, sessionSettings, invitations]) {
+    await db.delete(table).where(inArray(table.organizationId, orgIds));
+  }
+  await db.insert(sessionSettings).values([org, otherOrg].map((organizationId) => ({
+    organizationId, sessionsEnabled: true, timeZone: 'America/Chicago', ...(organizationId === org && {
+      publicPageEnabled: true, publicSlug: slug, messageAfterApproval: 'You are in.\nPay to keep the time.', paymentUrl: 'https://pay.example.com/1', waiverUrl: 'https://waiver.example.com/1',
+    }),
+  })));
+  location = (await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Austin', address: '1 Track Rd' }).returning())[0].id;
+});
+
+afterAll(async () => {
+  vi.useRealTimers();
+  // The accounts made by "mark paid" have a username of their own
+  const made = await db.select({ id: users.id }).from(users).where(like(users.lastName, 'Eval%'));
+  await purgeTestRows({ usernameLike: [`${PREFIX}%`], userIds: [...userIds, ...made.map((m) => m.id)], orgIds });
+});
+
+describe('who may invite', () => {
+  it('404 for everyone but a coach or admin of the organization of the session, and while Sessions is off', async () => {
+    const slot = await mkSlot();
+    const res = await invite(slot, {}, u.otherCoach);
+    expect([res.status, res.body]).toEqual([404, { message: 'Not found' }]);
+    await settings({ sessionsEnabled: false });
+    expect((await invite(slot)).status).toBe(404);
+    await settings({ sessionsEnabled: true });
+    expect((await request(app).post(`/api/sessions/${slot.id}/evaluation-invitations`).send(FAMILY)).status).toBe(401);
+    expect((await invite({ id: crypto.randomUUID() })).status).toBe(404);
+    expect(sender).not.toHaveBeenCalled();
+    expect(await db.select().from(evaluationRequests).where(eq(evaluationRequests.organizationId, org))).toEqual([]);
+  });
+
+  it('a coach whose first organization has them as an athlete, an org admin and a site admin can', async () => {
+    for (const who of [u.coach, u.admin, u.site]) expect((await invite(await mkSlot(), { contactEmail: `${uid()}@example.com` }, who)).status).toBe(201);
+  });
+});
+
+describe('invite', () => {
+  it('sends one email without the athlete, and makes no account, no booking and holds no place', async () => {
+    const before = (await db.select({ id: users.id }).from(users)).length;
+    const slot = await mkSlot(FAR);
+    const res = await invite(slot);
+    expect([res.status, res.body]).toEqual([201, {}]); // the coach does not get the link
+    expect(sender).toHaveBeenCalledTimes(1);
+    const [mail] = mails();
+    expect(mail.to).toBe('pat@example.com');
+    expect(mail.text).toContain('Wednesday, January 20, 5:00 PM to 6:05 PM (Central Time)');
+    expect(mail.text).toContain('Thursday, January 7 at 9:00 AM Central Time');
+    expect(mail.text).toMatch(/not held/);
+    expect(mail.links['Accept the invitation']).toMatch(/^https:\/\/app\.example\.com\/accept-evaluation\?token=[0-9a-f]{64}$/);
+    expect(JSON.stringify(mail)).not.toMatch(/Sam|Eval[0-9a-f]{8}|Pat |2011|Track Rd|pay\.example/);
+    const [r] = await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, slot.id));
+    expect(r).toMatchObject({
+      status: 'invited', invitedBy: u.coach.id, parentFirstName: 'Pat', contactEmail: 'pat@example.com', contactPhone: null, injuryAnswer: null, sport: null, payment: null, confirmedAt: null, holdUntil: null, athleteId: null,
+    });
+    expect(await availability(slot)).toBe('request');
+    expect((await db.select({ id: users.id }).from(users)).length).toBe(before);
+    expect(await bookings(slot)).toEqual([]);
+    expect(await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, slot.id))).toMatchObject([{ action: 'evaluation_invited', actorId: u.coach.id, newValues: { requestId: r.id } }]);
+    expect(await shown(r)).toMatchObject({ status: 'invited', confirmedAt: null, holdUntil: new Date(Date.parse(NOW) + 72 * HOUR).toISOString(), contactPhone: null, injuryAnswer: null, sport: null });
+  });
+
+  it('answers the same for an address with an account and one without', async () => {
+    const slot = await mkSlot({ ageGroup: 'adult' });
+    const known = await invite(slot, { ...SELF, contactEmail: u.otherCoach.emails[0] });
+    const unknown = await invite(slot, { ...SELF, contactEmail: 'nobody@example.com' });
+    expect([known.status, known.body]).toEqual([unknown.status, unknown.body]);
+    expect(mails().map(({ to, links, ...m }) => m)[0]).toEqual(mails().map(({ to, links, ...m }) => m)[1]);
+  });
+
+  it('refuses the wrong age, a session that takes no evaluations, a full one, one that started, and bad input', async () => {
+    const slot = await mkSlot();
+    expect((await invite(slot, { birthDate: '1995-03-01' })).body.code).toBe('not_a_minor');
+    expect((await invite(slot, { ...SELF, birthDate: '2011-03-01' })).body.code).toBe('needs_parent');
+    expect((await invite(slot, SELF)).body.code).toBe('wrong_age_group');
+    for (const over of [{ bookingMode: 'open' }, { status: 'draft' }, { status: 'cancelled', cancelledAt: new Date() }]) expect((await invite(await mkSlot(over))).body.code).toBe('unavailable');
+    for (const over of [{ parentFirstName: '' }, { contactEmail: 'x' }, { payment: 'paid' }, { injuryAnswer: 'yes' }]) expect((await invite(slot, over)).status).toBe(400);
+    await db.insert(sessionBookings).values({ organizationId: org, sessionId: slot.id, athleteId: u.coach.id });
+    expect((await invite(slot)).body.code).toBe('full');
+    const late = await mkSlot();
+    later(32 * HOUR);
+    expect((await invite(late)).body.code).toBe('unavailable');
+    expect(sender).not.toHaveBeenCalled();
+  });
+
+  it('the same athlete once per session, 3 open invitations per mailbox and 50 per organization', async () => {
+    const slot = await mkSlot({ spots: 5 });
+    const { r } = await invited(slot);
+    const same = await invite(slot, { athleteFirstName: 'SAM', contactEmail: 'pat+again@example.com' });
+    expect(same.status).toBe(201); // another address
+    expect((await invite(slot, { athleteLastName: r.athleteLastName })).body.code).toBe('already_invited');
+    expect((await invite(slot, { athleteFirstName: 'Kim', contactEmail: 'pat+3@example.com' })).status).toBe(201);
+    expect((await invite(slot, { athleteFirstName: 'Ana', contactEmail: 'pat+4@example.com' })).body.code).toBe('too_many_invitations');
+    await ask(slot, { ...INVITED, contactEmail: 'x@example.com' });
+    for (let i = 0; i < 46; i++) await ask(slot, { ...INVITED, contactEmail: `x${i}@example.com` });
+    expect((await invite(slot, { contactEmail: 'new@example.com' })).body.code).toBe('too_many_invitations');
+    later(72 * HOUR);
+    expect((await invite(await mkSlot(FAR), { contactEmail: 'new@example.com' })).status).toBe(201);
+  });
+
+  it('at most 20 in 15 minutes per coach', async () => {
+    const slot = await mkSlot();
+    limits.on = true;
+    try {
+      const seen: number[] = [];
+      for (let i = 0; i < 21; i++) seen.push((await invite(slot, { contactEmail: 'x' })).status);
+      expect([seen.slice(0, 20).every((s) => s === 400), seen[20]]).toEqual([true, 429]);
+    } finally {
+      limits.on = false;
+    }
+  });
+
+  it('keeps nothing when the email did not go out, and says so', async () => {
+    sender.mockResolvedValue(false);
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    const slot = await mkSlot();
+    expect((await invite(slot)).body.code).toBe('not_sent');
+    expect(await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, slot.id))).toEqual([]);
+  });
+
+  it('with nothing to pay, asks first when a member may be the same athlete: accepting makes a new one', async () => {
+    const lastName = `Eval${uid()}`;
+    const member = await mkUser('twin', { firstName: 'Sam', lastName, fullName: `Sam ${lastName}`, birthDate: '2011-03-01' });
+    await join(member.id, org, 'athlete');
+    const slot = await mkSlot({ spots: 3 });
+    const res = await invite(slot, { payment: 'waived', athleteLastName: lastName });
+    expect([res.status, res.body.code, res.body.matches]).toEqual([409, 'maybe_member', [`Sam ${lastName}`]]);
+    expect(await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, slot.id))).toEqual([]);
+    expect(sender).not.toHaveBeenCalled();
+    expect((await invite(slot, { payment: 'waived', athleteLastName: lastName, newAthlete: true })).status).toBe(201);
+    // With a payment, the coach says who it is when it is marked paid
+    expect((await invite(slot, { athleteLastName: lastName, contactEmail: 'two@example.com' })).status).toBe(201);
+  });
+});
+
+describe('the link', () => {
+  it('opening it changes nothing and names nobody; a request link and an invitation link do not work for each other', async () => {
+    const slot = await mkSlot(FAR);
+    const { r, token } = await invited(slot);
+    const res = await lookUp(token);
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(res.body).toEqual({
+      status: 'invited', payment: 'link', organization: expect.stringContaining('b_org'), session: 'Evaluation', when: 'Wednesday, January 20, 5:00 PM to 6:05 PM (Central Time)',
+      until: 'Thursday, January 7 at 9:00 AM Central Time', next: null,
+    });
+    expect((await row(r)).status).toBe('invited');
+    for (const action of ['lookup', 'confirm']) expect((await request(app).post(`/api/public/evaluation-requests/${action}`).send({ token })).status).toBe(404);
+    const other = crypto.randomBytes(32).toString('hex');
+    await ask(slot, { status: 'unconfirmed', confirmedAt: null, confirmTokenHash: crypto.createHash('sha256').update(other).digest('hex') });
+    for (const t of [other, 'a'.repeat(64), 'x']) expect([(await lookUp(t)).status, (await accept(t)).status]).toEqual([404, 404]);
+  });
+
+  it('works for 72 hours, by time and not by the job, and never after the start', async () => {
+    const [far, soon] = [await invited(await mkSlot(FAR)), await invited(await mkSlot())];
+    later(32 * HOUR - 1000);
+    expect((await lookUp(soon.token)).status).toBe(200);
+    later(1000);
+    expect((await accept(soon.token)).status).toBe(404);
+    expect((await shown(soon.r)).status).toBe('expired');
+    later(40 * HOUR - 1000);
+    expect((await lookUp(far.token)).status).toBe(200);
+    later(1000);
+    expect([(await lookUp(far.token)).status, (await accept(far.token)).status]).toEqual([404, 404]);
+    expect((await shown(far.r)).status).toBe('expired');
+    expect((await act(far.r, 'decline')).body.code).toBe('answered');
+  });
+
+  it('the coach withdraws it without an email, and can then invite again', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot);
+    expect((await act(r, 'decline', {}, u.otherCoach)).status).toBe(404);
+    expect((await act(r, 'approve')).body.code).toBe('answered');
+    expect((await act(r, 'decline')).status).toBe(200);
+    expect(await row(r)).toBeUndefined();
+    expect((await accept(token)).status).toBe(404);
+    expect(sender).not.toHaveBeenCalled();
+    expect((await invite(slot, { athleteLastName: r.athleteLastName })).status).toBe(201);
+  });
+});
+
+describe('accept, with a payment', () => {
+  it('holds the place like an approval, sends the payment and waiver links, and tells the coaches; then the coach marks it paid', async () => {
+    const slot = await mkSlot(FAR);
+    const { r, token } = await invited(slot);
+    const other = await ask(slot, { contactEmail: 'two@example.com' });
+    later(HOUR);
+    const res = await accept(token);
+    expect([res.status, res.body]).toEqual([200, expect.objectContaining({
+      status: 'awaiting_payment', until: 'Thursday, January 7 at 10:00 AM Central Time', next: { message: 'You are in.\nPay to keep the time.', url: 'https://pay.example.com/1' },
+    })]);
+    expect(await row(r)).toMatchObject({ status: 'awaiting_payment', confirmedAt: new Date(), holdUntil: new Date(Date.now() + 72 * HOUR), athleteId: null, payment: null });
+    expect((await row(other)).status).toBe('declined');
+    expect(await db.select().from(sessionHistory).where(and(eq(sessionHistory.sessionId, slot.id), eq(sessionHistory.action, 'invitation_accepted')))).toMatchObject([{ actorType: 'email_link', actorId: null }]);
+    expect(await availability(slot)).toBe('unavailable');
+    expect([await athleteOf(r), await bookings(slot)]).toEqual([[], []]);
+    await sent(3);
+    const [family, coach, declined] = ['pat@example.com', u.coach.emails[0], 'two@example.com'].map((to) => mails().find((m) => m.to === to)!);
+    expect(family.links).toEqual({ 'Pay for the evaluation': 'https://pay.example.com/1', 'Sign the waiver': 'https://waiver.example.com/1' });
+    expect(coach.links['See the requests']).toBe('https://app.example.com/sessions/requests');
+    expect(JSON.stringify(coach)).not.toMatch(/Sam|Eval[0-9a-f]{8}|Pat|pat@|2011/);
+    expect(declined.links['See other times']).toBeTruthy();
+
+    expect((await accept(token)).body.status).toBe('awaiting_payment'); // again: the same answer, and nothing more
+    expect(sender).toHaveBeenCalledTimes(3);
+    expect((await act(r, 'complete', { payment: 'paid', athleteId: null })).body).toEqual({ status: 'booked', emailed: true });
+    const [athlete] = await athleteOf(r);
+    expect(athlete).toMatchObject({ parentEmail: 'pat@example.com', isActive: false, sports: [] });
+    expect((await lookUp(token)).body).toMatchObject({ status: 'booked', until: null, next: null });
+    later(74 * HOUR);
+    expect((await lookUp(token)).body.status).toBe('booked');
+  });
+
+  it('is over when the payment did not come in time', async () => {
+    const { r, token } = await invited(await mkSlot(FAR));
+    await accept(token);
+    await sent(2);
+    later(72 * HOUR);
+    expect((await lookUp(token)).status).toBe(404);
+    expect((await shown(r)).status).toBe('expired');
+  });
+});
+
+describe('accept, with nothing to pay', () => {
+  it('books a new, paused athlete at once and invites the parent; the address is proven', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot, { payment: 'waived' });
+    expect((await lookUp(token)).body.payment).toBe('waived');
+    expect((await accept(token)).body).toMatchObject({ status: 'booked', until: null, next: null });
+    const [athlete, ...more] = await athleteOf(r);
+    expect(more).toEqual([]);
+    expect(athlete).toMatchObject({ parentEmail: 'pat@example.com', coppaStatus: 'not_applicable', isActive: false, phoneNumbers: null, sports: [] });
+    expect(await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, athlete.id))).toMatchObject([{ parentEmail: 'pat@example.com', parentUserId: null }]);
+    expect(await db.select().from(sessionAthleteSettings).where(eq(sessionAthleteSettings.athleteId, athlete.id))).toMatchObject([{ pausedAt: expect.any(Date), pausedBy: u.coach.id }]);
+    expect(await bookings(slot)).toMatchObject([{ athleteId: athlete.id, status: 'active', bookedBy: u.coach.id, overrides: ['paused'] }]);
+    expect(await row(r)).toMatchObject({ status: 'booked', payment: 'waived', athleteId: athlete.id });
+    await vi.waitFor(() => expect(parentInvite).toHaveBeenCalledTimes(1));
+    await sent(1); // the coach
+    await sendQueued();
+    const booked = mails().find((m) => m.to === 'pat@example.com')!;
+    expect(booked.text).toContain('1 Track Rd');
+    expect(booked.links['Sign the waiver']).toBe('https://waiver.example.com/1');
+  });
+
+  it('an adult accepts for themself', async () => {
+    const { r, token } = await invited(await mkSlot({ ageGroup: 'adult' }), { ...SELF, payment: 'waived', contactEmail: 'me@example.com' });
+    expect((await accept(token)).body.status).toBe('booked');
+    expect((await athleteOf(r))[0]).toMatchObject({ emails: ['me@example.com'], parentEmail: null });
+    await vi.waitFor(() => expect(athleteInvite).toHaveBeenCalledTimes(1));
+    await sent(1);
+  });
+
+  it('under 13: nobody is booked before parental consent, then the coach books with one click', async () => {
+    const slot = await mkSlot(FAR);
+    const { r, token } = await invited(slot, { payment: 'waived', birthDate: '2016-03-01' });
+    expect((await accept(token)).body).toMatchObject({ status: 'awaiting_consent', next: null });
+    const [athlete] = await athleteOf(r);
+    expect(athlete.coppaStatus).toBe('pending_consent');
+    await vi.waitFor(() => expect(consentEmail).toHaveBeenCalledTimes(1));
+    await sent(1);
+    expect(parentInvite).not.toHaveBeenCalled();
+    expect(await bookings(slot)).toEqual([]);
+    expect((await act(r, 'book')).body.code).toBe('needs_consent');
+    const { parentConsentId } = (await athleteOf(r))[0];
+    expect((await coppaService.confirmConsent({ consentId: parentConsentId!, aiConsentGranted: false })).success).toBe(true);
+    expect((await act(r, 'book')).body.status).toBe('booked');
+    expect(await bookings(slot)).toHaveLength(1);
+  });
+
+  it('writes nothing when a step fails', async () => {
+    const { r, token } = await invited(await mkSlot(), { payment: 'waived' });
+    const failing = vi.spyOn(storage, 'addUserToOrganization').mockRejectedValueOnce(new Error('down'));
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    expect((await accept(token)).status).toBe(500);
+    failing.mockRestore();
+    expect(await athleteOf(r)).toEqual([]);
+    expect(await row(r)).toMatchObject({ status: 'invited', confirmedAt: null });
+    expect(sender).not.toHaveBeenCalled();
+    expect((await accept(token)).status).toBe(200);
+    await sent(1);
+  });
+});
+
+describe('one place', () => {
+  it('two families accept at once: one gets it, and the other makes no account', async () => {
+    const slot = await mkSlot();
+    const both = [await invited(slot, { payment: 'waived' }), await invited(slot, { payment: 'waived', contactEmail: 'two@example.com' })];
+    const answers = await Promise.all(both.map(({ token }) => accept(token)));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(answers.find((a) => a.status === 409)!.body.code).toBe('unavailable');
+    expect(await bookings(slot)).toHaveLength(1);
+    expect((await Promise.all(both.map(({ r }) => athleteOf(r)))).flat()).toHaveLength(1);
+    await sent(1);
+  });
+
+  it('pressed twice at once: one athlete, one booking, one invitation', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot, { payment: 'waived' });
+    expect((await Promise.all([accept(token), accept(token)])).map((a) => a.body.status)).toEqual(['booked', 'booked']);
+    expect([(await athleteOf(r)).length, (await bookings(slot)).length]).toEqual([1, 1]);
+    await sent(1);
+    expect(parentInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('an own request of the family for the same athlete goes, without a decline email', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot);
+    const own = await ask(slot, { athleteLastName: r.athleteLastName });
+    await accept(token);
+    await sent(2);
+    expect(await row(own)).toBeUndefined();
+    expect(mails().map((m) => m.subject).join()).not.toMatch(/Your evaluation request/);
+  });
+});
+
+describe('the coach changes the session', () => {
+  it('no move or deletion while an invitation is open; cancelling ends it without an email', async () => {
+    const slot = await mkSlot(FAR);
+    const { r, token } = await invited(slot);
+    const { location: l, ...s } = (await send(u.coach, 'get', `/api/sessions/${slot.id}`)).body;
+    const { name, focus, ageGroup, sessionDate, endTime, spots, bookingMode, hidden, updatedAt } = s;
+    const move = () => send(u.coach, 'put', `/api/sessions/${slot.id}`, { name, focus, ageGroup, locationId: l.id, sessionDate, startTime: '16:00', endTime, spots, bookingMode, hidden, updatedAt, publish: false });
+    for (const res of [await move(), await send(u.coach, 'delete', `/api/sessions/${slot.id}`)]) expect([res.status, res.body.code]).toEqual([409, 'has_requests']);
+    expect(s.waitingRequests).toBe(0); // nothing for the coach to answer
+    expect((await send(u.coach, 'post', `/api/sessions/${slot.id}/cancel`, {})).status).toBe(200);
+    expect(await row(r)).toBeUndefined();
+    expect((await accept(token)).status).toBe(404);
+    expect(sender).not.toHaveBeenCalled();
+  });
+
+  it('after acceptance, a cancelled session is not shown as booked', async () => {
+    const slot = await mkSlot();
+    const { token } = await invited(slot, { payment: 'waived' });
+    await accept(token);
+    await sent(1);
+    await send(u.coach, 'post', `/api/sessions/${slot.id}/cancel`, {});
+    expect((await lookUp(token)).body.code).toBe('unavailable');
+  });
+});
+
+describe('the cleanup job', () => {
+  it('deletes an invitation nobody accepted 30 days after it was sent', async () => {
+    const { r } = await invited(await mkSlot(FAR));
+    later(30 * 24 * HOUR - 1000);
+    await cleanUpEvaluationRequests();
+    expect((await row(r)).status).toBe('invited');
+    later(1000);
+    await cleanUpEvaluationRequests();
+    expect(await row(r)).toBeUndefined();
+  });
+});

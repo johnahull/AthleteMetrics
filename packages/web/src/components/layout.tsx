@@ -48,6 +48,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     '/public/reports',
     '/cancel-booking',
     '/confirm-request',
+    '/accept-evaluation',
     '/schedule',
     '/events/join',
     '/parental-consent',

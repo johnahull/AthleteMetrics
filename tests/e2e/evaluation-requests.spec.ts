@@ -9,7 +9,7 @@ import { loginAsDefaultUser } from './helpers/auth';
  *
  * The admin fills in what a family is shown after a request, the coach publishes a slot by request, a family without an
  * account asks for it and confirms with the emailed link, and sees the next step. The coach approves the request, which
- * takes the slot, and marks it paid, which books a new, paused athlete.
+ * takes the slot, and marks it paid, which books a new, paused athlete. In the second test the coach invites the family.
  *
  * Needs DATABASE_URL of the database the app under test uses (the test saves the request with a link it
  * knows), and an app WITHOUT email credentials. The default E2E user must be a site admin. Run locally until the E2E
@@ -174,6 +174,107 @@ test('a family without an account requests an evaluation, and the coach approves
     expect(athlete).toMatchObject({ parent_email: email, is_active: false, paused_at: expect.any(Date), status: 'active' });
     await coach.goto(`${BASE_URL}/sessions/${sessionId}`);
     await expect(coach.getByRole('listitem').filter({ hasText: 'Sam Lee' })).toContainText('Paused');
+    await coachContext.close();
+  } finally {
+    await sql`UPDATE organizations SET is_active = false WHERE id = ${org.id}`;
+    await sql.end();
+  }
+});
+
+test('a coach invites a family to a slot, and it is booked when they accept', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const sql = postgres(DATABASE_URL!, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL!) ? false : 'require' });
+  await loginAsDefaultUser(page);
+  const tag = Date.now().toString(36);
+  const created = await page.request.post(`${BASE_URL}/api/organizations`, { data: { name: `Invite Club ${tag}` } });
+  test.skip(created.status() === 403, 'The default E2E user is not a site admin');
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const org = await created.json();
+
+  try {
+    const settingsUrl = `${BASE_URL}/api/organizations/${org.id}/session-settings`;
+    const { waiverCurrentVersion, waiverOldestAcceptedVersion, ...original } = await (await page.request.get(settingsUrl)).json();
+    const on = await page.request.put(settingsUrl, { data: { ...original, sessionsEnabled: true, timeZone: 'America/Chicago', messageAfterApproval: 'See you soon.', paymentUrl: 'https://example.com/pay' } });
+    expect(on.ok(), await on.text()).toBeTruthy();
+    const location = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/session-locations`, { data: { publicArea: 'Austin', address: '1 Track Rd, Austin, TX', mapUrl: null } });
+    expect(location.ok(), await location.text()).toBeTruthy();
+    const locationId = (await location.json()).id;
+    const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+    const makeSlot = async (startTime: string, endTime: string) => {
+      const slot = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/sessions`, {
+        data: { name: 'Evaluation', focus: null, ageGroup: 'youth', locationId, sessionDate, startTime, endTime, spots: 1, bookingMode: 'request', hidden: false, weeks: 1, publish: true },
+      });
+      expect(slot.ok(), await slot.text()).toBeTruthy();
+      return (await slot.json())[0].id as string;
+    };
+    const [free, paid] = [await makeSlot('17:00', '18:05'), await makeSlot('19:00', '20:05')];
+
+    // The coach
+    const username = `coach_${tag}`;
+    const [{ id: coachId }] = await sql`INSERT INTO users (username, first_name, last_name, full_name, emails, birth_date, password, is_active, is_email_verified)
+      VALUES (${username}, 'Test', 'Coach', 'Test Coach', ${[`${username}@example.com`]}, '1985-01-01', ${await bcrypt.hash(PASSWORD, 10)}, true, true) RETURNING id`;
+    await sql`INSERT INTO user_organizations (user_id, organization_id, role) VALUES (${coachId}, ${org.id}, 'coach')`;
+    const coachContext = await browser.newContext({ storageState: { cookies: [], origins: [] }, timezoneId: 'America/Chicago' });
+    const coach = await coachContext.newPage();
+    await coach.addInitScript((id) => localStorage.setItem(`onboarding_seen_${id}`, 'true'), coachId);
+    expect((await coach.request.post(`${BASE_URL}/api/auth/login`, { data: { username, password: PASSWORD } })).ok()).toBeTruthy();
+    await coach.goto(`${BASE_URL}/sessions/${free}`);
+    await coach.getByRole('button', { name: 'Invite a family' }).click();
+    const dialog = coach.getByRole('dialog');
+    const email = `pat_${tag}@example.com`;
+    await dialog.getByLabel("Parent's first name").fill('Pat');
+    await dialog.getByLabel("Parent's last name").fill('Lee');
+    await dialog.getByLabel("Parent's email").fill(email);
+    await dialog.getByLabel("Athlete's first name").fill('Sam');
+    await dialog.getByLabel("Athlete's last name").fill('Lee');
+    await dialog.getByLabel("Athlete's date of birth").fill('2012-03-01');
+    await dialog.getByRole('radio', { name: /Nothing/ }).click();
+    await shoot(coach, 'invite-dialog');
+    await dialog.getByRole('button', { name: 'Send invitation' }).click();
+    // Without email credentials the app sends none, keeps nothing and says so
+    await expect(dialog.getByRole('alert')).toContainText('The email could not be sent');
+    const invitations = () => sql`SELECT status, athlete_id FROM evaluation_requests WHERE contact_email = ${email} ORDER BY created_at`;
+    expect(await invitations()).toHaveLength(0);
+    await dialog.getByRole('button', { name: 'Close' }).first().click();
+
+    // The invitation as the app saves it, with a link the test knows
+    const invite = async (sessionId: string, payment: 'waived' | null) => {
+      const token = randomBytes(32).toString('hex');
+      await sql`INSERT INTO evaluation_requests (organization_id, session_id, status, invited_by, payment, parent_first_name, parent_last_name, contact_email, athlete_first_name, athlete_last_name, birth_date, confirm_token_hash)
+        VALUES (${org.id}, ${sessionId}, 'invited', ${coachId}, ${payment}, 'Pat', 'Lee', ${email}, 'Sam', 'Lee', '2012-03-01', ${createHash('sha256').update(token).digest('hex')})`;
+      return `${BASE_URL}/accept-evaluation?token=${token}`;
+    };
+    const [freeLink, paidLink] = [await invite(free, 'waived'), await invite(paid, null)];
+    await coach.goto(`${BASE_URL}/sessions/requests`);
+    const items = coach.getByRole('listitem').filter({ hasText: 'Sam Lee' });
+    await expect(items).toHaveCount(2);
+    await expect(items.first()).toContainText('Can be accepted until');
+    await shoot(coach, 'invited');
+
+    // The family accepts, signed out
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] }, timezoneId: 'America/Chicago' });
+    const family = await context.newPage();
+    await family.goto(freeLink);
+    await expect(family.getByText('There is nothing to pay.')).toBeVisible();
+    expect((await invitations()).map((r) => r.status)).toEqual(['invited', 'invited']); // opening the link accepts nothing
+    await shoot(family, 'invitation');
+    await family.getByRole('button', { name: 'Accept the invitation' }).click();
+    await expect(family.getByRole('heading', { name: 'Your evaluation is booked' })).toBeVisible();
+    await shoot(family, 'invitation-booked');
+    const [athlete] = await sql`SELECT u.parent_email, u.is_active, s.paused_at, b.status, b.session_id FROM evaluation_requests r JOIN users u ON u.id = r.athlete_id
+      JOIN session_athlete_settings s ON s.athlete_id = u.id JOIN session_bookings b ON b.athlete_id = u.id WHERE r.contact_email = ${email}`;
+    expect(athlete).toMatchObject({ parent_email: email, is_active: false, paused_at: expect.any(Date), status: 'active', session_id: free });
+    await family.goto(paidLink);
+    await family.getByRole('button', { name: 'Accept the invitation' }).click();
+    await expect(family.getByRole('heading', { name: 'Invitation accepted' })).toBeVisible();
+    await expect(family.getByRole('link', { name: 'Pay for the evaluation' })).toHaveAttribute('href', 'https://example.com/pay');
+    await shoot(family, 'invitation-payment');
+    await context.close();
+
+    await coach.goto(`${BASE_URL}/sessions/${free}`);
+    await expect(coach.getByRole('listitem').filter({ hasText: 'Sam Lee' })).toContainText('Paused');
+    await coach.goto(`${BASE_URL}/sessions/requests`);
+    await expect(coach.getByRole('button', { name: 'Mark paid or waived' })).toHaveCount(1);
     await coachContext.close();
   } finally {
     await sql`UPDATE organizations SET is_active = false WHERE id = ${org.id}`;

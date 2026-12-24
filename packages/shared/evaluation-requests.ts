@@ -18,6 +18,11 @@ export const EVALUATION_MAX_UNCONFIRMED = 50;
 /** An approved request keeps its place this long, but not past the start of the session. The time for parental consent is another one. */
 export const EVALUATION_HOLD_HOURS = 72;
 
+/** A coach's invitation can be accepted this long, but not past the start of the session. It holds no place. */
+export const EVALUATION_INVITE_HOURS = 72;
+/** Open invitations of one organization */
+export const EVALUATION_MAX_INVITED = 50;
+
 /** A list, not free text: nobody can type health details about a child into it */
 export const EVALUATION_SPORTS = [
   "Baseball", "Basketball", "Football", "Hockey", "Lacrosse", "Soccer", "Softball", "Tennis", "Track & Field", "Volleyball", "Other",
@@ -28,25 +33,60 @@ const parentName = z.string().max(EVALUATION_NAME_MAX).nullable().transform((v) 
 /** Also when other fields are wrong, so the form shows every problem at once */
 const when = ({ value }: { value: unknown }) => typeof value === "object" && value !== null;
 
-export const evaluationRequestSchema = z.object({
-  sessionId: z.string().uuid(),
+const family = z.object({
   relation: z.enum(["parent", "self"], "Choose who the evaluation is for"),
   parentFirstName: parentName,
   parentLastName: parentName,
   contactEmail: z.string().trim().toLowerCase().pipe(z.string().max(EVALUATION_EMAIL_MAX).email("Enter an email address")),
-  contactPhone: z.string().trim().max(SESSION_PHONE_MAX).refine(isPhoneNumber, "Enter a phone number"),
   athleteFirstName: name("Enter a first name"),
   athleteLastName: name("Enter a last name"),
   birthDate: z.string().regex(/^(19|20)\d\d-\d\d-\d\d$/, "Enter a date of birth")
     .refine((v) => isRealDate(v) && v <= new Date().toISOString().slice(0, 10), "Enter a date of birth"),
+});
+type Family = Pick<z.infer<typeof family>, "relation" | "parentFirstName" | "parentLastName">;
+/** For an athlete under 18 */
+const parentNamed = (key: "parentFirstName" | "parentLastName", message: string) => {
+  const problem = { path: [key], message, when };
+  return [(v: Family) => v.relation !== "parent" || !!v[key], problem] as const;
+};
+/** One left in the form of an adult is dropped */
+const noParentOfAdult = <T extends Family>(v: T) => (v.relation === "self" ? { ...v, parentFirstName: null, parentLastName: null } : v);
+
+export const evaluationRequestSchema = family.extend({
+  sessionId: z.string().uuid(),
+  contactPhone: z.string().trim().max(SESSION_PHONE_MAX).refine(isPhoneNumber, "Enter a phone number"),
   sport: z.enum(EVALUATION_SPORTS, "Choose a sport"),
   injuryAnswer: z.enum(injuryAnswerEnum, "Choose an answer"),
 }).strict()
-  .refine((v) => v.relation !== "parent" || !!v.parentFirstName, { path: ["parentFirstName"], message: "Enter your first name", when })
-  .refine((v) => v.relation !== "parent" || !!v.parentLastName, { path: ["parentLastName"], message: "Enter your last name", when })
-  .transform((v) => (v.relation === "self" ? { ...v, parentFirstName: null, parentLastName: null } : v));
+  .refine(...parentNamed("parentFirstName", "Enter your first name"))
+  .refine(...parentNamed("parentLastName", "Enter your last name"))
+  .transform(noParentOfAdult);
 
 export type EvaluationRequestInput = z.infer<typeof evaluationRequestSchema>;
+
+/** A coach invites a family to a slot (Q10). newAthlete: the coach saw that a member may be the same athlete. */
+export const evaluationInvitationSchema = family.extend({
+  payment: z.enum(["link", "waived"], "Choose what the family pays"),
+  newAthlete: z.boolean().optional(),
+}).strict()
+  .refine(...parentNamed("parentFirstName", "Enter the parent's first name"))
+  .refine(...parentNamed("parentLastName", "Enter the parent's last name"))
+  .transform(noParentOfAdult);
+
+export type EvaluationInvitationInput = z.infer<typeof evaluationInvitationSchema>;
+
+/** What the link of an invitation shows. No athlete's name: the address may be someone else's. */
+export interface EvaluationInvitationView {
+  status: "invited" | "awaiting_payment" | "awaiting_consent" | "booked";
+  payment: EvaluationInvitationInput["payment"];
+  organization: string;
+  session: string;
+  when: string;
+  /** Accept, pay or give consent before then; null when it is booked */
+  until: string | null;
+  /** The organization's message after approval and its payment link, while the payment is due */
+  next: { message: string | null; url: string | null } | null;
+}
 
 /** What the confirm link shows. No athlete's name: the address may be someone else's. */
 export interface EvaluationRequestLinkView {
@@ -77,7 +117,9 @@ export interface CoachEvaluationRequest {
   timeZone: string;
   /** By the clock: a request whose time is over is expired, also before the cleanup job runs */
   status: Exclude<(typeof evaluationRequestStatusEnum)[number], "unconfirmed">;
-  confirmedAt: string;
+  /** null: an invitation nobody accepted yet */
+  confirmedAt: string | null;
+  /** An approved request keeps its place until then. For an invitation: it can be accepted until then, and no place is held. */
   holdUntil: string | null;
   payment: (typeof evaluationPaymentEnum)[number] | null;
   athleteId: string | null;
@@ -85,12 +127,13 @@ export interface CoachEvaluationRequest {
   consent: "waiting" | "confirmed" | "refused" | null;
   athleteName: string;
   birthDate: string;
-  sport: string;
-  /** null: the athlete is an adult who asked for themself */
+  /** null, like the phone and the injury answer: a coach invited the family */
+  sport: string | null;
+  /** null: the athlete is an adult */
   parentName: string | null;
   contactEmail: string;
-  contactPhone: string;
-  /** null: the caller is a site admin without a role in the organization */
+  contactPhone: string | null;
+  /** null: a coach invited the family, or the caller is a site admin without a role in the organization */
   injuryAnswer: (typeof injuryAnswerEnum)[number] | null;
   /** Members who may be the same athlete. Only a suggestion: the coach decides. */
   matches: Array<{ athleteId: string; name: string; birthDate: string | null }>;

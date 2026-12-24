@@ -1,7 +1,7 @@
 /** Evaluation requests for the coach (AM-FEAT-038): React Query hooks. Coaches and admins only; others, and everyone while Sessions is off, get 404. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CoachEvaluationRequest, EvaluationCompleteInput, EvaluationOutcome } from "@shared/evaluation-requests";
+import type { CoachEvaluationRequest, EvaluationCompleteInput, EvaluationInvitationInput, EvaluationOutcome } from "@shared/evaluation-requests";
 import { apiClient } from "@/lib/api";
 import { SESSIONS } from "@/lib/training-sessions-api";
 
@@ -13,6 +13,14 @@ export function useEvaluationRequests(organizationId: string | null) {
     enabled: !!organizationId,
     staleTime: 0,
     refetchInterval: 60_000,
+  });
+}
+
+export function useInviteFamily(sessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EvaluationInvitationInput) => apiClient.post(`/sessions/${sessionId}/evaluation-invitations`, input),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [SESSIONS] }),
   });
 }
 

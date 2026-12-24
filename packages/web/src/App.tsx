@@ -113,6 +113,7 @@ const MultiReportView = React.lazy(() => import("./pages/multi-report-view"));
 const CancelBooking = React.lazy(() => import("./pages/cancel-booking"));
 const PublicSchedule = React.lazy(() => import("./pages/public-schedule"));
 const RequestEvaluation = React.lazy(() => import("./pages/request-evaluation"));
+const AcceptEvaluation = React.lazy(() => import("./pages/accept-evaluation"));
 const ConfirmRequest = React.lazy(() => import("./pages/confirm-request"));
 const PublicReport = React.lazy(() => import("./pages/public-report"));
 const MyReports = React.lazy(() => import("./pages/my-reports"));
@@ -265,6 +266,11 @@ function Router() {
       <Route path="/schedule/:slug/request/:sessionId">
         <Suspense fallback={<LoadingSpinner text="Loading..." />}>
           <RequestEvaluation />
+        </Suspense>
+      </Route>
+      <Route path="/accept-evaluation">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <AcceptEvaluation />
         </Suspense>
       </Route>
       <Route path="/confirm-request">

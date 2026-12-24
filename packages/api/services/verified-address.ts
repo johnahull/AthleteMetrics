@@ -2,7 +2,7 @@
  * Which address a person has proven to control (AM-FEAT-038). users.isEmailVerified belongs to the account and says
  * nothing about its other addresses, so it is not proof of an address. The proof is the record of what was sent to it.
  * An accepted invitation is no proof either: whoever invites can see most links. The confirm link of an evaluation
- * request is one: it goes to the mailbox only.
+ * request and the accepted link of a coach's invitation to one are: they go to the mailbox only.
  */
 
 import { and, eq, exists, inArray, isNotNull, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";

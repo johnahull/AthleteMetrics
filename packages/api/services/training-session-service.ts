@@ -236,7 +236,7 @@ export async function updateSession(id: string, actorId: string, { publish, upda
     const moved = input.sessionDate !== before.sessionDate || input.startTime !== hhmm(before.startTime) || input.endTime !== hhmm(before.endTime);
     // The families asked for this time and place
     if ((moved || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
-      throw new SessionRuleError(409, "Families requested this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
+      throw new SessionRuleError(409, "Families requested or were invited to this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
     }
     // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
     const timeZone = moved ? await organizationTimeZone(tx, before.organizationId) : before.timeZone;
@@ -285,7 +285,7 @@ export async function deleteSession(id: string, actorId: string): Promise<void> 
     const before = await lockSession(tx, id);
     if (before.programId) throw new SessionRuleError(409, "A program session cannot be deleted. Cancel it instead.");
     if (await wasEverBooked(tx, id)) throw new SessionRuleError(409, "An athlete was booked on this session, so it cannot be deleted. Cancel it instead.");
-    if (await hasWaitingRequests(tx, id)) throw new SessionRuleError(409, "Families requested this session, so it cannot be deleted. Cancel it instead.", "has_requests");
+    if (await hasWaitingRequests(tx, id)) throw new SessionRuleError(409, "Families requested or were invited to this session, so it cannot be deleted. Cancel it instead.", "has_requests");
     await tx.delete(trainingSessions).where(eq(trainingSessions.id, id));
     await record(tx, { organizationId: before.organizationId, entityType: "session", entityId: id, action: "deleted", earlierValues: before, actorId });
   });

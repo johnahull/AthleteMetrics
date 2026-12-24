@@ -266,14 +266,17 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   // NULL: the athlete is an adult who asked for themself, or the contact fields were cleared
   parentFirstName: text("parent_first_name"),
   parentLastName: text("parent_last_name"),
-  // Always lowercase. NULL, like the phone and the injury answer, only after the cleanup of a booked request.
+  // Always lowercase. NULL, like the parent name, phone and injury answer, after the cleanup of a booked request.
   contactEmail: text("contact_email"),
   contactPhone: varchar("contact_phone", { length: 30 }),
   athleteFirstName: text("athlete_first_name").notNull(),
   athleteLastName: text("athlete_last_name").notNull(),
   birthDate: date("birth_date").notNull(),
-  sport: text("sport").notNull(),
+  // NULL: a coach invited the family (Q10). Phone, sport and injury answer are then never asked.
+  sport: text("sport"),
   injuryAnswer: text("injury_answer", { enum: injuryAnswerEnum }),
+  // The coach who invited the family; what the acceptance books is recorded as theirs
+  invitedBy: actor("invited_by"),
   // SHA-256 of the token in the confirm link
   confirmTokenHash: varchar("confirm_token_hash", { length: 64 }).notNull(),
   confirmedAt: instant("confirmed_at"),
@@ -293,9 +296,9 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   injuryValid: check("evaluation_requests_injury_valid", oneOf(table.injuryAnswer, injuryAnswerEnum)),
   paymentValid: check("evaluation_requests_payment_valid", oneOf(table.payment, evaluationPaymentEnum)),
   parentName: check("evaluation_requests_parent_name", sql`(${table.parentFirstName} IS NULL) = (${table.parentLastName} IS NULL)`),
-  confirmedAtSet: check("evaluation_requests_confirmed_at", sql`(${table.status} = 'unconfirmed') = (${table.confirmedAt} IS NULL)`),
+  confirmedAtSet: check("evaluation_requests_confirmed_at", sql`(${table.status} IN ('unconfirmed', 'invited')) = (${table.confirmedAt} IS NULL)`),
   holdUntilSet: check("evaluation_requests_hold_until", sql`(${table.status} IN ('awaiting_payment', 'awaiting_consent')) = (${table.holdUntil} IS NOT NULL)`),
-  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR num_nonnulls(${table.contactEmail}, ${table.contactPhone}, ${table.injuryAnswer}) = 3`),
+  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR (${table.contactEmail} IS NOT NULL AND num_nonnulls(${table.contactPhone}, ${table.sport}, ${table.injuryAnswer}) IN (0, 3))`),
   closedAtSet: check("evaluation_requests_closed_at", sql`(${table.status} IN ('declined', 'expired')) = (${table.closedAt} IS NOT NULL)`),
 }));
 

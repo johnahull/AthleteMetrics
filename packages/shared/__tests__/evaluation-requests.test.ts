@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { evaluationRequestSchema } from "../evaluation-requests";
+import { evaluationInvitationSchema, evaluationRequestSchema } from "../evaluation-requests";
 
 const valid = {
   sessionId: "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e", relation: "parent", parentFirstName: " Pat ", parentLastName: "Lee", contactEmail: " Pat.Lee@Example.com ",
@@ -40,4 +40,23 @@ describe("evaluation request form", () => {
     expect(problems({ relation: "self", parentFirstName: null, parentLastName: null })).toEqual([]);
     expect(evaluationRequestSchema.parse({ ...valid, relation: "self" })).toMatchObject({ parentFirstName: null, parentLastName: null });
   });
+});
+
+describe("invitation form of the coach", () => {
+  const { sessionId, contactPhone, sport, injuryAnswer, ...family } = valid;
+  const invitation = { ...family, payment: "link" };
+  const wrong = (over: Record<string, unknown>) => evaluationInvitationSchema.safeParse({ ...invitation, ...over }).error?.issues.map((i) => i.path.join(".")) ?? [];
+
+  it("takes the same names, address and birth date, and what the family pays", () => {
+    expect(evaluationInvitationSchema.parse(invitation)).toMatchObject({ parentFirstName: "Pat", contactEmail: "pat.lee@example.com", payment: "link" });
+    expect(evaluationInvitationSchema.parse({ ...invitation, relation: "self", payment: "waived", newAthlete: true })).toMatchObject({ parentFirstName: null, newAthlete: true });
+  });
+
+  it.each([
+    [{ parentLastName: "" }, "parentLastName"],
+    [{ contactEmail: "pat" }, "contactEmail"],
+    [{ birthDate: "2999-01-01" }, "birthDate"],
+    [{ payment: "paid" }, "payment"],
+    [{ injuryAnswer: "yes" }, ""], // only the family answers that
+  ])("refuses %o", (over, path) => expect(wrong(over)).toContain(path));
 });

@@ -13,7 +13,7 @@ import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRequests, INVITATION_PENDING_PASSWORD, parentAthleteLinks, sessionAthleteSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { isMinorAge, isUnder13 } from "@shared/coppa-utils";
-import { EVALUATION_HOLD_HOURS, type CoachEvaluationRequest, type EvaluationCompleteInput, type EvaluationOutcome } from "@shared/evaluation-requests";
+import { EVALUATION_HOLD_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationRequest, type EvaluationCompleteInput, type EvaluationOutcome } from "@shared/evaluation-requests";
 import { storage } from "../storage";
 import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
@@ -23,19 +23,23 @@ import { isSessionFull, lockSession, notFound, record, SessionRuleError, type Se
 import { appUrl, momentText } from "./session-email-service";
 import { hhmm } from "./training-session-service";
 
-type RequestRow = typeof evaluationRequests.$inferSelect;
+export type RequestRow = typeof evaluationRequests.$inferSelect;
 /** For the record of the consent */
-type Client = { ip?: string; userAgent?: string };
+export type Client = { ip?: string; userAgent?: string };
 
 const INVITATION_DAYS = 7; // storage.createInvitation
 
 /** By the clock, not by the cleanup job */
-function statusOf({ status, holdUntil }: RequestRow, session: SessionRow) {
-  const over = holdUntil ? holdUntil <= new Date() : status === "requested" && session.startsAt <= new Date();
+function statusOf(request: RequestRow, session: SessionRow) {
+  const { status, holdUntil } = request;
+  const over = status === "invited" ? invitationEnds(request, session) <= new Date() : holdUntil ? holdUntil <= new Date() : status === "requested" && session.startsAt <= new Date();
   return over ? "expired" : status;
 }
 
-const holdFrom = (session: SessionRow) => new Date(Math.min(Date.now() + EVALUATION_HOLD_HOURS * 60 * 60 * 1000, session.startsAt.getTime()));
+/** Not past the start of the session */
+const deadline = (session: SessionRow, from: Date, hours: number) => new Date(Math.min(from.getTime() + hours * 60 * 60 * 1000, session.startsAt.getTime()));
+const holdFrom = (session: SessionRow) => deadline(session, new Date(), EVALUATION_HOLD_HOURS);
+export const invitationEnds = ({ createdAt }: Pick<RequestRow, "createdAt">, session: SessionRow) => deadline(session, createdAt, EVALUATION_INVITE_HOURS);
 
 /** An unconfirmed request does not exist for a coach */
 export async function requestOrganizationId(id: string): Promise<string | undefined> {
@@ -56,9 +60,10 @@ async function lockRequest(tx: Transaction, id: string, ...expected: Array<Reque
   return { session, request };
 }
 
-/** No name in it: the history outlives the request */
-const recordAnswer = (tx: Transaction, session: SessionRow, requestId: string, action: string, actorId: string, values: object = {}) => record(tx, {
-  organizationId: session.organizationId, entityType: "session", entityId: session.id, sessionId: session.id, action, newValues: { requestId, ...values }, actorId,
+/** No name in it: the history outlives the request. actorId null: the family, with the emailed link. */
+export const recordAnswer = (tx: Transaction, session: SessionRow, requestId: string, action: string, actorId: string | null, values: object = {}) => record(tx, {
+  organizationId: session.organizationId, entityType: "session", entityId: session.id, sessionId: session.id, action, newValues: { requestId, ...values },
+  actorId, actorType: actorId ? "coach" : "email_link",
 });
 
 // List
@@ -76,10 +81,11 @@ export async function listRequests(organizationId: string, staff: boolean): Prom
     const status = statusOf(r, s) as CoachEvaluationRequest["status"];
     return {
       id: r.id, sessionId: s.id, sessionName: s.name, sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone,
-      status, confirmedAt: r.confirmedAt!.toISOString(), holdUntil: r.holdUntil?.toISOString() ?? null, payment: r.payment, athleteId: r.athleteId,
+      status, confirmedAt: r.confirmedAt?.toISOString() ?? null,
+      holdUntil: (r.status === "invited" ? invitationEnds(r, s) : r.holdUntil)?.toISOString() ?? null, payment: r.payment, athleteId: r.athleteId,
       consent: status !== "awaiting_consent" ? null : coppaStatus === "consented" ? "confirmed" : coppaStatus === "consent_revoked" ? "refused" : "waiting",
       athleteName: `${r.athleteFirstName} ${r.athleteLastName}`, birthDate: r.birthDate, sport: r.sport,
-      parentName: r.parentFirstName && `${r.parentFirstName} ${r.parentLastName}`, contactEmail: r.contactEmail!, contactPhone: r.contactPhone!,
+      parentName: r.parentFirstName && `${r.parentFirstName} ${r.parentLastName}`, contactEmail: r.contactEmail!, contactPhone: r.contactPhone,
       injuryAnswer: staff ? r.injuryAnswer : null,
       matches: matches.filter((m) => m.requestId === r.id).map(({ requestId, ...m }) => m),
     };
@@ -87,16 +93,16 @@ export async function listRequests(organizationId: string, staff: boolean): Prom
 }
 
 /** Members of this organization only: the same name, the same birth date with one of the names, or the same email with the first name */
-function findMatches(organizationId: string) {
+export function findMatches(organizationId: string, executor: Transaction | typeof db = db) {
   const same = (a: unknown, b: unknown) => sql`lower(trim(${a})) = lower(trim(${b}))`;
   const firstName = same(users.firstName, evaluationRequests.athleteFirstName);
   const lastName = same(users.lastName, evaluationRequests.athleteLastName);
-  return db.selectDistinct({ requestId: evaluationRequests.id, athleteId: users.id, name: users.fullName, birthDate: users.birthDate })
+  return executor.selectDistinct({ requestId: evaluationRequests.id, athleteId: users.id, name: users.fullName, birthDate: users.birthDate })
     .from(evaluationRequests)
     .innerJoin(userOrganizations, eq(userOrganizations.organizationId, evaluationRequests.organizationId))
     .innerJoin(users, eq(users.id, userOrganizations.userId))
     .where(and(
-      eq(evaluationRequests.organizationId, organizationId), sql`${evaluationRequests.status} IN ('requested', 'awaiting_payment')`, isNull(users.deletedAt),
+      eq(evaluationRequests.organizationId, organizationId), sql`${evaluationRequests.status} IN ('invited', 'requested', 'awaiting_payment')`, isNull(users.deletedAt),
       or(
         and(firstName, lastName),
         and(eq(users.birthDate, evaluationRequests.birthDate), or(firstName, lastName)),
@@ -111,28 +117,34 @@ function findMatches(organizationId: string) {
 export async function approveRequest(id: string, actorId: string): Promise<void> {
   const { session, request, declined } = await db.transaction(async (tx) => {
     const { session, request } = await lockRequest(tx, id, "requested");
-    if (session.status !== "published" || session.bookingMode !== "request") throw new SessionRuleError(409, "This session does not take requests.", "unavailable");
-    if (await isSessionFull(tx, session.id)) throw new SessionRuleError(409, "This session is full. Remove an athlete first, or decline the request.", "full");
-    const holdUntil = holdFrom(session);
-    await tx.update(evaluationRequests).set({ status: "awaiting_payment", holdUntil, updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
-    await recordAnswer(tx, session, id, "request_approved", actorId);
-    // With places left, the others can still be approved
-    const declined = (await isSessionFull(tx, session.id))
-      ? await decline(tx, and(eq(evaluationRequests.sessionId, session.id), eq(evaluationRequests.status, "requested"))) : [];
-    for (const other of declined) await recordAnswer(tx, session, other.id, "request_declined", actorId);
-    return { session, request: { ...request, holdUntil }, declined };
+    return { session, ...(await takePlace(tx, session, request, actorId)) };
   });
   void sendApprovedEmail(request, session).then(() => sendDeclinedEmails(session.id, declined));
 }
 
-async function sendApprovedEmail(request: RequestRow & { holdUntil: Date }, session: SessionRow): Promise<void> {
+/** The caller holds the session and the request. An invitation is confirmed here too: the family accepted it. */
+export async function takePlace(tx: Transaction, session: SessionRow, request: RequestRow, actorId: string) {
+  if (session.status !== "published" || session.bookingMode !== "request") throw new SessionRuleError(409, "This session does not take requests.", "unavailable");
+  if (await isSessionFull(tx, session.id)) throw new SessionRuleError(409, "This session is full. Remove an athlete first, or decline the request.", "full");
+  const now = new Date();
+  const held = { status: "awaiting_payment" as const, holdUntil: holdFrom(session), confirmedAt: request.confirmedAt ?? now, updatedAt: now };
+  await tx.update(evaluationRequests).set(held).where(eq(evaluationRequests.id, request.id));
+  await (request.confirmedAt ? recordAnswer(tx, session, request.id, "request_approved", actorId) : recordAnswer(tx, session, request.id, "invitation_accepted", null));
+  // With places left, the others can still be approved
+  const declined = (await isSessionFull(tx, session.id))
+    ? await decline(tx, and(eq(evaluationRequests.sessionId, session.id), eq(evaluationRequests.status, "requested"))) : [];
+  for (const other of declined) await recordAnswer(tx, session, other.id, "request_declined", actorId);
+  return { request: { ...request, ...held }, declined };
+}
+
+export async function sendApprovedEmail(request: RequestRow & { holdUntil: Date }, session: SessionRow): Promise<void> {
   try {
     const { organization, settings } = await slotOf(session.id);
     const deadline = momentText(request.holdUntil, session.timeZone);
     const content: SessionEmailContent = {
-      subject: `Your evaluation is approved: ${organization}`,
+      subject: `Your evaluation ${request.sport ? "is approved" : "time is held"}: ${organization}`,
       lines: [
-        `${organization} approved your evaluation request. It is booked once the coach has your payment.`,
+        `${request.sport ? `${organization} approved your evaluation request.` : `You accepted the invitation of ${organization}.`} It is booked once the coach has your payment.`,
         `${session.name}: ${whenText(session)}`,
         ...(settings.messageAfterApproval?.split(/\n+/) ?? []),
         `The time is held for you until ${deadline}. After that, another family can get it.`,
@@ -149,7 +161,12 @@ async function sendApprovedEmail(request: RequestRow & { holdUntil: Date }, sess
 
 export async function declineRequest(id: string, actorId: string): Promise<void> {
   const { sessionId, declined } = await db.transaction(async (tx) => {
-    const { session } = await lockRequest(tx, id, "requested", "awaiting_payment", "awaiting_consent");
+    const { session, request } = await lockRequest(tx, id, "invited", "requested", "awaiting_payment", "awaiting_consent");
+    if (request.status === "invited") { // withdrawn: the link stops working, and nobody is told
+      await recordAnswer(tx, session, id, "invitation_withdrawn", actorId);
+      await tx.delete(evaluationRequests).where(eq(evaluationRequests.id, id));
+      return { sessionId: session.id, declined: [] };
+    }
     await recordAnswer(tx, session, id, "request_declined", actorId);
     return { sessionId: session.id, declined: await decline(tx, eq(evaluationRequests.id, id)) };
   });
@@ -167,26 +184,34 @@ async function book(tx: Transaction, { id, sessionId }: RequestRow, athleteId: s
   await bookAthlete(tx, { sessionId, athleteId, actor: { type: "coach", id: actorId }, accept });
 }
 
-export async function completeRequest(
-  id: string, actorId: string, { payment, athleteId, accept = [] }: EvaluationCompleteInput, client: Client,
-): Promise<EvaluationOutcome> {
-  const { request, newAthleteId, needsConsent } = await db.transaction(async (tx) => {
+export async function completeRequest(id: string, actorId: string, input: EvaluationCompleteInput, client: Client): Promise<EvaluationOutcome> {
+  const completed = await db.transaction(async (tx) => {
     const { session, request } = await lockRequest(tx, id, "awaiting_payment");
-    await tx.update(evaluationRequests).set({ payment }).where(eq(evaluationRequests.id, id));
-    await recordAnswer(tx, session, id, "request_paid", actorId, { payment });
-    if (athleteId) {
-      await book(tx, request, athleteId, actorId, [...accept, "over_capacity"]);
-      return { request, newAthleteId: null, needsConsent: false };
-    }
-    const newAthleteId = await createPausedAthlete(tx, request, actorId);
-    const needsConsent = isUnder13(request.birthDate);
-    if (needsConsent) {
-      await tx.update(evaluationRequests).set({ status: "awaiting_consent", athleteId: newAthleteId, holdUntil: holdFrom(session), updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
-    } else {
-      await book(tx, request, newAthleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
-    }
-    return { request, newAthleteId, needsConsent };
+    return complete(tx, session, request, actorId, input);
   });
+  return tellNewAthlete(completed, actorId, client);
+}
+
+/** The caller holds the session and the request, which has its place. After the commit, call tellNewAthlete. */
+export async function complete(tx: Transaction, session: SessionRow, request: RequestRow, actorId: string, { payment, athleteId, accept = [] }: EvaluationCompleteInput) {
+  const { id } = request;
+  await tx.update(evaluationRequests).set({ payment }).where(eq(evaluationRequests.id, id));
+  await recordAnswer(tx, session, id, "request_paid", actorId, { payment });
+  if (athleteId) {
+    await book(tx, request, athleteId, actorId, [...accept, "over_capacity"]);
+    return { request, newAthleteId: null, needsConsent: false };
+  }
+  const newAthleteId = await createPausedAthlete(tx, request, actorId);
+  const needsConsent = isUnder13(request.birthDate);
+  if (needsConsent) {
+    await tx.update(evaluationRequests).set({ status: "awaiting_consent", athleteId: newAthleteId, holdUntil: holdFrom(session), updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
+  } else {
+    await book(tx, request, newAthleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
+  }
+  return { request, newAthleteId, needsConsent };
+}
+
+export async function tellNewAthlete({ request, newAthleteId, needsConsent }: Awaited<ReturnType<typeof complete>>, actorId: string, client: Client): Promise<EvaluationOutcome> {
   if (!newAthleteId) return { status: "booked", emailed: null };
   if (!needsConsent) return { status: "booked", emailed: await invite(request, newAthleteId, actorId) };
   return { status: "awaiting_consent", emailed: await askConsent(request, newAthleteId, client) };
@@ -225,9 +250,9 @@ async function createPausedAthlete(tx: Transaction, r: RequestRow, actorId: stri
   const username = `athlete_pending_${crypto.randomUUID()}`;
   const { id } = await storage.createUser({
     username, password: INVITATION_PENDING_PASSWORD, isActive: false,
-    firstName: r.athleteFirstName, lastName: r.athleteLastName, birthDate: r.birthDate, sports: [r.sport],
+    firstName: r.athleteFirstName, lastName: r.athleteLastName, birthDate: r.birthDate, sports: r.sport ? [r.sport] : [],
     isMinor: isMinorAge(r.birthDate), coppaStatus: isUnder13(r.birthDate) ? "pending_consent" : "not_applicable",
-    ...(byParent ? { emails: [`${username}@temp.local`], parentEmail: r.contactEmail } : { emails: [r.contactEmail!], phoneNumbers: [r.contactPhone!] }),
+    ...(byParent ? { emails: [`${username}@temp.local`], parentEmail: r.contactEmail } : { emails: [r.contactEmail!], phoneNumbers: r.contactPhone ? [r.contactPhone] : [] }),
   } as Parameters<typeof storage.createUser>[0], tx);
   await storage.addUserToOrganization(id, r.organizationId, "athlete", tx);
   if (byParent) await tx.insert(parentAthleteLinks).values({ parentEmail: r.contactEmail!, athleteUserId: id, organizationId: r.organizationId });
