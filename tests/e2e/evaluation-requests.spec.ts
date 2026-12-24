@@ -11,8 +11,8 @@ import { loginAsDefaultUser } from './helpers/auth';
  * account asks for it and confirms with the emailed link, and sees the next step. The coach approves the request, which
  * takes the slot, and marks it paid, which books a new, paused athlete.
  *
- * Needs DATABASE_URL of the database the app under test uses (only the hash of the link is stored, so the test sets one
- * it knows), and an app WITHOUT email credentials. The default E2E user must be a site admin. Run locally until the E2E
+ * Needs DATABASE_URL of the database the app under test uses (the test saves the request with a link it
+ * knows), and an app WITHOUT email credentials. The default E2E user must be a site admin. Run locally until the E2E
  * suite is green (#490). SCREENSHOTS=1 also writes the pictures in screenshots/.
  */
 
@@ -108,9 +108,11 @@ test('a family without an account requests an evaluation, and the coach approves
 
     // The emailed link
     const token = randomBytes(32).toString('hex');
-    const requests = () => sql`SELECT status, injury_answer, athlete_id FROM evaluation_requests WHERE contact_email = ${email}`;
-    expect([...await requests()]).toEqual([{ status: 'unconfirmed', injury_answer: 'not_sure', athlete_id: null }]);
-    await sql`UPDATE evaluation_requests SET confirm_token_hash = ${createHash('sha256').update(token).digest('hex')} WHERE contact_email = ${email}`;
+    const requests = () => sql`SELECT status, athlete_id FROM evaluation_requests WHERE contact_email = ${email}`;
+    // The app deletes a request whose email it could not send, and here it sends none
+    await expect.poll(async () => (await requests()).length).toBe(0);
+    await sql`INSERT INTO evaluation_requests (organization_id, session_id, parent_first_name, parent_last_name, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, injury_answer, confirm_token_hash)
+      VALUES (${org.id}, ${sessionId}, 'Pat', 'Lee', ${email}, '512-555-0100', 'Sam', 'Lee', '2012-03-01', 'Soccer', 'not_sure', ${createHash('sha256').update(token).digest('hex')})`;
     await family.goto(`${BASE_URL}/confirm-request?token=${token}`);
     await expect(family.getByRole('button', { name: 'Confirm the request' })).toBeVisible();
     expect((await requests())[0].status).toBe('unconfirmed'); // opening the link confirms nothing

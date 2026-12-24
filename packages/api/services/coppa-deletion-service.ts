@@ -18,7 +18,7 @@
  * 5b. Eval reports (code STEP 4c; reports.report_type = 'eval' with config.athleteId = athlete; shares/snapshots cascade)
  * 6.  Global athlete links (unlink from cross-org profile)
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
- * 6f. Session and program data (code STEP 6f): bookings, attendance, history, enrollments, pause settings, safety info,
+ * 6f. Session and program data (code STEP 5c): bookings, attendance, history, enrollments, pause settings, safety info,
  *     waiver records, queued emails; EVERY organization; see athlete-session-data.ts (retention question V5)
  * 7.  Organization memberships + team memberships
  * 8.  Parent-athlete links
@@ -417,6 +417,10 @@ export class CoppaDeletionService extends BaseService {
           deletedCategories.push(`global_athlete_links (${deletedGlobalLinks.length})`);
         }
 
+        // STEP 5c: Delete session and program data, in every organization (AM-FEAT-038). Before the memberships and parent
+        // links, which tell which evaluation requests are the athlete's.
+        deletedCategories.push(...await deleteAthleteSessionData(tx, athleteUserId));
+
         // STEP 6: Delete organization memberships
         const deletedOrgMemberships = await tx.delete(userOrganizations)
           .where(eq(userOrganizations.userId, athleteUserId))
@@ -459,9 +463,6 @@ export class CoppaDeletionService extends BaseService {
         if (deletedFormReviews.length > 0) {
           deletedCategories.push(`athlete_form_reviews (${deletedFormReviews.length})`);
         }
-
-        // STEP 6f: Delete session and program data, in every organization (AM-FEAT-038)
-        deletedCategories.push(...await deleteAthleteSessionData(tx, athleteUserId));
 
         // STEP 7: Delete parent-athlete links
         const deletedParentLinks = await tx.delete(parentAthleteLinks)

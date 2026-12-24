@@ -10,7 +10,7 @@ import crypto from "crypto";
 import { and, count, eq, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRequests, organizations, sessionSettings, trainingSessions } from "@shared/schema";
-import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
+import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
@@ -42,13 +42,25 @@ export async function sendAll(mails: Array<{ to: string; content: SessionEmailCo
   }
 }
 
-/** Never throws: the change it reports is already saved. The log has only the id, not the address or the content. */
-async function send(to: string, content: SessionEmailContent, key: string): Promise<void> {
+/** False when it was not sent. Never throws: the change it reports is already saved. The log has only the id, not the address or the content. */
+async function send(to: string, content: SessionEmailContent, key: string): Promise<boolean> {
   // shortcut: one try, so a provider outage loses the email; queue them when session_email_outbox can hold an email without an athlete
   try {
-    if (!(await emailService.sendSessionEmail(to, content, key))) console.error("Evaluation request email not accepted:", key);
+    if (await emailService.sendSessionEmail(to, content, key)) return true;
+    console.error("Evaluation request email not accepted:", key);
   } catch (error) {
     console.error("Evaluation request email failed:", key, error instanceof Error ? error.name : "unknown error");
+  }
+  return false;
+}
+
+/** Without its email nobody can confirm the request, so it must not use up the limits */
+async function sendConfirmLink(id: string, to: string, content: SessionEmailContent): Promise<void> {
+  if (await send(to, content, `evalreq-confirm:${id}`)) return;
+  try {
+    await db.delete(evaluationRequests).where(and(eq(evaluationRequests.id, id), eq(evaluationRequests.status, "unconfirmed")));
+  } catch (error) {
+    console.error("Evaluation request without an email not deleted:", id, error instanceof Error ? error.name : "unknown error");
   }
 }
 
@@ -86,6 +98,9 @@ const canBeRequested = async (tx: Transaction | typeof db, session: SessionRow, 
 
 const isAdult = (birthDate: string, session: SessionRow) => isAdultOn({ birthDate, coachSetGroup: null }, session.sessionDate);
 
+/** pat+1@ and pat+2@ reach one mailbox, so they share the limit */
+const mailbox = (address: string | typeof evaluationRequests.contactEmail) => sql`regexp_replace(${address}, '[+][^@]*@', '@')`;
+
 /** Saves the request and emails its confirm link. The caller answers the same whatever happens here, except for a refusal of the form or the time. */
 export async function submitRequest({ relation, ...input }: EvaluationRequestInput): Promise<void> {
   const [slot] = await db.select({ session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled })
@@ -103,13 +118,17 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
 
   const token = crypto.randomBytes(32).toString("hex");
   const id = await db.transaction(async (tx) => {
-    // One at a time per address, so requests sent at once cannot pass the limit
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${session.organizationId}:${input.contactEmail}`}))`);
+    // One at a time per organization, so requests sent at once cannot pass the limits
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${session.organizationId}`}))`);
+    const linkWorks = and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)));
+    // Before the limit per address, so this answer says nothing about the address
+    const [{ unconfirmed }] = await tx.select({ unconfirmed: count() }).from(evaluationRequests).where(and(eq(evaluationRequests.organizationId, session.organizationId), linkWorks));
+    if (unconfirmed >= EVALUATION_MAX_UNCONFIRMED) throw new SessionRuleError(409, "Too many requests are waiting. Try again tomorrow, or contact the organization.", "too_many_requests");
     const [{ live }] = await tx.select({ live: count() }).from(evaluationRequests)
       .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
       .where(and(
-        eq(evaluationRequests.organizationId, session.organizationId), eq(evaluationRequests.contactEmail, input.contactEmail), gt(trainingSessions.startsAt, new Date()),
-        or(waiting(), and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)))),
+        eq(evaluationRequests.organizationId, session.organizationId), sql`${mailbox(evaluationRequests.contactEmail)} = ${mailbox(input.contactEmail)}`, gt(trainingSessions.startsAt, new Date()),
+        or(waiting(), linkWorks),
       ));
     if (live >= EVALUATION_MAX_LIVE) return undefined; // not said: it would tell that the address is in use
     const [row] = await tx.insert(evaluationRequests).values({ ...input, organizationId: session.organizationId, confirmTokenHash: hashToken(token), createdAt: new Date() })
@@ -117,10 +136,16 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
     return row.id;
   });
   // Not awaited: the time to answer would tell whether an email went out
-  if (id) void send(input.contactEmail, confirmEmail(organization, session, token), `evalreq-confirm:${id}`);
+  if (id) void sendConfirmLink(id, input.contactEmail, confirmEmail(organization, session, token));
 }
 
-/** The request of a confirm link that still works, or 404 */
+/** The other requests of this family for the same athlete and session. The newest answers count. */
+const sameAthleteAndSession = ({ id, sessionId, contactEmail, athleteFirstName, birthDate }: typeof evaluationRequests.$inferSelect) => and(
+  eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail!), ne(evaluationRequests.id, id),
+  sql`lower(${evaluationRequests.athleteFirstName}) = lower(${athleteFirstName})`, eq(evaluationRequests.birthDate, birthDate),
+);
+
+/** The request of a confirm link that still works, or 404. The link of a request that has a newer one does not. */
 async function requestOf(tx: Transaction | typeof db, token: string) {
   const [row] = await tx.select({
     request: evaluationRequests, session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled,
@@ -134,6 +159,8 @@ async function requestOf(tx: Transaction | typeof db, token: string) {
   if (!row) throw notFound();
   const { status, createdAt, holdUntil } = row.request;
   if (status === "declined" || status === "expired" || (holdUntil && holdUntil <= new Date()) || (status === "unconfirmed" && linkExpired(createdAt))) throw notFound();
+  if (status === "unconfirmed" && (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests)
+    .where(and(sameAthleteAndSession(row.request), gt(evaluationRequests.createdAt, createdAt))).limit(1)).length > 0) throw notFound();
   return row;
 }
 type LinkedRequest = Awaited<ReturnType<typeof requestOf>>;
@@ -160,15 +187,13 @@ export async function confirmRequest(token: string): Promise<EvaluationRequestLi
   const { row, first } = await db.transaction(async (tx) => {
     await lockSession(tx, sessionId);
     const row = await requestOf(tx, token);
-    const { id, status, contactEmail, athleteFirstName, birthDate } = row.request;
+    const { id, status } = row.request;
     if (status !== "unconfirmed") return { row, first: false };
     await requireAvailable(tx, row);
     const now = new Date();
-    // The newest answers count: an earlier request of this family for the same athlete and session goes
+    // The earlier ones go. "<=": a newer one sent since the check above stays, and its link works
     await tx.delete(evaluationRequests).where(and(
-      eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail!), ne(evaluationRequests.id, id),
-      sql`lower(${evaluationRequests.athleteFirstName}) = lower(${athleteFirstName})`, eq(evaluationRequests.birthDate, birthDate),
-      inArray(evaluationRequests.status, ["unconfirmed", "requested"]),
+      sameAthleteAndSession(row.request), lte(evaluationRequests.createdAt, row.request.createdAt), inArray(evaluationRequests.status, ["unconfirmed", "requested"]),
     ));
     await tx.update(evaluationRequests).set({ status: "requested", confirmedAt: now, updatedAt: now }).where(eq(evaluationRequests.id, id));
     return { row, first: true };

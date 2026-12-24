@@ -4,7 +4,7 @@
  * Every table in schema/tables/training-sessions.ts with an athlete_id must be handled in all three functions.
  */
 
-import { and, eq, getTableName, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableName, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
@@ -12,31 +12,40 @@ import {
   sessionSeries, sessionStandingSpots, trainingPrograms, trainingSessions, waiverRecords,
 } from '@shared/schema/tables/training-sessions';
 import { users } from '@shared/schema/tables/core';
+import { userOrganizations } from '@shared/schema/tables/membership';
 import { endFutureBookings } from './session-booking-service';
+import { provenByFamilyOf } from './verified-address';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
- * The athlete's evaluation requests. One from before the account names no athlete: it is theirs when it came from an
- * address of the athlete or a parent, and has the athlete's first name or birth date (siblings share the address).
+ * The athlete's evaluation requests. One from before the account names no athlete. It is theirs when all of this holds,
+ * because whoever makes the profile can type any address into it, and the request has an injury answer:
+ * - it came from an address the athlete or a parent has proven,
+ * - it has the athlete's first name AND birth date (siblings share the address, twins the birth date too),
+ * - it went to an organization of the athlete.
+ * So call this before the memberships, parent links or verification records of the athlete are deleted.
  */
 const requestsOf = (athleteId: string) => or(
   eq(evaluationRequests.athleteId, athleteId),
   and(
     isNull(evaluationRequests.athleteId),
-    sql`${evaluationRequests.contactEmail} IN (
-      SELECT lower(trim(e)) FROM users f, unnest(array_append(f.emails, f.parent_email)) e
-      WHERE f.id = ${athleteId} OR f.id IN (SELECT parent_user_id FROM parent_athlete_links WHERE athlete_user_id = ${athleteId})
-      UNION SELECT lower(trim(parent_email)) FROM parent_athlete_links WHERE athlete_user_id = ${athleteId})`,
+    inArray(evaluationRequests.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(eq(userOrganizations.userId, athleteId))),
+    provenByFamilyOf(athleteId, evaluationRequests.contactEmail),
     sql`EXISTS (SELECT 1 FROM users a WHERE a.id = ${athleteId}
-      AND (lower(trim(a.first_name)) = lower(trim(${evaluationRequests.athleteFirstName})) OR a.birth_date = ${evaluationRequests.birthDate}))`,
+      AND lower(trim(a.first_name)) = lower(trim(${evaluationRequests.athleteFirstName})) AND a.birth_date = ${evaluationRequests.birthDate})`,
   ),
 );
+
+/** Also before deleting the user row: the foreign key reaches only requests that name the athlete */
+export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
+  tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
 
 /**
  * Requirement V5, provisional: a deletion request deletes everything, attendance and waiver records included. Whether
  * the organization's retention policy may keep some of it is an open attorney question; the answer changes this function
- * only (deleteAthlete and hardDeleteUser remove the user row, so there the foreign keys cascade).
+ * only (deleteAthlete and hardDeleteUser remove the user row, so there the foreign keys cascade, after
+ * deleteEvaluationRequests).
  * Returns the deleted categories for the audit log.
  */
 export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promise<string[]> {
@@ -48,7 +57,7 @@ export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promi
     const deleted = await tx.delete(table).where(eq(table.athleteId, athleteId)).returning({ id: table.id });
     if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
   }
-  const requests = await tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
+  const requests = await deleteEvaluationRequests(tx, athleteId);
   if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);
   return categories;
 }

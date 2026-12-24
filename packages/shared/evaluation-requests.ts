@@ -12,6 +12,8 @@ export const EVALUATION_EMAIL_MAX = 254;
 export const EVALUATION_CONFIRM_HOURS = 48;
 /** Requests of one email address that can wait at the same time, per organization */
 export const EVALUATION_MAX_LIVE = 3;
+/** Requests of one organization that nobody confirmed yet: each one sent an email to an address nobody has proven */
+export const EVALUATION_MAX_UNCONFIRMED = 50;
 
 /** An approved request keeps its place this long, but not past the start of the session. The time for parental consent is another one. */
 export const EVALUATION_HOLD_HOURS = 72;

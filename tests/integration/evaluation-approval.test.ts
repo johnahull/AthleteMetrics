@@ -32,6 +32,7 @@ import {
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { bookAthlete } from '../../packages/api/services/session-booking-service';
+import { exportAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { cleanUpEvaluationRequests } from '../../packages/api/services/evaluation-request-service';
 import { sendNextSessionEmail } from '../../packages/api/services/session-email-service';
 import { coppaService } from '../../packages/api/services/coppa-service';
@@ -437,6 +438,24 @@ describe('mark paid', () => {
     await db.update(users).set({ parentEmail: 'someone-else@example.com' }).where(eq(users.id, athlete.id));
     await sendQueued();
     expect(sender).not.toHaveBeenCalled();
+  });
+
+  it('a data export has the earlier requests of the same family, and never one from an address that only the profile claims', async () => {
+    const own = async (over: Record<string, unknown>) => {
+      const r = await approved(await mkSlot({ ageGroup: over.parentFirstName === null ? 'adult' : 'youth' }), over);
+      await complete(r);
+      return (await row(r)).athleteId!;
+    };
+    const exported = async (id: string) => (await exportAthleteSessionData(id)).evaluationRequests.map((r) => r.id).sort();
+    const earlier = await ask(await mkSlot(), { status: 'declined', closedAt: new Date() });
+    const child = await own({});
+    expect(await exported(child)).toEqual([earlier.id, (await db.select().from(evaluationRequests).where(eq(evaluationRequests.athleteId, child)))[0].id].sort());
+
+    const stranger = await ask(await mkSlot(), { contactEmail: 'stranger@example.com', ...ADULT, status: 'declined', closedAt: new Date() });
+    const adult = await own({ ...ADULT, contactEmail: 'me@example.com' });
+    await db.update(users).set({ emails: ['me@example.com', 'stranger@example.com'], parentEmail: 'stranger@example.com' }).where(eq(users.id, adult));
+    expect(await exported(adult)).not.toContain(stranger.id);
+    expect(await exported(adult)).toHaveLength(1);
   });
 
   it('an adult gets the account and the invitation themself', async () => {

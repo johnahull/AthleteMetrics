@@ -20,6 +20,7 @@ import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { evaluationRequests, organizations, sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingSessions, users } from '@shared/schema';
 import { registerEvaluationRequestRoutes } from '../../packages/api/routes/evaluation-request-routes';
+import { EVALUATION_MAX_UNCONFIRMED } from '@shared/evaluation-requests';
 import { emailService } from '../../packages/api/services/email-service';
 import { cleanUpEvaluationRequests } from '../../packages/api/services/evaluation-request-service';
 import { cancelSession, deleteSession, updateSession } from '../../packages/api/services/training-session-service';
@@ -154,11 +155,12 @@ describe('submit', () => {
   it('answers alike for an address with an account, an unknown one, one over the limit, and when the email fails', async () => {
     const known = await submit(await mkSlot(), { contactEmail: member.emails[0] });
     const unknown = await submit(await mkSlot());
+    for (let i = 0; i < 2; i += 1) await submit(await mkSlot());
+    const over = await submit(await mkSlot());
+    expect(await rows()).toHaveLength(4);
     sender.mockRejectedValue(new Error('down'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const failed = await submit(await mkSlot());
-    await submit(await mkSlot());
-    const over = await submit(await mkSlot());
+    const failed = await submit(await mkSlot(), { contactEmail: 'down@example.com' });
     for (const res of [unknown, failed, over]) expect([res.status, res.body]).toEqual([known.status, known.body]);
   });
 
@@ -169,6 +171,38 @@ describe('submit', () => {
     await vi.waitFor(() => expect(sender).toHaveBeenCalledTimes(3));
     expect((await submit(slots[0], { contactEmail: 'other@example.com' })).status).toBe(202);
     expect(await rows()).toHaveLength(4);
+  });
+
+  it('a request whose email was not sent is deleted, so it does not use up the limit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const slot = await mkSlot();
+    sender.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(false);
+    for (let i = 0; i < 3; i += 1) await submit(slot);
+    await vi.waitFor(async () => { expect(sender).toHaveBeenCalledTimes(3); expect(await rows()).toEqual([]); });
+    await asked(slot);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('plus-addresses of one mailbox share the limit', async () => {
+    const slot = await mkSlot();
+    for (const contactEmail of ['pat+1@example.com', 'pat@example.com', 'pat+a+b@example.com', 'pat+4@example.com', 'pat@example.com']) {
+      expect((await submit(slot, { contactEmail })).status).toBe(202);
+    }
+    expect((await rows()).map((r) => r.contactEmail).sort()).toEqual(['pat+1@example.com', 'pat+a+b@example.com', 'pat@example.com']);
+  });
+
+  it('an organization has a limit of unconfirmed requests; the answer is the same for every address, and confirmed ones do not count', async () => {
+    const slot = await mkSlot();
+    const token = await asked(slot);
+    const [{ id, ...row }] = await rows();
+    await db.insert(evaluationRequests).values(Array.from({ length: EVALUATION_MAX_UNCONFIRMED - 1 }, (_, i) => ({ ...row, contactEmail: i < 2 ? row.contactEmail : `f${i}@example.com`, confirmTokenHash: uid() + i })));
+    for (const contactEmail of ['pat@example.com', 'new@example.com']) {
+      const res = await submit(slot, { contactEmail });
+      expect([res.status, res.body.code]).toEqual([409, 'too_many_requests']);
+    }
+    expect(await rows()).toHaveLength(EVALUATION_MAX_UNCONFIRMED);
+    expect((await confirm(token)).status).toBe(200);
+    expect((await submit(slot, { contactEmail: 'new@example.com' })).status).toBe(202);
   });
 
   it('requests that are over do not count: an old link, a closed one, a slot that started', async () => {
@@ -314,6 +348,17 @@ describe('confirm', () => {
     await confirmed(slot, { athleteFirstName: 'Kim' });
     await confirmed(slot, { athleteFirstName: 'SAM', injuryAnswer: 'no' });
     expect((await rows()).map((r) => [r.athleteFirstName, r.injuryAnswer])).toEqual([['Kim', 'yes'], ['SAM', 'no']]);
+  });
+
+  it('the link of an earlier request stops working once there is a newer one, so older answers never replace newer ones', async () => {
+    const slot = await mkSlot();
+    const older = await asked(slot, { injuryAnswer: 'no' });
+    later(1000);
+    const newer = await asked(slot, { injuryAnswer: 'yes' });
+    for (const res of [await lookup(older), await confirm(older)]) expect(res.status).toBe(404);
+    expect((await confirm(newer)).status).toBe(200);
+    expect((await confirm(older)).status).toBe(404);
+    expect((await rows()).map((r) => [r.injuryAnswer, r.status])).toEqual([['yes', 'requested']]);
   });
 });
 

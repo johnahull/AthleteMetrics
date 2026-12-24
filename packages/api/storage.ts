@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import {
-  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, evaluationRequests, sessionEmailOutbox,
+  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox,
   siteMetrics, organizationMetrics,
   siteBenchmarks, customBenchmarks, organizationBenchmarks,
   siteSettings, reports,
@@ -37,7 +37,7 @@ import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
-import { mergeAthleteSessionData } from "./services/athlete-session-data";
+import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -896,6 +896,9 @@ export class DatabaseStorage implements IStorage {
       // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
 
+      // They hold an injury answer. First, while the records that prove the address exist.
+      await deleteEvaluationRequests(tx, id);
+
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
@@ -909,7 +912,6 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
       // Emergency contact likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
       await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
-      await tx.delete(evaluationRequests).where(eq(evaluationRequests.athleteId, id)); // holds an injury answer
       await endFutureBookings(tx, id, "left_organization");
       await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt))); // also those just queued
 
@@ -999,6 +1001,8 @@ export class DatabaseStorage implements IStorage {
       await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
 
       const { sessions } = await import('@shared/schema');
+
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
@@ -3899,6 +3903,8 @@ export class DatabaseStorage implements IStorage {
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
+
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
