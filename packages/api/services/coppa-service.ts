@@ -13,7 +13,8 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, gt, isNull, sql, inArray } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'util';
+import { eq, and, or, gt, isNull, notExists, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -23,8 +24,8 @@ import {
   parentAthleteLinks,
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
-import { users } from '@shared/schema/tables/core';
-import { membershipRequests } from '@shared/schema/tables/membership';
+import { users, organizations } from '@shared/schema/tables/core';
+import { membershipRequests, userOrganizations } from '@shared/schema/tables/membership';
 import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
@@ -35,6 +36,7 @@ import {
   getAuditRetentionDate,
   COPPA_ACTIONS,
   type CoppaAction,
+  type ConsentJoinRequest,
 } from '@shared/coppa-utils';
 
 // ============================================================================
@@ -78,6 +80,8 @@ export type VerifyConfirmedTokenResult =
 export interface ConfirmConsentParams {
   consentId: string;
   aiConsentGranted: boolean;
+  /** What the parent was shown; when given, consent is refused if it no longer matches */
+  shownJoinRequests?: ConsentJoinRequest[];
   ip?: string;
   userAgent?: string;
 }
@@ -85,6 +89,8 @@ export interface ConfirmConsentParams {
 export interface ConfirmConsentResult {
   success: boolean;
   error?: string;
+  /** HTTP status when it is not 400 */
+  statusCode?: number;
 }
 
 export interface AuditParams {
@@ -231,6 +237,7 @@ export class CoppaService extends BaseService {
           consentToken: rawToken,
           consentId: consentId!,
           expiresAt,
+          joinRequests: await this.getPendingJoinRequests(athleteUserId),
         });
 
         if (!emailSent) {
@@ -248,6 +255,32 @@ export class CoppaService extends BaseService {
         error: 'Failed to initiate consent',
       };
     }
+  }
+
+  /**
+   * Organizations the athlete asked to join, for the consent email and page: what granting consent will do.
+   * autoApprove mirrors storage.approvePendingAutoJoinRequests, which confirmConsent runs.
+   */
+  async getPendingJoinRequests(athleteUserId: string, executor: Pick<typeof db, 'select'> = db): Promise<ConsentJoinRequest[]> {
+    return await executor.select({
+      organizationName: organizations.name,
+      autoApprove: sql<boolean>`${organizations.autoApproveRequests} AND ${organizations.allowMembershipRequests}`,
+    })
+      .from(membershipRequests)
+      .innerJoin(organizations, eq(membershipRequests.organizationId, organizations.id))
+      .where(and(
+        eq(membershipRequests.userId, athleteUserId),
+        eq(membershipRequests.status, 'pending'),
+        or(isNull(membershipRequests.expiresAt), gt(membershipRequests.expiresAt, new Date())),
+        eq(organizations.isActive, true),
+        isNull(organizations.deletedAt),
+        // Consent changes nothing for an organization the child already belongs to
+        notExists(executor.select({ id: userOrganizations.id }).from(userOrganizations).where(and(
+          eq(userOrganizations.userId, athleteUserId),
+          eq(userOrganizations.organizationId, organizations.id),
+        ))),
+      ))
+      .orderBy(membershipRequests.createdAt, membershipRequests.id);
   }
 
   /**
@@ -357,7 +390,7 @@ export class CoppaService extends BaseService {
    * 4. Write audit log
    */
   async confirmConsent(params: ConfirmConsentParams): Promise<ConfirmConsentResult> {
-    const { consentId, aiConsentGranted, ip, userAgent } = params;
+    const { consentId, aiConsentGranted, shownJoinRequests, ip, userAgent } = params;
 
     try {
       // Atomically confirm consent AND update the user's coppaStatus.
@@ -386,6 +419,14 @@ export class CoppaService extends BaseService {
             throw new Error('CONSENT_REPLAY');
           }
 
+          // The parent consents to what the page showed. Throwing rolls back, so the token stays usable.
+          if (shownJoinRequests) {
+            const current = await this.getPendingJoinRequests(consent.athleteUserId, tx);
+            if (!isDeepStrictEqual(shownJoinRequests, current)) {
+              throw new Error('REQUEST_CHANGED');
+            }
+          }
+
           // Mark email as verified when consent is confirmed — the parent's
           // email-link verification of the VPC token is equivalent to email
           // ownership proof for the athlete's account. Under-13 athletes can't
@@ -411,6 +452,9 @@ export class CoppaService extends BaseService {
         });
         updatedConsent = result;
       } catch (txError) {
+        if (txError instanceof Error && txError.message === 'REQUEST_CHANGED') {
+          return { success: false, error: 'The request changed. Reload the page and review it again.', statusCode: 409 };
+        }
         if (txError instanceof Error && txError.message === 'CONSENT_REPLAY') {
           await this.writeCoppaAudit({
             action: COPPA_ACTIONS.TOKEN_REPLAY_ATTEMPT,
@@ -441,7 +485,7 @@ export class CoppaService extends BaseService {
           actorEmail: updatedConsent.parentEmail,
           ip,
           userAgent,
-          details: { aiConsentGranted },
+          details: { aiConsentGranted, joinRequests: shownJoinRequests },
         });
       } catch (auditErr) {
         console.error(`[COPPA] Audit log write failed for confirmConsent (${consentId}):`, auditErr);

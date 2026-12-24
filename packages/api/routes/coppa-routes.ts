@@ -45,6 +45,8 @@ const consentReadLimiter = rateLimit({
 const verifyTokenSchema = z.object({
   granted: z.boolean(),
   aiConsentGranted: z.boolean(),
+  // The join requests the page displayed, sent back so consent covers exactly those
+  joinRequests: z.array(z.object({ organizationName: z.string(), autoApprove: z.boolean() })).max(100).default([]),
 });
 
 export function registerCoppaRoutes(app: Express) {
@@ -97,6 +99,10 @@ export function registerCoppaRoutes(app: Express) {
 
       if (!result.success) {
         return res.status(500).json({ message: result.error || "Failed to initiate consent" });
+      }
+
+      if (!result.emailSent) {
+        return res.status(502).json({ message: "The consent email could not be sent. Please try again later." });
       }
 
       // Audit log for resent consent email (fire-and-forget)
@@ -159,6 +165,7 @@ export function registerCoppaRoutes(app: Express) {
         athleteName: athlete ? `${athlete.firstName} ${athlete.lastName}` : 'an athlete',
         expiresAt: consent.expiresAt.toISOString(),
         parentEmail: maskedEmail,
+        joinRequests: await coppaService.getPendingJoinRequests(consent.athleteUserId),
       });
     } catch (error) {
       console.error("[COPPA] GET /consent/verify/:token error:", error);
@@ -190,7 +197,7 @@ export function registerCoppaRoutes(app: Express) {
         return res.status(400).json({ message: "Invalid request body", errors: bodyResult.error.issues });
       }
 
-      const { granted, aiConsentGranted } = bodyResult.data;
+      const { granted, aiConsentGranted, joinRequests } = bodyResult.data;
       const consentId = verifyResult.consent!.id;
       const ip = req.ip;
       const userAgent = req.get('User-Agent');
@@ -199,12 +206,13 @@ export function registerCoppaRoutes(app: Express) {
         const result = await coppaService.confirmConsent({
           consentId,
           aiConsentGranted,
+          shownJoinRequests: joinRequests,
           ip,
           userAgent,
         });
 
         if (!result.success) {
-          return res.status(400).json({ message: result.error });
+          return res.status(result.statusCode ?? 400).json({ message: result.error });
         }
 
         // Opaque, single-use token so the client's "Create Parent Account" link
@@ -505,6 +513,9 @@ export function registerCoppaRoutes(app: Express) {
       if (!result.success) {
         return res.status(500).json({ message: result.error || "Failed to re-initiate consent" });
       }
+      if (!result.emailSent) {
+        return res.status(502).json({ message: "The consent email could not be sent. Please try again later." });
+      }
 
       coppaService.writeCoppaAudit({
         action: COPPA_ACTIONS.CONSENT_INITIATED,
@@ -601,6 +612,11 @@ export function registerCoppaRoutes(app: Express) {
         // to avoid leaking that this username exists and passed all checks
         console.error(`[COPPA] initiateConsent failed for user ${user.id}:`, result.error);
         return res.json({ success: true, message: "If the account exists, a consent email has been sent." });
+      }
+
+      if (!result.emailSent) {
+        console.error(`[COPPA] update-parent-email: consent email not sent for user ${user.id}`);
+        return res.json(ANTI_ENUM);
       }
 
       // Audit log — use normalized parentEmail, not raw input
