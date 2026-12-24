@@ -156,7 +156,7 @@ describe('under-13 signup with a join code', () => {
     expect(res.status).toBe(201);
     expect(res.body.requiresParentalConsent).toBe(true);
     expect(res.body.join).toEqual({
-      requestId: expect.any(String), status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true,
+      status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true,
     });
     const [row] = await requestsOf(user.id);
     expect(row).toMatchObject({ status: 'pending', organizationId: autoOrg.id, discoveryMethod: 'direct_link' });
@@ -451,7 +451,7 @@ describe('13+ signup with a join code', () => {
     const { res, user } = await register(16, { joinCode: autoOrg.joinCode!.toLowerCase() });
     expect(res.status).toBe(201);
     expect(res.body.join).toEqual({
-      requestId: expect.any(String), status: 'pending', organizationName: autoOrg.name, awaitingEmailVerification: true,
+      status: 'pending', organizationName: autoOrg.name, awaitingEmailVerification: true,
     });
 
     const { token } = await storage.createEmailVerificationToken(user.id, user.emails![0]);
@@ -462,7 +462,7 @@ describe('13+ signup with a join code', () => {
 
   it('manual org: pending with no "awaiting" flag', async () => {
     const { res } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
   });
 
   it('without a code there is no join result and no request', async () => {
@@ -504,7 +504,7 @@ describe('a bad code never fails account creation', () => {
       return real(log);
     });
     const { res, user } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
     expect(await requestsOf(user.id)).toHaveLength(1);
   });
 });
@@ -531,7 +531,7 @@ describe('completing a profile (first Google sign-in) with a join code', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.requiresParentalConsent).toBe(true);
-    expect(res.body.join).toMatchObject({ organizationName: autoOrg.name, awaitingParentalConsent: true });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true });
     expect(emailMocks.sendParentalConsentRequest.mock.lastCall![1].joinRequests)
       .toEqual([{ organizationName: autoOrg.name, autoApprove: true }]);
     expect(await coachList(autoOrg.id)).not.toContain(user.id);
@@ -547,6 +547,10 @@ describe('completing a profile (first Google sign-in) with a join code', () => {
 
     expect((await complete(10, { joinCode: autoOrg.joinCode })).status).toBe(500);
     expect((await requestsOf(user.id)).map((r) => r.id)).toEqual([older.id]);
+    const audits = await db.select().from(auditLogs).where(eq(auditLogs.userId, user.id));
+    const audited = (action: string) => audits.filter((a) => a.action === action).map((a) => a.resourceId);
+    expect(audited('membership_request_cancelled')).toHaveLength(1);
+    expect(audited('membership_request_cancelled')).toEqual(audited('membership_request_created'));
 
     // the child can retry with the same code
     expect((await complete(10, { joinCode: autoOrg.joinCode })).body.join.organizationName).toBe(autoOrg.name);
@@ -592,7 +596,7 @@ describe('storage edge cases', () => {
       return created;
     });
     const { res } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
   });
 
   it('losing a race on the unique index gives the "already pending" message', async () => {

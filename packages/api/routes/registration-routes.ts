@@ -316,7 +316,7 @@ export function registerRegistrationRoutes(app: Express) {
       // Before the under-13 branch: a child gets no session, so this is their only chance to use the join link.
       // Must also precede initiateConsent, which aligns the request's expiry with the consent token.
       const join = joinCode
-        ? await requestMembershipByJoinCode({ userId, joinCode, ip: req.ip, userAgent: req.get('user-agent') })
+        ? (await requestMembershipByJoinCode({ userId, joinCode, ip: req.ip, userAgent: req.get('user-agent') })).join
         : undefined;
 
       // COPPA branch: under-13 athletes cannot receive a session.

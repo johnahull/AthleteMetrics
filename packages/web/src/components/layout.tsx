@@ -24,6 +24,9 @@ import { joinCodeFromRedirect } from "@/utils/safe-redirect";
 import { clearPendingJoinCode, getPendingJoinCode, savePendingJoinCode } from "@/lib/pending-join-code";
 
 const COMPLETE_PROFILE_ROUTE = '/complete-profile';
+/** Where sign-in lands without a ?redirect */
+const DEFAULT_LANDING_ROUTES = ['/dashboard', '/my-dashboard', '/admin'];
+const BLOCKING_COPPA_STATUSES = ['pending_consent', 'needs_parent_email', 'consent_revoked'];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, userOrganizations, isLoading, logout } = useAuth();
@@ -87,7 +90,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     const openJoinCode = joinCodeFromRedirect(location);
     if (!isLoading && openJoinCode) {
       if (!user || user.missingProfileFields?.length) savePendingJoinCode(openJoinCode);
-      else clearPendingJoinCode();
+      else if (!BLOCKING_COPPA_STATUSES.includes(user.coppaStatus ?? '')) clearPendingJoinCode();
     }
     if (!isLoading && !user && !isPublicRoute) {
       // Return here after sign-in; the login form only follows same-origin paths (safeRedirectPath)
@@ -103,8 +106,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         setLocation("/parental-consent");
       } else if (user.coppaStatus === 'consent_revoked') {
         setLocation("/login");
-      } else {
-        // Once: the join page names the organization and the user decides there
+      } else if (DEFAULT_LANDING_ROUTES.includes(location)) {
+        // Once, and never in place of a deep link: the join page names the organization and the user decides there
         const pendingJoinCode = getPendingJoinCode();
         if (pendingJoinCode) {
           clearPendingJoinCode();

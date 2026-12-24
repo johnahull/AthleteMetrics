@@ -118,6 +118,22 @@ describe('Layout signed-out redirect', () => {
       expect(getPendingJoinCode()).toBe('JOINBTA');
     });
 
+    it.each(['/dashboard', '/admin'])('is also used on the default landing page %s', (landing) => {
+      renderAs({ id: 'u1' }, landing);
+      expect(mockSetLocation).toHaveBeenCalledWith('/join/JOINBTA');
+    });
+
+    it('does not take over a deep link, and waits for the next landing page', () => {
+      renderAs({ id: 'u1' }, '/reports/r1');
+      expect(mockSetLocation).not.toHaveBeenCalled();
+      expect(getPendingJoinCode()).toBe('JOINBTA');
+    });
+
+    it.each(['pending_consent', 'needs_parent_email', 'consent_revoked'])('survives a join page that %s blocks', (coppaStatus) => {
+      renderAs({ id: 'u1', coppaStatus }, '/join/JOINBTA');
+      expect(getPendingJoinCode()).toBe('JOINBTA');
+    });
+
     it('does not move a signed-in user away from a public page', () => {
       renderAs({ id: 'u1' }, '/privacy');
       expect(mockSetLocation).not.toHaveBeenCalled();

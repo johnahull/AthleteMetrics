@@ -27,8 +27,9 @@ function renderPage(birthDate: string, orgResponse: () => Promise<unknown>) {
   const parent = screen.queryByLabelText(/parent or guardian email/i);
   if (parent) fireEvent.change(parent, { target: { value: 'parent@example.com' } });
 }
-const orgFound = async () => ({ ok: true, json: async () => ({ organization: { name: 'Big Time Athletes' } }) });
-const orgMissing = async () => ({ ok: false, json: async () => ({ message: 'Organization not found' }) });
+const orgFound = async () => ({ ok: true, status: 200, json: async () => ({ organization: { name: 'Big Time Athletes', autoApproveRequests: true } }) });
+const orgMissing = async () => ({ ok: false, status: 404, json: async () => ({ message: 'Organization not found' }) });
+const rateLimited = async () => ({ ok: false, status: 429, json: async () => ({ message: 'Too many requests' }) });
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
 describe('CompleteProfile with a join code', () => {
@@ -82,6 +83,49 @@ describe('CompleteProfile with a join code', () => {
     expect(await screen.findByText('Check with your parent')).toBeInTheDocument();
     expect(post.mock.calls[0][1]).not.toHaveProperty('joinCode');
   });
+
+  it('under 13: a rate-limited lookup can be retried, and then the code is sent', async () => {
+    post.mockResolvedValue({ requiresParentalConsent: true });
+    renderPage(yearsAgo(10), vi.fn(orgFound).mockImplementationOnce(rateLimited as never));
+    expect(await screen.findByText(/could not load the organization/i)).toBeInTheDocument();
+    expect(screen.queryByText(/could not find/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    await screen.findByText(/you are joining/i);
+    submit();
+    expect(await screen.findByText('Check with your parent')).toBeInTheDocument();
+    expect(post.mock.calls[0][1]).toHaveProperty('joinCode', 'JOINBTA');
+  });
+
+  it('under 13: a network failure can be skipped with "Don\'t join"', async () => {
+    post.mockResolvedValue({ requiresParentalConsent: true });
+    renderPage(yearsAgo(10), async () => { throw new TypeError('Failed to fetch'); });
+    await screen.findByText(/could not load the organization/i);
+    fireEvent.click(screen.getByRole('button', { name: /don't join/i }));
+    submit();
+    expect(await screen.findByText('Check with your parent')).toBeInTheDocument();
+    expect(post.mock.calls[0][1]).not.toHaveProperty('joinCode');
+  });
+
+  it('under 13: an organization that approves by hand gets a request, not a promise to join', async () => {
+    renderPage(yearsAgo(10), async () => ({
+      ok: true, status: 200, json: async () => ({ organization: { name: 'Manual Club', autoApproveRequests: false } }),
+    }));
+    expect(await screen.findByText(/we will send your request to/i)).toHaveTextContent('Manual Club');
+    expect(screen.queryByText(/you are joining/i)).not.toBeInTheDocument();
+  });
+
+  it.each(['You are already a member of this organization', 'You already have a pending membership request for this organization'])(
+    'under 13: "%s" does not suggest opening the link again',
+    async (error) => {
+      post.mockResolvedValue({ requiresParentalConsent: true, join: { error } });
+      renderPage(yearsAgo(10), orgFound);
+      await screen.findByText(/you are joining/i);
+      submit();
+      expect(await screen.findByText(new RegExp(error))).toBeInTheDocument();
+      expect(screen.queryByText(/open the join link again/i)).not.toBeInTheDocument();
+    },
+  );
 
   it('under 13: a failed join is shown on the consent screen', async () => {
     post.mockResolvedValue({ requiresParentalConsent: true, join: { error: 'Could not join the organization' } });
