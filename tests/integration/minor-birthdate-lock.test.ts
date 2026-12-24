@@ -240,6 +240,17 @@ describe('POST /api/import/athletes', () => {
     expect(await reload(minor.id)).toMatchObject({ birthDate: MINOR_DOB, school: 'Import High' });
   });
 
+  it("keeps a minor importer's birth date and year when the cell is empty or only a birth year is given", async () => {
+    const minor = await makeUser([[orgA, 'athlete']], { isSiteAdmin: true });
+    const res = await (await signedIn(minor)).post('/api/import/athletes')
+      .field('options', JSON.stringify({ organizationId: orgA, athleteMode: 'smart_import', teamHandling: 'require_existing' }))
+      .attach('file', Buffer.from(
+        `firstName,lastName,birthDate,birthYear,teamName,school\n${minor.firstName},${minor.lastName},,1990,${teamName},Import High`,
+      ), 'athletes.csv');
+    expect(res.status).toBe(200);
+    expect(await reload(minor.id)).toMatchObject({ birthDate: MINOR_DOB, birthYear: MINOR_YEAR, school: 'Import High' });
+  });
+
   it('still lets a coach correct an athlete by import', async () => {
     const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
     const minor = await makeUser([[orgA, 'athlete']]);

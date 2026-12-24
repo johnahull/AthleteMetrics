@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- A user under 18 can no longer change or clear their own birth date, whatever roles they hold. Staff who manage them, or a site admin, can still correct it; a minor with no birth date on file can set it once, in the birth year on file if there is one (#932).
+
+### Fixed
+- Clearing an athlete's birth date also clears the birth year derived from it (#932).
+
 ### Changed
 - Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
 - Starting parental consent, or a parent denying or revoking it, now makes the athlete's existing individual-report public links sign-in only.
