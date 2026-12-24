@@ -111,7 +111,7 @@ const ask = async (slot: any, over: Record<string, unknown> = {}) =>
     injuryAnswer: 'yes', confirmTokenHash: uid() + uid(), ...over,
   } as any).returning())[0];
 
-const INVITED = { status: 'invited', confirmedAt: null, contactPhone: null, injuryAnswer: null, sport: null };
+const INVITED = { status: 'invited', invitation: true, confirmedAt: null, contactPhone: null, injuryAnswer: null, sport: null };
 const FAMILY = {
   relation: 'parent', parentFirstName: 'Pat', parentLastName: 'Lee', contactEmail: 'pat@example.com', athleteFirstName: 'Sam', birthDate: '2011-03-01', payment: 'link',
 };
@@ -347,10 +347,59 @@ describe('the link', () => {
     expect((await act(r, 'decline', {}, u.otherCoach)).status).toBe(404);
     expect((await act(r, 'approve')).body.code).toBe('answered');
     expect((await act(r, 'decline')).status).toBe(200);
-    expect(await row(r)).toBeUndefined();
+    expect(await shown(r)).toBeUndefined();
+    expect((await act(r, 'decline')).body.code).toBe('answered');
     expect((await accept(token)).status).toBe(404);
     expect(sender).not.toHaveBeenCalled();
     expect((await invite(slot, { athleteLastName: r.athleteLastName })).status).toBe(201);
+  });
+
+  it('withdrawing or cancelling the session does not give the mailbox more emails: 3 in 72 hours', async () => {
+    const slot = await mkSlot({ ...FAR, spots: 5 });
+    for (let i = 0; i < 2; i++) await act((await invited(slot, { contactEmail: `pat+${i}@example.com` })).r, 'decline');
+    const cancelled = await mkSlot({ ...FAR, spots: 5 });
+    await invited(cancelled);
+    expect((await send(u.coach, 'post', `/api/sessions/${cancelled.id}/cancel`, {})).status).toBe(200);
+    expect((await invite(slot)).body.code).toBe('too_many_invitations');
+    expect((await invite(slot, { contactEmail: 'other@example.com' })).status).toBe(201);
+    later(72 * HOUR);
+    expect((await invite(slot)).status).toBe(201);
+  });
+
+  it('an accepted invitation does not count: the family wants the emails', async () => {
+    const slot = await mkSlot({ ...FAR, spots: 5 });
+    for (let i = 0; i < 3; i++) {
+      const { token } = await invited(slot, { athleteFirstName: `Kid${i}` });
+      expect((await accept(token)).status).toBe(200);
+      await sent(2);
+    }
+    expect((await invite(slot)).status).toBe(201);
+  });
+
+  it('the invitation of someone who is no longer a coach there books nothing', async () => {
+    const helper = await mkUser('helper');
+    await join(helper.id, org, 'coach');
+    const membership = and(eq(userOrganizations.userId, helper.id), eq(userOrganizations.organizationId, org));
+    const slot = await mkSlot({ spots: 5 });
+    const token = crypto.randomBytes(32).toString('hex');
+    const r = await ask(slot, { ...INVITED, athleteFirstName: `Kid${uid()}`, payment: 'waived', invitedBy: helper.id, confirmTokenHash: crypto.createHash('sha256').update(token).digest('hex') });
+    expect((await lookUp(token)).status).toBe(200);
+    const refused = async () => {
+      for (const res of [await lookUp(token), await accept(token)]) expect([res.status, res.body.code]).toEqual([409, 'unavailable']);
+      expect([(await row(r)).status, await athleteOf(r), await bookings(slot)]).toEqual(['invited', [], []]);
+    };
+    await db.update(userOrganizations).set({ role: 'athlete' }).where(membership);
+    await refused();
+    await db.delete(userOrganizations).where(membership);
+    await refused();
+    await join(helper.id, org, 'coach');
+    await db.update(users).set({ isActive: false }).where(eq(users.id, helper.id));
+    await refused();
+    await db.update(evaluationRequests).set({ invitedBy: null }).where(eq(evaluationRequests.id, r.id)); // the account is deleted
+    await refused();
+    await db.update(evaluationRequests).set({ invitedBy: u.site.id }).where(eq(evaluationRequests.id, r.id)); // no membership needed
+    expect((await accept(token)).body.status).toBe('booked');
+    await sent(1);
   });
 });
 
@@ -386,13 +435,14 @@ describe('accept, with a payment', () => {
     expect((await lookUp(token)).body.status).toBe('booked');
   });
 
-  it('is over when the payment did not come in time', async () => {
+  it('after the hold the link still works, without a held time or the payment link, and the coach can still book', async () => {
     const { r, token } = await invited(await mkSlot(FAR));
     await accept(token);
     await sent(2);
     later(72 * HOUR);
-    expect((await lookUp(token)).status).toBe(404);
-    expect((await shown(r)).status).toBe('expired');
+    for (const res of [await lookUp(token), await accept(token)]) expect([res.status, res.body]).toEqual([200, expect.objectContaining({ status: 'awaiting_payment', until: null, next: null })]);
+    expect((await act(r, 'complete', { payment: 'paid', athleteId: null })).body.status).toBe('booked');
+    expect((await lookUp(token)).body.status).toBe('booked');
   });
 });
 
@@ -442,6 +492,58 @@ describe('accept, with nothing to pay', () => {
     expect(await bookings(slot)).toHaveLength(1);
   });
 
+  it('two invitations of one child: the second makes no second account, and the coach says who it is', async () => {
+    const lastName = `Eval${uid()}`;
+    const [one, two] = [await mkSlot(), await mkSlot({ ...FAR, name: 'Second' })];
+    const a = await invited(one, { payment: 'waived', athleteLastName: lastName });
+    const b = await invited(two, { payment: 'waived', athleteLastName: lastName, contactEmail: 'mom@example.com' });
+    expect((await accept(a.token)).body.status).toBe('booked');
+    await sent(1);
+    sender.mockClear();
+    const res = await accept(b.token);
+    expect([res.status, res.body]).toEqual([200, expect.objectContaining({ status: 'awaiting_payment', payment: 'waived', until: 'Thursday, January 7 at 9:00 AM Central Time', next: null })]);
+    const [child, ...more] = await athleteOf(a.r);
+    expect(more).toEqual([]);
+    expect(await bookings(two)).toEqual([]);
+    await sent(2);
+    const [family, coach] = ['mom@example.com', u.coach.emails[0]].map((to) => mails().find((m) => m.to === to)!);
+    expect(family.text).toMatch(/nothing to pay/);
+    expect(family.text).not.toMatch(/Pay|payment/);
+    expect(coach.text).toMatch(/member may be the same athlete/);
+    expect((await shown(b.r)).matches.map((m: any) => m.athleteId)).toContain(child.id);
+    expect((await act(b.r, 'complete', { payment: 'waived', athleteId: child.id, accept: ['paused'] })).body).toEqual({ status: 'booked', emailed: null });
+    expect(await athleteOf(a.r)).toHaveLength(1);
+  });
+
+  it('two invitations of one child accepted at once make one account', async () => {
+    const lastName = `Eval${uid()}`;
+    const both = [];
+    for (const over of [{}, FAR]) both.push(await invited(await mkSlot(over), { payment: 'waived', athleteLastName: lastName, contactEmail: `${uid()}@example.com` }));
+    const answers = await Promise.all(both.map(({ token }) => accept(token)));
+    expect(answers.map((a) => a.body.status).sort()).toEqual(['awaiting_payment', 'booked']);
+    expect(await athleteOf(both[0].r)).toHaveLength(1);
+    await sent(3);
+  });
+
+  it('says that the email of the consent or the account did not go out, to the family and the coaches', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    consentEmail.mockResolvedValue(false);
+    parentInvite.mockResolvedValue(false);
+    for (const [birthDate, status] of [['2016-03-01', 'awaiting_consent'], ['2011-03-01', 'booked']]) {
+      sender.mockClear();
+      const { token } = await invited(await mkSlot(FAR), { payment: 'waived', birthDate });
+      expect((await accept(token)).body).toMatchObject({ status, emailed: false });
+      await sent(1);
+      expect(mails()[0].text).toMatch(/could not be sent/);
+    }
+    vi.mocked(console.error).mockRestore();
+    consentEmail.mockResolvedValue(true);
+    const { token } = await invited(await mkSlot(FAR), { payment: 'waived', birthDate: '2016-03-01' });
+    expect((await accept(token)).body.emailed).toBe(true);
+    await sent(1);
+    expect(mails()[0].text).not.toMatch(/could not be sent/);
+  });
+
   it('writes nothing when a step fails', async () => {
     const { r, token } = await invited(await mkSlot(), { payment: 'waived' });
     const failing = vi.spyOn(storage, 'addUserToOrganization').mockRejectedValueOnce(new Error('down'));
@@ -486,6 +588,30 @@ describe('one place', () => {
     expect(await row(own)).toBeUndefined();
     expect(mails().map((m) => m.subject).join()).not.toMatch(/Your evaluation request/);
   });
+
+  it('keeps what the family answered in their own request, and the link still works', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot);
+    await ask(slot, { athleteLastName: r.athleteLastName, injuryAnswer: 'yes' });
+    await accept(token);
+    await sent(2);
+    expect(await shown(r)).toMatchObject({ status: 'awaiting_payment', injuryAnswer: 'yes', contactPhone: '512-555-0100', sport: 'Soccer' });
+    expect((await lookUp(token)).body.status).toBe('awaiting_payment');
+    expect((await request(app).post('/api/public/evaluation-requests/lookup').send({ token })).status).toBe(404);
+    expect(mails().find((m) => m.to === 'pat@example.com')!.text).toContain('You accepted the invitation');
+    await act(r, 'complete', { payment: 'paid', athleteId: null });
+    expect((await athleteOf(r))[0].sports).toEqual(['Soccer']);
+  });
+
+  it('an unconfirmed request is not taken over: nobody proved who typed it', async () => {
+    const slot = await mkSlot();
+    const { r, token } = await invited(slot);
+    const own = await ask(slot, { athleteLastName: r.athleteLastName, status: 'unconfirmed', confirmedAt: null });
+    await accept(token);
+    await sent(2);
+    expect(await row(own)).toBeUndefined();
+    expect(await row(r)).toMatchObject({ injuryAnswer: null, contactPhone: null, sport: null });
+  });
 });
 
 describe('the coach changes the session', () => {
@@ -498,7 +624,7 @@ describe('the coach changes the session', () => {
     for (const res of [await move(), await send(u.coach, 'delete', `/api/sessions/${slot.id}`)]) expect([res.status, res.body.code]).toEqual([409, 'has_requests']);
     expect(s.waitingRequests).toBe(0); // nothing for the coach to answer
     expect((await send(u.coach, 'post', `/api/sessions/${slot.id}/cancel`, {})).status).toBe(200);
-    expect(await row(r)).toBeUndefined();
+    expect(await shown(r)).toBeUndefined();
     expect((await accept(token)).status).toBe(404);
     expect(sender).not.toHaveBeenCalled();
   });
@@ -514,11 +640,26 @@ describe('the coach changes the session', () => {
 });
 
 describe('the cleanup job', () => {
-  it('deletes an invitation nobody accepted 30 days after it was sent', async () => {
+  it('deletes an invitation nobody accepted 7 days after its link ended, also when the session started first', async () => {
+    const [far, soon] = [await invited(await mkSlot(FAR)), await invited(await mkSlot())];
+    const jobAt = async (hours: number, ms: number) => {
+      vi.setSystemTime(new Date(Date.parse(NOW) + hours * HOUR + ms));
+      await cleanUpEvaluationRequests();
+      return Promise.all([soon, far].map(async ({ r }) => (await row(r))?.status));
+    };
+    const WEEK = 7 * 24;
+    expect(await jobAt(32 + WEEK, -1000)).toEqual(['invited', 'invited']);
+    expect(await jobAt(32 + WEEK, 0)).toEqual([undefined, 'invited']);
+    expect(await jobAt(72 + WEEK, -1000)).toEqual([undefined, 'invited']);
+    expect(await jobAt(72 + WEEK, 0)).toEqual([undefined, undefined]);
+  });
+
+  it('deletes a withdrawn one once its link would have ended', async () => {
     const { r } = await invited(await mkSlot(FAR));
-    later(30 * 24 * HOUR - 1000);
+    await act(r, 'decline');
+    later(72 * HOUR - 1000);
     await cleanUpEvaluationRequests();
-    expect((await row(r)).status).toBe('invited');
+    expect(await row(r)).toBeDefined();
     later(1000);
     await cleanUpEvaluationRequests();
     expect(await row(r)).toBeUndefined();

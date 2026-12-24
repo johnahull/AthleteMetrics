@@ -146,6 +146,19 @@ describe("Evaluation requests page", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Invitation withdrawn" }));
   });
 
+  it("an accepted invitation with nothing to pay and a possible member: the coach only chooses the athlete", async () => {
+    renderPage([request({ ...PAYING, payment: "waived", matches: [{ athleteId: "a1", name: "Sam Lee", birthDate: "2012-03-01" }] })]);
+    expect(await card()).toHaveTextContent("a member may be the same athlete");
+    expect(await card()).not.toHaveTextContent("Waiting for payment");
+    await press("Choose the athlete", await card());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveTextContent("Check your payment page");
+    expect(within(dialog).getByRole("radio", { name: "Waived" })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole("radio", { name: /Member: Sam Lee/ }));
+    await press("Book the evaluation", dialog);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r1/complete", { payment: "waived", athleteId: "a1", accept: [] }));
+  });
+
   it("after the hold, says so and still lets the coach book", async () => {
     renderPage([request({ ...PAYING, holdUntil: "2020-01-05T15:00:00.000Z" })]);
     expect(await card()).toHaveTextContent("The time for this family is over");

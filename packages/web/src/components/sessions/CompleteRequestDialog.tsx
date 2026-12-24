@@ -25,7 +25,7 @@ function Choice({ title, value, onChange, options }: { title: string; value: str
 
 function Steps({ request: r, organizationId, onDone, onClose }: { request: CoachEvaluationRequest; organizationId: string; onDone: (outcome: EvaluationOutcome) => void; onClose: () => void }) {
   const { complete } = useEvaluationAnswers();
-  const [payment, setPayment] = useState<EvaluationCompleteInput["payment"] | "">("");
+  const [payment, setPayment] = useState<EvaluationCompleteInput["payment"] | "">(r.payment ?? ""); // set: the coach waived it when inviting
   // Nothing is preselected: who the athlete is, is the coach's decision
   const [who, setWho] = useState("");
   const [other, setOther] = useState<ChosenAthlete | null>(null);
@@ -81,7 +81,9 @@ export function CompleteRequestDialog({ request, organizationId, onDone, onClose
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Book {request?.athleteName}</DialogTitle>
-          <DialogDescription>Check your payment page first: AthleteMetrics does not know whether the family paid.</DialogDescription>
+          <DialogDescription>
+            {request?.payment === "waived" ? "You waived the payment when you invited the family." : "Check your payment page first: AthleteMetrics does not know whether the family paid."}
+          </DialogDescription>
         </DialogHeader>
         {request && <Steps key={request.id} request={request} organizationId={organizationId} onDone={onDone} onClose={onClose} />}
       </DialogContent>

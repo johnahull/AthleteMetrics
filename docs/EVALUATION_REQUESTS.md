@@ -24,14 +24,19 @@ A family without an account asks for an evaluation on the public schedule. The c
 On the page of a published evaluation session, "Invite a family" takes the parent's name (youth session) or none (adult session), the contact email, and the athlete's name and birth date. The coach also chooses: send the payment link after they accept, or waive the payment.
 
 - The family gets one email, without the athlete's name. Until they press "Accept the invitation" there is no account, no booking and **no held place**: another family can still get it, and the link then says so. Opening the link changes nothing.
-- It works for 72 hours (`EVALUATION_INVITE_HOURS`), at most until the session starts; `invitationEnds()` goes by the clock. The job deletes it 30 days after it was sent.
+- It works for 72 hours (`EVALUATION_INVITE_HOURS`), at most until the session starts; `invitationEnds()` goes by the clock. The job deletes one that nobody accepted 7 days after its link ended, because the coach typed a child's name and birth date.
 - **Accepting does what an approval does** (`takePlace`): 72 hours to pay, the "after approval" message with the payment and waiver links, and the other requests are declined once the session is full. The coach then marks it paid.
 - **With a waived payment it also does what "waived" does** (`complete`): it books a new, paused athlete at once, or waits for parental consent under 13. So the coach decides about a possible duplicate when inviting: the server answers 409 `maybe_member` with the names of the members, and the coach can send it again with `newAthlete: true`. A member is added to the session with "Add athlete" instead.
+- **The members are checked again when the family accepts.** One the coach has not seen (`known_matches`), for example from another invitation of the same child, stops the booking: the invitation waits as `awaiting_payment` with the payment waived, and the coach chooses who the athlete is.
+- The right of the coach who invited is checked again too. When they are no longer a coach or admin there, or their account is gone, the link answers 409 `unavailable`.
+- The family's own confirmed request for the same athlete and session goes when they accept. Its phone, sport and injury answer move to the invitation.
+- After `hold_until` the link still works, but says that the time is no longer held and shows no payment link.
+- If the consent email or the invitation to the account does not go out, the page of the family (`emailed: false`) and the email to the coaches say so.
 - The coaches get an email when a family accepts, without a name.
-- The coach withdraws an open invitation on the requests page. That, and cancelling the session, deletes it without an email.
+- The coach withdraws an open invitation on the requests page. That, and cancelling the session, ends it without an email. The row stays, hidden, until its link would have ended, because it still counts for the limit per mailbox.
 - The answer to the coach never says whether the address has an account. If the email does not go out, nothing is kept (`not_sent`).
-- Limits: 20 invitations per coach in 15 minutes, 3 open ones per mailbox and 50 per organization, and one per athlete and session.
-- The phone, sport and injury answer are empty, because the coach does not enter them. **Ask about injuries before the evaluation**; the page says so. `sport IS NULL` marks an invitation in the database.
+- Limits: 20 invitations per coach in 15 minutes, 3 per mailbox in 72 hours (open or withdrawn, not accepted), 50 open ones per organization, and one per athlete and session.
+- The phone, sport and injury answer are empty, because the coach does not enter them, unless the family had sent a request. **Ask about injuries before the evaluation**; the page says so. The column `invitation` marks one in the database.
 
 ## Mark paid or waived
 

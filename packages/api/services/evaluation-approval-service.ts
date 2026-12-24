@@ -19,7 +19,7 @@ import { storage } from "../storage";
 import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
 import { EVALUATION_ACCOUNT_PREFIX } from "./evaluation-account-cleanup";
-import { decline, footer, sendAll, sendDeclinedEmails, slotOf, whenText } from "./evaluation-request-service";
+import { decline, footer, lockLimits, sendAll, sendDeclinedEmails, slotOf, whenText, withdrawInvitations } from "./evaluation-request-service";
 import { bookAthlete } from "./session-booking-service";
 import { isSessionFull, lockSession, notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
@@ -85,8 +85,9 @@ export async function listRequests(organizationId: string, staff: boolean): Prom
     .from(evaluationRequests)
     .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
     .leftJoin(users, eq(users.id, evaluationRequests.athleteId))
-    // Without contact: a booked one after the cleanup
-    .where(and(eq(evaluationRequests.organizationId, organizationId), ne(evaluationRequests.status, "unconfirmed"), isNotNull(evaluationRequests.contactEmail)))
+    // Without contact: a booked one after the cleanup. Declined and never confirmed: a withdrawn invitation.
+    .where(and(eq(evaluationRequests.organizationId, organizationId), ne(evaluationRequests.status, "unconfirmed"), isNotNull(evaluationRequests.contactEmail),
+      or(ne(evaluationRequests.status, "declined"), isNotNull(evaluationRequests.confirmedAt))))
     .orderBy(asc(trainingSessions.startsAt), asc(evaluationRequests.confirmedAt), asc(evaluationRequests.id));
   const matches = await findMatches(organizationId);
   return rows.map(({ request: r, session: s, coppaStatus }) => {
@@ -145,6 +146,7 @@ export async function takePlace(tx: Transaction, session: SessionRow, request: R
   // With places left, the others can still be approved
   const declined = (await isSessionFull(tx, session.id))
     ? await decline(tx, and(eq(evaluationRequests.sessionId, session.id), eq(evaluationRequests.status, "requested"))) : [];
+  // Recorded as the coach's, also when a family accepted: the invitation was the coach's decision
   for (const other of declined) await recordAnswer(tx, session, other.id, "request_declined", actorId);
   return { request: { ...request, ...held }, declined };
 }
@@ -153,14 +155,15 @@ export async function sendApprovedEmail(request: RequestRow & { holdUntil: Date 
   try {
     const { organization, settings } = await slotOf(session.id);
     const deadline = momentText(request.holdUntil, session.timeZone);
+    const waived = request.payment === "waived"; // only of an invitation, and then the coach books
     const content: SessionEmailContent = {
-      subject: `Your evaluation ${request.sport ? "is approved" : "time is held"}: ${organization}`,
+      subject: `Your evaluation ${request.invitation ? "time is held" : "is approved"}: ${organization}`,
       lines: [
-        `${request.sport ? `${organization} approved your evaluation request.` : `You accepted the invitation of ${organization}.`} It is booked once the coach has your payment.`,
+        `${request.invitation ? `You accepted the invitation of ${organization}.` : `${organization} approved your evaluation request.`} ${waived ? "There is nothing to pay. It is booked once the coach confirms it." : "It is booked once the coach has your payment."}`,
         `${session.name}: ${whenText(session)}`,
-        ...(settings.messageAfterApproval?.split(/\n+/) ?? []),
+        ...((!waived && settings.messageAfterApproval?.split(/\n+/)) || []),
         `The time is held for you until ${deadline}. After that, another family can get it.`,
-        ...(settings.paymentUrl ? [{ label: "Pay for the evaluation", url: settings.paymentUrl }] : []),
+        ...(settings.paymentUrl && !waived ? [{ label: "Pay for the evaluation", url: settings.paymentUrl }] : []),
         ...(settings.waiverUrl ? ["Sign the waiver before the evaluation:", { label: "Sign the waiver", url: settings.waiverUrl }] : []),
         footer(organization),
       ],
@@ -174,9 +177,9 @@ export async function sendApprovedEmail(request: RequestRow & { holdUntil: Date 
 export async function declineRequest(id: string, actorId: string): Promise<void> {
   const { sessionId, declined } = await db.transaction(async (tx) => {
     const { session, request } = await lockRequest(tx, id, "invited", "requested", "awaiting_payment", "awaiting_consent");
-    if (request.status === "invited") { // withdrawn: the link stops working, and nobody is told
+    if (request.status === "invited") {
       await recordAnswer(tx, session, id, "invitation_withdrawn", actorId);
-      await tx.delete(evaluationRequests).where(eq(evaluationRequests.id, id));
+      await withdrawInvitations(tx, eq(evaluationRequests.id, id));
       return { sessionId: session.id, declined: [] };
     }
     await recordAnswer(tx, session, id, "request_declined", actorId);
@@ -214,6 +217,7 @@ export async function complete(tx: Transaction, session: SessionRow, request: Re
     await book(tx, request, athleteId, actorId, [...accept, "over_capacity"]);
     return { request, newAthleteId: null, needsConsent: false };
   }
+  await lockLimits(tx, request.organizationId); // an invitation accepted now sees this account (hasNewMatch)
   const newAthleteId = await createPausedAthlete(tx, request, actorId);
   const needsConsent = isUnder13(request.birthDate);
   if (needsConsent) {

@@ -31,7 +31,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
           WHERE conrelid = to_regclass('evaluation_requests') AND contype IN ('c', 'f') ORDER BY 1, 2`],
       });
       const declared = await shape();
-      expect(declared.columns.map((c) => c.column_name)).toContain('invited_by');
+      expect(declared.columns.map((c) => c.column_name)).toEqual(expect.arrayContaining(['invited_by', 'invitation', 'known_matches']));
 
       const org = crypto.randomUUID();
       await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0206 ${org}`})`;
@@ -39,9 +39,10 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
       const [session] = await tx`INSERT INTO training_sessions (organization_id, name, age_group, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode)
         VALUES (${org}, 'Evaluation', 'youth', ${place.id}, '2027-01-05', '17:00', '18:05', 'America/Chicago', 1, 'request') RETURNING id`;
       const add = (status: string, email: string, phone: string | null) => tx`INSERT INTO evaluation_requests
-        (organization_id, session_id, status, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, injury_answer, confirm_token_hash, confirmed_at, hold_until)
-        VALUES (${org}, ${session.id}, ${status}, ${email}, ${phone}, 'A', 'B', '2012-01-01', ${phone && 'Soccer'}, ${phone && 'no'}, ${crypto.randomUUID()}, ${status === 'invited' ? null : '2027-01-01'}, ${status === 'awaiting_payment' ? '2027-01-04' : null})`;
+        (organization_id, session_id, status, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, injury_answer, confirm_token_hash, confirmed_at, hold_until, invitation, closed_at)
+        VALUES (${org}, ${session.id}, ${status}, ${email}, ${phone}, 'A', 'B', '2012-01-01', ${phone && 'Soccer'}, ${phone && 'no'}, ${crypto.randomUUID()}, ${status === 'invited' || status === 'declined' ? null : '2027-01-01'}, ${status === 'awaiting_payment' ? '2027-01-04' : null}, ${!phone}, ${status === 'declined' ? '2027-01-01' : null})`;
       await add('invited', 'a@example.com', null);
+      await add('declined', 'e@example.com', null); // withdrawn
       await add('awaiting_payment', 'b@example.com', null);
       await add('booked', 'c@example.com', null);
       await add('requested', 'd@example.com', '555-0100');
@@ -51,7 +52,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
       await tx.unsafe(read(`${NAME}_down.sql`));
       expect([...await tx`SELECT status, sport FROM evaluation_requests WHERE organization_id = ${org} ORDER BY 1`]).toEqual([{ status: 'booked', sport: 'Other' }, { status: 'requested', sport: 'Soccer' }]);
-      expect((await shape()).columns.map((c) => c.column_name)).not.toContain('invited_by');
+      expect((await shape()).columns.map((c) => c.column_name)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(invited_by|invitation|known_matches)$/)]));
       expect([...await tx`SELECT 1 FROM manual_migrations WHERE migration_name = ${NAME}`]).toEqual([]);
 
       await tx.unsafe(read(`${NAME}.sql`));

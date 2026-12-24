@@ -211,7 +211,7 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
       expect(slot.ok(), await slot.text()).toBeTruthy();
       return (await slot.json())[0].id as string;
     };
-    const [free, paid] = [await makeSlot('17:00', '18:05'), await makeSlot('19:00', '20:05')];
+    const [free, paid, again] = [await makeSlot('17:00', '18:05'), await makeSlot('19:00', '20:05'), await makeSlot('21:00', '22:05')];
 
     // The coach
     const username = `coach_${tag}`;
@@ -244,8 +244,8 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
     // The invitation as the app saves it, with a link the test knows
     const invite = async (sessionId: string, payment: 'waived' | null) => {
       const token = randomBytes(32).toString('hex');
-      await sql`INSERT INTO evaluation_requests (organization_id, session_id, status, invited_by, payment, parent_first_name, parent_last_name, contact_email, athlete_first_name, athlete_last_name, birth_date, confirm_token_hash)
-        VALUES (${org.id}, ${sessionId}, 'invited', ${coachId}, ${payment}, 'Pat', 'Lee', ${email}, 'Sam', 'Lee', '2012-03-01', ${createHash('sha256').update(token).digest('hex')})`;
+      await sql`INSERT INTO evaluation_requests (organization_id, session_id, status, invitation, invited_by, payment, parent_first_name, parent_last_name, contact_email, athlete_first_name, athlete_last_name, birth_date, confirm_token_hash)
+        VALUES (${org.id}, ${sessionId}, 'invited', true, ${coachId}, ${payment}, 'Pat', 'Lee', ${email}, 'Sam', 'Lee', '2012-03-01', ${createHash('sha256').update(token).digest('hex')})`;
       return `${BASE_URL}/accept-evaluation?token=${token}`;
     };
     const [freeLink, paidLink] = [await invite(free, 'waived'), await invite(paid, null)];
@@ -273,12 +273,24 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
     await expect(family.getByRole('heading', { name: 'Invitation accepted' })).toBeVisible();
     await expect(family.getByRole('link', { name: 'Pay for the evaluation' })).toHaveAttribute('href', 'https://example.com/pay');
     await shoot(family, 'invitation-payment');
+    // The child is a member now, so another invitation with nothing to pay makes no second account: the coach chooses
+    await family.goto(await invite(again, 'waived'));
+    await family.getByRole('button', { name: 'Accept the invitation' }).click();
+    await expect(family.getByText(/It is booked once Invite Club .* confirms it/)).toBeVisible();
+    await shoot(family, 'invitation-waits');
     await context.close();
 
     await coach.goto(`${BASE_URL}/sessions/${free}`);
     await expect(coach.getByRole('listitem').filter({ hasText: 'Sam Lee' })).toContainText('Paused');
     await coach.goto(`${BASE_URL}/sessions/requests`);
     await expect(coach.getByRole('button', { name: 'Mark paid or waived' })).toHaveCount(1);
+    await coach.getByRole('button', { name: 'Choose the athlete' }).click();
+    await dialog.getByRole('radio', { name: /Member: Sam Lee/ }).click();
+    await shoot(coach, 'choose-athlete');
+    await dialog.getByRole('button', { name: 'Book the evaluation' }).click();
+    await dialog.getByRole('button', { name: 'Book anyway' }).click(); // the athlete is paused
+    await expect(coach.getByText('Evaluation booked', { exact: true }).first()).toBeVisible();
+    expect(await sql`SELECT count(DISTINCT athlete_id)::int AS athletes, count(*)::int AS booked FROM evaluation_requests WHERE contact_email = ${email} AND status = 'booked'`).toMatchObject([{ athletes: 1, booked: 2 }]);
     await coachContext.close();
   } finally {
     await sql`UPDATE organizations SET is_active = false WHERE id = ${org.id}`;

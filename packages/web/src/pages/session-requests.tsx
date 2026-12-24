@@ -30,6 +30,8 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
   request: CoachEvaluationRequest; busy: boolean; onApprove: () => void; onDecline: () => void; onComplete: () => void; onSendConsent: () => void; onBook: () => void;
 }) {
   const open = isOpen(r);
+  // An accepted invitation with nothing to pay, whose athlete may be a member
+  const coachChooses = r.status === "awaiting_payment" && r.payment === "waived";
   return (
     <li className="space-y-3 rounded-lg border bg-white p-4">
       <div className="space-y-1">
@@ -38,7 +40,7 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         </p>
         <h3 className="break-words text-lg font-medium">{r.athleteName}</h3>
         <div className="flex flex-wrap gap-1">
-          <Badge variant={r.status === "requested" ? "default" : "secondary"}>{STATUS[r.status]}</Badge>
+          <Badge variant={r.status === "requested" ? "default" : "secondary"}>{coachChooses ? "Accepted" : STATUS[r.status]}</Badge>
           {open && (r.injuryAnswer === "yes" || r.injuryAnswer === "not_sure") && <Badge variant="destructive"><Phone className="mr-1 h-3 w-3" aria-hidden="true" />Call first</Badge>}
           {r.payment && <Badge variant="outline">{r.payment === "paid" ? "Paid" : "Waived"}</Badge>}
         </div>
@@ -55,12 +57,13 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         {open && r.holdUntil && (new Date(r.holdUntil) > new Date()
           ? <p className="font-medium">{r.status === "invited" ? "Can be accepted until" : "Held until"} {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>
           : <p className="font-medium">The time for this family is over, so another one can get the place. You can still book until the session starts, while a place is free.</p>)}
+        {coachChooses && <p>The family accepted and pays nothing, but a member may be the same athlete. Choose who it is to book the evaluation.</p>}
         {r.consent && <p>{CONSENT[r.consent]}</p>}
       </div>
       {open && (
         <div className="flex flex-wrap gap-2">
           {r.status === "requested" && <Button className="h-11" disabled={busy} onClick={onApprove}>Approve</Button>}
-          {r.status === "awaiting_payment" && <Button className="h-11" disabled={busy} onClick={onComplete}>Mark paid or waived</Button>}
+          {r.status === "awaiting_payment" && <Button className="h-11" disabled={busy} onClick={onComplete}>{coachChooses ? "Choose the athlete" : "Mark paid or waived"}</Button>}
           {r.consent === "waiting" && <Button variant="outline" className="h-11" disabled={busy} onClick={onSendConsent}>Send consent email again</Button>}
           {r.consent === "confirmed" && <Button className="h-11" disabled={busy} onClick={onBook}>Book</Button>}
           <Button variant="outline" className="h-11" disabled={busy} onClick={onDecline}>{r.status === "invited" ? "Withdraw" : "Decline"}</Button>

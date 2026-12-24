@@ -58,6 +58,31 @@ describe("invitation link page", () => {
     expect(screen.queryByRole("heading", { name: /booked/i })).toBeNull();
   });
 
+  it.each([["booked", /set up your account could not be sent/i], ["awaiting_consent", /parental consent could not be sent/i]] as const)("%s: says that the email did not go out", async (status, text) => {
+    answers({ ...open, payment: "waived", status, until: status === "booked" ? null : open.until, emailed: false });
+    renderPage();
+    await userEvent.click(await button());
+    expect(await screen.findByText(text)).toHaveTextContent(/Contact Big Org/);
+    expect(screen.queryByText(/sent you|and one to set up/)).toBeNull();
+  });
+
+  it("with nothing to pay, but the coach still has to book it, asks for no payment", async () => {
+    answers({ ...open, payment: "waived", status: "awaiting_payment" });
+    renderPage();
+    await userEvent.click(await button());
+    expect(await screen.findByText(/nothing to pay/i)).toHaveTextContent(/once Big Org confirms it/);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/your payment/)).toBeNull();
+  });
+
+  it.each(["awaiting_payment", "awaiting_consent"] as const)("%s after the hold: says that the time is no longer held", async (status) => {
+    answers(paying, { ...paying, status, until: null, next: null });
+    renderPage();
+    expect(await screen.findByText(/no longer held for you/)).toHaveTextContent(/Contact Big Org/);
+    expect(document.body).not.toHaveTextContent("null");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it.each([[404, /link does not work/i], [409, /no longer available/i], [500, /try again/i]])("a %i is explained", async (status, text) => {
     api.post.mockReset().mockRejectedValue(refused(status));
     renderPage();

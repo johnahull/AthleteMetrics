@@ -10,7 +10,7 @@ export const EVALUATION_NAME_MAX = 100;
 export const EVALUATION_EMAIL_MAX = 254;
 /** The link in the email works this long */
 export const EVALUATION_CONFIRM_HOURS = 48;
-/** Requests of one email address that can wait at the same time, per organization */
+/** Requests of one email address that can wait at the same time, per organization. Also a coach's invitations to one mailbox in EVALUATION_INVITE_HOURS that nobody accepted. */
 export const EVALUATION_MAX_LIVE = 3;
 /** Requests of one organization that nobody confirmed yet: each one sent an email to an address nobody has proven */
 export const EVALUATION_MAX_UNCONFIRMED = 50;
@@ -82,10 +82,12 @@ export interface EvaluationInvitationView {
   organization: string;
   session: string;
   when: string;
-  /** Accept, pay or give consent before then; null when it is booked */
+  /** Accept, pay or give consent before then; null when it is booked, or when the place is no longer held */
   until: string | null;
-  /** The organization's message after approval and its payment link, while the payment is due */
+  /** The organization's message after approval and its payment link, while the payment is due and the place is held */
   next: { message: string | null; url: string | null } | null;
+  /** Only in the answer to accepting with nothing to pay: false when the consent email or the invitation to the account did not go out */
+  emailed?: boolean;
 }
 
 /** What the confirm link shows. No athlete's name: the address may be someone else's. */
@@ -127,7 +129,7 @@ export interface CoachEvaluationRequest {
   consent: "waiting" | "confirmed" | "refused" | null;
   athleteName: string;
   birthDate: string;
-  /** null, like the phone and the injury answer: a coach invited the family */
+  /** null, like the phone and the injury answer: a coach invited the family, who had not sent a request */
   sport: string | null;
   /** null: the athlete is an adult */
   parentName: string | null;

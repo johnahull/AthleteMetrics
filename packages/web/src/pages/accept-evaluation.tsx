@@ -46,14 +46,24 @@ export default function AcceptEvaluation() {
     : invitation.status === "booked" ? ["Your evaluation is booked", (
       <>
         {time}
-        <p className="break-words">{invitation.organization} sends you an email with the place, and one to set up your account.</p>
+        <p className="break-words">
+          {invitation.emailed === false ? `${invitation.organization} sends you an email with the place. The one to set up your account could not be sent. Contact ${invitation.organization}.`
+            : `${invitation.organization} sends you an email with the place, and one to set up your account.`}
+        </p>
       </>
     )]
     : ["Invitation accepted", (
       <>
         {time}
-        {invitation.status === "awaiting_consent" ? (
-          <p>The athlete is under 13, so we sent you an email that asks for parental consent. The evaluation is booked after you give it. The time is held for you until {invitation.until}.</p>
+        {!invitation.until ? (
+          <p className="break-words">The evaluation is not booked yet, and the time is no longer held for you. Contact {invitation.organization} to ask if it is still free.</p>
+        ) : invitation.status === "awaiting_consent" ? (
+          <p className="break-words">
+            {invitation.emailed === false ? `The athlete is under 13, and the email that asks for parental consent could not be sent. Contact ${invitation.organization} to get it.`
+              : `The athlete is under 13, so we sent you an email that asks for parental consent. No email? Contact ${invitation.organization}.`} The evaluation is booked after you give it. The time is held for you until {invitation.until}.
+          </p>
+        ) : invitation.payment === "waived" ? (
+          <p className="break-words">There is nothing to pay. It is booked once {invitation.organization} confirms it. The time is held for you until {invitation.until}.</p>
         ) : (
           <>
             <p className="break-words">It is booked once {invitation.organization} has your payment. The time is held for you until {invitation.until}.</p>

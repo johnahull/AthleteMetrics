@@ -7,7 +7,7 @@
  */
 
 import crypto from "crypto";
-import { and, count, eq, exists, gt, inArray, isNotNull, lte, ne, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, exists, gt, inArray, isNotNull, isNull, lte, ne, notExists, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRequests, organizations, parentalConsents, sessionSettings, trainingSessions, users } from "@shared/schema";
 import { EVALUATION_CONFIRM_HOURS, EVALUATION_INVITE_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
@@ -22,6 +22,8 @@ import { firstVerifiedAddress } from "./verified-address";
 
 const HOUR = 60 * 60 * 1000;
 const KEEP_CLOSED = 30 * 24 * HOUR;
+/** After the link of an invitation ended. The coach typed the child's name and birth date, and the parent agreed to nothing. */
+const KEEP_UNANSWERED = 7 * 24 * HOUR;
 /** Stays under the provider's limit of 2 emails per second */
 const PAUSE_MS = 500;
 /** Confirmed, not booked or closed, and its time to pay or to get consent is not over */
@@ -164,8 +166,8 @@ async function requestOf(tx: Transaction | typeof db, token: string) {
     .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
     .innerJoin(organizations, eq(organizations.id, evaluationRequests.organizationId))
     .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
-    // The link of an invitation (no sport) works only on its own page
-    .where(and(eq(evaluationRequests.confirmTokenHash, hashToken(token)), isNotNull(evaluationRequests.sport), inArray(organizations.id, organizationsWithSessions())));
+    // The link of an invitation works only on its own page
+    .where(and(eq(evaluationRequests.confirmTokenHash, hashToken(token)), eq(evaluationRequests.invitation, false), inArray(organizations.id, organizationsWithSessions())));
   if (!row) throw notFound();
   const { status, createdAt, holdUntil } = row.request;
   if (status === "declined" || status === "expired" || (holdUntil && holdUntil <= new Date()) || (status === "unconfirmed" && linkExpired(createdAt))) throw notFound();
@@ -259,9 +261,16 @@ export function decline(tx: Transaction, which: SQL | undefined): Promise<Declin
     .returning({ id: evaluationRequests.id, contactEmail });
 }
 
-/** The session is cancelled. Unconfirmed requests and invitations nobody accepted are deleted: their address is not proven. */
+/** The link stops working, and nobody is told. The row stays until the link would have ended, for the limit of emails to one mailbox. */
+export async function withdrawInvitations(tx: Transaction, which: SQL): Promise<void> {
+  const now = new Date();
+  await tx.update(evaluationRequests).set({ status: "declined", closedAt: now, updatedAt: now }).where(and(which, eq(evaluationRequests.status, "invited")));
+}
+
+/** The session is cancelled. Unconfirmed requests and open invitations end without an email: their address is not proven. */
 export async function declineRequests(tx: Transaction, sessionId: string): Promise<Declined[]> {
-  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), inArray(evaluationRequests.status, ["unconfirmed", "invited"])));
+  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.status, "unconfirmed")));
+  await withdrawInvitations(tx, eq(evaluationRequests.sessionId, sessionId));
   return decline(tx, eq(evaluationRequests.sessionId, sessionId));
 }
 
@@ -333,7 +342,11 @@ export async function cleanUpEvaluationRequests(): Promise<void> {
   );
   await db.update(evaluationRequests).set({ status: "expired", holdUntil: null, closedAt: now, updatedAt: now })
     .where(and(open(), or(ofSessionsBefore(now), and(eq(evaluationRequests.status, "awaiting_consent"), lte(evaluationRequests.holdUntil, now), noConsentPossible))));
-  await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "invited"), lte(evaluationRequests.createdAt, ago(KEEP_CLOSED))));
+  await db.delete(evaluationRequests).where(and(
+    eq(evaluationRequests.status, "invited"), or(lte(evaluationRequests.createdAt, ago(EVALUATION_INVITE_HOURS * HOUR + KEEP_UNANSWERED)), ofSessionsBefore(ago(KEEP_UNANSWERED))),
+  ));
+  // Withdrawn: no longer counted
+  await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "declined"), isNull(evaluationRequests.confirmedAt), lte(evaluationRequests.createdAt, ago(EVALUATION_INVITE_HOURS * HOUR))));
   // Only declined and expired requests have closed_at
   await db.delete(evaluationRequests).where(lte(evaluationRequests.closedAt, ago(KEEP_CLOSED)));
   // The athlete's profile has what is still needed. Its address then needs another proof (verified-address.ts).
