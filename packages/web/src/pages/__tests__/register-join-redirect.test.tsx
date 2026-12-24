@@ -8,6 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import Register from '../register';
+import { getPendingJoinCode, savePendingJoinCode } from '@/lib/pending-join-code';
 
 vi.mock('wouter', () => ({ useLocation: () => ['/register', vi.fn()] }));
 vi.mock('@/components/auth/oauth-buttons', () => ({ OAuthButtons: () => null }));
@@ -51,11 +52,13 @@ describe('Register page — join link signup', () => {
   const pending = { status: 'pending', organizationName: 'Big Time Athletes' };
 
   it('sends the code from ?redirect with the registration and makes no second call', async () => {
+    savePendingJoinCode('JOINBTA');
     const body = await registerWith('?redirect=/join/JOINBTA', { success: true, join: { ...pending, status: 'approved' } });
     expect(body.joinCode).toBe('JOINBTA');
     expect(await screen.findByText(/you've joined big time athletes/i)).toBeInTheDocument();
     const urls = fetchMock.mock.calls.map(([url]) => url as string).filter((url) => !url.startsWith('/api/auth/check-'));
     expect(urls).toEqual(['/api/auth/register']);
+    expect(getPendingJoinCode()).toBeNull(); // used: the next sign-in must not ask again
   });
 
   it('says the request is pending when the org needs approval', async () => {

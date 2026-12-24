@@ -1,10 +1,11 @@
-/** Requests membership for a user who signed up from a /join/CODE link. Never throws: the account must survive a bad code. */
+/** Requests membership for a user who signed up (by email or Google) from a /join/CODE link. Never throws: the account must survive a bad code. */
 
 import { storage } from '../storage';
 import { coppaStatusAllowsJoining } from '@shared/coppa-utils';
 
 export type JoinByCodeResult =
   | {
+      requestId: string;
       status: 'approved' | 'pending';
       organizationName: string;
       /** The request is hidden from staff until a parent consents. Takes priority over awaitingEmailVerification. */
@@ -64,6 +65,7 @@ export async function requestMembershipByJoinCode(params: {
     }
 
     return {
+      requestId: request.id,
       status: request.status === 'approved' ? 'approved' : 'pending',
       organizationName: org.name,
       ...(awaitingParentalConsent && { awaitingParentalConsent: true as const }),

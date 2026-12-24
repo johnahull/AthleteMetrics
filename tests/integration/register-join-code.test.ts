@@ -1,5 +1,5 @@
 /**
- * Integration tests — signing up with a join code (POST /api/auth/register { joinCode }).
+ * Integration tests — signing up with a join code (POST /api/auth/register and /api/profile/complete { joinCode }).
  *
  * The server creates the membership request at registration, so an under-13 athlete (who gets no session) keeps
  * the join link through parental consent. Until consent the row is hidden from staff; it is cancelled on denial or
@@ -156,7 +156,7 @@ describe('under-13 signup with a join code', () => {
     expect(res.status).toBe(201);
     expect(res.body.requiresParentalConsent).toBe(true);
     expect(res.body.join).toEqual({
-      status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true,
+      requestId: expect.any(String), status: 'pending', organizationName: autoOrg.name, awaitingParentalConsent: true,
     });
     const [row] = await requestsOf(user.id);
     expect(row).toMatchObject({ status: 'pending', organizationId: autoOrg.id, discoveryMethod: 'direct_link' });
@@ -451,7 +451,7 @@ describe('13+ signup with a join code', () => {
     const { res, user } = await register(16, { joinCode: autoOrg.joinCode!.toLowerCase() });
     expect(res.status).toBe(201);
     expect(res.body.join).toEqual({
-      status: 'pending', organizationName: autoOrg.name, awaitingEmailVerification: true,
+      requestId: expect.any(String), status: 'pending', organizationName: autoOrg.name, awaitingEmailVerification: true,
     });
 
     const { token } = await storage.createEmailVerificationToken(user.id, user.emails![0]);
@@ -462,7 +462,7 @@ describe('13+ signup with a join code', () => {
 
   it('manual org: pending with no "awaiting" flag', async () => {
     const { res } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
   });
 
   it('without a code there is no join result and no request', async () => {
@@ -504,8 +504,82 @@ describe('a bad code never fails account creation', () => {
       return real(log);
     });
     const { res, user } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
     expect(await requestsOf(user.id)).toHaveLength(1);
+  });
+});
+
+describe('completing a profile (first Google sign-in) with a join code', () => {
+  /** Signed in with no birthdate, like a new OAuth user */
+  const signedInWithoutDob = async () => {
+    const username = `${PREFIX}${run}_${++counter}`;
+    const [user] = await db.insert(users).values({
+      username, firstName: 'Join', lastName: 'Google', fullName: 'Join Google', emails: [`${username}@example.com`],
+      password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS), isEmailVerified: true,
+    }).returning();
+    const agent = request.agent(app);
+    expect((await agent.post('/api/auth/login').send({ username, password: PASSWORD })).status).toBe(200);
+    const complete = (age: number, extra: Record<string, unknown> = {}) => agent.post('/api/profile/complete').send({
+      birthDate: exactlyAge(age), ...(age < 13 && { parentEmail: `parent_${username}@example.com` }), ...extra,
+    });
+    return { user, agent, complete };
+  };
+
+  it('under 13: hidden request named in the consent email, membership after consent', async () => {
+    const { user, complete } = await signedInWithoutDob();
+    const res = await complete(10, { joinCode: autoOrg.joinCode });
+
+    expect(res.status).toBe(200);
+    expect(res.body.requiresParentalConsent).toBe(true);
+    expect(res.body.join).toMatchObject({ organizationName: autoOrg.name, awaitingParentalConsent: true });
+    expect(emailMocks.sendParentalConsentRequest.mock.lastCall![1].joinRequests)
+      .toEqual([{ organizationName: autoOrg.name, autoApprove: true }]);
+    expect(await coachList(autoOrg.id)).not.toContain(user.id);
+
+    expect((await confirm(user.id)).success).toBe(true);
+    expect((await membershipOf(user.id, autoOrg.id))?.role).toBe('athlete');
+  });
+
+  it('under 13: a failed consent request removes this request and keeps an older one', async () => {
+    const { user, complete } = await signedInWithoutDob();
+    const older = await storage.createMembershipRequest({ userId: user.id, organizationId: manualOrg.id });
+    vi.spyOn(coppaService, 'initiateConsent').mockResolvedValueOnce({ success: false, error: 'x' });
+
+    expect((await complete(10, { joinCode: autoOrg.joinCode })).status).toBe(500);
+    expect((await requestsOf(user.id)).map((r) => r.id)).toEqual([older.id]);
+
+    // the child can retry with the same code
+    expect((await complete(10, { joinCode: autoOrg.joinCode })).body.join.organizationName).toBe(autoOrg.name);
+  });
+
+  it.each([
+    ['malformed', () => ({ a: 1 }), undefined],
+    ['too long', () => 'X'.repeat(21), undefined],
+    ['unknown', () => 'NOSUCHCODE', { error: 'Organization not found or join code is invalid' }],
+    ['closed', () => closedOrg.joinCode, { error: 'Organization does not accept membership requests' }],
+  ])('under 13: a %s code does not stop the profile', async (_label, code, join) => {
+    const { user, complete } = await signedInWithoutDob();
+    const res = await complete(10, { joinCode: code() });
+    expect(res.status).toBe(200);
+    expect(res.body.requiresParentalConsent).toBe(true);
+    expect(res.body.join).toEqual(join);
+    expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+
+  it('13+: nothing is requested, because the user confirms on the join page', async () => {
+    const { user, complete } = await signedInWithoutDob();
+    const res = await complete(16, { joinCode: autoOrg.joinCode });
+    expect(res.body).toEqual({ success: true });
+    expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+
+  it('an incomplete profile can read the organization behind the code, but not request membership directly', async () => {
+    const { agent } = await signedInWithoutDob();
+    const org = await agent.get(`/api/organizations/join/${autoOrg.joinCode}`);
+    expect(org.status).toBe(200);
+    expect(org.body.organization.name).toBe(autoOrg.name);
+    const direct = await agent.post('/api/membership-requests').send({ organizationId: autoOrg.id });
+    expect(direct.body.code).toBe('profile_incomplete');
   });
 });
 
@@ -518,7 +592,7 @@ describe('storage edge cases', () => {
       return created;
     });
     const { res } = await register(30, { joinCode: manualOrg.joinCode });
-    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+    expect(res.body.join).toEqual({ requestId: expect.any(String), status: 'pending', organizationName: manualOrg.name });
   });
 
   it('losing a race on the unique index gives the "already pending" message', async () => {
