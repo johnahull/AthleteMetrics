@@ -29,9 +29,11 @@ vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedVa
 import { registerRoutes } from '../../packages/api/routes';
 import { coppaService } from '../../packages/api/services/coppa-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 import { REPORT_RUN_MEDIA_CAP, loadReportRunMedia } from '../../packages/api/services/report-run-media';
 
 let app: Express;
+const extraUserIds: string[] = [];
 let testOrg: any;
 let otherOrg: any;
 let testCoach: any;
@@ -74,6 +76,7 @@ afterEach(async () => {
   await db.delete(users).where(eq(users.id, testCoach.id));
   await db.delete(organizations).where(eq(organizations.id, testOrg.id));
   await db.delete(organizations).where(eq(organizations.id, otherOrg.id));
+  await purgeTestRows({ userIds: extraUserIds.splice(0) });
 });
 
 const config = (extra: Record<string, any> = {}) => ({
@@ -263,6 +266,7 @@ describe('public snapshots carry video links, never kinograms', () => {
       { username: `rmadmin_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Admin', fullName: 'RM Admin', isSiteAdmin: true },
       { username: `rmtarget_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Target', fullName: 'RM Target', isMinor: true },
     ]).returning();
+    extraUserIds.push(admin.id, target.id);
     await db.insert(userOrganizations).values({ userId: target.id, organizationId: testOrg.id, role: 'athlete' });
     await new ProfileMergeService().mergeProfiles(testOrg.id, testAthlete.id, target.id, admin.id);
     expect(await openLinkStatus(snapshot.publicToken)).toBe(403);
