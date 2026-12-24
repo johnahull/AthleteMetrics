@@ -63,6 +63,10 @@ registerRoute(
 // (the first matching route wins, so this must be registered before the generic /api/ route below).
 registerRoute(/\/api\/membership-requests\//i, new NetworkOnly());
 
+// Google and Apple sign-in: the start redirect holds a one-time state, so a cached copy makes the sign-in fail, and the
+// callback URL holds the authorization code (same ordering rule as above).
+registerRoute(/\/api\/auth\/(google|apple)/i, new NetworkOnly());
+
 // Network-first for API requests
 registerRoute(
   /\/api\/.*/i,

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Google and Apple sign-in are protected against login CSRF: a callback is accepted only in the browser that started the sign-in (#940).
+
+### Fixed
+- The service worker no longer caches the Google and Apple sign-in redirects, which could send a user to the provider with an old state (#940).
+
 ### Changed
 - Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
 - Starting parental consent, or a parent denying or revoking it, now makes the athlete's existing individual-report public links sign-in only.

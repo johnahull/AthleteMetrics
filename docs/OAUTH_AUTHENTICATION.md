@@ -502,6 +502,8 @@ const oauthLimiter = rateLimit({
 
 **Account linking**: linking starts inside the callback, so it is covered by the same check. The emailed link (`/api/auth/link-account/:token`) needs no state: the token proves access to the mailbox, the link may be opened on another device, and it does not sign anyone in.
 
+**Service worker**: `packages/web/src/sw.ts` never caches `/api/auth/google*` and `/api/auth/apple*`. A cached start redirect would carry an old state, and the callback would be refused.
+
 **Limits**: the sign-in must start on the host in `APP_URL`, because the cookie belongs to one host. If a user starts two sign-ins with the same provider in two tabs, only the last one completes.
 
 ### 4. URL Sanitization
