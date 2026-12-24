@@ -52,11 +52,19 @@ const viewAthlete = (viewerId: string, { id, name }: { id: string; name: string 
 const familyOrder = (a: FamilyAthlete, b: FamilyAthlete) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 const when = (s: SessionRow) => ({ sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone });
 
+/** Of a session that is still ahead */
+export function bookingAvailability(bookingMode: SessionRow["bookingMode"], full: boolean) {
+  switch (bookingMode) {
+    case "open": return full ? "full" : "open";
+    case "request": return full ? "unavailable" : "request";
+    case "coach_assigned": return "coach_placement";
+  }
+}
+
 function availabilityOf(session: SessionRow, full: boolean): SessionAvailability {
   if (session.status === "cancelled") return "cancelled";
   if (session.startsAt <= new Date()) return "started";
-  if (session.bookingMode !== "open") return "coach_placement";
-  return full ? "full" : "open";
+  return bookingAvailability(session.bookingMode, full);
 }
 
 /** Sessions the family may see: published and not hidden, or one of theirs is or was on it (S7, M5) */

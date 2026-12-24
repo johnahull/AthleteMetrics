@@ -14,7 +14,7 @@ import { AVAILABILITY } from "./my-sessions-schedule";
 const FIRST = 30;
 const signInTo = (path: string) => `/login?redirect=${encodeURIComponent(path)}`;
 
-function SessionRow({ session: s, messageFull, signedIn }: { session: PublicScheduleSession; messageFull: string; signedIn: boolean }) {
+function SessionRow({ session: s, slug, messageFull, signedIn }: { session: PublicScheduleSession; slug: string; messageFull: string; signedIn: boolean }) {
   const path = `/my-sessions/${s.id}`;
   return (
     <li className="space-y-1 rounded-lg border bg-white p-4">
@@ -23,7 +23,10 @@ function SessionRow({ session: s, messageFull, signedIn }: { session: PublicSche
       {s.focus && <p className="break-words text-sm">{s.focus}</p>}
       <p className="break-words text-sm text-muted-foreground">{s.area}</p>
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <Badge variant={s.availability === "full" ? "secondary" : "outline"}>{AVAILABILITY[s.availability]}</Badge>
+        <Badge variant={s.availability === "full" || s.availability === "unavailable" ? "secondary" : "outline"}>{s.availability === "request" ? "Open" : AVAILABILITY[s.availability]}</Badge>
+        {s.availability === "request" && (
+          <Button asChild className="h-11"><Link href={`/schedule/${slug}/request/${s.id}`}>Request<span className="sr-only"> {s.name}</span></Link></Button>
+        )}
         {s.availability === "open" && (
           <Button asChild className="h-11">
             <Link href={signedIn ? path : signInTo(path)}>{signedIn ? "Book" : "Sign in to book"}<span className="sr-only"> {s.name}</span></Link>
@@ -81,7 +84,7 @@ export default function PublicSchedule() {
         <section key={date} className="mb-6">
           <h2 className="mb-2 text-base font-semibold">{day(date, "EEEE, MMMM d")}</h2>
           <ul className="space-y-2">
-            {sessions.filter((s) => s.sessionDate === date).map((s) => <SessionRow key={s.id} session={s} messageFull={org.messageFull} signedIn={!!user} />)}
+            {sessions.filter((s) => s.sessionDate === date).map((s) => <SessionRow key={s.id} session={s} slug={slug} messageFull={org.messageFull} signedIn={!!user} />)}
           </ul>
         </section>
       ))}

@@ -39,7 +39,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0198: against a disposable DB (r
 
   const shape = async (tx: any) => ({
     columns: [...(await tx`SELECT column_name, data_type, character_maximum_length, is_nullable, column_default
-      FROM information_schema.columns WHERE table_name = 'session_settings' ORDER BY ordinal_position`)],
+      FROM information_schema.columns WHERE table_name = 'session_settings' ORDER BY column_name`)],
     constraints: [...(await tx`SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint
       WHERE conrelid = to_regclass('session_settings') AND contype IN ('p', 'u', 'c', 'f') ORDER BY contype, conname`)]
       // db:push and Postgres name the primary key and the foreign key differently; the definition is what counts
@@ -56,6 +56,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0198: against a disposable DB (r
         expect((await shape(tx)).columns).toEqual([]);
         await tx.unsafe(UP);
         await tx.unsafe(UP);
+        await tx.unsafe(read('0204_add_evaluation_requests.sql')); // adds columns to session_settings
         expect(await shape(tx)).toEqual(pushed);
         throw ROLLBACK;
       });

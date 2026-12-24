@@ -4,17 +4,34 @@
  * Every table in schema/tables/training-sessions.ts with an athlete_id must be handled in all three functions.
  */
 
-import { and, eq, getTableName, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableName, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
-  athleteSafetyInfo, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
+  athleteSafetyInfo, evaluationRequests, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
   sessionSeries, sessionStandingSpots, trainingPrograms, trainingSessions, waiverRecords,
 } from '@shared/schema/tables/training-sessions';
 import { users } from '@shared/schema/tables/core';
 import { endFutureBookings } from './session-booking-service';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * The athlete's evaluation requests. One from before the account names no athlete: it is theirs when it came from an
+ * address of the athlete or a parent, and has the athlete's first name or birth date (siblings share the address).
+ */
+const requestsOf = (athleteId: string) => or(
+  eq(evaluationRequests.athleteId, athleteId),
+  and(
+    isNull(evaluationRequests.athleteId),
+    sql`${evaluationRequests.contactEmail} IN (
+      SELECT lower(trim(e)) FROM users f, unnest(array_append(f.emails, f.parent_email)) e
+      WHERE f.id = ${athleteId} OR f.id IN (SELECT parent_user_id FROM parent_athlete_links WHERE athlete_user_id = ${athleteId})
+      UNION SELECT lower(trim(parent_email)) FROM parent_athlete_links WHERE athlete_user_id = ${athleteId})`,
+    sql`EXISTS (SELECT 1 FROM users a WHERE a.id = ${athleteId}
+      AND (lower(trim(a.first_name)) = lower(trim(${evaluationRequests.athleteFirstName})) OR a.birth_date = ${evaluationRequests.birthDate}))`,
+  ),
+);
 
 /**
  * Requirement V5, provisional: a deletion request deletes everything, attendance and waiver records included. Whether
@@ -31,6 +48,8 @@ export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promi
     const deleted = await tx.delete(table).where(eq(table.athleteId, athleteId)).returning({ id: table.id });
     if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
   }
+  const requests = await tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
+  if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);
   return categories;
 }
 
@@ -106,8 +125,32 @@ export async function exportAthleteSessionData(athleteId: string) {
     .from(sessionEmailOutbox)
     .where(eq(sessionEmailOutbox.athleteId, athleteId));
 
+  const requests = await db.select({
+    id: evaluationRequests.id,
+    organizationId: evaluationRequests.organizationId,
+    sessionName: trainingSessions.name,
+    sessionDate: trainingSessions.sessionDate,
+    status: evaluationRequests.status,
+    parentFirstName: evaluationRequests.parentFirstName,
+    parentLastName: evaluationRequests.parentLastName,
+    contactEmail: evaluationRequests.contactEmail,
+    contactPhone: evaluationRequests.contactPhone,
+    athleteFirstName: evaluationRequests.athleteFirstName,
+    athleteLastName: evaluationRequests.athleteLastName,
+    birthDate: evaluationRequests.birthDate,
+    sport: evaluationRequests.sport,
+    injuryAnswer: evaluationRequests.injuryAnswer,
+    confirmedAt: evaluationRequests.confirmedAt,
+    closedAt: evaluationRequests.closedAt,
+    createdAt: evaluationRequests.createdAt,
+  })
+    .from(evaluationRequests)
+    .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
+    .where(requestsOf(athleteId));
+
   return {
     bookings,
+    evaluationRequests: requests,
     enrollments,
     weeklyTimes,
     history: await db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athleteId)),
@@ -248,7 +291,7 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
   }
 
   // Settings and safety info too: the delete above dropped only rows the target also had, not those of other organizations
-  for (const table of [sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionHistory, sessionEmailOutbox]) {
+  for (const table of [sessionAthleteSettings, athleteSafetyInfo, waiverRecords, sessionHistory, sessionEmailOutbox, evaluationRequests]) {
     await tx.update(table).set({ athleteId: targetId }).where(ofSource(table));
   }
   // The target keeps its consent status, and without consent there are no future bookings (B5)

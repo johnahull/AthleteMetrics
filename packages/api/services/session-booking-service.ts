@@ -49,6 +49,7 @@ function warningsFor(session: SessionRow, athlete: SessionAthlete, full: boolean
 /** Why a family cannot book this athlete on a published session they can see, or null. The schedule shows the same answer that booking gives. */
 export function familyRefusal(session: SessionRow, athlete: SessionAthlete, full: boolean): SessionRuleError | null {
   if (session.startsAt <= new Date()) return started();
+  if (session.bookingMode === "request") return new SessionRuleError(409, "Request this time on the public schedule.", "by_request");
   if (session.bookingMode !== "open") return new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
   const block = bookingBlock(athlete, session);
   if (block) return block === "wrong_age_group" ? new SessionRuleError(409, "This session is for a different age group.", block) : contactCoach();

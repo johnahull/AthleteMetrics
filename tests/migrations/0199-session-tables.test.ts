@@ -20,8 +20,8 @@ const TABLES = [
   'training_sessions', 'session_bookings', 'session_history', 'session_athlete_settings', 'athlete_safety_info',
   'waiver_records', 'session_email_outbox',
 ];
-// References session_bookings and session_email_outbox, so it goes first
-const LATER_DOWN = '0201_add_session_cancel_tokens_down.sql';
+// Their tables reference the ones of 0199, so they go first
+const LATER_DOWN = ['0204_add_evaluation_requests_down.sql', '0201_add_session_cancel_tokens_down.sql'];
 // Drizzle cannot declare an exclusion constraint; the migration and scripts/apply-cascade-triggers.sh create it
 const OVERLAP = 'program_enrollments_no_overlap';
 
@@ -69,14 +69,16 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
     await rolledBack(async (tx) => {
       const declared = await catalog(tx);
       expect(new Set(declared.columns.map((c: any) => c.table))).toEqual(new Set(TABLES));
-      await tx.unsafe(read(LATER_DOWN));
+      for (const f of LATER_DOWN) await tx.unsafe(read(f));
       await tx.unsafe(down);
       expect((await catalog(tx)).columns).toEqual([]);
       await tx.unsafe(up);
       await tx.unsafe(up);
       await tx.unsafe(read('0200_add_waiver_void.sql')); // adds columns to waiver_records
       await tx.unsafe(read('0203_add_location_map_link.sql')); // changes session_locations
+      await tx.unsafe(read('0204_add_evaluation_requests.sql')); // changes training_sessions
       expect(await catalog(tx)).toEqual(declared);
+      await tx.unsafe(read(LATER_DOWN[0]));
       await tx.unsafe(down);
       expect((await catalog(tx)).columns).toEqual([]);
     });
@@ -91,7 +93,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
     await rolledBack(async (tx) => {
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
-      await tx.unsafe(read(LATER_DOWN));
+      for (const f of LATER_DOWN) await tx.unsafe(read(f));
       await tx.unsafe(read(`${NAME}_down.sql`));
       expect([...await tx`SELECT 1 FROM manual_migrations WHERE migration_name = ${NAME}`]).toEqual([]);
     });
@@ -99,7 +101,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
 
   it('refuses overlapping enrollments of one athlete in one program, and allows a renewal or an early restart', async () => {
     await rolledBack(async (tx) => {
-      await tx.unsafe(read(LATER_DOWN));
+      for (const f of LATER_DOWN) await tx.unsafe(read(f));
       await tx.unsafe(read(`${NAME}_down.sql`));
       await tx.unsafe(read(`${NAME}.sql`));
       const [org, athlete, program, other] = Array.from({ length: 4 }, () => crypto.randomUUID());

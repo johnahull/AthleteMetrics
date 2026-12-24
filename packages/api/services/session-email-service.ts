@@ -152,7 +152,7 @@ export async function queueCoachEmails(tx: Transaction, organizationId: string, 
 
 // Content
 
-const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
+export const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
 
 /** Derived, not random: every try of an email has the same link, so no unsent ones stay valid and one that did arrive works */
 async function cancelLink(bookingId: string, emailId: string): Promise<string> {

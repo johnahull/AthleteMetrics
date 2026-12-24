@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import { CalendarClock, Copy, Loader2, Save } from "lucide-react";
 import {
-  SESSION_PHONE_MAX, SESSION_SLUG_MAX, SESSION_TEXT_MAX, SESSION_URL_MAX, sessionSettingsSchema,
+  SESSION_LONG_TEXT_MAX, SESSION_PHONE_MAX, SESSION_SLUG_MAX, SESSION_TEXT_MAX, SESSION_URL_MAX, sessionSettingsSchema,
   type SessionSettingsInput, type SessionSettingsView,
 } from "@shared/session-settings";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,6 +14,7 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
 import { publicScheduleUrl } from "@/lib/public-schedule-api";
@@ -49,8 +50,8 @@ function SwitchField({ control, name, label, description }: { control: FormContr
   );
 }
 
-function TextField({ control, name, label, description, maxLength, type = "text" }: {
-  control: FormControlType; name: TextName; label: string; description?: string; maxLength: number; type?: HTMLInputTypeAttribute;
+function TextField({ control, name, label, description, maxLength, type = "text", multiline }: {
+  control: FormControlType; name: TextName; label: string; description?: string; maxLength: number; type?: HTMLInputTypeAttribute; multiline?: boolean;
 }) {
   return (
     <FormField
@@ -60,7 +61,9 @@ function TextField({ control, name, label, description, maxLength, type = "text"
         <FormItem>
           <FormLabel>{label}</FormLabel>
           <FormControl>
-            <Input {...field} value={field.value ?? ""} type={type} maxLength={maxLength} />
+            {multiline
+              ? <Textarea {...field} value={field.value ?? ""} maxLength={maxLength} />
+              : <Input {...field} value={field.value ?? ""} type={type} maxLength={maxLength} />}
           </FormControl>
           {description && <FormDescription>{description}</FormDescription>}
           <FormMessage />
@@ -178,6 +181,15 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
             <TextField control={control} name="evaluationUrl" label="Evaluation link" type="url" maxLength={SESSION_URL_MAX} description="Where new visitors go to start." />
             <TextField control={control} name="messageFull" label="When a session is full" maxLength={SESSION_TEXT_MAX} />
             <TextField control={control} name="messageEmpty" label="When nothing is scheduled" maxLength={SESSION_TEXT_MAX} />
+          </fieldset>
+
+          <fieldset className="space-y-4">
+            <legend className="text-base font-semibold">Evaluation requests</legend>
+            <p className="text-sm text-muted-foreground">For sessions that new families book by request on the public page.</p>
+            <TextField control={control} name="messageAfterRequest" label="Message after a request" multiline maxLength={SESSION_LONG_TEXT_MAX} description="The family sees this, and gets it by email, after they confirm the request. For example, ask them to fill in your application." />
+            <TextField control={control} name="afterRequestUrl" label="Link after a request" type="url" maxLength={SESSION_URL_MAX} />
+            <TextField control={control} name="messageAfterApproval" label="Message after approval" multiline maxLength={SESSION_LONG_TEXT_MAX} description="Only for families whose request you approved." />
+            <TextField control={control} name="paymentUrl" label="Payment link" type="url" maxLength={SESSION_URL_MAX} description="Goes with the message after approval. It is never on the public page." />
           </fieldset>
 
           <fieldset className="space-y-4">

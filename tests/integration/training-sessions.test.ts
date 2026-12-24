@@ -308,6 +308,13 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     expect(await made({ hidden: true, bookingMode: 'coach_assigned' })).toMatchObject({ hidden: true, bookingMode: 'coach_assigned' });
   });
 
+  it('evaluation slots families request: published weekly, never hidden', async () => {
+    const res = await create({ bookingMode: 'request', spots: 1, endTime: '18:05', weeks: 2 });
+    expect([res.status, res.body.map((s: any) => [s.bookingMode, s.sessionDate])]).toEqual([201, [['request', '2027-01-05'], ['request', '2027-01-12']]]);
+    expect((await create({ bookingMode: 'request', hidden: true })).status).toBe(400);
+    expect((await edit(await made(), { bookingMode: 'request' })).body.bookingMode).toBe('request');
+  });
+
   it('refuses a session that has already ended, and writes no copy of it', async () => {
     const res = await create({ ...ENDED, weeks: 3 });
     expect(res.status).toBe(400);

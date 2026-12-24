@@ -102,6 +102,17 @@ describe("new session", () => {
     await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ bookingMode: "open", hidden: false })));
   });
 
+  it("an evaluation slot is booked by request, and choosing it clears hidden", async () => {
+    await renderForm();
+    await fill();
+    await userEvent.click(screen.getByRole("radio", { name: /coach-assigned/i }));
+    await userEvent.click(screen.getByRole("switch", { name: /hide/i }));
+    await userEvent.click(screen.getByRole("radio", { name: /by request/i }));
+    expect(screen.getByText(/65 minutes and 1 spot/i)).toBeInTheDocument();
+    await click("Publish");
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ bookingMode: "request", hidden: false })));
+  });
+
   it("warns against school and team names, which would be public", async () => {
     await renderForm();
     expect(screen.getByText(/leave out school and team names/i)).toBeInTheDocument();

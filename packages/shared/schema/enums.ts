@@ -165,7 +165,10 @@ export type WaiverSubmissionStatus = (typeof waiverSubmissionStatusEnum)[number]
  * Session schedule and programs (AM-FEAT-038); each list is also a CHECK in the database (migration 0199)
  */
 export const sessionAgeGroupEnum = ['youth', 'adult'] as const;
-export const sessionBookingModeEnum = ['open', 'coach_assigned'] as const;
+export const sessionBookingModeEnum = ['open', 'coach_assigned', 'request'] as const;
+/** unconfirmed: the family has not opened the emailed link yet. From requested on, the coach answers. */
+export const evaluationRequestStatusEnum = ['unconfirmed', 'requested', 'awaiting_payment', 'awaiting_consent', 'booked', 'declined', 'expired'] as const;
+export const injuryAnswerEnum = ['yes', 'no', 'not_sure'] as const;
 export const trainingSessionStatusEnum = ['draft', 'published', 'cancelled'] as const;
 export const trainingProgramStatusEnum = ['draft', 'published', 'retired'] as const;
 export const bookingStatusEnum = ['active', 'ended'] as const;

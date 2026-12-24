@@ -85,6 +85,23 @@ describe("SessionSettingsCard", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Session settings saved" })));
   });
 
+  it("saves what a family is shown after an evaluation request and after the approval", async () => {
+    renderCard();
+    await screen.findByRole("switch", { name: "Sessions" });
+    type(/message after a request/i, "Line one\nLine two");
+    type(/link after a request/i, "https://example.com/form");
+    type(/message after approval/i, "Pay to keep the time.");
+    type(/payment link/i, "buy.example.com");
+    save();
+    expect(await screen.findByText(/paste the full link/i)).toBeInTheDocument();
+    expect(api.put).not.toHaveBeenCalled();
+    type(/payment link/i, "https://example.com/pay");
+    save();
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      messageAfterRequest: "Line one\nLine two", afterRequestUrl: "https://example.com/form", messageAfterApproval: "Pay to keep the time.", paymentUrl: "https://example.com/pay",
+    })));
+  });
+
   it("shows the error next to the field and does not save", async () => {
     renderCard();
     await screen.findByRole("switch", { name: "Sessions" });

@@ -7,6 +7,8 @@ export const SESSION_SLUG_MAX = 60;
 export const SESSION_TEXT_MAX = 200;
 export const SESSION_PHONE_MAX = 30;
 export const SESSION_URL_MAX = 2000;
+/** The messages of an evaluation request: a few sentences, with line breaks */
+export const SESSION_LONG_TEXT_MAX = 1000;
 
 export const SESSION_MESSAGE_DEFAULTS = {
   messageNewVisitor: "Not training with us yet? Start with an evaluation.",
@@ -44,6 +46,17 @@ export const optionalText = (max: number, isValid: (value: string) => boolean = 
 
 export const isPhoneNumber = (v: string) => /^[+(]?\d[\d\s().-]*$/.test(v) && v.replace(/\D/g, "").length >= 7;
 
+/** Not with a user name: "https://google.com@example.com" opens example.com */
+const isPlainWebLink = (value: string) => {
+  if (!isHttpUrl(value)) return false;
+  const { username, password } = new URL(value);
+  return !username && !password;
+};
+
+/** A link that goes into an email. Stored as the browser reads it: no spaces or quotes. */
+export const emailLink = optionalText(SESSION_URL_MAX, isPlainWebLink, "Paste the full link. It starts with https://")
+  .transform((v) => v && new URL(v).href).pipe(z.string().max(SESSION_URL_MAX).nullable());
+
 const link = optionalText(SESSION_URL_MAX, isHttpUrl, "Enter a full link that starts with http:// or https://");
 const message = z.string().transform(stripControlChars).pipe(z.string().min(1, "Enter a message").max(SESSION_TEXT_MAX));
 
@@ -62,6 +75,10 @@ export const sessionSettingsSchema = z.object({
   messageFull: message,
   messageEmpty: message,
   evaluationUrl: link,
+  messageAfterRequest: optionalText(SESSION_LONG_TEXT_MAX),
+  afterRequestUrl: emailLink,
+  messageAfterApproval: optionalText(SESSION_LONG_TEXT_MAX),
+  paymentUrl: emailLink,
   waiverUrl: link,
   waiverRequired: z.boolean(),
 }).strict().superRefine((v, ctx) => {
@@ -82,6 +99,10 @@ export const DEFAULT_SESSION_SETTINGS: SessionSettingsInput = {
   introSentence: null,
   ...SESSION_MESSAGE_DEFAULTS,
   evaluationUrl: null,
+  messageAfterRequest: null,
+  afterRequestUrl: null,
+  messageAfterApproval: null,
+  paymentUrl: null,
   waiverUrl: null,
   waiverRequired: false,
 };

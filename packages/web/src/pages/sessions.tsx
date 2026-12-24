@@ -21,6 +21,7 @@ function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZ
     !cancelled && s.bookedCount >= s.spots && "Full",
     s.ageGroup === "youth" ? "Youth" : "Adult",
     s.bookingMode === "coach_assigned" && "Coach-assigned",
+    s.bookingMode === "request" && "By request",
     s.hidden && "Hidden",
   ].filter((label): label is string => !!label);
 

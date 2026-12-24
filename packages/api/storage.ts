@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import {
-  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox,
+  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, evaluationRequests, sessionEmailOutbox,
   siteMetrics, organizationMetrics,
   siteBenchmarks, customBenchmarks, organizationBenchmarks,
   siteSettings, reports,
@@ -909,6 +909,7 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
       // Emergency contact likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
       await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
+      await tx.delete(evaluationRequests).where(eq(evaluationRequests.athleteId, id)); // holds an injury answer
       await endFutureBookings(tx, id, "left_organization");
       await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt))); // also those just queued
 

@@ -18,6 +18,7 @@ import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { declineRequests, hasWaitingRequests, sendCancelledEmails } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
@@ -225,13 +226,17 @@ export async function updateSession(id: string, actorId: string, { publish, upda
     if (before.updatedAt.getTime() !== Date.parse(updatedAt)) {
       throw new SessionRuleError(409, "Someone else changed this session. Reload the page to see their changes, then make yours again.", "stale");
     }
-    if (before.programId && input.bookingMode === "open") throw new SessionRuleError(409, "A program session is always coach-assigned.");
+    if (before.programId && input.bookingMode !== "coach_assigned") throw new SessionRuleError(409, "A program session is always coach-assigned.");
     if (input.ageGroup !== before.ageGroup && (before.programId || (await wasEverBooked(tx, id)))) {
       throw new SessionRuleError(409, before.programId ? "The program sets youth or adult." : "Youth or adult cannot change once an athlete was booked.");
     }
     if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
 
     const moved = input.sessionDate !== before.sessionDate || input.startTime !== hhmm(before.startTime) || input.endTime !== hhmm(before.endTime);
+    // The families asked for this time and place
+    if ((moved || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
+      throw new SessionRuleError(409, "Families requested this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
+    }
     // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
     const timeZone = moved ? await organizationTimeZone(tx, before.organizationId) : before.timeZone;
     const next = { ...input, timeZone, status: publish ? "published" as const : before.status };
@@ -260,15 +265,17 @@ export async function cancelLocked(tx: Transaction, { id, organizationId, status
 
 /** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. note: the coach's line in the email (E4). */
 export async function cancelSession(id: string, actorId: string, note?: string | null): Promise<CoachSessionView> {
-  return db.transaction(async (tx) => {
+  const { view, declined } = await db.transaction(async (tx) => {
     const before = await lockSession(tx, id);
     requireOpenForChanges(before);
     const ended = await cancelLocked(tx, before, actorId);
     if (before.status === "published") {
       await queueFamilyEmails(tx, "cancelled", before.organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
     }
-    return getSession(id, tx);
+    return { declined: await declineRequests(tx, id), view: await getSession(id, tx) };
   });
+  void sendCancelledEmails(id, declined, note);
+  return view;
 }
 
 /** Only a session nobody was ever booked on (M6); a program date is cancelled instead */
@@ -277,6 +284,7 @@ export async function deleteSession(id: string, actorId: string): Promise<void> 
     const before = await lockSession(tx, id);
     if (before.programId) throw new SessionRuleError(409, "A program session cannot be deleted. Cancel it instead.");
     if (await wasEverBooked(tx, id)) throw new SessionRuleError(409, "An athlete was booked on this session, so it cannot be deleted. Cancel it instead.");
+    if (await hasWaitingRequests(tx, id)) throw new SessionRuleError(409, "Families requested this session, so it cannot be deleted. Cancel it instead.", "has_requests");
     await tx.delete(trainingSessions).where(eq(trainingSessions.id, id));
     await record(tx, { organizationId: before.organizationId, entityType: "session", entityId: id, action: "deleted", earlierValues: before, actorId });
   });

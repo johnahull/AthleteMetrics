@@ -107,8 +107,10 @@ export function SessionForm({ organizationId, session, onSaved }: {
             options={[
               { value: "open", label: "Open: cleared athletes book themselves", disabled: !!session?.programId },
               { value: "coach_assigned", label: "Coach-assigned: only coaches add athletes" },
+              { value: "request", label: "By request: new families ask for an evaluation on the public page", disabled: !!session?.programId },
             ]}
-            onChange={(value) => { if (value === "open") form.setValue("hidden", false); }}
+            description={bookingMode === "request" && "An evaluation usually needs 65 minutes and 1 spot."}
+            onChange={(value) => { if (value !== "coach_assigned") form.setValue("hidden", false); }}
           />
           {bookingMode === "coach_assigned" && (
             <FormField control={control} name="hidden" render={({ field }) => (

@@ -41,6 +41,11 @@ describe("session input", () => {
     expect(problems({ hidden: true, bookingMode: "coach_assigned" })).toEqual([]);
   });
 
+  it("a session can be booked by request, but then it cannot be hidden", () => {
+    expect(problems({ bookingMode: "request" })).toEqual([]);
+    expect(problems({ hidden: true, bookingMode: "request" })).toContain("hidden");
+  });
+
   it("an edit takes no weekly copies and needs the time of the last save", () => {
     const { weeks, ...edit } = valid;
     expect(sessionUpdateSchema.safeParse({ ...edit, updatedAt: "2027-01-01T00:00:00.000Z" }).success).toBe(true);

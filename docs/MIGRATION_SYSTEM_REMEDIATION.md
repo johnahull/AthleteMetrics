@@ -80,6 +80,8 @@
 > 0202 (`account_linking_tokens.provider_email_verified`: whether Google or Apple vouched for the address, AM-FEAT-038 PR 8; default false; idempotent; `_down` drops the column) is provisional: renumber at merge if another branch lands 0202 first (file, `_down`, test `0202-linking-token-email-verified`, tracking row, this line).
 >
 > 0203 (`session_locations.map_url`, `address` optional, CHECK `session_locations_address_or_map`: at least one of them, AM-FEAT-038; idempotent; `_down` copies the link into an empty address, then drops the column, so the link of a location with both is lost) is provisional: renumber at merge if another branch lands 0203 first (file, `_down`, tests `0199-session-tables` and `0203-location-map-link`, tracking row, this line). Needs 0199.
+>
+> 0204 (`evaluation_requests`, booking mode `request`, and `session_settings.message_after_request`, `after_request_url`, `message_after_approval`, `payment_url`, AM-FEAT-038; CASCADE on organization, session and athlete delete; idempotent; `_down` drops the table and the columns and makes request sessions coach-assigned; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0204 first (file, `_down`, tests `0198-session-settings`, `0199-session-tables` and `0204-evaluation-requests`, tracking row, this line). Needs 0198 and 0199.
 
 ## Current State (2025-10-30)
 

@@ -14,7 +14,7 @@ export interface PublicScheduleSession {
   endTime: string;
   timeZone: string;
   area: string;
-  availability: Extract<SessionAvailability, "open" | "full" | "coach_placement">;
+  availability: Exclude<SessionAvailability, "started" | "cancelled">;
 }
 
 export interface PublicScheduleView {

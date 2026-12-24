@@ -14,6 +14,7 @@ import { organizations, sessionLocations, sessionSettings, trainingSessions } fr
 import type { PublicScheduleView } from "@shared/public-schedule";
 import { sessionSettingsSchema } from "@shared/session-settings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
+import { bookingAvailability } from "../services/family-session-service";
 import { notFound } from "../services/session-changes";
 import { hhmm } from "../services/training-session-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -49,7 +50,7 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
   const sessions = await db.select({
     id: trainingSessions.id, name: trainingSessions.name, focus: trainingSessions.focus, sessionDate: trainingSessions.sessionDate,
     startTime: trainingSessions.startTime, endTime: trainingSessions.endTime, timeZone: trainingSessions.timeZone, area: sessionLocations.publicArea,
-    open: sql<boolean>`${trainingSessions.bookingMode} = 'open'`,
+    bookingMode: trainingSessions.bookingMode,
     full: sql<boolean>`(SELECT count(*) FROM session_bookings b WHERE b.session_id = ${trainingSessions.id} AND b.status = 'active') >= ${trainingSessions.spots}`,
   })
     .from(trainingSessions).innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -60,8 +61,8 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
 
   return {
     organization: row.organization,
-    sessions: sessions.map(({ open, full, startTime, endTime, ...s }) => ({
-      ...s, startTime: hhmm(startTime), endTime: hhmm(endTime), availability: !open ? "coach_placement" : full ? "full" : "open",
+    sessions: sessions.map(({ bookingMode, full, startTime, endTime, ...s }) => ({
+      ...s, startTime: hhmm(startTime), endTime: hhmm(endTime), availability: bookingAvailability(bookingMode, full),
     })),
   };
 }
@@ -74,8 +75,8 @@ export function registerPublicScheduleRoutes(app: Express) {
     res.json(schedule);
   }));
 
-  // The page itself is the web app, served further on. Not robots.txt: a blocked page can still be listed by its address.
-  app.get("/schedule/:slug", (_req, res, next) => {
+  // The pages themselves are the web app, served further on. Not robots.txt: a blocked page can still be listed by its address.
+  app.get(["/schedule/:slug", "/schedule/:slug/request/:sessionId"], (_req, res, next) => {
     res.set(...NO_ROBOTS);
     next();
   });

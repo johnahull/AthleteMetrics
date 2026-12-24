@@ -2,7 +2,7 @@
  * Organization session settings (AM-FEAT-038)
  *
  * One row per organization, created on the first save; no row means the defaults (everything off).
- * CASCADE on organization delete. The SQL migration (0198) must match this definition exactly.
+ * CASCADE on organization delete. The SQL migrations (0198, 0204) must match this definition exactly.
  */
 
 import { sql } from "drizzle-orm";
@@ -25,6 +25,12 @@ export const sessionSettings = pgTable("session_settings", {
   messageFull: varchar("message_full", { length: 200 }).default(SESSION_MESSAGE_DEFAULTS.messageFull).notNull(),
   messageEmpty: varchar("message_empty", { length: 200 }).default(SESSION_MESSAGE_DEFAULTS.messageEmpty).notNull(),
   evaluationUrl: text("evaluation_url"),
+  // Shown and emailed after a family confirms an evaluation request, and after the coach approves it. The approval
+  // message and the payment link must not reach the public page or anyone before the approval.
+  messageAfterRequest: text("message_after_request"),
+  afterRequestUrl: text("after_request_url"),
+  messageAfterApproval: text("message_after_approval"),
+  paymentUrl: text("payment_url"),
   waiverUrl: text("waiver_url"),
   waiverRequired: boolean("waiver_required").default(false).notNull(),
   waiverCurrentVersion: integer("waiver_current_version").default(1).notNull(),

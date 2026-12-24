@@ -280,6 +280,18 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     expect(orgs).toMatchObject([{ id: org, contactNumber: '512-555-0100', messageFull: 'This session is full. Text us about other times.' }]);
   });
 
+  it('an evaluation slot is by request: a family with an account cannot book it, and only the coach gives a spot back', async () => {
+    const slot = await mkSession({ bookingMode: 'request', spots: 1 });
+    expect(await shown(u.parent, slot)).toMatchObject({ availability: 'request' });
+    expect((await place(u.parent, slot, u.ana))!.refusal).toMatchObject({ code: 'by_request' });
+    const res = await book(u.parent, slot, u.ana);
+    expect([res.status, res.body.code]).toEqual([409, 'by_request']);
+    expect(await bookingsOf(u.ana)).toEqual([]);
+    await seat(slot, u.cleo);
+    expect(await shown(u.parent, slot)).toMatchObject({ availability: 'unavailable' });
+    expect((await mine(u.cleo))[0].upcoming[0]).toMatchObject({ coachAssigned: true, canCancel: true });
+  });
+
   it('hides drafts, hidden, cancelled and started sessions from a family that is not booked', async () => {
     const sessions = [
       await mkSession({ status: 'draft' }), await mkSession(HIDDEN), await mkSession({ status: 'cancelled', cancelledAt: new Date() }), await mkSession(RUNNING), await mkSession(ENDED),
