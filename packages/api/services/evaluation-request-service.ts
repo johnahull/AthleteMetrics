@@ -155,6 +155,12 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
   if (saved) void sendConfirmLink(saved.id, input.contactEmail, confirmEmail(saved.organization, saved.session, token));
 }
 
+/** The same child of the same family in this organization, in any session. "pat+soccer@" is the same family as "pat@". */
+export const sameAthlete = ({ id, organizationId, contactEmail, athleteFirstName, birthDate }: typeof evaluationRequests.$inferSelect) => and(
+  eq(evaluationRequests.organizationId, organizationId), sql`${mailbox(evaluationRequests.contactEmail)} = ${mailbox(contactEmail!)}`, ne(evaluationRequests.id, id),
+  sql`lower(${evaluationRequests.athleteFirstName}) = lower(${athleteFirstName})`, eq(evaluationRequests.birthDate, birthDate),
+);
+
 /** The other requests of this family for the same athlete and session. The newest answers count. */
 export const sameAthleteAndSession = ({ id, sessionId, contactEmail, athleteFirstName, birthDate }: Pick<typeof evaluationRequests.$inferSelect, "id" | "sessionId" | "contactEmail" | "athleteFirstName" | "birthDate">) => and(
   eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail!), ne(evaluationRequests.id, id),

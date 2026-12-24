@@ -294,7 +294,10 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
     await expect(family.getByRole('heading', { name: 'Invitation accepted' })).toBeVisible();
     await expect(family.getByRole('link', { name: 'Pay for the evaluation' })).toHaveAttribute('href', 'https://example.com/pay');
     await shoot(family, 'invitation-payment');
-    // The child is a member now, so another invitation with nothing to pay makes no second account: the coach chooses
+    // The child is a member now, so another invitation with nothing to pay makes no second account: the coach chooses.
+    // The family also said "Not sure" about an injury in an earlier request, so the coach calls first.
+    await sql`INSERT INTO evaluation_requests (organization_id, session_id, status, parent_first_name, parent_last_name, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, injury_answer, confirm_token_hash, confirmed_at, closed_at)
+      VALUES (${org.id}, ${paid}, 'declined', 'Pat', 'Lee', ${email}, '512-555-0100', 'Sam', 'Lee', '2012-03-01', 'Soccer', 'not_sure', ${randomBytes(32).toString('hex')}, now(), now())`;
     await family.goto(await invite(again, 'waived'));
     await family.getByRole('button', { name: 'Accept the invitation' }).click();
     await expect(family.getByText(/It is booked once Invite Club .* confirms it/)).toBeVisible();
@@ -305,6 +308,9 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
     await expect(coach.getByRole('listitem').filter({ hasText: 'Sam Lee' })).toContainText('Paused');
     await coach.goto(`${BASE_URL}/sessions/requests`);
     await expect(coach.getByRole('button', { name: 'Mark paid or waived' })).toHaveCount(1);
+    const waiting = coach.getByRole('listitem').filter({ has: coach.getByRole('button', { name: 'Choose the athlete' }) });
+    for (const text of ['Call first', 'injured or may not be cleared', 'A member may be the same athlete']) await expect(waiting).toContainText(text);
+    await shoot(coach, 'call-first');
     await coach.getByRole('button', { name: 'Choose the athlete' }).click();
     await dialog.getByRole('radio', { name: /Member: Sam Lee/ }).click();
     await shoot(coach, 'choose-athlete');

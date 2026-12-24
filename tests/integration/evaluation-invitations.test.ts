@@ -492,6 +492,80 @@ describe('accept, with nothing to pay', () => {
     expect(await bookings(slot)).toHaveLength(1);
   });
 
+  describe('when the family said "Yes" or "Not sure" about an injury in a request of their own, the coach calls first', () => {
+    /** Accepts an invitation with nothing to pay, after a request of the family in another session */
+    const after = async (own: object, over: { slot?: object; invite?: object; same?: boolean } = {}) => {
+      const slot = await mkSlot(over.slot);
+      const { r, token } = await invited(slot, { payment: 'waived', ...over.invite });
+      await ask(over.same ? slot : await mkSlot(FAR), { athleteLastName: r.athleteLastName, ...own });
+      return { slot, r, res: await accept(token) };
+    };
+
+    it('in the same session or another one: nothing is booked until the coach does it', async () => {
+      for (const [same, injuryAnswer] of [[true, 'yes'], [false, 'not_sure']] as const) {
+        sender.mockClear();
+        const { slot, r, res } = await after({ injuryAnswer }, { same });
+        expect(res.body).toMatchObject({ status: 'awaiting_payment', payment: 'waived', next: null });
+        expect([await athleteOf(r), await bookings(slot)]).toEqual([[], []]);
+        expect(await shown(r)).toMatchObject({ status: 'awaiting_payment', payment: 'waived', injuryAnswer, contactPhone: '512-555-0100', sport: 'Soccer' });
+        await sent(2);
+        const [family, coach] = ['pat@example.com', u.coach.emails[0]].map((to) => mails().find((m) => m.to === to)!);
+        expect(family.text).toMatch(/nothing to pay/);
+        expect(coach.text).toMatch(/not booked yet/);
+        for (const { subject, text } of [family, coach]) expect(subject + text).not.toMatch(/injur|doctor|call first|Sam/i); // health information stays in the app
+        expect((await act(r, 'complete', { payment: 'waived', athleteId: null })).body.status).toBe('booked');
+        expect(await bookings(slot)).toHaveLength(1);
+        await db.delete(evaluationRequests).where(eq(evaluationRequests.organizationId, org));
+      }
+    });
+
+    it('under 13, the parent is not asked for consent before that', async () => {
+      const { r, res } = await after({ birthDate: '2016-03-01' }, { slot: FAR, invite: { birthDate: '2016-03-01' } });
+      expect(res.body.status).toBe('awaiting_payment');
+      expect(await athleteOf(r)).toEqual([]);
+      await sent(2);
+      expect(consentEmail).not.toHaveBeenCalled();
+    });
+
+    it('also from a declined request, or one sent from pat+soccer@', async () => {
+      expect((await after({ status: 'declined', closedAt: new Date() })).res.body.status).toBe('awaiting_payment');
+      await sent(2);
+      sender.mockClear();
+      await db.delete(evaluationRequests).where(eq(evaluationRequests.organizationId, org));
+      expect((await after({ contactEmail: 'pat+soccer@example.com' })).res.body.status).toBe('awaiting_payment');
+      await sent(2);
+    });
+
+    it('the last answer counts', async () => {
+      const slot = await mkSlot();
+      const { r, token } = await invited(slot, { payment: 'waived' });
+      const own = { athleteLastName: r.athleteLastName };
+      await ask(await mkSlot(FAR), { ...own, injuryAnswer: 'yes', confirmedAt: new Date(Date.now() - 2 * HOUR) });
+      await ask(await mkSlot(FAR), { ...own, injuryAnswer: 'no', confirmedAt: new Date(Date.now() - HOUR) });
+      await ask(await mkSlot(FAR), { ...own, injuryAnswer: null }); // not asked
+      expect((await accept(token)).body.status).toBe('booked');
+      await sent(1);
+      expect(await row(r)).toMatchObject({ injuryAnswer: null, contactPhone: null }); // a "No" for another day is not one for this day
+    });
+
+    it.each([
+      ['"No"', { injuryAnswer: 'no' }], ['not asked', { injuryAnswer: null }], ['not confirmed', { status: 'unconfirmed', confirmedAt: null }],
+      ['another child', { athleteFirstName: 'Ana' }], ['another birth date', { birthDate: '2011-03-02' }], ['another family', { contactEmail: 'kim@example.com' }],
+    ])('books at once otherwise: %s', async (_, own) => {
+      expect((await after(own)).res.body.status).toBe('booked');
+      await sent(1);
+    });
+
+    it('a request to another organization does not count, nor does that organization learn of it', async () => {
+      const slot = await mkSlot();
+      const { r, token } = await invited(slot, { payment: 'waived' });
+      const [place] = await db.insert(sessionLocations).values({ organizationId: otherOrg, publicArea: 'Austin', address: '2 Track Rd' }).returning();
+      await ask(await mkSlot({ ...FAR, organizationId: otherOrg, locationId: place.id }), { athleteLastName: r.athleteLastName });
+      expect((await accept(token)).body.status).toBe('booked');
+      await sent(1);
+    });
+  });
+
   it('two invitations of one child: the second makes no second account, and the coach says who it is', async () => {
     const lastName = `Eval${uid()}`;
     const [one, two] = [await mkSlot(), await mkSlot({ ...FAR, name: 'Second' })];
@@ -509,7 +583,7 @@ describe('accept, with nothing to pay', () => {
     const [family, coach] = ['mom@example.com', u.coach.emails[0]].map((to) => mails().find((m) => m.to === to)!);
     expect(family.text).toMatch(/nothing to pay/);
     expect(family.text).not.toMatch(/Pay|payment/);
-    expect(coach.text).toMatch(/member may be the same athlete/);
+    expect(coach.text).toMatch(/not booked yet/);
     expect((await shown(b.r)).matches.map((m: any) => m.athleteId)).toContain(child.id);
     expect((await act(b.r, 'complete', { payment: 'waived', athleteId: child.id, accept: ['paused'] })).body).toEqual({ status: 'booked', emailed: null });
     expect(await athleteOf(a.r)).toHaveLength(1);

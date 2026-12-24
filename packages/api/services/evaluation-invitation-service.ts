@@ -3,19 +3,20 @@
  *
  * An invitation is a row of evaluation_requests with status "invited" and the flag invitation. It makes no account and
  * holds no place. Accepting it does what an approval does (evaluation-approval-service.ts), and with nothing to pay also
- * what "waived" does, recorded as the coach who invited, unless a member may be the same athlete: then the coach books.
+ * what "waived" does, recorded as the coach who invited. The coach books instead when a member may be the same athlete, or
+ * when the family said in a request of their own that the athlete is or may be injured.
  * Nobody learns whether an address has an account.
  */
 
 import crypto from "crypto";
-import { and, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRequests, organizations, sessionSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { EVALUATION_INVITE_HOURS, EVALUATION_MAX_INVITED, EVALUATION_MAX_LIVE, type EvaluationInvitationInput, type EvaluationInvitationView } from "@shared/evaluation-requests";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { complete, findMatches, invitationEnds, recordAnswer, sendApprovedEmail, takePlace, tellNewAthlete, type Client, type RequestRow } from "./evaluation-approval-service";
-import { footer, isAdult, lockLimits, mailbox, openInvitation, sameAthleteAndSession, send, sendDeclinedEmails, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
+import { footer, isAdult, lockLimits, mailbox, openInvitation, sameAthlete, sameAthleteAndSession, send, sendDeclinedEmails, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
 import { isSessionFull, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
 
@@ -146,19 +147,34 @@ export async function acceptInvitation(token: string, client: Client): Promise<E
     const { request } = row;
     if (request.status !== "invited") return { row, after: null };
     const actorId = await requireOpen(tx, { request, session });
+    const injured = await injuredRequestOf(tx, request);
     // The family's own request for the same athlete goes, so it is not declined by email. What they confirmed in it stays: the injury answer.
     const own = (await tx.delete(evaluationRequests).where(and(sameAthleteAndSession(request), inArray(evaluationRequests.status, ["unconfirmed", "requested"]))).returning())
       .find((r) => r.status === "requested");
-    const answers = own && { contactPhone: own.contactPhone, sport: own.sport, injuryAnswer: own.injuryAnswer };
+    const from = injured ?? own;
+    const answers = from && { contactPhone: from.contactPhone, sport: from.sport, injuryAnswer: from.injuryAnswer };
     if (answers) await tx.update(evaluationRequests).set(answers).where(eq(evaluationRequests.id, request.id));
     const { request: held, declined } = await takePlace(tx, session, { ...request, ...answers }, actorId);
-    const completed = request.payment === "waived" && !(await hasNewMatch(tx, request)) ? await complete(tx, session, held, actorId, { payment: "waived", athleteId: null }) : null;
+    const completed = request.payment === "waived" && !needsCall(answers?.injuryAnswer) && !(await hasNewMatch(tx, request)) ? await complete(tx, session, held, actorId, { payment: "waived", athleteId: null }) : null;
     return { row: await invitationOf(tx, token), after: { actorId, held, declined, completed } };
   });
   if (!after) return viewOf(row);
   const emailed = after.completed ? await tellFamily(after.completed, after.actorId, client) : undefined;
   void tellOthers(row, after, emailed);
   return { ...viewOf(row), emailed };
+}
+
+const needsCall = (answer: RequestRow["injuryAnswer"] | undefined) => answer === "yes" || answer === "not_sure";
+
+/**
+ * The family's last confirmed request for this athlete with an injury answer, in any session, when that answer needs a call.
+ * A "No" is not taken from another session: the coach still asks before this one.
+ */
+async function injuredRequestOf(tx: Transaction, request: RequestRow): Promise<RequestRow | undefined> {
+  const [last] = await tx.select().from(evaluationRequests)
+    .where(and(sameAthlete(request), isNotNull(evaluationRequests.confirmedAt), isNotNull(evaluationRequests.injuryAnswer)))
+    .orderBy(desc(evaluationRequests.confirmedAt)).limit(1);
+  return needsCall(last?.injuryAnswer) ? last : undefined;
 }
 
 /** A member the coach has not seen may be the same athlete, for example from another invitation of this child. The lock: two accepted at once see each other. */
@@ -186,7 +202,7 @@ async function tellOthers(row: Invitation, { held, declined, completed }: {
   const { status, payment } = row.request;
   const next = status === "booked" ? `The evaluation is booked.${emailed ? "" : " The email to set up the account could not be sent, so contact the family. An organization admin can send it again on the organization page after 7 days."}`
     : status === "awaiting_consent" ? (emailed ? "Book the evaluation once the parent has given consent." : "The email that asks for parental consent could not be sent. Send it again from the request.")
-    : payment === "waived" ? "A member may be the same athlete, so choose who it is, and book the evaluation."
+    : payment === "waived" ? "It is not booked yet. Open the request to see what to do first, and book the evaluation."
     : "Mark the evaluation paid when you have the payment.";
   await tellCoaches(row, "Evaluation invitation accepted", `A family accepted your invitation. ${next}`);
 }

@@ -32,8 +32,9 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
   request: CoachEvaluationRequest; busy: boolean; onApprove: () => void; onDecline: () => void; onComplete: () => void; onSendConsent: () => void; onBook: () => void;
 }) {
   const open = isOpen(r);
-  // An accepted invitation with nothing to pay, whose athlete may be a member
+  // An accepted invitation with nothing to pay, whose athlete may be a member or needs a call first
   const coachChooses = r.status === "awaiting_payment" && r.payment === "waived";
+  const callFirst = r.injuryAnswer === "yes" || r.injuryAnswer === "not_sure";
   return (
     <li className="space-y-3 rounded-lg border bg-white p-4">
       <div className="space-y-1">
@@ -43,7 +44,7 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         <h3 className="break-words text-lg font-medium">{r.athleteName}</h3>
         <div className="flex flex-wrap gap-1">
           <Badge variant={r.status === "requested" ? "default" : "secondary"}>{coachChooses ? "Accepted" : STATUS[r.status]}</Badge>
-          {open && (r.injuryAnswer === "yes" || r.injuryAnswer === "not_sure") && <Badge variant="destructive"><Phone className="mr-1 h-3 w-3" aria-hidden="true" />Call first</Badge>}
+          {open && callFirst && <Badge variant="destructive"><Phone className="mr-1 h-3 w-3" aria-hidden="true" />Call first</Badge>}
           {r.payment && <Badge variant="outline">{PAYMENT[r.payment]}</Badge>}
         </div>
       </div>
@@ -59,7 +60,13 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
         {open && r.holdUntil && (new Date(r.holdUntil) > new Date()
           ? <p className="font-medium">{r.status === "invited" ? "Can be accepted until" : "Held until"} {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>
           : <p className="font-medium">The time for this family is over, so another one can get the place. You can still book until the session starts, while a place is free.</p>)}
-        {coachChooses && <p>The family accepted and pays nothing, but a member may be the same athlete. Choose who it is to book the evaluation.</p>}
+        {coachChooses && (
+          <p>
+            The family accepted and pays nothing.
+            {callFirst && " In a request of their own they said that the athlete is injured or may not be cleared by a doctor, so call them first."}
+            {r.matches.length > 0 && " A member may be the same athlete."} Choose who the athlete is to book the evaluation.
+          </p>
+        )}
         {r.consent && <p>{CONSENT[r.consent]}</p>}
       </div>
       {open && (

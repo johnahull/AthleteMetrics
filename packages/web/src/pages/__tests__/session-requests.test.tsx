@@ -24,7 +24,7 @@ const renderPage = (requests: CoachEvaluationRequest[] | Error, { holdHours = 72
     if (requests instanceof Error) throw requests;
     return url.endsWith("/evaluation-requests") ? { requests, refunds, holdHours } : { athletes: [{ athleteId: "a9", name: "Kim Doe", status: "cleared" }] };
   });
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SessionRequests /></QueryClientProvider>);
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SessionRequests /></QueryClientProvider>);
 };
 const card = async (name = "Sam Lee") => (await screen.findByRole("heading", { name })).closest("li")!;
 const press = async (name: string | RegExp, within_?: HTMLElement) => userEvent.click((within_ ? within(within_) : screen).getByRole("button", { name }));
@@ -148,7 +148,7 @@ describe("Evaluation requests page", () => {
 
   it("an accepted invitation with nothing to pay and a possible member: the coach only chooses the athlete", async () => {
     renderPage([request({ ...PAYING, payment: "waived", matches: [{ athleteId: "a1", name: "Sam Lee", birthDate: "2012-03-01" }] })]);
-    expect(await card()).toHaveTextContent("a member may be the same athlete");
+    expect(await card()).toHaveTextContent("A member may be the same athlete");
     expect(await card()).not.toHaveTextContent("Waiting for payment");
     await press("Choose the athlete", await card());
     const dialog = screen.getByRole("dialog");
@@ -157,6 +157,16 @@ describe("Evaluation requests page", () => {
     await userEvent.click(within(dialog).getByRole("radio", { name: /Member: Sam Lee/ }));
     await press("Book the evaluation", dialog);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r1/complete", { payment: "waived", athleteId: "a1", accept: [] }));
+  });
+
+  it("an accepted invitation with nothing to pay and an injury: the coach calls first", async () => {
+    for (const injuryAnswer of ["yes", "not_sure"] as const) {
+      const { unmount } = renderPage([request({ ...PAYING, payment: "waived", injuryAnswer })]);
+      for (const text of ["Accepted", "Call first", "injured or may not be cleared"]) expect(await card()).toHaveTextContent(text);
+      expect(await card()).not.toHaveTextContent("A member may be");
+      expect(within(await card()).getByRole("button", { name: "Choose the athlete" })).toBeEnabled();
+      unmount();
+    }
   });
 
   it("after the hold, says so and still lets the coach book", async () => {
