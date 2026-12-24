@@ -13,7 +13,7 @@ import { and, eq, getTableName, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, emailVerificationTokens, evaluationRequests, organizations, parentAthleteLinks, parentalConsents, programEnrollments, sessionAthleteSettings,
+  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, emailVerificationTokens, evaluationRefundChecks, evaluationRequests, organizations, parentAthleteLinks, parentalConsents, programEnrollments, sessionAthleteSettings,
   sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSeries, sessionStandingSpots,
   trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
@@ -369,11 +369,12 @@ describe('deleting people and organizations', () => {
     const athlete = await mkUser('doomed');
     const { session } = await seedAll(doomed, athlete);
     await askEvaluation(doomed, session.id, { status: 'requested' });
+    await db.insert(evaluationRefundChecks).values({ organizationId: doomed, contactEmail: 'pat@example.com', payment: 'paid', markedAt: new Date() });
     await mkSession(doomed, { makeupForSessionId: session.id, programId: session.programId, bookingMode: 'coach_assigned' });
     await storage.deleteOrganization(doomed);
     expect(await countAll(athlete)).toEqual(each(0));
     await askEvaluation(orgA, (await mkSession(orgA)).id); // of another organization
-    for (const t of [trainingSessions, trainingPrograms, sessionSeries, sessionLocations, evaluationRequests]) {
+    for (const t of [trainingSessions, trainingPrograms, sessionSeries, sessionLocations, evaluationRequests, evaluationRefundChecks]) {
       expect(await db.select().from(t).where(eq(t.organizationId, doomed))).toEqual([]);
     }
   });
@@ -486,6 +487,25 @@ describe('evaluation requests from before the account (by proven contact email, 
     expect(await exported(fake)).toEqual(await left(here.id));
     await processDeletion(fake);
     expect(await left(elsewhere.id)).toHaveLength(1);
+  });
+
+  it('refund notes of the family are exported and deleted by proven parent email, in every organization; a plain delete of the athlete keeps them', async () => {
+    const { child } = await seed();
+    const note = async (organizationId: string, contactEmail: string) =>
+      (await db.insert(evaluationRefundChecks).values({ organizationId, contactEmail, payment: 'paid', markedAt: new Date() }).returning())[0].id;
+    const theirs = [await note(orgA, PARENT), await note(orgB, PARENT)].sort();
+    const others = [await note(orgA, 'someone.else@example.com'), await note(orgA, 'pending@example.com'), await note(orgA, 'invited@example.com')].sort();
+    const all = async () => (await db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, [orgA, orgB]))).map((r) => r.id).sort();
+    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child);
+    expect(sessionData.evaluationRefundChecks.map((r: any) => r.id).sort()).toEqual(theirs);
+    expect(sessionData.evaluationRefundChecks[0]).toMatchObject({ contactEmail: PARENT, payment: 'paid', markedAt: expect.any(Date) });
+    const sibling = await mkUser('evsibling', { parentEmail: PARENT });
+    await consent(sibling, PARENT);
+    await storage.deleteAthlete(sibling);
+    expect(await all()).toEqual([...theirs, ...others].sort());
+    expect((await processDeletion(child)).deletedCategories).toContain('evaluation_refund_checks (2)');
+    expect(await all()).toEqual(others);
+    await db.delete(evaluationRefundChecks).where(inArray(evaluationRefundChecks.id, others));
   });
 
   it.each(['deleteUser', 'hardDeleteUser', 'deleteAthlete'] as const)('storage.%s deletes them too, and only them', async (fn) => {

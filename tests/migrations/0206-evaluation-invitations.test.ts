@@ -57,6 +57,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
 
       await tx.unsafe(read(`${NAME}.sql`));
       await tx.unsafe(read(`${NAME}.sql`));
+      await tx.unsafe(read('0207_add_evaluation_policies.sql')); // changes evaluation_requests
       expect(await shape()).toEqual(declared);
       throw ROLLBACK;
     }).catch((e) => { if (e !== ROLLBACK) throw e; });

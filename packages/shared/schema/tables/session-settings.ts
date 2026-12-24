@@ -2,13 +2,13 @@
  * Organization session settings (AM-FEAT-038)
  *
  * One row per organization, created on the first save; no row means the defaults (everything off).
- * CASCADE on organization delete. The SQL migrations (0198, 0204) must match this definition exactly.
+ * CASCADE on organization delete. The SQL migrations (0198, 0204, 0207) must match this definition exactly.
  */
 
 import { sql } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, boolean, integer, check } from "drizzle-orm/pg-core";
 import { organizations } from "./core";
-import { SESSION_MESSAGE_DEFAULTS } from "../../session-settings";
+import { EVALUATION_HOLD_HOURS_DEFAULT, EVALUATION_HOLD_HOURS_MAX, EVALUATION_HOLD_HOURS_MIN, SESSION_MESSAGE_DEFAULTS } from "../../session-settings";
 
 export const sessionSettings = pgTable("session_settings", {
   organizationId: varchar("organization_id", { length: 36 }).primaryKey().references(() => organizations.id, { onDelete: "cascade" }),
@@ -31,6 +31,10 @@ export const sessionSettings = pgTable("session_settings", {
   afterRequestUrl: text("after_request_url"),
   messageAfterApproval: text("message_after_approval"),
   paymentUrl: text("payment_url"),
+  // An approved evaluation request keeps its place this long while the family pays
+  evaluationHoldHours: integer("evaluation_hold_hours").default(EVALUATION_HOLD_HOURS_DEFAULT).notNull(),
+  // Off: the request form does not ask about injuries, and no answer is stored
+  evaluationAsksInjury: boolean("evaluation_asks_injury").default(true).notNull(),
   waiverUrl: text("waiver_url"),
   waiverRequired: boolean("waiver_required").default(false).notNull(),
   waiverCurrentVersion: integer("waiver_current_version").default(1).notNull(),
@@ -41,6 +45,7 @@ export const sessionSettings = pgTable("session_settings", {
 }, (table) => ({
   waiverVersionsValid: check("session_settings_waiver_versions_valid", sql`${table.waiverOldestAcceptedVersion} >= 1 AND ${table.waiverOldestAcceptedVersion} <= ${table.waiverCurrentVersion}`),
   enabledNeedsTimeZone: check("session_settings_enabled_needs_time_zone", sql`NOT ${table.sessionsEnabled} OR ${table.timeZone} IS NOT NULL`),
+  evaluationHoldHoursValid: check("session_settings_evaluation_hold_hours_valid", sql`${table.evaluationHoldHours} BETWEEN ${sql.raw(`${EVALUATION_HOLD_HOURS_MIN} AND ${EVALUATION_HOLD_HOURS_MAX}`)}`),
   publicNeedsSlug: check("session_settings_public_needs_slug", sql`NOT ${table.publicPageEnabled} OR ${table.publicSlug} IS NOT NULL`),
 }));
 

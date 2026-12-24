@@ -274,6 +274,7 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   birthDate: date("birth_date").notNull(),
   // NULL: a coach invited the family (Q10), who had not sent a request of their own. Like the phone and the injury answer.
   sport: text("sport"),
+  // Also NULL when the organization did not ask (session_settings.evaluation_asks_injury)
   injuryAnswer: text("injury_answer", { enum: injuryAnswerEnum }),
   // The coach who invited the family; what the acceptance books is recorded as theirs
   invitedBy: actor("invited_by"),
@@ -284,7 +285,7 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   // SHA-256 of the token in the confirm link
   confirmTokenHash: varchar("confirm_token_hash", { length: 64 }).notNull(),
   confirmedAt: instant("confirmed_at"),
-  // The approved request keeps its place until then: 72 hours, and never past the start of the session
+  // The approved request keeps its place until then: the hours in session_settings (72 for consent), and never past the start of the session
   holdUntil: instant("hold_until"),
   payment: text("payment", { enum: evaluationPaymentEnum }),
   closedAt: instant("closed_at"),
@@ -302,8 +303,24 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   parentName: check("evaluation_requests_parent_name", sql`(${table.parentFirstName} IS NULL) = (${table.parentLastName} IS NULL)`),
   confirmedAtSet: check("evaluation_requests_confirmed_at", sql`(${table.status} IN ('unconfirmed', 'invited')) = (${table.confirmedAt} IS NULL) OR (${table.status} = 'declined' AND ${table.invitation})`),
   holdUntilSet: check("evaluation_requests_hold_until", sql`(${table.status} IN ('awaiting_payment', 'awaiting_consent')) = (${table.holdUntil} IS NOT NULL)`),
-  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR (${table.contactEmail} IS NOT NULL AND num_nonnulls(${table.contactPhone}, ${table.sport}, ${table.injuryAnswer}) IN (0, 3))`),
+  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR (${table.contactEmail} IS NOT NULL AND (num_nonnulls(${table.contactPhone}, ${table.sport}) = 2 OR num_nonnulls(${table.contactPhone}, ${table.sport}, ${table.injuryAnswer}) = 0))`),
   closedAtSet: check("evaluation_requests_closed_at", sql`(${table.status} IN ('declined', 'expired')) = (${table.closedAt} IS NOT NULL)`),
+}));
+
+/**
+ * A payment the coach had marked for a child under 13 whose account and request were deleted without parental consent, so
+ * the organization can refund it. Until a coach dismisses it. Nothing about the child: no name, birth date or athlete_id.
+ */
+export const evaluationRefundChecks = pgTable("evaluation_refund_checks", {
+  id: id(),
+  organizationId: organizationId(),
+  // Always lowercase
+  contactEmail: text("contact_email").notNull(),
+  payment: text("payment", { enum: evaluationPaymentEnum }).notNull(),
+  markedAt: instant("marked_at").notNull(),
+}, (table) => ({
+  orgIdx: index("evaluation_refund_checks_org_idx").on(table.organizationId),
+  paymentValid: check("evaluation_refund_checks_payment_valid", oneOf(table.payment, evaluationPaymentEnum)),
 }));
 
 /** The cancel links in emails (F3): only the hash of each token. Every email has its own link, so a booking can have several. A link works only while the address of its email is on file. */

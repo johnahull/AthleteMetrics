@@ -1,9 +1,10 @@
 /**
  * Deletes the accounts that "mark paid" made for children under 13 whose parent never gave consent (AM-FEAT-038):
- * without consent, their data must not stay. Part of the hourly evaluation request job.
+ * without consent, their data must not stay. Part of the hourly evaluation request job. What stays is a note for a refund:
+ * the parent email, paid or waived, and the date (evaluation_refund_checks).
  */
 
-import { and, eq, inArray, is, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, is, isNotNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import * as schema from "@shared/schema";
@@ -13,7 +14,7 @@ import { coppaService } from "./coppa-service";
 import type { Transaction } from "./session-changes";
 
 const {
-  evaluationRequests, measurements, parentalConsents, parentAthleteLinks, reports, sessionAthleteSettings, sessionHistory, userGlobalAthleteLinks, userOrganizations, users,
+  evaluationRefundChecks, evaluationRequests, measurements, parentalConsents, parentAthleteLinks, reports, sessionAthleteSettings, sessionHistory, userGlobalAthleteLinks, userOrganizations, users,
 } = schema;
 
 /** Tells these accounts from the ones a coach adds, also after a merge moved their request to another athlete */
@@ -56,10 +57,28 @@ async function mayDelete(tx: Transaction, id: string): Promise<boolean> {
   return !!still && !(await hasOtherData(tx, id));
 }
 
+/** From the history of the account, because the request goes when its session is deleted. The address of the request paid, not a later one on the profile. */
+async function keepForRefund(tx: Transaction, id: string): Promise<void> {
+  const payment = sql<"paid" | "waived">`${sessionHistory.newValues}->>'payment'`;
+  const rows = await tx.select({
+    organizationId: sessionHistory.organizationId, markedAt: sessionHistory.createdAt, payment,
+    contactEmail: sql<string>`COALESCE(${evaluationRequests.contactEmail}, lower(trim(${users.parentEmail})))`,
+  })
+    .from(sessionHistory)
+    .innerJoin(users, eq(users.id, sessionHistory.athleteId))
+    .leftJoin(evaluationRequests, sql`${evaluationRequests.id} = ${sessionHistory.newValues}->>'requestId'`)
+    .where(and(eq(users.id, id), isNotNull(payment), or(isNotNull(evaluationRequests.contactEmail), isNotNull(users.parentEmail))));
+  if (rows.length > 0) await tx.insert(evaluationRefundChecks).values(rows);
+}
+
 export async function deleteUnconsentedAccounts(): Promise<void> {
   for (const { id } of await db.select({ id: users.id }).from(users).where(neverConsented())) {
     try {
-      if (await storage.deleteAthlete(id, (tx) => mayDelete(tx, id))) {
+      if (await storage.deleteAthlete(id, async (tx) => {
+        if (!(await mayDelete(tx, id))) return false;
+        await keepForRefund(tx, id);
+        return true;
+      })) {
         await coppaService.writeCoppaAudit({ action: COPPA_ACTIONS.DATA_DELETION_COMPLETED, athleteUserId: id, details: { reason: "evaluation_without_consent" } });
       }
     } catch (error) {

@@ -12,9 +12,9 @@
 import crypto from "crypto";
 import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../db";
-import { evaluationRequests, INVITATION_PENDING_PASSWORD, parentAthleteLinks, sessionAthleteSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
+import { evaluationRefundChecks, evaluationRequests, INVITATION_PENDING_PASSWORD, parentAthleteLinks, sessionAthleteSettings, sessionSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { isMinorAge, isUnder13 } from "@shared/coppa-utils";
-import { EVALUATION_HOLD_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationRequest, type EvaluationCompleteInput, type EvaluationOutcome } from "@shared/evaluation-requests";
+import { EVALUATION_CONSENT_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationRequest, type EvaluationCompleteInput, type EvaluationOutcome, type EvaluationRefundCheck } from "@shared/evaluation-requests";
 import { storage } from "../storage";
 import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
@@ -43,7 +43,7 @@ function statusOf(request: RequestRow, session: SessionRow) {
 
 /** Not past the start of the session */
 const deadline = (session: SessionRow, from: Date, hours: number) => new Date(Math.min(from.getTime() + hours * 60 * 60 * 1000, session.startsAt.getTime()));
-const holdFrom = (session: SessionRow) => deadline(session, new Date(), EVALUATION_HOLD_HOURS);
+const holdFrom = (session: SessionRow, hours: number) => deadline(session, new Date(), hours);
 export const invitationEnds = ({ createdAt }: Pick<RequestRow, "createdAt">, session: SessionRow) => deadline(session, createdAt, EVALUATION_INVITE_HOURS);
 
 /** An unconfirmed request does not exist for a coach */
@@ -125,7 +125,26 @@ export function findMatches(organizationId: string, executor: Transaction | type
     .orderBy(asc(users.fullName), asc(users.id));
 }
 
+// Refunds: written by evaluation-account-cleanup.ts
+
+export async function listRefundChecks(organizationId: string): Promise<EvaluationRefundCheck[]> {
+  const rows = await db.select().from(evaluationRefundChecks).where(eq(evaluationRefundChecks.organizationId, organizationId))
+    .orderBy(asc(evaluationRefundChecks.markedAt), asc(evaluationRefundChecks.id));
+  return rows.map(({ id, contactEmail, payment, markedAt }) => ({ id, contactEmail, payment, markedAt: markedAt.toISOString() }));
+}
+
+export async function refundOrganizationId(id: string): Promise<string | undefined> {
+  return (await db.select({ organizationId: evaluationRefundChecks.organizationId }).from(evaluationRefundChecks).where(eq(evaluationRefundChecks.id, id)))[0]?.organizationId;
+}
+
+export const dismissRefundCheck = (id: string) => db.delete(evaluationRefundChecks).where(eq(evaluationRefundChecks.id, id));
+
 // Approve and decline
+
+/** How long an approved request keeps its place. The routes work only for an organization that has settings. */
+export async function holdHours(organizationId: string, executor: Pick<typeof db, "select"> = db): Promise<number> {
+  return (await executor.select({ hours: sessionSettings.evaluationHoldHours }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId)))[0].hours;
+}
 
 export async function approveRequest(id: string, actorId: string): Promise<void> {
   const { session, request, declined } = await db.transaction(async (tx) => {
@@ -140,7 +159,7 @@ export async function takePlace(tx: Transaction, session: SessionRow, request: R
   if (session.status !== "published" || session.bookingMode !== "request") throw new SessionRuleError(409, "This session does not take requests.", "unavailable");
   if (await isSessionFull(tx, session.id)) throw new SessionRuleError(409, "This session is full. Remove an athlete first, or decline the request.", "full");
   const now = new Date();
-  const held = { status: "awaiting_payment" as const, holdUntil: holdFrom(session), confirmedAt: request.confirmedAt ?? now, updatedAt: now };
+  const held = { status: "awaiting_payment" as const, holdUntil: holdFrom(session, await holdHours(session.organizationId, tx)), confirmedAt: request.confirmedAt ?? now, updatedAt: now };
   await tx.update(evaluationRequests).set(held).where(eq(evaluationRequests.id, request.id));
   await (request.confirmedAt ? recordAnswer(tx, session, request.id, "request_approved", actorId) : recordAnswer(tx, session, request.id, "invitation_accepted", null));
   // With places left, the others can still be approved
@@ -218,10 +237,10 @@ export async function complete(tx: Transaction, session: SessionRow, request: Re
     return { request, newAthleteId: null, needsConsent: false };
   }
   await lockLimits(tx, request.organizationId); // an invitation accepted now sees this account (hasNewMatch)
-  const newAthleteId = await createPausedAthlete(tx, request, actorId);
+  const newAthleteId = await createPausedAthlete(tx, { ...request, payment }, actorId);
   const needsConsent = isUnder13(request.birthDate);
   if (needsConsent) {
-    await tx.update(evaluationRequests).set({ status: "awaiting_consent", athleteId: newAthleteId, holdUntil: holdFrom(session), updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
+    await tx.update(evaluationRequests).set({ status: "awaiting_consent", athleteId: newAthleteId, holdUntil: holdFrom(session, EVALUATION_CONSENT_HOURS), updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
   } else {
     await book(tx, request, newAthleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
   }
@@ -288,7 +307,8 @@ async function createPausedAthlete(tx: Transaction, r: RequestRow, actorId: stri
   if (byParent) await tx.insert(parentAthleteLinks).values({ parentEmail: r.contactEmail!, athleteUserId: id, organizationId: r.organizationId });
   const paused = { pausedAt: new Date(), pausedBy: actorId };
   const [settings] = await tx.insert(sessionAthleteSettings).values({ organizationId: r.organizationId, athleteId: id, ...paused }).returning({ id: sessionAthleteSettings.id });
-  await record(tx, { organizationId: r.organizationId, entityType: "athlete_settings", entityId: settings.id, athleteId: id, action: "paused", newValues: paused, actorId });
+  await record(tx, { organizationId: r.organizationId, entityType: "athlete_settings", entityId: settings.id, athleteId: id, action: "paused",
+    newValues: { ...paused, requestId: r.id, payment: r.payment }, actorId }); // the payment: for a refund when the account is deleted (evaluation-account-cleanup.ts)
   return id;
 }
 

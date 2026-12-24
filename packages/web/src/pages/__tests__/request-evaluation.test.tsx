@@ -12,8 +12,8 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const ID = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
 const slot = { id: ID, name: "Evaluation", focus: null, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:05", timeZone: "America/Chicago", area: "Austin", availability: "request" };
-const open = (session: object = slot) => {
-  api.get.mockResolvedValue({ organization: { name: "Big Org", ...SESSION_MESSAGE_DEFAULTS }, sessions: [session] });
+const open = (session: object = slot, evaluationAsksInjury = true) => {
+  api.get.mockResolvedValue({ organization: { name: "Big Org", evaluationAsksInjury, ...SESSION_MESSAGE_DEFAULTS }, sessions: [session] });
   window.history.replaceState(null, "", `/schedule/big-org/request/${ID}`);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -23,7 +23,7 @@ const open = (session: object = slot) => {
 };
 const type = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const choose = (name: RegExp) => userEvent.click(screen.getByRole("radio", { name }));
-const fill = async () => {
+const fill = async (injury = true) => {
   type(/athlete's first name/i, "Sam");
   type(/athlete's last name/i, "Lee");
   type(/date of birth/i, "2012-03-01");
@@ -31,7 +31,7 @@ const fill = async () => {
   type(/^phone/i, "512-555-0100");
   await userEvent.click(screen.getByRole("combobox", { name: "Sport" }));
   await userEvent.click(await screen.findByRole("option", { name: "Soccer" }));
-  await choose(/not sure/i);
+  if (injury) await choose(/not sure/i);
 };
 const send = () => userEvent.click(screen.getByRole("button", { name: "Send request" }));
 
@@ -65,6 +65,20 @@ describe("evaluation request form", () => {
     expect(screen.queryByLabelText(/parent/i)).toBeNull();
     expect(screen.getByLabelText(/your first name/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/athlete's first name/i)).toBeNull();
+  });
+
+  it("does not ask about injuries when the organization turned that off", async () => {
+    open(slot, false);
+    await screen.findByText(/January 5/);
+    await choose(/myself/i);
+    expect(screen.queryByText(/injured/i)).toBeNull();
+    await choose(/my child/i);
+    expect(screen.queryByText(/injured/i)).toBeNull();
+    type(/your first name/i, "Pat");
+    type(/your last name/i, "Lee");
+    await fill(false);
+    await send();
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/public/evaluation-requests", expect.objectContaining({ athleteFirstName: "Sam", injuryAnswer: null })));
   });
 
   it("names what is missing, and asks for no medical details", async () => {

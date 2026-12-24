@@ -15,8 +15,8 @@ export const EVALUATION_MAX_LIVE = 3;
 /** Requests of one organization that nobody confirmed yet: each one sent an email to an address nobody has proven */
 export const EVALUATION_MAX_UNCONFIRMED = 50;
 
-/** An approved request keeps its place this long, but not past the start of the session. The time for parental consent is another one. */
-export const EVALUATION_HOLD_HOURS = 72;
+/** The place is kept this long for parental consent, but not past the start of the session. The time to pay is a setting (evaluationHoldHours). */
+export const EVALUATION_CONSENT_HOURS = 72;
 
 /** A coach's invitation can be accepted this long, but not past the start of the session. It holds no place. */
 export const EVALUATION_INVITE_HOURS = 72;
@@ -56,7 +56,8 @@ export const evaluationRequestSchema = family.extend({
   sessionId: z.string().uuid(),
   contactPhone: z.string().trim().max(SESSION_PHONE_MAX).refine(isPhoneNumber, "Enter a phone number"),
   sport: z.enum(EVALUATION_SPORTS, "Choose a sport"),
-  injuryAnswer: z.enum(injuryAnswerEnum, "Choose an answer"),
+  // null: the organization does not ask. The server refuses it from one that does.
+  injuryAnswer: z.enum(injuryAnswerEnum, "Choose an answer").nullable(),
 }).strict()
   .refine(...parentNamed("parentFirstName", "Enter your first name"))
   .refine(...parentNamed("parentLastName", "Enter your last name"))
@@ -135,10 +136,26 @@ export interface CoachEvaluationRequest {
   parentName: string | null;
   contactEmail: string;
   contactPhone: string | null;
-  /** null: a coach invited the family, or the caller is a site admin without a role in the organization */
+  /** null: a coach invited the family, the organization did not ask, or the caller is a site admin without a role in the organization */
   injuryAnswer: (typeof injuryAnswerEnum)[number] | null;
   /** Members who may be the same athlete. Only a suggestion: the coach decides. */
   matches: Array<{ athleteId: string; name: string; birthDate: string | null }>;
+}
+
+/** A payment of an account that was deleted without parental consent, for the coach to refund */
+export interface EvaluationRefundCheck {
+  id: string;
+  contactEmail: string;
+  payment: (typeof evaluationPaymentEnum)[number];
+  /** When the coach marked it */
+  markedAt: string;
+}
+
+export interface CoachEvaluationRequests {
+  requests: CoachEvaluationRequest[];
+  refunds: EvaluationRefundCheck[];
+  /** How long an approved request keeps its place */
+  holdHours: number;
 }
 
 /** emailed: whether the invitation or the consent email went out; null when none was due */

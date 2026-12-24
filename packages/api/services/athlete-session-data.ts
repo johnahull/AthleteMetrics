@@ -2,13 +2,14 @@
  * An athlete's session and program data (AM-FEAT-038) for COPPA deletion, COPPA export and profile merge.
  *
  * Every table in schema/tables/training-sessions.ts with an athlete_id must be handled in all three functions.
+ * evaluation_refund_checks has none: only the export and the deletion cover it, by the proven address of the family.
  */
 
 import { and, eq, getTableName, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
-  athleteSafetyInfo, evaluationRequests, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
+  athleteSafetyInfo, evaluationRefundChecks, evaluationRequests, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
   sessionSeries, sessionStandingSpots, trainingPrograms, trainingSessions, waiverRecords,
 } from '@shared/schema/tables/training-sessions';
 import { users } from '@shared/schema/tables/core';
@@ -37,6 +38,12 @@ const requestsOf = (athleteId: string) => or(
   ),
 );
 
+/**
+ * The refund notes of the family, in every organization: they hold only the address, which must be proven like above. For
+ * a data request only; a coach who deletes an athlete keeps the note about a sibling.
+ */
+const refundChecksOf = (athleteId: string) => provenByFamilyOf(athleteId, evaluationRefundChecks.contactEmail);
+
 /** Also before deleting the user row: the foreign key reaches only requests that name the athlete */
 export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
   tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
@@ -57,6 +64,9 @@ export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promi
     const deleted = await tx.delete(table).where(eq(table.athleteId, athleteId)).returning({ id: table.id });
     if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
   }
+  // Before the requests: a confirmed one proves the address
+  const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteId)).returning({ id: evaluationRefundChecks.id });
+  if (refunds.length > 0) categories.push(`${getTableName(evaluationRefundChecks)} (${refunds.length})`);
   const requests = await deleteEvaluationRequests(tx, athleteId);
   if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);
   return categories;
@@ -162,6 +172,7 @@ export async function exportAthleteSessionData(athleteId: string) {
   return {
     bookings,
     evaluationRequests: requests,
+    evaluationRefundChecks: await db.select().from(evaluationRefundChecks).where(refundChecksOf(athleteId)),
     enrollments,
     weeklyTimes,
     history: await db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athleteId)),

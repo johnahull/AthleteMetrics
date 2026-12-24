@@ -10,9 +10,11 @@
 import type { Express, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
-import { evaluationCompleteSchema, evaluationInvitationSchema } from "@shared/evaluation-requests";
+import { evaluationCompleteSchema, evaluationInvitationSchema, type CoachEvaluationRequests } from "@shared/evaluation-requests";
 import { hasOrgRole } from "../permissions/measurement-helpers";
-import { approveRequest, bookRequest, completeRequest, declineRequest, listRequests, requestOrganizationId, resendConsent } from "../services/evaluation-approval-service";
+import {
+  approveRequest, bookRequest, completeRequest, declineRequest, dismissRefundCheck, holdHours, listRefundChecks, listRequests, refundOrganizationId, requestOrganizationId, resendConsent,
+} from "../services/evaluation-approval-service";
 import { inviteFamily } from "../services/evaluation-invitation-service";
 import type { AuthenticatedRequest } from "../middleware";
 import { SessionRuleError } from "../services/session-changes";
@@ -21,6 +23,7 @@ import { consentMutateLimiter } from "./coppa-routes";
 import { coachOf, handle, ofOrganization, ofSession } from "./training-session-routes";
 
 const ofRequest = coachOf(requestOrganizationId);
+const ofRefund = coachOf(refundOrganizationId);
 // Each one sends an email to an address the coach typed
 const inviteLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -48,7 +51,12 @@ export function registerEvaluationApprovalRoutes(app: Express) {
   app.get("/api/organizations/:id/evaluation-requests", ofOrganization, guarded("loading the requests", async (req, res) => {
     const staff = await hasOrgRole({ id: req.session.user!.id }, req.params.id, "coach");
     res.set("Cache-Control", "private, no-store");
-    res.json({ requests: await listRequests(req.params.id, staff) });
+    const [requests, refunds, hours] = await Promise.all([listRequests(req.params.id, staff), listRefundChecks(req.params.id), holdHours(req.params.id)]);
+    res.json({ requests, refunds, holdHours: hours } satisfies CoachEvaluationRequests);
+  }));
+  app.delete("/api/evaluation-refunds/:id", ofRefund, guarded("dismissing the refund", async (req, res) => {
+    await dismissRefundCheck(req.params.id);
+    res.json({});
   }));
   app.post("/api/sessions/:id/evaluation-invitations", ofSession, inviteLimiter, guarded("sending the invitation", async (req, res) => {
     await inviteFamily(req.params.id, req.session.user!.id, evaluationInvitationSchema.parse(req.body));

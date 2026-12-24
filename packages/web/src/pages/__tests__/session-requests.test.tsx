@@ -3,12 +3,12 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { CoachEvaluationRequest } from "@shared/evaluation-requests";
+import type { CoachEvaluationRequest, EvaluationRefundCheck } from "@shared/evaluation-requests";
 import SessionRequests from "../session-requests";
 
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 const auth = vi.hoisted(() => ({ role: "coach" }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "u1" }, organizationContext: "o1", userOrganizations: [{ organizationId: "o1", role: auth.role }] }) }));
@@ -19,10 +19,10 @@ const request = (over: Partial<CoachEvaluationRequest> = {}): CoachEvaluationReq
   parentName: "Pat Lee", contactEmail: "pat@example.com", contactPhone: "512-555-0100", injuryAnswer: "no", matches: [], ...over,
 });
 const PAYING = { status: "awaiting_payment", holdUntil: "2027-01-05T15:00:00.000Z" } as const;
-const renderPage = (requests: CoachEvaluationRequest[] | Error) => {
+const renderPage = (requests: CoachEvaluationRequest[] | Error, { holdHours = 72, refunds = [] }: { holdHours?: number; refunds?: EvaluationRefundCheck[] } = {}) => {
   api.get.mockImplementation(async (url: string) => {
     if (requests instanceof Error) throw requests;
-    return url.endsWith("/evaluation-requests") ? { requests } : { athletes: [{ athleteId: "a9", name: "Kim Doe", status: "cleared" }] };
+    return url.endsWith("/evaluation-requests") ? { requests, refunds, holdHours } : { athletes: [{ athleteId: "a9", name: "Kim Doe", status: "cleared" }] };
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SessionRequests /></QueryClientProvider>);
 };
@@ -57,9 +57,9 @@ describe("Evaluation requests page", () => {
   });
 
   it("approves after a question that says what happens", async () => {
-    renderPage([request()]);
+    renderPage([request()], { holdHours: 48 });
     await press("Approve", await card());
-    expect(screen.getByRole("dialog")).toHaveTextContent(/gets an email.*72 hours.*declined/);
+    expect(screen.getByRole("dialog")).toHaveTextContent(/gets an email.*48 hours.*declined/);
     expect(api.post).not.toHaveBeenCalled();
     await press("Approve", screen.getByRole("dialog"));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r1/approve", {}));
@@ -174,6 +174,28 @@ describe("Evaluation requests page", () => {
       expect(within(await card(name)).queryByRole("button")).not.toBeInTheDocument();
     }
     expect(within(await card("Ben Doe")).getByRole("link", { name: "Open profile" })).toHaveAttribute("href", "/athletes/a1");
+  });
+
+  it("lists payments of deleted accounts to refund, and dismisses one after a question", async () => {
+    api.delete.mockResolvedValue({});
+    renderPage([], { refunds: [
+      { id: "k1", contactEmail: "pat@example.com", payment: "paid", markedAt: "2027-01-04T15:00:00.000Z" }, { id: "k2", contactEmail: "kim@example.com", payment: "waived", markedAt: "2027-01-05T15:00:00.000Z" },
+    ] });
+    const list = await screen.findByRole("region", { name: "Refunds to check" });
+    expect(list).toHaveTextContent(/did not give consent/);
+    const [paid, waived] = within(list).getAllByRole("listitem");
+    for (const text of ["pat@example.com", "Paid", "Jan 4, 2027"]) expect(paid).toHaveTextContent(text);
+    expect(waived).toHaveTextContent("Waived");
+    await press(/Dismiss.*pat@example.com/, paid);
+    expect(api.delete).not.toHaveBeenCalled();
+    await press("Dismiss", screen.getByRole("dialog"));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/evaluation-refunds/k1"));
+  });
+
+  it("says nothing about refunds when there are none", async () => {
+    renderPage([request()]);
+    await card();
+    expect(screen.queryByText(/refund/i)).toBeNull();
   });
 
   it("is not for athletes", async () => {

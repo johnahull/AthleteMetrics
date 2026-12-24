@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
@@ -32,10 +32,11 @@ function Sent({ email, organization }: { email: string; organization: string }) 
   );
 }
 
-function RequestForm({ sessionId, organization }: { sessionId: string; organization: string }) {
+function RequestForm({ sessionId, organization, ...props }: { sessionId: string; organization: string; asksInjury: boolean }) {
+  const [asksInjury] = useState(props.asksInjury); // a refetch must not change the form while it is filled in
   const form = useForm<FormInput, unknown, EvaluationRequestInput>({
     resolver: zodResolver(evaluationRequestSchema),
-    defaultValues: { sessionId, parentFirstName: "", parentLastName: "", athleteFirstName: "", athleteLastName: "", birthDate: "", contactEmail: "", contactPhone: "" },
+    defaultValues: { sessionId, parentFirstName: "", parentLastName: "", athleteFirstName: "", athleteLastName: "", birthDate: "", contactEmail: "", contactPhone: "", ...(!asksInjury && { injuryAnswer: null }) },
   });
   const { control } = form;
   const send = useMutation({ mutationFn: (values: EvaluationRequestInput) => apiClient.post("/public/evaluation-requests", values) });
@@ -72,11 +73,11 @@ function RequestForm({ sessionId, organization }: { sessionId: string; organizat
               <FormMessage />
             </FormItem>
           )} />
-          <RadioField
+          {asksInjury && <RadioField
             control={control} name="injuryAnswer" label={self ? "Are you injured, or not cleared by a doctor for sport?" : "Is the athlete injured, or not cleared by a doctor for sport?"}
             options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }, { value: "not_sure", label: "Not sure" }]}
             description="Only the coaches and admins see this answer. Tell them any details in person."
-          />
+          />}
           <div className="grid gap-4 sm:grid-cols-2">
             <InputField control={control} name="contactEmail" label="Email" type="email" maxLength={EVALUATION_EMAIL_MAX} autoComplete="email" />
             <InputField control={control} name="contactPhone" label="Phone" type="tel" maxLength={SESSION_PHONE_MAX} autoComplete="tel" />
@@ -116,7 +117,7 @@ export default function RequestEvaluation() {
         {data && <p className="break-words">{data.organization.name}</p>}
         {session && <Slot session={session} />}
       </header>
-      {data && session ? <RequestForm sessionId={session.id} organization={data.organization.name} />
+      {data && session ? <RequestForm sessionId={session.id} organization={data.organization.name} asksInjury={data.organization.evaluationAsksInjury} />
         : !data && !error ? <p role="status" className="text-muted-foreground">Loading...</p>
         : !data && (error as ApiError).status !== 404 ? <Alert variant="destructive"><AlertDescription>This page could not be loaded. Wait a few minutes and try again.</AlertDescription></Alert>
         : <Alert><AlertDescription>This time is no longer available.</AlertDescription></Alert>}

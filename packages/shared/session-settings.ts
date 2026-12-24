@@ -10,6 +10,11 @@ export const SESSION_URL_MAX = 2000;
 /** The messages of an evaluation request: a few sentences, with line breaks */
 export const SESSION_LONG_TEXT_MAX = 1000;
 
+/** How long an approved evaluation request keeps its place while the family pays */
+export const EVALUATION_HOLD_HOURS_DEFAULT = 72;
+export const EVALUATION_HOLD_HOURS_MIN = 24;
+export const EVALUATION_HOLD_HOURS_MAX = 168;
+
 export const SESSION_MESSAGE_DEFAULTS = {
   messageNewVisitor: "Not training with us yet? Start with an evaluation.",
   messageFull: "This session is full. Text us about other times.",
@@ -79,6 +84,9 @@ export const sessionSettingsSchema = z.object({
   afterRequestUrl: emailLink,
   messageAfterApproval: optionalText(SESSION_LONG_TEXT_MAX),
   paymentUrl: emailLink,
+  evaluationHoldHours: z.number("Enter a number of hours").int("Enter whole hours")
+    .min(EVALUATION_HOLD_HOURS_MIN, `Use ${EVALUATION_HOLD_HOURS_MIN} hours or more`).max(EVALUATION_HOLD_HOURS_MAX, `Use ${EVALUATION_HOLD_HOURS_MAX} hours or less`),
+  evaluationAsksInjury: z.boolean(),
   waiverUrl: link,
   waiverRequired: z.boolean(),
 }).strict().superRefine((v, ctx) => {
@@ -103,6 +111,8 @@ export const DEFAULT_SESSION_SETTINGS: SessionSettingsInput = {
   afterRequestUrl: null,
   messageAfterApproval: null,
   paymentUrl: null,
+  evaluationHoldHours: EVALUATION_HOLD_HOURS_DEFAULT,
+  evaluationAsksInjury: true,
   waiverUrl: null,
   waiverRequired: false,
 };
