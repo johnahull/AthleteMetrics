@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } 
 import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { evaluationRequests, organizations, sessionBookings, sessionHistory, sessionLocations, sessionSettings, trainingSessions, users } from '@shared/schema';
 import { registerEvaluationRequestRoutes } from '../../packages/api/routes/evaluation-request-routes';
@@ -251,6 +251,30 @@ describe('submit', () => {
     await db.update(organizations).set({ isActive: false }).where(eq(organizations.id, org));
     expect((await submit(slot)).body).toEqual(answers[0].body);
     expect(await rows()).toEqual([]);
+  });
+
+  it.each([
+    ['cancelled', (tx: any, id: string) => tx.update(trainingSessions).set({ status: 'cancelled', cancelledAt: new Date() }).where(eq(trainingSessions.id, id))],
+    ['switched to open booking', (tx: any, id: string) => tx.update(trainingSessions).set({ bookingMode: 'open' }).where(eq(trainingSessions.id, id))],
+    ['deleted', (tx: any, id: string) => tx.delete(trainingSessions).where(eq(trainingSessions.id, id))],
+  ])('the same 409, no request and no email for a slot that is %s at the same moment', async (_, change) => {
+    const slot = await mkSlot();
+    let answer: request.Response | undefined;
+    let submitting!: Promise<unknown>;
+    // Not committed until the request waits for the slot, or was answered without waiting
+    await db.transaction(async (tx) => {
+      await change(tx, slot.id);
+      submitting = submit(slot).then((res) => { answer = res; });
+      await vi.waitFor(async () => {
+        const waiting = await db.execute(sql`select 1 from pg_locks where not granted and locktype = 'transactionid'
+          and pid in (select pid from pg_stat_activity where datname = current_database())`);
+        expect(answer !== undefined || waiting.length > 0).toBe(true);
+      }, { timeout: 8000, interval: 50 });
+    });
+    await submitting;
+    expect([answer!.status, answer!.body.code]).toEqual([409, 'unavailable']);
+    expect(await rows()).toEqual([]);
+    expect(sender).not.toHaveBeenCalled();
   });
 
   it('is limited per network address', async () => {

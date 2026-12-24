@@ -94,21 +94,23 @@ const mailbox = (address: string | typeof evaluationRequests.contactEmail) => sq
 
 /** Saves the request and emails its confirm link. The caller answers the same whatever happens here, except for a refusal of the form or the time. */
 export async function submitRequest({ relation, ...input }: EvaluationRequestInput): Promise<void> {
-  const [slot] = await db.select({ session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled })
-    .from(trainingSessions)
-    .innerJoin(organizations, eq(organizations.id, trainingSessions.organizationId))
-    .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
-    .where(and(eq(trainingSessions.id, input.sessionId), inArray(organizations.id, organizationsWithSessions())));
-  if (!slot || !(await canBeRequested(db, slot.session, slot.publicPageEnabled))) throw unavailable();
-  const { session, organization } = slot;
-
-  const adult = isAdult(input.birthDate, session);
-  if (relation === "self" && !adult) throw new SessionRuleError(400, "An athlete under 18 needs a parent or guardian to send the request.", "needs_parent");
-  if (relation === "parent" && adult) throw new SessionRuleError(400, "An athlete who is 18 or over sends their own request.", "not_a_minor");
-  if (adult !== (session.ageGroup === "adult")) throw new SessionRuleError(400, "This session is for a different age group.", "wrong_age_group");
-
   const token = crypto.randomBytes(32).toString("hex");
-  const id = await db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
+    // Locked like lockSession, before the lock of the limits: the coach may be cancelling or changing the session
+    const [slot] = await tx.select({ session: trainingSessions, organization: organizations.name, publicPageEnabled: sessionSettings.publicPageEnabled })
+      .from(trainingSessions)
+      .innerJoin(organizations, eq(organizations.id, trainingSessions.organizationId))
+      .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
+      .where(and(eq(trainingSessions.id, input.sessionId), inArray(organizations.id, organizationsWithSessions())))
+      .for("no key update", { of: trainingSessions });
+    if (!slot || !(await canBeRequested(tx, slot.session, slot.publicPageEnabled))) throw unavailable();
+    const { session, organization } = slot;
+
+    const adult = isAdult(input.birthDate, session);
+    if (relation === "self" && !adult) throw new SessionRuleError(400, "An athlete under 18 needs a parent or guardian to send the request.", "needs_parent");
+    if (relation === "parent" && adult) throw new SessionRuleError(400, "An athlete who is 18 or over sends their own request.", "not_a_minor");
+    if (adult !== (session.ageGroup === "adult")) throw new SessionRuleError(400, "This session is for a different age group.", "wrong_age_group");
+
     // One at a time per organization, so requests sent at once cannot pass the limits
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`evaluation-request:${session.organizationId}`}))`);
     const linkWorks = and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)));
@@ -124,10 +126,10 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
     if (live >= EVALUATION_MAX_LIVE) return undefined; // not said: it would tell that the address is in use
     const [row] = await tx.insert(evaluationRequests).values({ ...input, organizationId: session.organizationId, confirmTokenHash: hashToken(token), createdAt: new Date() })
       .returning({ id: evaluationRequests.id });
-    return row.id;
+    return { id: row.id, session, organization };
   });
   // Not awaited: the time to answer would tell whether an email went out
-  if (id) void sendConfirmLink(id, input.contactEmail, confirmEmail(organization, session, token));
+  if (saved) void sendConfirmLink(saved.id, input.contactEmail, confirmEmail(saved.organization, saved.session, token));
 }
 
 /** The other requests of this family for the same athlete and session. The newest answers count. */
