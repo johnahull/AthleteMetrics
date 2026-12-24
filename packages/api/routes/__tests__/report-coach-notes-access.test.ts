@@ -6,13 +6,13 @@ vi.mock('../../storage', () => ({ storage: { getUserOrganizations: (...a: unknow
 import { omitCoachNotes, writerOrgIds, stripCoachNotesForViewer, forViewer } from '../report-coach-notes-access';
 
 const viewer = { id: 'u1', isSiteAdmin: false, role: 'athlete' } as any;
-const row = (organizationId: string) => ({ id: organizationId, organizationId, coachNotes: { goals: 'secret' } });
+const row = (organizationId: string) => ({ id: organizationId, organizationId, coachNotes: { goals: 'secret' }, resultNotes: { X: { text: 'raw' } } });
 
 beforeEach(() => getUserOrganizations.mockReset());
 
 describe('omitCoachNotes', () => {
-  it('drops only coachNotes', () => {
-    expect(omitCoachNotes({ id: 'r', coachNotes: { goals: 'x' } })).toEqual({ id: 'r' });
+  it('drops only coachNotes and the raw resultNotes', () => {
+    expect(omitCoachNotes({ id: 'r', coachNotes: { goals: 'x' }, resultNotes: {} })).toEqual({ id: 'r' });
   });
 });
 
@@ -50,7 +50,9 @@ describe('stripCoachNotesForViewer / forViewer', () => {
     getUserOrganizations.mockResolvedValue([{ organizationId: 'a', role: 'coach' }, { organizationId: 'b', role: 'athlete' }]);
     const [kept, stripped] = await stripCoachNotesForViewer(viewer, [row('a'), row('b')]);
     expect(kept).toHaveProperty('coachNotes');
+    expect(kept).toHaveProperty('resultNotes');
     expect(stripped).not.toHaveProperty('coachNotes');
+    expect(stripped).not.toHaveProperty('resultNotes');
   });
 
   it('forViewer applies the same rule to a single row', async () => {

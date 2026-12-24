@@ -24,18 +24,25 @@ async function fillAndSubmitRegistration(page: Page) {
   await submit.click();
 }
 
+// A service worker would answer requests before page.route sees them
+test.use({ serviceWorkers: 'block' });
+
 test.describe('Join link signup', () => {
+  // Signed out, whatever the target environment (or none) says
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401, json: {} }));
+  });
+
   test('register from /join/:code requests membership and shows the result', async ({ page }) => {
-    let membershipBody: unknown = null;
+    let registerBody: Record<string, unknown> = {};
 
     await page.route('**/api/organizations/join/JOINBTA', (route) =>
       route.fulfill({ json: { organization: { id: 'org-1', name: 'Big Time Athletes', description: null, location: null, orgType: 'club', autoApproveRequests: true } } }),
     );
     await page.route('**/api/auth/check-**', (route) => route.fulfill({ json: { available: true } }));
-    await page.route('**/api/auth/register', (route) => route.fulfill({ status: 201, json: { success: true } }));
-    await page.route('**/api/membership-requests', (route) => {
-      membershipBody = route.request().postDataJSON();
-      return route.fulfill({ status: 201, json: { request: { status: 'approved' }, message: 'ok' } });
+    await page.route('**/api/auth/register', (route) => {
+      registerBody = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: { success: true, join: { status: 'approved', organizationName: 'Big Time Athletes' } } });
     });
 
     await page.goto(`${BASE_URL}/join/JOINBTA`);
@@ -43,7 +50,7 @@ test.describe('Join link signup', () => {
     await fillAndSubmitRegistration(page);
 
     await expect(page.getByText("You've joined Big Time Athletes.")).toBeVisible();
-    expect(membershipBody).toEqual({ organizationId: 'org-1', discoveryMethod: 'direct_link' });
+    expect(registerBody.joinCode).toBe('JOINBTA');
   });
 
   test('an unverified signup to an auto-approve org is told it will join once the email is verified', async ({ page }) => {
@@ -51,9 +58,11 @@ test.describe('Join link signup', () => {
       route.fulfill({ json: { organization: { id: 'org-1', name: 'Big Time Athletes', description: null, location: null, orgType: 'club', autoApproveRequests: true } } }),
     );
     await page.route('**/api/auth/check-**', (route) => route.fulfill({ json: { available: true } }));
-    await page.route('**/api/auth/register', (route) => route.fulfill({ status: 201, json: { success: true } }));
-    await page.route('**/api/membership-requests', (route) =>
-      route.fulfill({ status: 201, json: { request: { status: 'pending' }, awaitingEmailVerification: true, message: 'ok' } }),
+    await page.route('**/api/auth/register', (route) =>
+      route.fulfill({
+        status: 201,
+        json: { success: true, join: { status: 'pending', organizationName: 'Big Time Athletes', awaitingEmailVerification: true } },
+      }),
     );
 
     await page.goto(`${BASE_URL}/join/JOINBTA`);
@@ -63,6 +72,48 @@ test.describe('Join link signup', () => {
     await expect(
       page.getByText("Verify your email and you'll be added to Big Time Athletes automatically."),
     ).toBeVisible();
+  });
+
+  test('join link survives the detour through login to "Sign up"', async ({ page }) => {
+    await page.goto(`${BASE_URL}/login?redirect=/join/JOINBTA`);
+    await page.getByRole('link', { name: 'Sign up' }).click();
+    await expect(page).toHaveURL(/\/register\?redirect=\/join\/JOINBTA/);
+  });
+
+  test('a first Google sign-in keeps the join link through profile completion', async ({ page }) => {
+    let profileBody: Record<string, unknown> = {};
+    await page.route('**/api/organizations/join/JOINBTA', (route) =>
+      route.fulfill({ json: { organization: { id: 'org-1', name: 'Big Time Athletes', description: null, location: null, orgType: 'club', autoApproveRequests: true } } }),
+    );
+    await page.route('**/api/profile/complete', (route) => {
+      profileBody = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          success: true,
+          requiresParentalConsent: true,
+          join: { status: 'pending', organizationName: 'Big Time Athletes', awaitingParentalConsent: true },
+        },
+      });
+    });
+
+    await page.goto(`${BASE_URL}/join/JOINBTA`);
+    await expect(page.getByText('Join Big Time Athletes')).toBeVisible();
+
+    // Google returns the new user, who has no date of birth, to /my-dashboard
+    await page.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { user: { id: 'u1', firstName: 'Lucy', lastName: 'Ortiz', role: 'athlete', missingProfileFields: ['birthDate'] } } }),
+    );
+    await page.route('**/api/auth/me/organizations', (route) => route.fulfill({ json: [] }));
+    await page.goto(`${BASE_URL}/my-dashboard`);
+    await expect(page).toHaveURL(/\/complete-profile/);
+
+    await page.getByLabel('Date of Birth').fill(`${new Date().getFullYear() - 10}-01-01`);
+    await page.getByLabel(/parent or guardian email/i).fill('parent@example.com');
+    await expect(page.getByText(/you are joining big time athletes/i)).toBeVisible();
+    await page.getByRole('button', { name: 'Continue' }).click();
+
+    await expect(page.getByText(/your request to join big time athletes is saved/i)).toBeVisible();
+    expect(profileBody.joinCode).toBe('JOINBTA');
   });
 
   test('login honors a safe ?redirect and ignores an unsafe one', async ({ page }) => {
@@ -76,17 +127,20 @@ test.describe('Join link signup', () => {
     await page.goto(`${BASE_URL}/login?redirect=/join/JOINBTA`);
     await page.getByTestId('input-username').fill('lucy');
     await page.getByTestId('input-password').fill('pw');
-    await page.getByTestId('button-login').click();
-    await expect(page).toHaveURL(/\/join\/JOINBTA$/);
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/join/JOINBTA'),
+      page.getByTestId('button-login').click(),
+    ]);
 
     for (const unsafe of ['//evil.com', '/.//evil.com']) {
       await page.goto(`${BASE_URL}/login?redirect=${encodeURIComponent(unsafe)}`);
       await page.getByTestId('input-username').fill('lucy');
       await page.getByTestId('input-password').fill('pw');
-      await page.getByTestId('button-login').click();
       // falls back to the backend redirectUrl, on this origin
-      await page.waitForURL((u) => u.pathname === '/dashboard' || u.pathname === '/login');
-      expect(new URL(page.url()).host).toBe(new URL(BASE_URL).host);
+      await Promise.all([
+        page.waitForURL((u) => u.pathname === '/dashboard' && u.host === new URL(BASE_URL).host),
+        page.getByTestId('button-login').click(),
+      ]);
     }
   });
 });

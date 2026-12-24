@@ -123,7 +123,7 @@ export const reportSnapshots = pgTable("report_snapshots", {
 
   // COPPA compliance flags (added in migration 0024_coppa_compliance)
   // Set at snapshot creation time based on athlete ages AT TIME OF DATA COLLECTION.
-  // Never updated retroactively after the fact — use age-at-collection, not current age.
+  // Age-at-collection, not current age. Only publicAccessRestricted changes later: consent withdrawal sets it.
   containsMinorData: boolean("contains_minor_data").default(false).notNull(),
   publicAccessRestricted: boolean("public_access_restricted").default(false).notNull(),
 

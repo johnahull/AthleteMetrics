@@ -3,9 +3,9 @@
  *
  * Coverage: the status chip and the automatic note render, the coach edits the note inline (Edit note, type, Save),
  * it persists across a reload, "Not representative of this day" hides the chip, "Reset to automatic" brings the
- * automatic chip and note back, and a read-only viewer (the athlete) sees the chip and note but no editor.
+ * automatic chip and note back, a metric with no benchmark (Vertical Jump) takes a note too, and a read-only viewer (the athlete) sees the chip and note but no editor.
  *
- * Test data is created through the API in beforeAll and removed in afterAll: a team, a measurement, a site benchmark row
+ * Test data is created through the API in beforeAll and removed in afterAll: a team, two measurements, a site benchmark row
  * (site-admin API; the default test user is a site admin) selected by the report as its comparison, and the report.
  * The athlete is the E2E athlete account when E2E_ATHLETE_USERNAME / E2E_ATHLETE_PASSWORD are set (it must be an
  * athlete in the coach's organization); otherwise a throw-away athlete is created and the viewer test is skipped.
@@ -21,13 +21,14 @@ const unique = Date.now().toString(36);
 const TODAY = new Date().toISOString().split('T')[0];
 const HAVE_ATHLETE_LOGIN = canTestRoleAuthorization('coach', 'athlete');
 const COACH_NOTE = 'Stay tall through the first three steps.';
+const JUMP_NOTE = 'Soft, quiet landings today.';
 
 test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
   test.describe.configure({ mode: 'serial' });
 
   let reportId = '';
   let benchmarkId = '';
-  let measurementId = '';
+  const measurementIds: string[] = [];
   let createdAthleteId = '';
   let teamId = '';
 
@@ -75,11 +76,14 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
       expect(member.ok(), `add team member: ${await member.text()}`).toBeTruthy();
 
       // FLY10_TIME 1.2 s against a 1.5 s benchmark (lower is better): past one typical error, so the chip is "Ahead"
-      const measurement = await api.post(`${BASE_URL}/api/measurements`, {
-        data: { userId: athleteId, metric: 'FLY10_TIME', value: 1.2, units: 's', date: TODAY, age: 24, teamId },
-      });
-      expect(measurement.ok(), `create measurement: ${await measurement.text()}`).toBeTruthy();
-      measurementId = (await measurement.json()).id;
+      // VERTICAL_JUMP has no benchmark on the report, so it has no chip
+      for (const result of [{ metric: 'FLY10_TIME', value: 1.2, units: 's' }, { metric: 'VERTICAL_JUMP', value: 24, units: 'in' }]) {
+        const measurement = await api.post(`${BASE_URL}/api/measurements`, {
+          data: { userId: athleteId, ...result, date: TODAY, age: 24, teamId },
+        });
+        expect(measurement.ok(), `create measurement: ${await measurement.text()}`).toBeTruthy();
+        measurementIds.push((await measurement.json()).id);
+      }
 
       const benchmark = await api.post(`${BASE_URL}/api/benchmarks`, {
         data: {
@@ -101,7 +105,7 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
           config: {
             athleteId,
             timeframe: { type: 'preset', preset: 'all_time' },
-            metrics: ['FLY10_TIME'],
+            metrics: ['FLY10_TIME', 'VERTICAL_JUMP'],
             benchmarks: { site: [benchmarkId] },
           },
         },
@@ -111,6 +115,11 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
       // An athleteId in the config comes back as a one-report batch
       reportId = created.id ?? created.reports?.[0]?.id;
       expect(reportId, `report id in ${JSON.stringify(created).slice(0, 300)}`).toBeTruthy();
+      if (HAVE_ATHLETE_LOGIN) {
+        // An athlete reads a report only once it is shared with them
+        const share = await api.post(`${BASE_URL}/api/reports/${reportId}/share`, { data: { athleteId } });
+        expect(share.ok(), `share report: ${await share.text()}`).toBeTruthy();
+      }
     } finally {
       await context.close();
     }
@@ -124,7 +133,7 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
       const api = page.request;
       if (reportId) await api.delete(`${BASE_URL}/api/reports/${reportId}`).catch(() => {});
       if (benchmarkId) await api.delete(`${BASE_URL}/api/benchmarks/${benchmarkId}`).catch(() => {});
-      if (measurementId) await api.delete(`${BASE_URL}/api/measurements/${measurementId}`).catch(() => {});
+      for (const id of measurementIds) await api.delete(`${BASE_URL}/api/measurements/${id}`).catch(() => {});
       if (teamId) await api.delete(`${BASE_URL}/api/teams/${teamId}`).catch(() => {});
       if (createdAthleteId) await api.delete(`${BASE_URL}/api/athletes/${createdAthleteId}`).catch(() => {});
     } finally {
@@ -132,13 +141,17 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
     }
   });
 
+  // The first table is the performance table: one row per metric
+  const row = (page: Page, metric: RegExp) => page.getByRole('table').first().getByRole('row', { name: metric });
+  const flyRow = (page: Page) => row(page, /10-Yard Fly/);
+  const jumpRow = (page: Page) => row(page, /Vertical Jump/);
   const openReport = async (page: Page) => {
     await page.goto(`${BASE_URL}/reports/${reportId}`);
-    await expect(page.getByTestId('result-chip')).toBeVisible({ timeout: 20000 });
+    await expect(flyRow(page).getByTestId('result-chip')).toBeVisible({ timeout: 20000 });
   };
   const noteField = (page: Page) => page.getByRole('textbox', { name: 'Result note for FLY10_TIME' });
   const editNote = async (page: Page) => {
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await flyRow(page).getByRole('button', { name: 'Edit note' }).click();
     await expect(noteField(page)).toBeVisible();
   };
 
@@ -148,41 +161,69 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
 
   test('the coach sees the chip and the automatic note', async ({ page }) => {
     await openReport(page);
-    await expect(page.getByTestId('result-chip')).toHaveText('Ahead');
-    await expect(page.getByTestId('result-note-text')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Edit note' })).toBeVisible();
+    await expect(flyRow(page).getByTestId('result-chip')).toHaveText('Ahead');
+    await expect(flyRow(page).getByTestId('result-note-text')).toBeVisible();
+    await expect(flyRow(page).getByRole('button', { name: 'Edit note' })).toBeVisible();
   });
 
   test('the coach edits the note inline and it persists after a reload', async ({ page }) => {
     await openReport(page);
     await editNote(page);
     await noteField(page).fill(COACH_NOTE);
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByTestId('result-note-text')).toHaveText(COACH_NOTE);
+    await flyRow(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(flyRow(page).getByTestId('result-note-text')).toHaveText(COACH_NOTE);
 
     await page.reload();
-    await expect(page.getByTestId('result-chip')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByTestId('result-note-text')).toHaveText(COACH_NOTE);
+    await expect(flyRow(page).getByTestId('result-chip')).toBeVisible({ timeout: 20000 });
+    await expect(flyRow(page).getByTestId('result-note-text')).toHaveText(COACH_NOTE);
   });
 
   test('"Not representative of this day" hides the chip and note; "Reset to automatic" brings them back', async ({ page }) => {
     await openReport(page);
     await editNote(page);
     await page.getByRole('checkbox', { name: 'Not representative of this day' }).click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByTestId('result-chip')).toHaveCount(0);
-    await expect(page.getByTestId('result-note-text')).toHaveCount(0);
-    await expect(page.getByTestId('result-note-hidden')).toBeVisible();
+    await flyRow(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(flyRow(page).getByTestId('result-chip')).toHaveCount(0);
+    await expect(flyRow(page).getByTestId('result-note-text')).toHaveCount(0);
+    await expect(flyRow(page).getByTestId('result-note-hidden')).toBeVisible();
 
     await page.reload();
-    await expect(page.getByTestId('result-note-hidden')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByTestId('result-chip')).toHaveCount(0);
+    await expect(flyRow(page).getByTestId('result-note-hidden')).toBeVisible({ timeout: 20000 });
+    await expect(flyRow(page).getByTestId('result-chip')).toHaveCount(0);
 
     await editNote(page);
     await page.getByRole('button', { name: 'Reset to automatic' }).click();
-    await expect(page.getByTestId('result-chip')).toHaveText('Ahead');
-    await expect(page.getByTestId('result-note-text')).not.toHaveText(COACH_NOTE);
-    await expect(page.getByTestId('result-note-hidden')).toHaveCount(0);
+    await expect(flyRow(page).getByTestId('result-chip')).toHaveText('Ahead');
+    await expect(flyRow(page).getByTestId('result-note-text')).not.toHaveText(COACH_NOTE);
+    await expect(flyRow(page).getByTestId('result-note-hidden')).toHaveCount(0);
+  });
+
+  test('a metric without a benchmark: the coach adds, edits and removes a note, with no chip', async ({ page }) => {
+    await openReport(page);
+    const jump = jumpRow(page);
+    const field = page.getByRole('textbox', { name: 'Result note for VERTICAL_JUMP' });
+    const save = async (text: string) => {
+      await field.fill(text);
+      await jump.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(jump.getByTestId('result-note-text')).toHaveText(text);
+    };
+    await jump.getByRole('button', { name: 'Add note' }).click();
+    await save('First words.');
+    await expect(jump.getByTestId('result-chip')).toHaveCount(0);
+
+    await page.reload();
+    await expect(jump.getByTestId('result-note-text')).toHaveText('First words.', { timeout: 20000 });
+    await jump.getByRole('button', { name: 'Edit note' }).click();
+    await expect(field).toHaveValue('First words.');
+    await save('Second words.');
+
+    await jump.getByRole('button', { name: 'Edit note' }).click();
+    await jump.getByRole('button', { name: 'Remove note' }).click();
+    await expect(jump.getByTestId('result-note-text')).toHaveCount(0);
+
+    // Left in place for the read-only viewer below
+    await jump.getByRole('button', { name: 'Add note' }).click();
+    await save(JUMP_NOTE);
   });
 
   test('a read-only viewer (the athlete) sees the chip and note but no editor', async ({ browser }) => {
@@ -193,10 +234,11 @@ test.describe('Result notes on the individual report (AM-FEAT-033)', () => {
       await loginAsAthlete(page);
       await setCsrfHeader(page);
       await openReport(page);
-      await expect(page.getByTestId('result-chip')).toHaveText('Ahead');
-      await expect(page.getByTestId('result-note-text')).toBeVisible();
+      await expect(flyRow(page).getByTestId('result-chip')).toHaveText('Ahead');
+      await expect(flyRow(page).getByTestId('result-note-text')).toBeVisible();
       await expect(page.getByTestId('result-note-editor')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Edit note' })).toHaveCount(0);
+      await expect(jumpRow(page).getByTestId('result-note-text')).toHaveText(JUMP_NOTE);
+      await expect(page.getByRole('button', { name: /^(Edit|Add) note$/ })).toHaveCount(0);
     } finally {
       await context.close();
     }

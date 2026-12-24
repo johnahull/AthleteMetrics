@@ -13,7 +13,7 @@ import { db } from "../db";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
-import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions, measurements } from "@shared/schema";
+import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions, measurements, membershipRequests } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { isPlaceholderEmail } from "@shared/email-utils";
@@ -26,6 +26,7 @@ import { availabilityCheckLimiter } from "./registration-routes";
 import type { OnboardingStatusResponse } from "@shared/schema/types";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { requestMembershipByJoinCode } from "../services/join-by-code-service";
 
 // Rate limiting for username check endpoint to prevent enumeration attacks
 const usernameCheckLimiter = rateLimit({
@@ -500,6 +501,10 @@ export function registerProfileRoutes(app: Express) {
       }).catch((err: unknown) => console.error("[ProfileComplete] audit log failed:", err));
 
       if (under13 && parentEmail) {
+        // Before initiateConsent, which names the organization to the parent. A 13+ user confirms on /join/CODE instead.
+        const joined = body.joinCode
+          ? await requestMembershipByJoinCode({ userId, joinCode: body.joinCode, ip: req.ip, userAgent: req.get("user-agent") })
+          : undefined;
         const consent = await coppaService.initiateConsent({
           athleteUserId: userId,
           parentEmail,
@@ -513,8 +518,21 @@ export function registerProfileRoutes(app: Express) {
           for (const key of Object.keys(updates)) restore[key] = (user as Record<string, unknown>)[key] ?? null;
           await db.transaction(async (tx) => {
             await tx.update(users).set(restore).where(eq(users.id, userId));
+            // Without pending_consent the request would become visible to staff
+            if (joined?.request) await tx.delete(membershipRequests).where(eq(membershipRequests.id, joined.request.id));
             if ('birthDate' in restore) await recalculateMeasurementAges(tx, eq(measurements.userId, userId));
           });
+          if (joined?.request) {
+            await storage.createAuditLog({
+              userId,
+              action: "membership_request_cancelled",
+              resourceType: "membership_request",
+              resourceId: joined.request.id,
+              details: JSON.stringify({ organizationId: joined.request.organizationId, reason: "consent_initiation_failed" }),
+              ipAddress: req.ip,
+              userAgent: req.get("user-agent"),
+            }).catch((err: unknown) => console.error("[ProfileComplete] audit log failed:", err));
+          }
           return res.status(500).json({ message: "We could not start the parental consent request. Please try again." });
         }
         auditCompletion();
@@ -528,6 +546,7 @@ export function registerProfileRoutes(app: Express) {
         return res.status(200).json({
           success: true,
           requiresParentalConsent: true,
+          join: joined?.join,
           message: !consent.emailSent
             ? "Thanks. We could not send the consent email to your parent. Please ask them to visit the consent page directly, or try again later."
             : "Thanks. A consent email has been sent to your parent or guardian. You will be able to log in once they approve your account.",

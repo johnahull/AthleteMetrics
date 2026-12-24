@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
-import { useReports, useCreateReport, useArchiveReport, useUnarchiveReport, useBulkArchiveReports } from '../use-reports';
+import { useReports, useCreateReport, useArchiveReport, useUnarchiveReport, useBulkArchiveReports, useUpdateReport } from '../use-reports';
 
 // Mock apiRequest
 const mockApiRequest = vi.fn();
@@ -37,6 +37,13 @@ describe('useReports Hook', () => {
 
   afterEach(() => {
     queryClient.clear();
+  });
+
+  it('shows the server message, not the raw response, when a save fails', async () => {
+    mockApiRequest.mockRejectedValueOnce(new Error('409: {"message":"Reload and try again."}'));
+    const { result } = renderHook(() => useUpdateReport('report-1'), { wrapper });
+    result.current.mutate({ name: 'n', description: '', config: {} });
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'Reload and try again.' })));
   });
 
   describe('useReports - Fetching reports', () => {

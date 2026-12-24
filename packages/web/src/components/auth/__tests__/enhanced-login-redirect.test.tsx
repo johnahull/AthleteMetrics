@@ -46,3 +46,24 @@ describe('EnhancedLoginForm ?redirect', () => {
     expect(await signIn('', '/admin')).toBe('/admin');
   });
 });
+
+describe('EnhancedLoginForm "Sign up" link', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const signUpHref = (search: string) => {
+    vi.stubGlobal('location', { search, pathname: '/login', origin: 'http://localhost' });
+    render(<EnhancedLoginForm />);
+    return screen.getByRole('link', { name: 'Sign up' }).getAttribute('href');
+  };
+
+  it('keeps ?redirect so a join link survives the detour through login', () => {
+    expect(signUpHref('?redirect=%2Fjoin%2FJOINBTA')).toBe('/register?redirect=%2Fjoin%2FJOINBTA');
+  });
+
+  it('is plain /register without a redirect', () => {
+    expect(signUpHref('')).toBe('/register');
+  });
+});

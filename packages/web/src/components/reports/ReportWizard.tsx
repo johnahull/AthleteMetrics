@@ -46,6 +46,7 @@ import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { DEFAULT_CHART_SELECTION, RUN_DETAILS, withRunLevel } from "@shared/report-charts";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
 import { MetricPicker } from "./template-fields/MetricPicker";
+import { TimeframeFields } from "./template-fields/TimeframeFields";
 import { BenchmarkFields } from "./template-fields/BenchmarkFields";
 import { ChartChoices } from "./template-fields/ChartChoices";
 import { chartItems, type ChartItem } from "./template-fields/chart-items";
@@ -638,52 +639,15 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
           {step === 4 && (
             <div className="grid gap-y-4">
               <Label>Timeframe</Label>
-              <RadioGroup
-                value={timeframeType}
-                onValueChange={(value) => setValue("timeframeType", value as any)}
-              >
-                <div className="flex items-center gap-x-2">
-                  <RadioGroupItem value="preset" id="preset" />
-                  <Label htmlFor="preset">Preset</Label>
-                </div>
-                <div className="flex items-center gap-x-2">
-                  <RadioGroupItem value="custom" id="custom" />
-                  <Label htmlFor="custom">Custom Date Range</Label>
-                </div>
-              </RadioGroup>
-
-              {timeframeType === "preset" && (
-                <Select
-                  value={watch("timeframePreset")}
-                  onValueChange={(value) => setValue("timeframePreset", value as any)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select timeframe" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="season">Current Season</SelectItem>
-                    <SelectItem value="year">Current Year</SelectItem>
-                    <SelectItem value="all_time">All Time</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-
-              {timeframeType === "custom" && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <Label htmlFor="timeframeStart">Start Date</Label>
-                    <Input
-                      id="timeframeStart"
-                      type="date"
-                      {...register("timeframeStart")}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="timeframeEnd">End Date</Label>
-                    <Input id="timeframeEnd" type="date" {...register("timeframeEnd")} />
-                  </div>
-                </div>
-              )}
+              <TimeframeFields
+                value={{ type: timeframeType, preset: watch("timeframePreset"), customStart: watch("timeframeStart"), customEnd: watch("timeframeEnd") }}
+                onChange={(t) => {
+                  setValue("timeframeType", t.type);
+                  setValue("timeframePreset", t.preset);
+                  setValue("timeframeStart", t.customStart);
+                  setValue("timeframeEnd", t.customEnd);
+                }}
+              />
             </div>
           )}
 

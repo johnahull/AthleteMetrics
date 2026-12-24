@@ -1,5 +1,5 @@
 import type { MetricGroup } from '@shared/metric-order';
-import { BAND_LABEL, type MetricResultNote } from '../services/result-note';
+import { BAND_LABEL, type MetricResultNote, type UnratedNote } from '../services/result-note';
 
 export type PdfCell = string | { content: string; colSpan: number; styles: { fontStyle: 'bold'; fillColor: [number, number, number] } };
 export type PdfRow = PdfCell[];
@@ -46,13 +46,17 @@ export function buildMeasurementRows(args: {
   unranked?: string[];
   /** Individual reports: status chip and note, printed under the metric label. Absent on older data. */
   resultNotes?: Record<string, MetricResultNote>;
+  /** Individual reports: coach notes on metrics without a status, printed under the label with no chip */
+  unratedNotes?: Record<string, UnratedNote>;
 }): PdfRow[] {
-  const { measurements, percentiles, labels, units, showPercentile, durationText, metricGroups, unranked, resultNotes } = args;
+  const { measurements, percentiles, labels, units, showPercentile, durationText, metricGroups, unranked, resultNotes, unratedNotes } = args;
   const out: PdfRow[] = [];
   groupedRows(measurements, metricGroups, showPercentile ? 3 : 2, (metric, value) => {
     const found = resultNotes?.[metric];
     const result = found?.hidden ? undefined : found;
-    const label = (labels[metric] || metric) + (result ? `\n${BAND_LABEL[result.band]}${result.note ? `: ${result.note}` : ''}` : '');
+    const unrated = unratedNotes?.[metric];
+    const unratedText = unrated && !unrated.hidden && unrated.note ? `\n${unrated.note}` : '';
+    const label = (labels[metric] || metric) + (result ? `\n${BAND_LABEL[result.band]}${result.note ? `: ${result.note}` : ''}` : unratedText);
     const unit = units[metric] || '';
     const formatted = durationText(metric, value) ?? `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`;
     const percentile = unranked?.includes(metric) ? '-' : percentiles?.[metric]?.toFixed(1) || 'N/A';
@@ -68,8 +72,10 @@ export function buildBenchmarkRows(args: {
   units: Record<string, string>;
   durationText: DurationText;
   metricGroups?: MetricGroup[];
+  /** Metrics the coach marked not representative: no Meets verdict, as on screen */
+  hidden?: Set<string>;
 }): { tierRows: PdfRow[]; tierColors: Array<string | null>; singleRows: PdfRow[] } {
-  const { benchmarkComparisons, labels, units, durationText, metricGroups } = args;
+  const { benchmarkComparisons, labels, units, durationText, metricGroups, hidden } = args;
   const tierRows: PdfRow[] = [];
   const tierColors: Array<string | null> = [];
   const singleRows: PdfRow[] = [];
@@ -111,7 +117,7 @@ export function buildBenchmarkRows(args: {
       comp.benchmarkName,
       fmt(metric, comp.benchmarkValue, unit),
       fmt(metric, comp.athleteValue, unit),
-      comp.meetsOrExceeds ? 'Yes' : 'No',
+      hidden?.has(metric) ? '-' : comp.meetsOrExceeds ? 'Yes' : 'No',
     ]);
   };
 

@@ -59,7 +59,7 @@ import { getPushNotificationService, type NotificationPayload } from "../service
 import { notificationPreferences } from "@shared/schema";
 import { hexToRgb, isSafeLogoUrl, fetchLogoBase64, sanitizeFilename } from "./report-branding-utils";
 import { renderEvalReportPdf } from "../utils/eval-report-pdf";
-import { withLiveResultNotes, applyResultNoteOverrides } from "../services/result-note";
+import { withLiveResultNotes, resolveResultNotes } from "../services/result-note";
 import { resultNotesPatchSchema, type StoredResultNotes } from "@shared/result-notes";
 import { canAccessEvalRow, hasInaccessibleEval } from "./eval-report-access";
 import { EVAL_REPORT_TYPE, frozenModelSchema } from "@shared/eval-report-config";
@@ -705,17 +705,50 @@ export function registerReportRoutes(app: Express) {
         return res.status(403).json({ message: "Only coaches and administrators can change this report" });
       }
 
+      const changes: Record<string, unknown> = { ...validatedData };
+      const conditions = [eq(reports.id, reportId)];
+      // Only the non-eval schema can carry a config
+      const nextConfig = (validatedData as z.infer<typeof reportPutSchema>).config;
+      if (nextConfig) {
+        const { timeframe } = nextConfig;
+        // generate and PDF throw on a custom range with a missing or unreadable date
+        const start = Date.parse(timeframe.customStart ?? "");
+        const end = Date.parse(timeframe.customEnd ?? "");
+        // An event with no end date can leave start after end; that renders, so it stays savable
+        if (timeframe.type === "custom" && (Number.isNaN(start) || Number.isNaN(end) || (start > end && !nextConfig.eventId))) {
+          return res.status(400).json({ message: "A custom timeframe needs a start date on or before the end date" });
+        }
+        // An individual report keeps its athlete: create checks membership, and resolveReportAccess trusts the
+        // configured athlete, so retargeting would expose any user's details
+        if (report.reportType === "individual") {
+          const target = configuredAthlete(report.config);
+          if (!target || configuredAthlete(nextConfig) !== target) {
+            return res.status(400).json({ message: "The athlete of a report cannot be changed" });
+          }
+          const { athleteIds, ...config } = nextConfig;
+          changes.config = { ...config, athleteId: target };
+          // A profile merge rewrites athleteId; don't write the old one back over it
+          const storedId = (report.config as IndividualReportConfig).athleteId ?? null;
+          conditions.push(sql`(${reports.config}::jsonb->>'athleteId') is not distinct from ${storedId}`);
+        }
+      }
+
       // Update report
       const [updated] = await db
         .update(reports)
         .set({
-          ...validatedData,
+          ...changes,
           updatedAt: new Date(),
         })
-        .where(eq(reports.id, reportId))
+        .where(and(...conditions))
         .returning();
 
-      if (!updated) return res.status(404).json({ message: "Report not found" });
+      if (!updated) {
+        // No row: either the report was deleted, or the athlete guard above no longer matches
+        const [still] = await db.select({ id: reports.id }).from(reports).where(eq(reports.id, reportId)).limit(1);
+        if (!still) return res.status(404).json(REPORT_NOT_FOUND);
+        return res.status(409).json({ message: "This report changed while you were editing it. Reload and try again." });
+      }
       res.json(await forViewer(user, updated));
     } catch (error) {
       if (error instanceof ZodError) {
@@ -2040,9 +2073,10 @@ export function registerReportRoutes(app: Express) {
   });
 
   /**
-   * Coach edits of the automatic result notes of an individual report (AM-FEAT-033). Body: a partial map
-   * { metricCode: { text?, hidden? } | null }; null resets that metric to the automatic note. Readers see the
-   * result like insights; only a writer in the report's own organization may change it.
+   * Coach notes on the results of an individual report (AM-FEAT-033): any metric with a result, with or without a
+   * status. Body: a partial map { metricCode: { text?, hidden?, band? } | null }; null resets that metric to the
+   * automatic note (or to no note). band is the status the coach saw: 409 when it is not the current one. Readers see
+   * the result like insights; only a writer in the report's own organization may change it.
    * PATCH /api/reports/:id/result-notes
    */
   app.patch("/api/reports/:id/result-notes", reportLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -2077,9 +2111,13 @@ export function registerReportRoutes(app: Express) {
         throw e;
       });
       if (!current) return res.status(404).json(REPORT_NOT_FOUND);
-      const unknownCodes = Object.keys(patch).filter((code) => !current[code]);
+      const unknownCodes = Object.keys(patch).filter((code) => !current.resultCodes.includes(code));
       if (unknownCodes.length > 0) {
-        return res.status(400).json({ message: `No result note for: ${unknownCodes.join(', ')}` });
+        return res.status(400).json({ message: `No result in this report for: ${unknownCodes.join(', ')}` });
+      }
+      const bandOf = (code: string) => current.notes[code]?.band ?? null;
+      if (Object.entries(patch).some(([code, change]) => change?.band !== undefined && change.band !== bandOf(code))) {
+        return res.status(409).json({ message: "This result changed since you opened the report. Reload the page and try again." });
       }
 
       const now = new Date();
@@ -2095,7 +2133,9 @@ export function registerReportRoutes(app: Express) {
           const text = change.text ?? next[code]?.text ?? '';
           const hidden = change.hidden ?? next[code]?.hidden ?? false;
           if (!text && !hidden) { delete next[code]; continue; }
-          next[code] = { text, status: current[code].band, ...(hidden ? { hidden: true } : {}), editedBy: user.id, editedAt: now.toISOString() };
+          // Only writing the text ties it to today's band: un-hiding an old note must not pass it off as current
+          const status = change.text === undefined && next[code] ? next[code].status : bandOf(code);
+          next[code] = { text, status, ...(hidden ? { hidden: true } : {}), editedBy: user.id, editedAt: now.toISOString() };
         }
         const [row] = await tx
           .update(reports)
@@ -2110,10 +2150,10 @@ export function registerReportRoutes(app: Express) {
       });
       if (!updated) return res.status(404).json(REPORT_NOT_FOUND);
 
-      res.json({ stored: updated.resultNotes, resultNotes: applyResultNoteOverrides(current, updated.resultNotes) });
+      res.json({ stored: updated.resultNotes, ...resolveResultNotes(current.notes, updated.resultNotes, current.resultCodes) });
     } catch (error) {
       if (error instanceof ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.issues });
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Validation error", errors: error.issues });
       }
       console.error("Error updating result notes:", error);
       res.status(500).json({ message: "Failed to update result notes" });
@@ -2171,7 +2211,7 @@ export function registerReportRoutes(app: Express) {
       // Coach notes are never sent; the data builder only supplies labels and the audience
       const reportData = await buildReportDataForAI(report, user.id, reportService, { includeCoachNotes: false });
       const current = await reportService.getCurrentResultNotes(report.id, user.id, athleteId);
-      const bands = Object.fromEntries(Object.entries(current).map(([code, r]) => [code, r.band]));
+      const bands = Object.fromEntries(Object.entries(current.notes).map(([code, r]) => [code, r.band]));
       const drafts = await generateResultNotes(modelKey as keyof typeof AI_MODELS, reportData, bands);
 
       res.json({ drafts });
@@ -5012,6 +5052,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
         metricGroups: reportData.metricGroups,
         unranked: reportData.unrankedMetrics,
         resultNotes: athlete.resultNotes,
+        unratedNotes: athlete.unratedNotes,
       });
 
       autoTable(doc, {
@@ -5024,7 +5065,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
       yPos = (doc as any).lastAutoTable.finalY + 10;
 
-      const growthLine = reportGrowthLine(athlete.resultNotesGrowthLine, athlete.resultNotes);
+      const growthLine = reportGrowthLine(athlete.resultNotesGrowthLine, athlete.resultNotes, athlete.unratedNotes);
       if (growthLine) {
         doc.setFontSize(9);
         doc.setTextColor(100, 116, 139);
@@ -5039,8 +5080,11 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
     // Benchmark comparisons
     if (athlete.benchmarkComparisons) {
+      // A code is in one map or the other, never both, so spread order does not matter
+      const notes: Record<string, { hidden?: boolean }> = { ...athlete.resultNotes, ...athlete.unratedNotes };
       const { tierRows, tierColors, singleRows: singleValueRows } = buildBenchmarkRows({
         benchmarkComparisons: athlete.benchmarkComparisons,
+        hidden: new Set(Object.keys(notes).filter((code) => notes[code].hidden)),
         labels: reportData.metricLabels ?? {},
         units: reportData.metricUnits ?? {},
         durationText,

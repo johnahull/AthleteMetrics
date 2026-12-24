@@ -13,7 +13,7 @@ import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
 import {
-  coppaAuditLog, dataDeletionRequests, organizations, reportShares, reports, userOrganizations, users,
+  coppaAuditLog, dataDeletionRequests, organizations, reportShares, reportSnapshots, reports, userOrganizations, users,
 } from '@shared/schema';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -122,6 +122,9 @@ describe('COPPA and coach notes', () => {
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.x.id, requestedByEmail: `parent-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
+    await db.insert(reportSnapshots).values([xUnshared, yReport].map(reportId => ({
+      reportId, publicToken: `t-${reportId.slice(0, 18)}`, snapshotData: {}, createdBy: u.coach.id, expiresAt: new Date(Date.now() + 86_400_000),
+    })) as any);
     const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
     expect(result.success).toBe(true);
     expect(result.deletedCategories).toContain('coach_notes_cleared (3 reports)');
@@ -133,6 +136,8 @@ describe('COPPA and coach notes', () => {
       expect(r.coachingInsights).toBeNull();
       expect(r.coachingInsightsModel).toBeNull();
     }
+    const links = await db.select({ reportId: reportSnapshots.reportId }).from(reportSnapshots).where(inArray(reportSnapshots.reportId, [xUnshared, yReport]));
+    expect(links).toEqual([{ reportId: yReport }]);
     const y = await row(yReport);
     expect(y.coachNotes).toEqual(notes('y'));
     expect(y.coachingInsights).toBe('AI text about the athlete');

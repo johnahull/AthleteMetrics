@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { useLocation } from 'wouter';
+import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertCircle, CheckCircle2, Loader2, Mail, XCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { apiClient } from '@/lib/api';
+import { clearPendingJoinCode, getPendingJoinCode } from '@/lib/pending-join-code';
 import { isUnder13, isMinorAge } from '@shared/coppa-utils';
 
 export default function CompleteProfile() {
@@ -28,6 +30,8 @@ export default function CompleteProfile() {
   const [emailChecking, setEmailChecking] = useState(false);
   const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);
   const [emailError, setEmailError] = useState('');
+  const [joinCode, setJoinCode] = useState(getPendingJoinCode);
+  const [joinNotice, setJoinNotice] = useState('');
 
   const under13 = (() => {
     if (!birthDate) return false;
@@ -37,6 +41,22 @@ export default function CompleteProfile() {
     if (!birthDate) return false;
     try { return isMinorAge(birthDate); } catch { return false; }
   })();
+
+  // An under-13 athlete is signed out after this page, so the join request goes with the profile
+  const joinOrgQuery = useQuery({
+    queryKey: ['join-code-organization', joinCode],
+    queryFn: async (): Promise<{ name: string; autoApproveRequests: boolean } | null> => {
+      const res = await fetch(`/api/organizations/join/${joinCode}`);
+      if (res.status === 400 || res.status === 404) return null; // unknown code, or not accepting requests
+      if (!res.ok) throw new Error('Could not load the organization');
+      return (await res.json()).organization;
+    },
+    enabled: under13 && !!joinCode,
+    retry: false,
+  });
+  const joinOrg = joinOrgQuery.data;
+  // Until the organization is known (null = no such organization) or the user picks "Don't join"
+  const joinOrgUnresolved = under13 && !!joinCode && joinOrg === undefined;
 
   useEffect(() => {
     if (!isLoading && !user && !consentSent) setLocation('/login');
@@ -79,16 +99,31 @@ export default function CompleteProfile() {
     if (needEmail) body.email = email.trim().toLowerCase();
     if (needDob && minor && parentEmail.trim()) body.parentEmail = parentEmail.trim().toLowerCase();
 
+    // Only with the organization's name on screen: the code may come from someone else on a shared device
+    if (under13 && joinCode && joinOrg) body.joinCode = joinCode;
+
     setSubmitting(true);
     try {
-      const data = await apiClient.post<{ requiresParentalConsent?: boolean; message?: string }>('/profile/complete', body);
+      const data = await apiClient.post<{
+        requiresParentalConsent?: boolean;
+        message?: string;
+        join?: { organizationName?: string; error?: string };
+      }>('/profile/complete', body);
       if (data.requiresParentalConsent) {
+        clearPendingJoinCode();
+        if (data.join?.organizationName) {
+          setJoinNotice(`Your request to join ${data.join.organizationName} is saved. ${joinOrg?.autoApproveRequests ? 'It goes through' : 'We will send it'} once a parent or guardian approves your account.`);
+        } else if (data.join?.error) {
+          setJoinNotice(/^You (are )?already/.test(data.join.error)
+            ? `${data.join.error}.`
+            : `${data.join.error}. You can open the join link again once your account is approved.`);
+        }
         setConsentMessage(data.message ?? '');
         setConsentSent(true);
         return;
       }
       // Full load re-runs the auth check, so the layout sees the completed profile
-      window.location.assign('/dashboard');
+      window.location.assign(joinCode ? `/join/${joinCode}` : '/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your profile');
     } finally {
@@ -106,7 +141,12 @@ export default function CompleteProfile() {
               {consentMessage || 'A consent email has been sent to your parent or guardian. You will be able to log in once they approve your account.'}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
+            {joinNotice && (
+              <Alert>
+                <AlertDescription>{joinNotice}</AlertDescription>
+              </Alert>
+            )}
             <Button className="w-full" onClick={() => window.location.assign('/login')}>
               Back to Login
             </Button>
@@ -199,7 +239,50 @@ export default function CompleteProfile() {
               </div>
             )}
 
-            <Button type="submit" className="w-full" disabled={submitting || emailAvailable === false}>
+            {under13 && joinCode && !joinOrgQuery.isLoading && (
+              <Alert>
+                <AlertDescription>
+                  {joinOrg === null ? (
+                    'We could not find the organization from your join link. You can open the link again once your account is approved.'
+                  ) : (
+                    <>
+                      <p>
+                        {!joinOrg ? (
+                          'Could not load the organization from your join link.'
+                        ) : joinOrg.autoApproveRequests ? (
+                          <>You are joining <strong>{joinOrg.name}</strong>. The request goes through once your parent or guardian approves.</>
+                        ) : (
+                          <>We will send your request to <strong>{joinOrg.name}</strong> once your parent or guardian approves.</>
+                        )}
+                      </p>
+                      <div className="mt-1 flex gap-4">
+                        {!joinOrg && (
+                          <Button
+                            type="button"
+                            variant="link"
+                            className="h-auto p-0"
+                            disabled={joinOrgQuery.isFetching}
+                            onClick={() => joinOrgQuery.refetch()}
+                          >
+                            Try again
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="link"
+                          className="h-auto p-0"
+                          onClick={() => { clearPendingJoinCode(); setJoinCode(null); }}
+                        >
+                          Don't join
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <Button type="submit" className="w-full" disabled={submitting || emailAvailable === false || joinOrgUnresolved}>
               {submitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving...</> : 'Continue'}
             </Button>
             <Button type="button" variant="ghost" className="w-full" onClick={logout}>

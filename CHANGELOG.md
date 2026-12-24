@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
+- Starting parental consent, or a parent denying or revoking it, now makes the athlete's existing individual-report public links sign-in only.
+
+## [0.48.0] - 2026-12-23
+
+### Added
+- Public report links show the form-review videos the coach ticked "include on reports". Kinogram images stay off public links. A link open without sign-in carries videos only when the athlete's birth date shows 18 or older when the link is created (#950).
+
+### Security
+- COPPA deletion now removes the athlete's individual report snapshots, so an existing public link no longer survives a deletion request (#950).
+
+### Changed
+- CI: integration tests run faster and in 4 shards, on pull requests and in the deploy workflows (#944, #945, #946).
+- CLAUDE.md correction (#942).
+
+### Deployment notes
+- No migrations and no new environment variables.
+- Existing public links do not change; create a new link to include videos.
+
+## [0.47.0] - 2026-12-23
+
+### Added
+- A saved team or individual report can be edited (`/reports/:id/edit`): name, description, timeframe, metrics, benchmarks and charts. For coaches, org admins and site admins of the report's organization; eval reports stay frozen (#931).
+- The benchmark list has a "Selected only" toggle (#931).
+- Coaches can write a note on any measured metric in an individual report, including metrics with no benchmark (#933).
+
+### Security
+- `PUT /api/reports/:id` no longer lets an individual report be pointed at an athlete outside the report's organization (#931).
+
+### Changed
+- Dependencies: `react-hook-form` 7.90.0 (#917).
+
+### Fixed
+- CI: the E2E suite no longer exhausts the athlete rate limit. New optional `ATHLETE_RATE_LIMIT`, default 100 unchanged (#938).
+
+### Deployment notes
+- No migrations and no required environment variables.
+
 ## [0.46.0] - 2026-12-21
 
 ### Added
