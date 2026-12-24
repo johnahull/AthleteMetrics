@@ -2363,7 +2363,16 @@ export class DatabaseStorage implements IStorage {
         lte(membershipRequests.expiresAt, new Date()),
       ));
 
-    const [request] = await db.insert(membershipRequests).values(insertValues).returning();
+    let request: MembershipRequest;
+    try {
+      [request] = await db.insert(membershipRequests).values(insertValues).returning();
+    } catch (error) {
+      // A concurrent request got past the check above first
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        throw new Error('You already have a pending membership request for this organization');
+      }
+      throw error;
+    }
 
     // If auto-approved, add user to organization immediately
     if (autoApprove) {
@@ -2756,7 +2765,7 @@ export class DatabaseStorage implements IStorage {
     }
     // Staff may not see or decide a child's request before parental consent (approve has the same rule)
     const requester = await this.getUser(request.userId);
-    if (requester && !coppaStatusAllowsJoining(requester.coppaStatus)) {
+    if (!coppaStatusAllowsJoining(requester?.coppaStatus)) {
       throw new Error('This request can no longer be rejected');
     }
 

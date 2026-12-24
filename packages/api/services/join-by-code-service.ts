@@ -33,13 +33,15 @@ export async function requestMembershipByJoinCode(params: {
     const org = await storage.getOrganizationByJoinCode(joinCode);
     if (!org) return { error: 'Organization not found or join code is invalid' };
 
+    // Read before the request is saved: a failure after that must not report the join as failed
+    const requester = await storage.getUser(userId);
     const discoveryMethod = 'direct_link';
     const request = await storage.createMembershipRequest({ userId, organizationId: org.id, discoveryMethod });
 
-    const requester = request.status === 'pending' ? await storage.getUser(userId) : undefined;
-    const awaitingParentalConsent = !!requester && !coppaStatusAllowsJoining(requester.coppaStatus);
+    const pending = request.status === 'pending';
+    const awaitingParentalConsent = pending && !coppaStatusAllowsJoining(requester?.coppaStatus);
     const awaitingEmailVerification =
-      !awaitingParentalConsent && org.autoApproveRequests && requester?.isEmailVerified === false;
+      pending && !awaitingParentalConsent && org.autoApproveRequests && requester?.isEmailVerified === false;
 
     try {
       await storage.createAuditLog({

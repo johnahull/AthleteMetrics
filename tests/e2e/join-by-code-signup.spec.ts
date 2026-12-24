@@ -91,17 +91,20 @@ test.describe('Join link signup', () => {
     await page.goto(`${BASE_URL}/login?redirect=/join/JOINBTA`);
     await page.getByTestId('input-username').fill('lucy');
     await page.getByTestId('input-password').fill('pw');
-    await page.getByTestId('button-login').click();
-    await expect(page).toHaveURL(/\/join\/JOINBTA$/);
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/join/JOINBTA'),
+      page.getByTestId('button-login').click(),
+    ]);
 
     for (const unsafe of ['//evil.com', '/.//evil.com']) {
       await page.goto(`${BASE_URL}/login?redirect=${encodeURIComponent(unsafe)}`);
       await page.getByTestId('input-username').fill('lucy');
       await page.getByTestId('input-password').fill('pw');
-      await page.getByTestId('button-login').click();
       // falls back to the backend redirectUrl, on this origin
-      await page.waitForURL((u) => u.pathname === '/dashboard' || u.pathname === '/login');
-      expect(new URL(page.url()).host).toBe(new URL(BASE_URL).host);
+      await Promise.all([
+        page.waitForURL((u) => u.pathname === '/dashboard' && u.host === new URL(BASE_URL).host),
+        page.getByTestId('button-login').click(),
+      ]);
     }
   });
 });

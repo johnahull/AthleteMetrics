@@ -18,7 +18,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations } from '@shared/schema/tables/core';
@@ -99,6 +99,10 @@ beforeAll(async () => {
   app.use(express.json());
   await registerRoutes(app);
 
+  // Production has this index (migration 0069); db:push does not create it
+  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS membership_requests_unique_pending
+    ON membership_requests (user_id, organization_id) WHERE status = 'pending'`);
+
   const mk = async (label: string, extra: Partial<typeof organizations.$inferInsert>) =>
     (await db.insert(organizations).values({
       name: `RegJoin ${label} ${run}`, orgType: 'club', joinCode: `${label}${run}`.toUpperCase(), ...extra,
@@ -170,6 +174,27 @@ describe('under-13 signup with a join code', () => {
     expect(await coachList(manualOrg.id)).toContain(user.id);
     expect(await pendingIds()).toContain(user.id);
     expect(await membershipOf(user.id, manualOrg.id)).toBeUndefined();
+  });
+
+  it('a late consent gives a manual org 30 days to decide', async () => {
+    const { user } = await register(10, { joinCode: manualOrg.joinCode });
+    const inAnHour = new Date(Date.now() + 3_600_000);
+    await db.update(membershipRequests).set({ expiresAt: inAnHour }).where(eq(membershipRequests.userId, user.id));
+
+    await confirm(user.id);
+
+    const [row] = await requestsOf(user.id);
+    expect(row.expiresAt!.getTime()).toBeGreaterThan(Date.now() + 29 * DAY);
+  });
+
+  it('consent does not revive an expired request', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    await db.update(membershipRequests).set({ expiresAt: new Date(Date.now() - DAY) }).where(eq(membershipRequests.userId, user.id));
+
+    await confirm(user.id);
+
+    expect((await requestsOf(user.id))[0].expiresAt!.getTime()).toBeLessThan(Date.now());
+    expect(await membershipOf(user.id, autoOrg.id)).toBeUndefined();
   });
 
   it('staff cannot approve or reject the request before consent', async () => {
@@ -306,6 +331,33 @@ describe('a bad code never fails account creation', () => {
     const { res, user } = await register(30, { joinCode: manualOrg.joinCode });
     expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
     expect(await requestsOf(user.id)).toHaveLength(1);
+  });
+});
+
+describe('storage edge cases', () => {
+  it('a saved request is not reported as failed when a later user read fails', async () => {
+    const real = storage.createMembershipRequest.bind(storage);
+    vi.spyOn(storage, 'createMembershipRequest').mockImplementationOnce(async (data) => {
+      const created = await real(data);
+      vi.spyOn(storage, 'getUser').mockRejectedValue(new Error('db down'));
+      return created;
+    });
+    const { res } = await register(30, { joinCode: manualOrg.joinCode });
+    expect(res.body.join).toEqual({ status: 'pending', organizationName: manualOrg.name });
+  });
+
+  it('losing a race on the unique index gives the "already pending" message', async () => {
+    const { user } = await register(30, { joinCode: manualOrg.joinCode });
+    vi.spyOn(storage, 'hasPendingMembershipRequest').mockResolvedValueOnce(false);
+    await expect(storage.createMembershipRequest({ userId: user.id, organizationId: manualOrg.id }))
+      .rejects.toThrow('You already have a pending membership request for this organization');
+  });
+
+  it('a request whose requester was deleted cannot be rejected', async () => {
+    const { user } = await register(30, { joinCode: manualOrg.joinCode });
+    const [row] = await requestsOf(user.id);
+    await db.update(users).set({ deletedAt: new Date() }).where(eq(users.id, user.id));
+    await expect(storage.rejectMembershipRequest(row.id, adminId)).rejects.toThrow(/can no longer be rejected/);
   });
 });
 

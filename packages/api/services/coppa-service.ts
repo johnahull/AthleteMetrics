@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, isNull, sql, inArray } from 'drizzle-orm';
+import { eq, and, gt, isNull, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -385,6 +385,15 @@ export class CoppaService extends BaseService {
               isEmailVerified: true,
             })
             .where(eq(users.id, consent.athleteUserId));
+
+          // Staff see a join request only from now on, so give them the full 30 days to decide
+          await tx.update(membershipRequests)
+            .set({ expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) })
+            .where(and(
+              eq(membershipRequests.userId, consent.athleteUserId),
+              eq(membershipRequests.status, 'pending'),
+              gt(membershipRequests.expiresAt, new Date()),
+            ));
 
           return consent;
         });
