@@ -38,8 +38,8 @@ export interface ConsentJoinRequest {
 /** What granting consent does with a waiting join request; shown to the parent in the email and on the consent page. */
 export function consentJoinEffect({ organizationName, autoApprove }: ConsentJoinRequest): string {
   return autoApprove
-    ? `Approving adds your child to ${organizationName}.`
-    : `Approving sends a request for your child to join ${organizationName}.`;
+    ? `Granting permission adds your child to ${organizationName}.`
+    : `Granting permission sends ${organizationName} a request for your child to join. The organization decides.`;
 }
 
 /** 30-day consent token expiry per FTC guidance */

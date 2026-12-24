@@ -1799,8 +1799,9 @@ export class EmailService {
 </body>
 </html>`.trim();
 
-      const text = `Parental Consent Required for ${data.athleteName}\n\n` +
-        `${data.athleteName} has registered for AthleteMetrics. Because they are under 13, ` +
+      const textAthleteName = data.athleteName.replace(/\s+/g, ' ');
+      const text = `Parental Consent Required for ${textAthleteName}\n\n` +
+        `${textAthleteName} has registered for AthleteMetrics. Because they are under 13, ` +
         `federal law (COPPA) requires your consent before we can activate their account.\n\n` +
         joinEffects.map((effect) => `${effect}\n\n`).join('') +
         `Review and respond here: ${consentPageUrl}\n\n` +

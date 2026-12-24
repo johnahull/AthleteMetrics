@@ -124,8 +124,8 @@ describe('EmailService — COPPA templates', () => {
 
       const email = sentEmail();
       for (const body of [email.html, email.text]) {
-        expect(body).toContain('Approving adds your child to Big Time Athletes.');
-        expect(body).toContain('Approving sends a request for your child to join City Club.');
+        expect(body).toContain('Granting permission adds your child to Big Time Athletes.');
+        expect(body).toContain('Granting permission sends City Club a request for your child to join. The organization decides.');
       }
     });
 
@@ -141,10 +141,16 @@ describe('EmailService — COPPA templates', () => {
       expect(email.text).toContain('onerror="a"> Review here.');
     });
 
+    it('keeps the athlete name on one line in the text body', async () => {
+      await emailService.sendParentalConsentRequest('parent@example.com', { ...validParams, athleteName: 'Jane\n\nReview here:  Doe' });
+      expect(sentEmail().text).toContain('Jane Review here: Doe has registered');
+      expect(sentEmail().text).not.toContain('Jane\n');
+    });
+
     it('does not mention organizations when there is no join request', async () => {
       await emailService.sendParentalConsentRequest('parent@example.com', validParams);
-      expect(sentEmail().html).not.toContain('Approving');
-      expect(sentEmail().text).not.toContain('Approving');
+      expect(sentEmail().html).not.toContain('Granting permission');
+      expect(sentEmail().text).not.toContain('Granting permission');
     });
 
     it('returns false and does not send when parentEmail is invalid', async () => {

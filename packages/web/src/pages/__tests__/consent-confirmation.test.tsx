@@ -1,7 +1,7 @@
 /** The parent must see which organization the child joins (or asks to join) before approving. */
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ConsentConfirmation from '../consent-confirmation';
 
@@ -29,12 +29,34 @@ describe('Consent page: organizations the child asked to join', () => {
         { organizationName: 'City Club', autoApprove: false },
       ],
     });
-    expect(screen.getByText('Approving adds your child to Big Time Athletes.')).toBeInTheDocument();
-    expect(screen.getByText('Approving sends a request for your child to join City Club.')).toBeInTheDocument();
+    expect(screen.getByText('Granting permission adds your child to Big Time Athletes.')).toBeInTheDocument();
+    expect(screen.getByText('Granting permission sends City Club a request for your child to join. The organization decides.')).toBeInTheDocument();
   });
 
   it.each([['an empty list', { joinRequests: [] }], ['no list', {}]])('says nothing with %s', async (_label, extra) => {
     await renderWith(extra);
-    expect(screen.queryByText(/^Approving/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Granting permission/)).not.toBeInTheDocument();
+  });
+
+  it('sends back what it displayed, and offers a reload when the request changed', async () => {
+    const joinRequests = [{ organizationName: 'Big Time Athletes', autoApprove: true }];
+    const changed = 'The request changed. Reload the page and review it again.';
+    await renderWith({ joinRequests });
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ message: changed }) } as Response);
+
+    fireEvent.click(screen.getByRole('button', { name: /grant permission/i }));
+
+    expect(await screen.findByText(changed)).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.lastCall![1]!.body as string)).toMatchObject({ granted: true, joinRequests });
+
+    // the reload fetches the current request again
+    fetchMock.mockResolvedValueOnce({
+      status: 200,
+      json: async () => ({ athleteName: 'Kid Tester', expiresAt: '2027-01-01T00:00:00.000Z', joinRequests: [{ organizationName: 'New Name', autoApprove: true }] }),
+    } as Response);
+    fireEvent.click(screen.getByRole('button', { name: /reload/i }));
+    expect(await screen.findByText('Granting permission adds your child to New Name.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(changed)).not.toBeInTheDocument());
   });
 });
