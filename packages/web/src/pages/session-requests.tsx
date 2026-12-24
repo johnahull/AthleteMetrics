@@ -51,7 +51,9 @@ function RequestCard({ request: r, busy, onApprove, onDecline, onComplete, onSen
           <a href={`tel:${r.contactPhone}`} className="inline-flex min-h-11 items-center underline underline-offset-4">{r.contactPhone}</a>
           <a href={`mailto:${r.contactEmail}`} className="inline-flex min-h-11 min-w-0 items-center break-all underline underline-offset-4">{r.contactEmail}</a>
         </p>
-        {open && r.holdUntil && <p className="font-medium">Held until {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>}
+        {open && r.holdUntil && (new Date(r.holdUntil) > new Date()
+          ? <p className="font-medium">Held until {instantIn(r.holdUntil, r.timeZone, true)}{zoneNote(r.timeZone)}</p>
+          : <p className="font-medium">The time for this family is over, so another one can get the place. You can still book until the session starts, while a place is free.</p>)}
         {r.consent && <p>{CONSENT[r.consent]}</p>}
       </div>
       {open && (
@@ -120,7 +122,7 @@ function Requests({ requests, organizationId }: { requests: CoachEvaluationReque
       {closed.length > 0 && (
         <section>
           <h2 className="mb-1 text-base font-semibold">Closed</h2>
-          <p className="mb-2 text-sm text-muted-foreground">Declined and expired requests are deleted after 30 days, booked ones leave this list 30 days after the session.</p>
+          <p className="mb-2 text-sm text-muted-foreground">Declined and expired requests are deleted within 30 days, booked ones leave this list 30 days after the session.</p>
           {list(closed)}
         </section>
       )}

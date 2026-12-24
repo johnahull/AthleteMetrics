@@ -18,7 +18,7 @@ import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings } from "./session-booking-service";
 import { holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
-import { declineRequests, hasWaitingRequests, sendDeclinedEmails } from "./evaluation-request-service";
+import { declineRequests, hasWaitingRequests, requestsHeldAt, sendDeclinedEmails, sendPlaceChangedEmails } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
@@ -56,15 +56,16 @@ export async function createLocation(organizationId: string, actorId: string, in
   });
 }
 
-/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address or map link is sent to the families booked there (M7). */
+/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address or map link is sent to the families booked there (M7), and those with an approved evaluation request are told. */
 async function changeLocation(id: string, actorId: string, action: "edited" | "retired", next: Partial<typeof sessionLocations.$inferInsert>) {
-  return db.transaction(async (tx) => {
+  const { row, held } = await db.transaction(async (tx) => {
     const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
     if (!before) throw notFound();
     if (before.retiredAt) throw new SessionRuleError(409, "This location is retired.");
     const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
     await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
-    if (row.address !== before.address || row.mapUrl !== before.mapUrl) {
+    const moved = row.address !== before.address || row.mapUrl !== before.mapUrl;
+    if (moved) {
       const booked = await tx.select({ id: sessionBookings.id, athleteId: sessionBookings.athleteId, sessionId: sessionBookings.sessionId, startsAt: trainingSessions.startsAt })
         .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
         .where(and(eq(trainingSessions.locationId, id), eq(trainingSessions.status, "published"), gt(trainingSessions.endsAt, new Date()), eq(sessionBookings.status, "active")));
@@ -72,8 +73,10 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
         isUrgent: (b) => startsWithin12Hours(b.startsAt), earlier: { address: before.address, mapUrl: before.mapUrl }, version: row.updatedAt.toISOString(),
       });
     }
-    return locationView(row);
+    return { row, held: moved ? await requestsHeldAt(tx, id) : [] };
   });
+  void sendPlaceChangedEmails(held, row.updatedAt.toISOString());
+  return locationView(row);
 }
 
 export const updateLocation = (id: string, actorId: string, input: SessionLocationInput) => changeLocation(id, actorId, "edited", input);

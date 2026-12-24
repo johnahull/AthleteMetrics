@@ -133,6 +133,13 @@ describe("Evaluation requests page", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r2/book", {}));
   });
 
+  it("after the hold, says so and still lets the coach book", async () => {
+    renderPage([request({ ...PAYING, holdUntil: "2020-01-05T15:00:00.000Z" })]);
+    expect(await card()).toHaveTextContent("The time for this family is over");
+    expect(await card()).not.toHaveTextContent("Held until");
+    expect(within(await card()).getByRole("button", { name: "Mark paid or waived" })).toBeEnabled();
+  });
+
   it("keeps closed requests apart, without buttons", async () => {
     renderPage([request({ status: "declined" }), request({ id: "r2", athleteName: "Ana Doe", status: "expired", injuryAnswer: "yes" }), request({ id: "r3", athleteName: "Ben Doe", status: "booked", athleteId: "a1", payment: "waived" })]);
     expect(await screen.findByText("No requests wait for you.")).toBeInTheDocument();
