@@ -7,14 +7,15 @@
  */
 
 import crypto from "crypto";
-import { and, count, eq, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, exists, gt, inArray, isNotNull, lte, ne, notExists, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { evaluationRequests, organizations, sessionSettings, trainingSessions } from "@shared/schema";
+import { evaluationRequests, organizations, parentalConsents, sessionSettings, trainingSessions, users } from "@shared/schema";
 import { EVALUATION_CONFIRM_HOURS, EVALUATION_INVITE_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { emailService, type SessionEmailContent } from "./email-service";
+import { deleteUnconsentedAccounts } from "./evaluation-account-cleanup";
 import { holdsPlace, isSessionFull, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, coachAddresses, sessionTimeText } from "./session-email-service";
 import { firstVerifiedAddress } from "./verified-address";
@@ -28,6 +29,8 @@ const waiting = () => or(eq(evaluationRequests.status, "requested"), holdsPlace(
 
 /** A coach's invitation that nobody accepted yet. It holds no place, and its email promises this time. */
 export const openInvitation = () => and(eq(evaluationRequests.status, "invited"), gt(evaluationRequests.createdAt, ago(EVALUATION_INVITE_HOURS * HOUR)));
+/** Also those whose time to pay or to get consent is over: the coach can still book them while a place is free */
+const open = () => inArray(evaluationRequests.status, ["requested", "awaiting_payment", "awaiting_consent"]);
 
 const ago = (ms: number) => new Date(Date.now() - ms);
 const linkExpired = (createdAt: Date) => createdAt <= ago(EVALUATION_CONFIRM_HOURS * HOUR);
@@ -245,13 +248,15 @@ export async function hasWaitingRequests(tx: Transaction, sessionId: string): Pr
   return (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), or(waiting(), openInvitation()))).limit(1)).length > 0;
 }
 
-type Declined = { id: string; contactEmail: string | null };
+type Declined = { id: string; contactEmail: string };
+/** Only a booked request can lack it (a database CHECK) */
+const contactEmail = sql<string>`${evaluationRequests.contactEmail}`;
 
 /** The caller holds the session and tells the families that are returned */
 export function decline(tx: Transaction, which: SQL | undefined): Promise<Declined[]> {
   const now = new Date();
-  return tx.update(evaluationRequests).set({ status: "declined", holdUntil: null, closedAt: now, updatedAt: now }).where(and(which, waiting()))
-    .returning({ id: evaluationRequests.id, contactEmail: evaluationRequests.contactEmail });
+  return tx.update(evaluationRequests).set({ status: "declined", holdUntil: null, closedAt: now, updatedAt: now }).where(and(which, open()))
+    .returning({ id: evaluationRequests.id, contactEmail });
 }
 
 /** The session is cancelled. Unconfirmed requests and invitations nobody accepted are deleted: their address is not proven. */
@@ -285,11 +290,33 @@ export async function sendDeclinedEmails(sessionId: string, declined: Declined[]
         footer(organization),
       ],
     };
-    await sendAll(declined.map(({ id, contactEmail }) => ({ to: contactEmail!, content, key: `evalreq-${cancelled ? "cancelled" : "declined"}:${id}` })));
+    await sendAll(declined.map(({ id, contactEmail }) => ({ to: contactEmail, content, key: `evalreq-${cancelled ? "cancelled" : "declined"}:${id}` })));
   } catch (error) {
     console.error("Evaluation decline emails failed:", sessionId, error instanceof Error ? error.name : "unknown error");
   }
 }
+
+/** The approved requests that hold a place there. The booked families have a booking, and get the email about that. */
+export const requestsHeldAt = (tx: Transaction, locationId: string) =>
+  tx.select({ id: evaluationRequests.id, contactEmail, session: trainingSessions, organization: organizations.name })
+    .from(evaluationRequests)
+    .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
+    .innerJoin(organizations, eq(organizations.id, evaluationRequests.organizationId))
+    .where(and(eq(trainingSessions.locationId, locationId), holdsPlace("evaluation_requests")));
+
+/** After the commit. Without the address, like every email before the booking. */
+export const sendPlaceChangedEmails = (requests: Awaited<ReturnType<typeof requestsHeldAt>>, version: string) =>
+  sendAll(requests.map(({ id, contactEmail, session, organization }) => ({
+    to: contactEmail, key: `evalreq-place:${id}:${version}`, content: {
+      subject: `New place for your evaluation: ${organization}`,
+      lines: [
+        `${organization} changed the address or the map link of the place for your evaluation. An earlier one may be wrong now.`,
+        `${session.name}: ${whenText(session)}`,
+        "You get the new one by email when the evaluation is booked.",
+        footer(organization),
+      ],
+    },
+  })));
 
 // Cleanup
 
@@ -298,8 +325,14 @@ export async function cleanUpEvaluationRequests(): Promise<void> {
   const now = new Date();
   const ofSessionsBefore = (at: Date) => inArray(evaluationRequests.sessionId, db.select({ id: trainingSessions.id }).from(trainingSessions).where(lte(trainingSessions.startsAt, at)));
   await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "unconfirmed"), lte(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR))));
+  // Refused, or without a consent link that still works: nothing more can come
+  const noConsentPossible = and(
+    exists(db.select({ id: users.id }).from(users).where(and(eq(users.id, evaluationRequests.athleteId), inArray(users.coppaStatus, ["pending_consent", "consent_revoked"])))),
+    notExists(db.select({ id: parentalConsents.id }).from(parentalConsents)
+      .where(and(eq(parentalConsents.athleteUserId, evaluationRequests.athleteId), eq(parentalConsents.status, "pending"), gt(parentalConsents.expiresAt, now)))),
+  );
   await db.update(evaluationRequests).set({ status: "expired", holdUntil: null, closedAt: now, updatedAt: now })
-    .where(or(lte(evaluationRequests.holdUntil, now), and(eq(evaluationRequests.status, "requested"), ofSessionsBefore(now))));
+    .where(and(open(), or(ofSessionsBefore(now), and(eq(evaluationRequests.status, "awaiting_consent"), lte(evaluationRequests.holdUntil, now), noConsentPossible))));
   await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "invited"), lte(evaluationRequests.createdAt, ago(KEEP_CLOSED))));
   // Only declined and expired requests have closed_at
   await db.delete(evaluationRequests).where(lte(evaluationRequests.closedAt, ago(KEEP_CLOSED)));
@@ -307,4 +340,5 @@ export async function cleanUpEvaluationRequests(): Promise<void> {
   await db.update(evaluationRequests)
     .set({ contactEmail: null, contactPhone: null, parentFirstName: null, parentLastName: null, injuryAnswer: null, updatedAt: now })
     .where(and(eq(evaluationRequests.status, "booked"), isNotNull(evaluationRequests.contactEmail), ofSessionsBefore(ago(KEEP_CLOSED))));
+  await deleteUnconsentedAccounts();
 }

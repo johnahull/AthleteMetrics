@@ -17,6 +17,7 @@ import { inviteFamily } from "../services/evaluation-invitation-service";
 import type { AuthenticatedRequest } from "../middleware";
 import { SessionRuleError } from "../services/session-changes";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
+import { consentMutateLimiter } from "./coppa-routes";
 import { coachOf, handle, ofOrganization, ofSession } from "./training-session-routes";
 
 const ofRequest = coachOf(requestOrganizationId);
@@ -64,7 +65,7 @@ export function registerEvaluationApprovalRoutes(app: Express) {
   app.post("/api/evaluation-requests/:id/complete", ofRequest, guarded("booking the evaluation", async (req, res) => {
     res.json(await completeRequest(req.params.id, req.session.user!.id, evaluationCompleteSchema.parse(req.body), clientOf(req)));
   }));
-  app.post("/api/evaluation-requests/:id/send-consent", ofRequest, guarded("sending the consent email", async (req, res) => {
+  app.post("/api/evaluation-requests/:id/send-consent", ofRequest, consentMutateLimiter, guarded("sending the consent email", async (req, res) => {
     res.json(await resendConsent(req.params.id, clientOf(req)));
   }));
   app.post("/api/evaluation-requests/:id/book", ofRequest, guarded("booking the evaluation", async (req, res) => {

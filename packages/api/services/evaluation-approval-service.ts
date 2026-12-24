@@ -2,8 +2,9 @@
  * The coach answers evaluation requests (AM-FEAT-038): approve, decline, mark paid, book.
  *
  * The routes check the caller's access. Every change holds the session row, so of two approvals of the last place one
- * wins. An approved request takes the place until hold_until. Before the coach marks it paid there is no account; then
- * the athlete, the parent link and the booking are saved together, and invitations go out after that.
+ * wins. An approved request takes the place until hold_until, and can still be booked after that while a place is free.
+ * Before the coach marks it paid there is no account; then the athlete, the parent link and the booking are saved
+ * together, and invitations go out after that.
  *
  * What a family typed never changes an existing athlete: the coach chooses who it is, and that person is only booked.
  */
@@ -17,6 +18,7 @@ import { EVALUATION_HOLD_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationReq
 import { storage } from "../storage";
 import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
+import { EVALUATION_ACCOUNT_PREFIX } from "./evaluation-account-cleanup";
 import { decline, footer, sendAll, sendDeclinedEmails, slotOf, whenText } from "./evaluation-request-service";
 import { bookAthlete } from "./session-booking-service";
 import { isSessionFull, lockSession, notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
@@ -28,11 +30,14 @@ export type RequestRow = typeof evaluationRequests.$inferSelect;
 export type Client = { ip?: string; userAgent?: string };
 
 const INVITATION_DAYS = 7; // storage.createInvitation
+const CONSENT_PAUSE_MINUTES = 10;
+const consentPauseStart = () => new Date(Date.now() - CONSENT_PAUSE_MINUTES * 60 * 1000);
 
 /** By the clock, not by the cleanup job */
 function statusOf(request: RequestRow, session: SessionRow) {
   const { status, holdUntil } = request;
-  const over = status === "invited" ? invitationEnds(request, session) <= new Date() : holdUntil ? holdUntil <= new Date() : status === "requested" && session.startsAt <= new Date();
+  const open = status === "requested" || holdUntil !== null;
+  const over = status === "invited" ? invitationEnds(request, session) <= new Date() : open && session.startsAt <= new Date();
   return over ? "expired" : status;
 }
 
@@ -58,6 +63,13 @@ async function lockRequest(tx: Transaction, id: string, ...expected: Array<Reque
     throw new SessionRuleError(409, "This request was already answered, or its time is over. Reload the page.", "answered");
   }
   return { session, request };
+}
+
+/** After the hold another family may have the place. During it, the place is this family's, also when the coach lowered the spots. */
+async function requirePlace(tx: Transaction, { holdUntil, sessionId }: RequestRow) {
+  if (holdUntil! <= new Date() && (await isSessionFull(tx, sessionId))) {
+    throw new SessionRuleError(409, "The time of this family is over, and the session is full now. Remove an athlete first, or decline the request.", "full");
+  }
 }
 
 /** No name in it: the history outlives the request. actorId null: the family, with the emailed link. */
@@ -187,6 +199,7 @@ async function book(tx: Transaction, { id, sessionId }: RequestRow, athleteId: s
 export async function completeRequest(id: string, actorId: string, input: EvaluationCompleteInput, client: Client): Promise<EvaluationOutcome> {
   const completed = await db.transaction(async (tx) => {
     const { session, request } = await lockRequest(tx, id, "awaiting_payment");
+    await requirePlace(tx, request);
     return complete(tx, session, request, actorId, input);
   });
   return tellNewAthlete(completed, actorId, client);
@@ -217,17 +230,29 @@ export async function tellNewAthlete({ request, newAthleteId, needsConsent }: Aw
   return { status: "awaiting_consent", emailed: await askConsent(request, newAthleteId, client) };
 }
 
+const consentAnswered = () => new SessionRuleError(409, "The parent already answered. Reload the page.", "consent_answered");
+
 async function askConsent(request: RequestRow, athleteUserId: string, client: Client): Promise<boolean> {
-  const consent = await coppaService.initiateConsent({ athleteUserId, parentEmail: request.contactEmail!, organizationId: request.organizationId, ...client });
-  return consent.success && !!consent.emailSent;
+  const consent = await coppaService.initiateConsent({ athleteUserId, parentEmail: request.contactEmail!, organizationId: request.organizationId, onlyIfWaiting: true, ...client });
+  if (consent.answered) throw consentAnswered();
+  const sent = consent.success && !!consent.emailSent;
+  // Not sent: the coach can try again at once
+  if (!sent) await db.update(evaluationRequests).set({ updatedAt: consentPauseStart() }).where(and(eq(evaluationRequests.id, request.id), eq(evaluationRequests.status, "awaiting_consent")));
+  return sent;
 }
 
-/** The email did not arrive. The earlier link stops working, and the time does not start again. */
+/** The email did not arrive. The earlier link stops working, and the time does not start again. While a request waits for consent, updated_at is the time of its last email. */
 export async function resendConsent(id: string, client: Client): Promise<EvaluationOutcome> {
   const request = await db.transaction(async (tx) => {
     const { request } = await lockRequest(tx, id, "awaiting_consent");
-    const [athlete] = await tx.select({ coppaStatus: users.coppaStatus }).from(users).where(eq(users.id, request.athleteId!));
-    if (athlete?.coppaStatus !== "pending_consent") throw new SessionRuleError(409, "The parent already answered. Reload the page.", "consent_answered");
+    const [athlete] = await tx.select({ coppaStatus: users.coppaStatus, parentEmail: users.parentEmail }).from(users).where(eq(users.id, request.athleteId!));
+    if (athlete?.coppaStatus !== "pending_consent") throw consentAnswered();
+    if (athlete.parentEmail?.trim().toLowerCase() !== request.contactEmail) {
+      throw new SessionRuleError(409, "The parent email on the profile is not the one in this request. An organization admin can send the consent email from the profile.", "other_parent_email");
+    }
+    await requirePlace(tx, request);
+    if (request.updatedAt > consentPauseStart()) throw new SessionRuleError(409, `The consent email was just sent. Wait ${CONSENT_PAUSE_MINUTES} minutes before you send it again.`, "too_soon");
+    await tx.update(evaluationRequests).set({ updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
     return request;
   });
   return { status: "awaiting_consent", emailed: await askConsent(request, request.athleteId!, client) };
@@ -238,6 +263,7 @@ export async function bookRequest(id: string, actorId: string): Promise<Evaluati
   const { request, athleteId } = await db.transaction(async (tx) => {
     const { request } = await lockRequest(tx, id, "awaiting_consent");
     if (!request.athleteId) throw notFound();
+    await requirePlace(tx, request);
     await book(tx, request, request.athleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
     return { request, athleteId: request.athleteId };
   });
@@ -247,7 +273,7 @@ export async function bookRequest(id: string, actorId: string): Promise<Evaluati
 /** An account without a password, like one a coach adds. Paused: the evaluation does not open training. */
 async function createPausedAthlete(tx: Transaction, r: RequestRow, actorId: string): Promise<string> {
   const byParent = r.parentFirstName !== null;
-  const username = `athlete_pending_${crypto.randomUUID()}`;
+  const username = `${EVALUATION_ACCOUNT_PREFIX}${crypto.randomUUID()}`;
   const { id } = await storage.createUser({
     username, password: INVITATION_PENDING_PASSWORD, isActive: false,
     firstName: r.athleteFirstName, lastName: r.athleteLastName, birthDate: r.birthDate, sports: r.sport ? [r.sport] : [],

@@ -159,7 +159,11 @@ test('a family without an account requests an evaluation, and the coach approves
     await expect(family.getByRole('heading', { name: 'This link does not work' })).toBeVisible();
     await context.close();
 
-    // The payment came in
+    // The payment came in after the 72 hours, and nobody else took the place
+    await sql`UPDATE evaluation_requests SET hold_until = now() - interval '1 hour' WHERE contact_email = ${email}`;
+    await coach.reload();
+    await expect(request).toContainText('The time for this family is over');
+    await shoot(coach, 'late');
     await request.getByRole('button', { name: 'Mark paid or waived' }).click();
     const dialog = coach.getByRole('dialog');
     await dialog.getByRole('radio', { name: 'Paid' }).click();

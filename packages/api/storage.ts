@@ -341,7 +341,8 @@ export interface IStorage {
   getAthlete(id: string): Promise<User | undefined>;
   createAthlete(athlete: Partial<InsertUser>): Promise<User>;
   updateAthlete(id: string, athlete: Partial<InsertUser>, options?: { teamScopeOrgIds?: string[] }): Promise<User>;
-  deleteAthlete(id: string): Promise<void>;
+  /** mayDelete: checked first, in the same transaction. False when it refused; nothing is deleted then. */
+  deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean>;
 
   // Measurements
   getMeasurements(filters?: {
@@ -3896,10 +3897,12 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async deleteAthlete(id: string): Promise<void> {
+  async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
-    await db.transaction(async (tx: any) => {
+    const deleted = await db.transaction(async (tx: any) => {
+      if (mayDelete && !(await mayDelete(tx))) return false;
+
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
@@ -3960,8 +3963,10 @@ export class DatabaseStorage implements IStorage {
 
       // Finally, delete the user record
       await tx.delete(users).where(eq(users.id, id));
+      return true;
     });
     await deleteObjects(imageKeys);
+    return deleted;
   }
 
   async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {

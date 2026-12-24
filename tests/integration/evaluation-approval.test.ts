@@ -27,7 +27,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   emailVerificationTokens, evaluationRequests, invitations, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
-  sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  measurements, parentalConsents, sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -62,6 +62,11 @@ const sender = vi.spyOn(emailService, 'sendSessionEmail');
 const parentInvite = vi.spyOn(emailService, 'sendParentInvitation');
 const athleteInvite = vi.spyOn(emailService, 'sendInvitation');
 const consentEmail = vi.spyOn(EmailService.prototype, 'sendParentalConsentRequest');
+const sendConsent = (r: any, who = u.coach) => send(who, 'post', reqUrl(r, 'send-consent'), {});
+const consentGiven = async (r: any) => {
+  const [athlete] = await athleteOf(r);
+  expect((await coppaService.confirmConsent({ consentId: athlete.parentConsentId!, aiConsentGranted: false })).success).toBe(true);
+};
 
 const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
   const id = uid();
@@ -375,10 +380,10 @@ describe('the place is taken everywhere until the deadline, by time and not by t
     later(1000);
     expect([await availability(slot), await seen()]).toEqual(['request', 'request']);
     expect((await submit()).status).toBe(202);
-    expect((await shown(r)).status).toBe('expired');
-    expect([(await complete(r)).body.code, (await decline(r)).body.code]).toEqual(['answered', 'answered']);
-    expect(await athleteOf(r)).toEqual([]);
+    expect((await shown(r)).status).toBe('awaiting_payment');
     expect((await approve(waiting)).status).toBe(200);
+    expect((await complete(r)).body.code).toBe('full');
+    expect(await athleteOf(r)).toEqual([]);
     await sent(2); // the confirm link of the new request, and the approval
   });
 });
@@ -556,11 +561,6 @@ describe('an existing athlete, chosen by the coach', () => {
 });
 
 describe('under 13', () => {
-  const consentGiven = async (r: any) => {
-    const [athlete] = await athleteOf(r);
-    expect((await coppaService.confirmConsent({ consentId: athlete.parentConsentId!, aiConsentGranted: false })).success).toBe(true);
-  };
-
   it('waits for parental consent, then one click books and invites the parent', async () => {
     const slot = await mkSlot(FAR);
     const r = await approved(slot, UNDER_13);
@@ -600,15 +600,16 @@ describe('under 13', () => {
     expect((await bookNow(r)).body.code).toBe('needs_consent');
     later(72 * HOUR);
     expect(await availability(slot)).toBe('request');
-    expect((await shown(r)).status).toBe('expired');
-    expect((await bookNow(r)).body.code).toBe('answered');
+    expect((await bookNow(r)).body.code).toBe('needs_consent');
+    await cleanUpEvaluationRequests();
+    expect(await row(r)).toBeUndefined(); // with the account, see the cleanup job
   });
 
   it('tells the coach when the consent email did not go out, and sends it again when asked', async () => {
     consentEmail.mockResolvedValue(false);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await approved(await mkSlot(), UNDER_13);
-    const again = (who = u.coach) => send(who, 'post', reqUrl(r, 'send-consent'), {});
+    const again = (who = u.coach) => sendConsent(r, who);
     expect((await again()).body.code).toBe('answered');
     expect((await complete(r)).body).toEqual({ status: 'awaiting_consent', emailed: false });
     errors.mockRestore();
@@ -623,6 +624,171 @@ describe('under 13', () => {
     await coppaService.denyConsent(athlete.parentConsentId!);
     expect((await again()).body.code).toBe('consent_answered'); // a refusal is an answer
     expect(consentEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends it again only 10 minutes after the last one, also when pressed twice at once', async () => {
+    const r = await approved(await mkSlot(), UNDER_13);
+    await complete(r);
+    later(10 * 60 * 1000 - 1000);
+    const early = await sendConsent(r);
+    expect([early.status, early.body.code]).toEqual([409, 'too_soon']);
+    later(1000);
+    expect((await Promise.all([sendConsent(r), sendConsent(r)])).map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(consentEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('never sends it to another address than the parent email on file now', async () => {
+    const r = await approved(await mkSlot(), UNDER_13);
+    await complete(r);
+    const [{ id, parentConsentId }] = await athleteOf(r);
+    await db.update(users).set({ parentEmail: 'corrected@example.com' }).where(eq(users.id, id));
+    later(HOUR);
+    expect((await sendConsent(r)).body.code).toBe('other_parent_email');
+    expect((await athleteOf(r))[0]).toMatchObject({ parentEmail: 'corrected@example.com', parentConsentId });
+    expect(consentEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['confirms', 'consented', (id: string) => coppaService.confirmConsent({ consentId: id, aiConsentGranted: false })],
+    ['refuses', 'consent_revoked', (id: string) => coppaService.denyConsent(id)],
+  ] as const)('a parent who %s while the email is sent again keeps that answer', async (_, coppaStatus, answer) => {
+    const r = await approved(await mkSlot(), UNDER_13);
+    await complete(r);
+    const consentId = (await athleteOf(r))[0].parentConsentId!;
+    later(HOUR);
+    // The answer arrives after the coach's request was checked and before the new consent is stored
+    const initiate = coppaService.initiateConsent.bind(coppaService);
+    const slow = vi.spyOn(coppaService, 'initiateConsent').mockImplementationOnce(async (params) => {
+      expect((await answer(consentId)).success).toBe(true);
+      return initiate(params);
+    });
+    const res = await sendConsent(r);
+    slow.mockRestore();
+    expect([res.status, res.body.code]).toEqual([409, 'consent_answered']);
+    const [athlete] = await athleteOf(r);
+    expect(athlete).toMatchObject({ coppaStatus, parentConsentId: consentId });
+    expect((await db.select().from(parentalConsents).where(eq(parentalConsents.athleteUserId, athlete.id))).map((c) => c.id)).toEqual([consentId]);
+    expect(consentEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('sending it again is rate limited like the other consent emails', async () => {
+    const env = { NODE_ENV: process.env.NODE_ENV, BYPASS_GENERAL_RATE_LIMIT: process.env.BYPASS_GENERAL_RATE_LIMIT };
+    const r = await approved(await mkSlot(), UNDER_13);
+    const cookie = await as(u.coach);
+    app.set('trust proxy', 1);
+    Object.assign(process.env, { NODE_ENV: 'development', BYPASS_GENERAL_RATE_LIMIT: 'false' });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 6; i++) codes.push((await request(app).post(reqUrl(r, 'send-consent')).set('Cookie', cookie).set('X-Forwarded-For', '203.0.113.9').send({})).status);
+      expect(codes).toEqual([409, 409, 409, 409, 409, 429]);
+    } finally {
+      Object.assign(process.env, env);
+      app.set('trust proxy', false);
+    }
+  });
+});
+
+describe('after the 72 hours, while the place is free and the session has not started', () => {
+  it('a family that paid can still be booked', async () => {
+    const slot = await mkSlot(FAR);
+    const r = await approved(slot);
+    later(73 * HOUR);
+    await cleanUpEvaluationRequests();
+    expect((await complete(r)).body).toEqual({ status: 'booked', emailed: true });
+    expect(await bookings(slot)).toHaveLength(1);
+  });
+
+  it('a member too, but never over capacity', async () => {
+    const slot = await mkSlot(FAR);
+    const r = await approved(slot);
+    later(73 * HOUR);
+    const [first, second] = [await mkUser('late', { birthDate: '2011-03-01', parentEmail: 'x@example.com' }), await mkUser('late2', { birthDate: '2011-03-01', parentEmail: 'x@example.com' })];
+    for (const x of [first, second]) await join(x.id, org, 'athlete');
+    await db.insert(sessionBookings).values({ organizationId: org, sessionId: slot.id, athleteId: second.id });
+    expect((await complete(r, { athleteId: first.id })).body.code).toBe('full');
+    expect(await row(r)).toMatchObject({ status: 'awaiting_payment', payment: null });
+    await db.delete(sessionBookings).where(eq(sessionBookings.sessionId, slot.id));
+    expect((await complete(r, { athleteId: first.id })).body.status).toBe('booked');
+  });
+
+  it('two late families for one place at once: one wins', async () => {
+    const slot = await mkSlot(FAR);
+    const a = await approved(slot);
+    later(73 * HOUR);
+    const b = await approved(slot, { contactEmail: 'two@example.com' });
+    later(73 * HOUR);
+    expect((await Promise.all([complete(a), complete(b)])).map((x) => x.status).sort()).toEqual([200, 409]);
+    expect(await bookings(slot)).toHaveLength(1);
+  });
+
+  it('under 13: paying late holds the place again, and late consent still books', async () => {
+    const slot = await mkSlot(FAR);
+    const r = await approved(slot, UNDER_13);
+    later(73 * HOUR);
+    expect((await complete(r)).body.status).toBe('awaiting_consent');
+    expect(await availability(slot)).toBe('unavailable');
+    later(73 * HOUR);
+    await cleanUpEvaluationRequests();
+    expect(await availability(slot)).toBe('request');
+    await consentGiven(r);
+    expect((await shown(r)).consent).toBe('confirmed');
+    expect((await bookNow(r)).body.status).toBe('booked');
+  });
+
+  it('late consent does not book a full session', async () => {
+    const slot = await mkSlot(FAR);
+    const r = await approved(slot, UNDER_13);
+    await complete(r);
+    later(73 * HOUR);
+    await approved(slot, { contactEmail: 'two@example.com' });
+    await consentGiven(r);
+    expect((await bookNow(r)).body.code).toBe('full');
+    expect((await row(r)).status).toBe('awaiting_consent');
+  });
+
+  it('nothing after the start, and the coach can still decline before it', async () => {
+    const [soon, far] = [await mkSlot(), await mkSlot(FAR)];
+    const [started, late] = [await approved(soon), await approved(far)];
+    later(73 * HOUR);
+    expect((await complete(started)).body.code).toBe('answered');
+    expect((await shown(started)).status).toBe('expired');
+    expect((await decline(late)).status).toBe(200);
+    expect((await row(late)).status).toBe('declined');
+    await sent(1);
+  });
+});
+
+describe('a new address of the location', () => {
+  const save = (over: object) => send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, ...over });
+
+  it('is told to the families who are approved and not booked yet, without the address; once', async () => {
+    const [far, mid] = [await mkSlot({ ...FAR, spots: 3 }), await mkSlot({ sessionDate: '2027-01-12' })];
+    const held = await approved(far, { contactEmail: 'held@example.com' });
+    const consent = await approved(mid, { ...UNDER_13, contactEmail: 'consent@example.com' });
+    await complete(consent);
+    await ask(far, { contactEmail: 'waiting@example.com' });
+    await complete(await approved(far, { contactEmail: 'booked@example.com' }));
+    await sendQueued();
+    sender.mockClear();
+
+    expect((await save({ publicArea: 'North Austin' })).status).toBe(200);
+    expect((await save({ address: '2 Gate Rd' })).status).toBe(200);
+    await sent(2);
+    expect(mails().map((m) => m.to).sort()).toEqual(['consent@example.com', 'held@example.com']);
+    const mail = mails().find((m) => m.to === 'held@example.com')!;
+    expect(mail.text).toContain('Wednesday, January 20');
+    expect(JSON.stringify(mail)).not.toMatch(/Gate Rd|Track Rd|Sam/);
+    await sendQueued();
+    expect(mails().filter((m) => m.to === 'booked@example.com')).toHaveLength(1);
+
+    sender.mockClear();
+    await decline(held);
+    await sent(1);
+    later(73 * HOUR); // the hold of the other one is over
+    sender.mockClear();
+    expect((await save({ address: '3 Gate Rd' })).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sender).not.toHaveBeenCalled();
   });
 });
 
@@ -678,9 +844,10 @@ describe('the coach changes a session with an approved request', () => {
 });
 
 describe('the cleanup job', () => {
-  it('expires an approved request at its deadline', async () => {
-    const r = await approved(await mkSlot(FAR));
-    later(72 * HOUR - 1000);
+  it('expires an approved request at the start of the session', async () => {
+    const slot = await mkSlot(FAR);
+    const r = await approved(slot);
+    vi.setSystemTime(new Date(slot.startsAt.getTime() - 1000));
     await cleanUpEvaluationRequests();
     expect((await row(r)).status).toBe('awaiting_payment');
     later(1000);
@@ -701,5 +868,87 @@ describe('the cleanup job', () => {
     expect(await bookings(slot)).toMatchObject([{ status: 'active' }]);
     expect((await db.select().from(users).where(eq(users.id, (await row(r)).athleteId!)))[0].parentEmail).toBe('pat@example.com');
     expect(await shown(r)).toBeUndefined();
+  });
+
+  describe('deletes the account that "mark paid" made for a child under 13 when nobody gave consent', () => {
+    const waiting = async (slot: any = undefined) => {
+      const r = await approved(slot ?? await mkSlot(FAR), UNDER_13);
+      expect((await complete(r)).body.status).toBe('awaiting_consent');
+      return { r, id: (await row(r)).athleteId! };
+    };
+    const exists = async (id: string) => (await db.select().from(users).where(eq(users.id, id))).length === 1;
+
+    it('after the coach declined, with everything that was made for it', async () => {
+      const { r, id } = await waiting();
+      await cleanUpEvaluationRequests();
+      expect(await exists(id)).toBe(true);
+      await decline(r);
+      await cleanUpEvaluationRequests();
+      expect(await exists(id)).toBe(false);
+      expect(await row(r)).toBeUndefined();
+      for (const [table, column] of [[parentAthleteLinks, parentAthleteLinks.athleteUserId], [parentalConsents, parentalConsents.athleteUserId], [userOrganizations, userOrganizations.userId], [sessionAthleteSettings, sessionAthleteSettings.athleteId]] as const) {
+        expect(await db.select().from(table as any).where(eq(column as any, id))).toEqual([]);
+      }
+    });
+
+    it('after the session was cancelled, or deleted once the hold was over', async () => {
+      const [cancelled, gone] = [await mkSlot(FAR), await mkSlot(FAR)];
+      const [a, b] = [await waiting(cancelled), await waiting(gone)];
+      expect((await send(u.coach, 'post', `/api/sessions/${cancelled.id}/cancel`, {})).status).toBe(200);
+      later(73 * HOUR);
+      expect((await send(u.coach, 'delete', `/api/sessions/${gone.id}`)).status).toBe(200);
+      await cleanUpEvaluationRequests();
+      expect([await exists(a.id), await exists(b.id)]).toEqual([false, false]);
+    });
+
+    it('without an answer: at the start of the session, or when the consent link no longer works', async () => {
+      const [far, late] = [await mkSlot(FAR), await mkSlot({ sessionDate: '2027-03-20' })];
+      const [a, b] = [await waiting(far), await waiting(late)];
+      vi.setSystemTime(new Date(far.startsAt.getTime() - 1000));
+      await cleanUpEvaluationRequests();
+      expect([await exists(a.id), await exists(b.id)]).toEqual([true, true]);
+      later(1000);
+      await cleanUpEvaluationRequests();
+      expect([await exists(a.id), await exists(b.id)]).toEqual([false, true]);
+      later(31 * 24 * HOUR);
+      await cleanUpEvaluationRequests();
+      expect(await exists(b.id)).toBe(false);
+    });
+
+    it('never one with consent, with other data, or that is booked', async () => {
+      const [consented, measured, booked] = [await waiting(), await waiting(), await waiting()];
+      for (const { r } of [consented, booked]) await consentGiven(r);
+      expect((await bookNow(booked.r)).body.status).toBe('booked');
+      await coppaService.revokeConsent(booked.id, false, u.admin.id);
+      await db.insert(measurements).values({ userId: measured.id, submittedBy: u.coach.id, organizationId: org, date: '2027-01-04', metric: 'VERTICAL_JUMP', value: '20', units: 'in', age: 10 } as any);
+      for (const { r } of [consented, measured]) await decline(r);
+      await cleanUpEvaluationRequests();
+      expect(await Promise.all([consented, measured, booked].map((x) => exists(x.id)))).toEqual([true, true, true]);
+    });
+
+    it('never an account that this flow did not make, also when a merge moved the request to it', async () => {
+      const { r, id } = await waiting();
+      const added = await mkUser('added', { ...UNDER_13, username: `athlete_pending_${crypto.randomUUID()}`, password: 'INVITATION_PENDING', isActive: false, coppaStatus: 'pending_consent' });
+      await join(added.id, org, 'athlete');
+      await db.update(evaluationRequests).set({ athleteId: added.id }).where(eq(evaluationRequests.id, r.id));
+      await decline(r);
+      await cleanUpEvaluationRequests();
+      expect([await exists(added.id), await exists(id)]).toEqual([true, false]);
+    });
+
+    it('keeps the account when the parent gives consent while the job runs', async () => {
+      const { r, id } = await waiting();
+      await decline(r);
+      const consentId = (await athleteOf(r))[0].parentConsentId!;
+      const remove = storage.deleteAthlete.bind(storage);
+      const slow = vi.spyOn(storage, 'deleteAthlete').mockImplementation(async (...args) => {
+        if (args[0] === id) await coppaService.confirmConsent({ consentId, aiConsentGranted: false });
+        return remove(...args);
+      });
+      await cleanUpEvaluationRequests();
+      expect(slow.mock.calls.map(([deleted]) => deleted)).toContain(id);
+      slow.mockRestore();
+      expect(await exists(id)).toBe(true);
+    });
   });
 });
