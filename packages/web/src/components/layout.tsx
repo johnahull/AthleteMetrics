@@ -52,7 +52,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     '/consent',
   ];
 
-  const isPublicRoute = PUBLIC_ROUTES.some(route =>
+  // Join links (/join/:code) are public only when signed out: signed-in users keep the shell and profile gates
+  const isPublicRoute = (!user && location.startsWith('/join/')) || PUBLIC_ROUTES.some(route =>
     route === location || location.startsWith(route + '/')
   );
 

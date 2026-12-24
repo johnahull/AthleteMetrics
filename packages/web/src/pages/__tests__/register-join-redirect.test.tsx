@@ -98,3 +98,24 @@ describe('Register page — join link signup', () => {
     expect(joinMock).not.toHaveBeenCalled();
   });
 });
+
+describe('Register page — "Sign in" link', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const signInHref = (search: string) => {
+    vi.stubGlobal('location', { search, origin: 'http://localhost', pathname: '/register' });
+    render(<Register />);
+    return screen.getByRole('link', { name: 'Sign in' }).getAttribute('href');
+  };
+
+  it('keeps the join link', () => {
+    expect(signInHref('?redirect=/join/JOINBTA')).toBe('/login?redirect=/join/JOINBTA');
+  });
+
+  it('is plain /login without one', () => {
+    expect(signInHref('')).toBe('/login');
+  });
+});
