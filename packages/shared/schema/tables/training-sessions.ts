@@ -18,7 +18,7 @@
 import { sql, type AnyColumn } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, foreignKey } from "drizzle-orm/pg-core";
 import {
-  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
+  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
   sessionBookingModeEnum, sessionHistoryEntityEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
 } from "../enums";
 import { organizations, users } from "./core";
@@ -249,10 +249,12 @@ export const sessionBookings = pgTable("session_bookings", {
 }));
 
 /**
- * A family asks for an evaluation on a session with booking mode "request", without an account. It holds no place.
+ * A family asks for an evaluation on a session with booking mode "request", without an account. It takes a place only
+ * once the coach approved it, until hold_until (services/session-changes.ts, isFull). The job in
  * services/evaluation-request-service.ts deletes unconfirmed requests after 48 hours, and declined and expired ones 30
- * days after closed_at. injury_answer is for coaches and admins of the organization only: never in a public response, an
- * email, AI features or the MCP server.
+ * days after closed_at; 30 days after the session it clears the contact fields and the injury answer of a booked one.
+ * injury_answer is for coaches and admins of the organization only: never in a public response, an email, AI features or
+ * the MCP server.
  */
 export const evaluationRequests = pgTable("evaluation_requests", {
   id: id(),
@@ -261,20 +263,23 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   // NULL until the request is linked to an account
   athleteId: varchar("athlete_id", { length: 36 }).references(() => users.id, { onDelete: "cascade" }),
   status: text("status", { enum: evaluationRequestStatusEnum }).default("unconfirmed").notNull(),
-  // NULL: the athlete is an adult who asked for themself
+  // NULL: the athlete is an adult who asked for themself, or the contact fields were cleared
   parentFirstName: text("parent_first_name"),
   parentLastName: text("parent_last_name"),
-  // Always lowercase
-  contactEmail: text("contact_email").notNull(),
-  contactPhone: varchar("contact_phone", { length: 30 }).notNull(),
+  // Always lowercase. NULL, like the phone and the injury answer, only after the cleanup of a booked request.
+  contactEmail: text("contact_email"),
+  contactPhone: varchar("contact_phone", { length: 30 }),
   athleteFirstName: text("athlete_first_name").notNull(),
   athleteLastName: text("athlete_last_name").notNull(),
   birthDate: date("birth_date").notNull(),
   sport: text("sport").notNull(),
-  injuryAnswer: text("injury_answer", { enum: injuryAnswerEnum }).notNull(),
+  injuryAnswer: text("injury_answer", { enum: injuryAnswerEnum }),
   // SHA-256 of the token in the confirm link
   confirmTokenHash: varchar("confirm_token_hash", { length: 64 }).notNull(),
   confirmedAt: instant("confirmed_at"),
+  // The approved request keeps its place until then: 72 hours, and never past the start of the session
+  holdUntil: instant("hold_until"),
+  payment: text("payment", { enum: evaluationPaymentEnum }),
   closedAt: instant("closed_at"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
@@ -286,8 +291,11 @@ export const evaluationRequests = pgTable("evaluation_requests", {
   orgEmailIdx: index("evaluation_requests_org_email_idx").on(table.organizationId, table.contactEmail),
   statusValid: check("evaluation_requests_status_valid", oneOf(table.status, evaluationRequestStatusEnum)),
   injuryValid: check("evaluation_requests_injury_valid", oneOf(table.injuryAnswer, injuryAnswerEnum)),
+  paymentValid: check("evaluation_requests_payment_valid", oneOf(table.payment, evaluationPaymentEnum)),
   parentName: check("evaluation_requests_parent_name", sql`(${table.parentFirstName} IS NULL) = (${table.parentLastName} IS NULL)`),
   confirmedAtSet: check("evaluation_requests_confirmed_at", sql`(${table.status} = 'unconfirmed') = (${table.confirmedAt} IS NULL)`),
+  holdUntilSet: check("evaluation_requests_hold_until", sql`(${table.status} IN ('awaiting_payment', 'awaiting_consent')) = (${table.holdUntil} IS NOT NULL)`),
+  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR num_nonnulls(${table.contactEmail}, ${table.contactPhone}, ${table.injuryAnswer}) = 3`),
   closedAtSet: check("evaluation_requests_closed_at", sql`(${table.status} IN ('declined', 'expired')) = (${table.closedAt} IS NOT NULL)`),
 }));
 

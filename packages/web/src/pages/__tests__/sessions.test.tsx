@@ -19,7 +19,7 @@ const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
   id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
   location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
   sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
-  status: "published", programId: null, bookedCount: 4, missingWaivers: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
+  status: "published", programId: null, bookedCount: 4, missingWaivers: 0, waitingRequests: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
 });
 const week = (sessions: CoachSessionView[]) => ({ timeZone: "America/Chicago", today: "2027-01-05", weekStart: "2027-01-04", sessions });
 let weekResponse: (date?: string) => Promise<unknown>;
@@ -60,6 +60,24 @@ describe("Sessions page", () => {
     expect(await row("Agility")).toHaveTextContent("2 missing waivers");
     expect(await row("Speed")).not.toHaveTextContent("waiver");
     expect(within(await row("Speed")).getByRole("link", { name: "Speed" })).toHaveAttribute("href", "/sessions/s2");
+  });
+
+  it("links to the evaluation requests, and shows on a session how many wait", async () => {
+    renderPage([session({ bookingMode: "request", waitingRequests: 2 }), session({ id: "s2", name: "Speed", waitingRequests: 1 }), session({ id: "s3", name: "Agility" })]);
+    expect(within(await row("Acceleration")).getByRole("link", { name: "2 requests" })).toHaveAttribute("href", "/sessions/requests");
+    expect(within(await row("Speed")).getByRole("link", { name: "1 request" })).toBeInTheDocument();
+    expect(await row("Agility")).not.toHaveTextContent("request");
+    expect(screen.getByRole("link", { name: "Requests" })).toHaveAttribute("href", "/sessions/requests");
+  });
+
+  it("before cancelling, says that the families who requested are told by email, and offers the line for it", async () => {
+    renderPage([session({ bookingMode: "request", bookedCount: 0, everBooked: false, waitingRequests: 2 })]);
+    await openMenu("Acceleration");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Cancel session" }));
+    expect(await screen.findByText(/2 families requested it.* told by email/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Line for the email/), "Rain");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel session" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/cancel", { note: "Rain" }));
   });
 
   it("says in words what is a draft, cancelled, full, hidden or coach-assigned", async () => {

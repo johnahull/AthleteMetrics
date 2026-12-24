@@ -8,14 +8,14 @@
 
 import type { Express } from "express";
 import rateLimit from "express-rate-limit";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { organizations, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import type { PublicScheduleView } from "@shared/public-schedule";
 import { sessionSettingsSchema } from "@shared/session-settings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { bookingAvailability } from "../services/family-session-service";
-import { notFound } from "../services/session-changes";
+import { isFull, notFound } from "../services/session-changes";
 import { hhmm } from "../services/training-session-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { handle } from "./training-session-routes";
@@ -51,7 +51,7 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
     id: trainingSessions.id, name: trainingSessions.name, focus: trainingSessions.focus, sessionDate: trainingSessions.sessionDate,
     startTime: trainingSessions.startTime, endTime: trainingSessions.endTime, timeZone: trainingSessions.timeZone, area: sessionLocations.publicArea,
     bookingMode: trainingSessions.bookingMode,
-    full: sql<boolean>`(SELECT count(*) FROM session_bookings b WHERE b.session_id = ${trainingSessions.id} AND b.status = 'active') >= ${trainingSessions.spots}`,
+    full: isFull(),
   })
     .from(trainingSessions).innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
     .where(and(

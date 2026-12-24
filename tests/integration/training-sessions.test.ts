@@ -284,7 +284,7 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
       id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, ageGroup: 'youth',
       location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
       sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
-      hidden: false, status: 'draft', programId: null, bookedCount: 0, missingWaivers: 0, everBooked: false, ended: false, updatedAt: expect.any(String),
+      hidden: false, status: 'draft', programId: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
     }]);
     expect((await made()).status).toBe('published');
     expect(await stored(res.body[0].id)).toMatchObject({ createdBy: u.coach.id });

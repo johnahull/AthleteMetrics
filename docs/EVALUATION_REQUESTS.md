@@ -1,0 +1,60 @@
+# Evaluation requests (AM-FEAT-038)
+
+A family without an account asks for an evaluation on the public schedule. The coach approves, the family pays outside AthleteMetrics, and the coach marks it paid. Only then is there an account and a booking.
+
+## Flow
+
+| Status | What happened | Takes the place |
+|---|---|---|
+| `unconfirmed` | The family sent the form. Nobody but the family knows. Deleted after 48 hours. | No |
+| `requested` | The family confirmed with the emailed link. Every coach and org admin with a verified address gets an email, without a name or an answer. | No |
+| `awaiting_payment` | The coach approved. The family gets the "after approval" message, the payment link and the waiver link. | Until `hold_until` |
+| `awaiting_consent` | Marked paid or waived, and the athlete is under 13: the parent gets the consent email. | Until `hold_until` |
+| `booked` | The athlete is booked. | As a booking |
+| `declined`, `expired` | The coach declined, the session was cancelled, or the time ran out. Deleted after 30 days. | No |
+
+- `hold_until` is 72 hours after the approval, but not later than the start of the session. The time for consent is another 72 hours.
+- **The clock decides, not the job.** `holdsPlace()` and `isFull()` in `services/session-changes.ts` compare `hold_until` with now; the hourly job only stores the result. `isFull()` is the one count of taken places, for bookings, the family schedule and the public page. Read it under `lockSession` before a write that takes a place.
+- Approving declines the other requests for the session once it is full. With one spot, that is always.
+
+## Mark paid or waived
+
+AthleteMetrics does not see the payment; the coach checks the payment page. The coach then says who the athlete is. Nothing is preselected.
+
+- **New athlete:** a paused, inactive account, the membership, the parent email and link (none for an adult) and the booking are saved in one transaction. The invitation goes out after that. The coach ends the pause on the profile after the evaluation.
+- **A member:** that person is only booked. What the family typed never changes the profile, the parent on file or the pause, and nobody is invited. The page suggests members of the same organization with a similar name, birth date or email; the coach decides.
+- **Under 13:** nobody is booked before consent. When it is confirmed, the coach books with one click. An existing athlete under 13 without consent is refused. The coach can send the consent email again until the parent answers. An athlete stays a paused member when the time for consent runs out.
+
+## Rules
+
+- Only a coach or org admin of the request's organization, or a site admin; everyone else gets 404 (`coachOf`, `hasOrgRole`; never the session role).
+- The injury answer is for coaches and admins who are members of the organization, not for a site admin without a role. Never put it in an email, a public answer, a log, AI or MCP. "Yes" and "Not sure" show "Call first".
+- An athlete cannot be checked in to an evaluation without a waiver on file, also when the organization does not require waivers for training.
+- While a request waits, the session's date, time, location, booking mode and age group cannot change, and it cannot be deleted. Cancelling declines the requests and emails the families.
+- The confirmed request proves the address for this athlete only (`services/verified-address.ts`), so the booking emails can be sent before the parent has an account. For an adult it counts for their own account.
+
+## Data kept
+
+Thirty days after the session, the job clears the email, phone, parent name and injury answer of a **booked** request. The athlete's profile keeps what it needs. **Provisional: this period still needs the owner's decision.** From then on the request no longer proves the address: booking emails go out only if the parent accepted the invitation, or gave consent from that address.
+
+Child data requests (export, deletion, profile merge) cover the requests: `services/athlete-session-data.ts`.
+
+## API
+
+| Method and path | |
+|---|---|
+| `GET /api/organizations/:id/evaluation-requests` | The list |
+| `POST /api/evaluation-requests/:id/approve` | 409 `full` or `answered` |
+| `POST /api/evaluation-requests/:id/decline` | |
+| `POST /api/evaluation-requests/:id/complete` | `{ payment: "paid" \| "waived", athleteId: uuid \| null, accept?: [] }`; 409 `needs_confirmation` with `warnings` |
+| `POST /api/evaluation-requests/:id/send-consent` | Sends the consent email again |
+| `POST /api/evaluation-requests/:id/book` | After consent; 409 `needs_consent` before it |
+
+`complete`, `send-consent` and `book` answer `{ status, emailed }`; `emailed: false` means the email did not go out.
+
+## Files and tests
+
+- `services/evaluation-request-service.ts` (family, decline, job), `services/evaluation-approval-service.ts` (coach), `routes/evaluation-request-routes.ts`, `routes/evaluation-approval-routes.ts`
+- `packages/web/src/pages/session-requests.tsx`, `components/sessions/CompleteRequestDialog.tsx`
+- Migrations 0204 and 0205 (numbers provisional)
+- `tests/integration/evaluation-requests.test.ts`, `evaluation-approval.test.ts`; `tests/e2e/evaluation-requests.spec.ts` (run locally until #490)

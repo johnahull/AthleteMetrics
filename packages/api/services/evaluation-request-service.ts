@@ -1,34 +1,46 @@
 /**
- * A family asks for an evaluation without an account (AM-FEAT-038): submit, confirm by email, cleanup.
+ * A family asks for an evaluation without an account (AM-FEAT-038): submit, confirm by email, decline, cleanup. The
+ * coach's side is in evaluation-approval-service.ts.
  *
- * A request holds no place and makes no account. The emails go out directly, not through session_email_outbox, which
+ * A request holds no place until the coach approves it, and makes no account. The emails go out directly, not through session_email_outbox, which
  * needs an athlete. The address may be someone else's, so no email or answer here names the athlete.
  */
 
 import crypto from "crypto";
-import { and, count, eq, gt, inArray, lte, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { evaluationRequests, organizations, sessionBookings, sessionSettings, trainingSessions } from "@shared/schema";
+import { evaluationRequests, organizations, sessionSettings, trainingSessions } from "@shared/schema";
 import { EVALUATION_CONFIRM_HOURS, EVALUATION_MAX_LIVE, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { emailService, type SessionEmailContent } from "./email-service";
-import { lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
-import { appUrl, sessionTimeText } from "./session-email-service";
+import { holdsPlace, isSessionFull, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { appUrl, coachAddresses, sessionTimeText } from "./session-email-service";
+import { firstVerifiedAddress } from "./verified-address";
 
 const HOUR = 60 * 60 * 1000;
 const KEEP_CLOSED = 30 * 24 * HOUR;
 /** Stays under the provider's limit of 2 emails per second */
 const PAUSE_MS = 500;
-/** Confirmed, and not booked or closed */
-const WAITING = ["requested", "awaiting_payment", "awaiting_consent"] as const;
+/** Confirmed, not booked or closed, and its time to pay or to get consent is not over */
+const waiting = () => or(eq(evaluationRequests.status, "requested"), holdsPlace("evaluation_requests"));
 
 const ago = (ms: number) => new Date(Date.now() - ms);
 const linkExpired = (createdAt: Date) => createdAt <= ago(EVALUATION_CONFIRM_HOURS * HOUR);
 const unavailable = () => new SessionRuleError(409, "This time is no longer available. Choose another one.", "unavailable");
 
 // Emails
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+
+/** One after the other */
+export async function sendAll(mails: Array<{ to: string; content: SessionEmailContent; key: string }>): Promise<void> {
+  for (const [i, { to, content, key }] of mails.entries()) {
+    if (i > 0) await pause();
+    await send(to, content, key);
+  }
+}
 
 /** Never throws: the change it reports is already saved. The log has only the id, not the address or the content. */
 async function send(to: string, content: SessionEmailContent, key: string): Promise<void> {
@@ -40,8 +52,8 @@ async function send(to: string, content: SessionEmailContent, key: string): Prom
   }
 }
 
-const footer = (organization: string) => `Sent for ${organization} by AthleteMetrics.`;
-const whenText = (s: SessionRow) => sessionTimeText(s.startsAt, s.endsAt, s.timeZone);
+export const footer = (organization: string) => `Sent for ${organization} by AthleteMetrics.`;
+export const whenText = (s: SessionRow) => sessionTimeText(s.startsAt, s.endsAt, s.timeZone);
 
 const confirmEmail = (organization: string, session: SessionRow, token: string): SessionEmailContent => ({
   subject: `Confirm your evaluation request: ${organization}`,
@@ -68,12 +80,9 @@ const nextStepEmail = ({ organization, session, when, next }: EvaluationRequestL
 
 // Submit and confirm
 
-const isFull = async (tx: Transaction | typeof db, { id, spots }: SessionRow) =>
-  (await tx.select({ booked: count() }).from(sessionBookings).where(and(eq(sessionBookings.sessionId, id), eq(sessionBookings.status, "active"))))[0].booked >= spots;
-
 /** Published, by request, ahead, with a free place, and on a public page that is on */
 const canBeRequested = async (tx: Transaction | typeof db, session: SessionRow, publicPageEnabled: boolean) =>
-  publicPageEnabled && session.status === "published" && session.bookingMode === "request" && session.startsAt > new Date() && !(await isFull(tx, session));
+  publicPageEnabled && session.status === "published" && session.bookingMode === "request" && session.startsAt > new Date() && !(await isSessionFull(tx, session.id));
 
 const isAdult = (birthDate: string, session: SessionRow) => isAdultOn({ birthDate, coachSetGroup: null }, session.sessionDate);
 
@@ -100,7 +109,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
       .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
       .where(and(
         eq(evaluationRequests.organizationId, session.organizationId), eq(evaluationRequests.contactEmail, input.contactEmail), gt(trainingSessions.startsAt, new Date()),
-        or(inArray(evaluationRequests.status, [...WAITING]), and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)))),
+        or(waiting(), and(eq(evaluationRequests.status, "unconfirmed"), gt(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR)))),
       ));
     if (live >= EVALUATION_MAX_LIVE) return undefined; // not said: it would tell that the address is in use
     const [row] = await tx.insert(evaluationRequests).values({ ...input, organizationId: session.organizationId, confirmTokenHash: hashToken(token), createdAt: new Date() })
@@ -123,8 +132,8 @@ async function requestOf(tx: Transaction | typeof db, token: string) {
     .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
     .where(and(eq(evaluationRequests.confirmTokenHash, hashToken(token)), inArray(organizations.id, organizationsWithSessions())));
   if (!row) throw notFound();
-  const { status, createdAt } = row.request;
-  if (status === "declined" || status === "expired" || (status === "unconfirmed" && linkExpired(createdAt))) throw notFound();
+  const { status, createdAt, holdUntil } = row.request;
+  if (status === "declined" || status === "expired" || (holdUntil && holdUntil <= new Date()) || (status === "unconfirmed" && linkExpired(createdAt))) throw notFound();
   return row;
 }
 type LinkedRequest = Awaited<ReturnType<typeof requestOf>>;
@@ -157,7 +166,7 @@ export async function confirmRequest(token: string): Promise<EvaluationRequestLi
     const now = new Date();
     // The newest answers count: an earlier request of this family for the same athlete and session goes
     await tx.delete(evaluationRequests).where(and(
-      eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail), ne(evaluationRequests.id, id),
+      eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.contactEmail, contactEmail!), ne(evaluationRequests.id, id),
       sql`lower(${evaluationRequests.athleteFirstName}) = lower(${athleteFirstName})`, eq(evaluationRequests.birthDate, birthDate),
       inArray(evaluationRequests.status, ["unconfirmed", "requested"]),
     ));
@@ -165,65 +174,100 @@ export async function confirmRequest(token: string): Promise<EvaluationRequestLi
     return { row, first: true };
   });
   const view = linkView(row, true);
-  if (first) void send(row.request.contactEmail, nextStepEmail(view), `evalreq-next:${row.request.id}`);
+  if (first) void tellFamilyAndCoaches(row, view);
   return view;
+}
+
+/** The coaches get no name and no answer: an inbox is no place for them */
+async function tellFamilyAndCoaches({ request, session, organization }: LinkedRequest, view: EvaluationRequestLinkView): Promise<void> {
+  await send(request.contactEmail!, nextStepEmail(view), `evalreq-next:${request.id}`);
+  const content: SessionEmailContent = {
+    subject: `New evaluation request: ${session.name}`,
+    lines: [
+      "A family requested an evaluation and waits for your answer.",
+      `${session.name}: ${whenText(session)}`,
+      { label: "See the requests", url: `${appUrl()}/sessions/requests` },
+      footer(organization),
+    ],
+  };
+  const mails: Parameters<typeof sendAll>[0] = [];
+  try {
+    for (const { id, emails } of await coachAddresses(db, session.organizationId)) {
+      const to = await firstVerifiedAddress(emails, { userId: id });
+      if (to) mails.push({ to, content, key: `evalreq-coach:${request.id}:${id}` });
+    }
+  } catch (error) {
+    console.error("Evaluation request: no coach could be told:", request.id, error instanceof Error ? error.name : "unknown error");
+  }
+  if (mails.length > 0) await pause();
+  await sendAll(mails);
 }
 
 // The coach changes the session. The caller holds its lock, so no request can be confirmed meanwhile.
 
 export async function hasWaitingRequests(tx: Transaction, sessionId: string): Promise<boolean> {
-  return (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests)
-    .where(and(eq(evaluationRequests.sessionId, sessionId), inArray(evaluationRequests.status, [...WAITING]))).limit(1)).length > 0;
+  return (await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), waiting())).limit(1)).length > 0;
 }
 
-type Declined = { id: string; contactEmail: string };
+type Declined = { id: string; contactEmail: string | null };
 
-/** The session is cancelled. Returns the requests whose families must be told; unconfirmed ones are deleted, their address is not proven. */
-export async function declineRequests(tx: Transaction, sessionId: string): Promise<Declined[]> {
+/** The caller holds the session and tells the families that are returned */
+export function decline(tx: Transaction, which: SQL | undefined): Promise<Declined[]> {
   const now = new Date();
-  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.status, "unconfirmed")));
-  return tx.update(evaluationRequests).set({ status: "declined", closedAt: now, updatedAt: now })
-    .where(and(eq(evaluationRequests.sessionId, sessionId), inArray(evaluationRequests.status, [...WAITING])))
+  return tx.update(evaluationRequests).set({ status: "declined", holdUntil: null, closedAt: now, updatedAt: now }).where(and(which, waiting()))
     .returning({ id: evaluationRequests.id, contactEmail: evaluationRequests.contactEmail });
 }
 
-/** After the commit, and not awaited by the coach's request */
-export async function sendCancelledEmails(sessionId: string, declined: Declined[], note?: string | null): Promise<void> {
+/** The session is cancelled. Unconfirmed requests are deleted: their address is not proven. */
+export async function declineRequests(tx: Transaction, sessionId: string): Promise<Declined[]> {
+  await tx.delete(evaluationRequests).where(and(eq(evaluationRequests.sessionId, sessionId), eq(evaluationRequests.status, "unconfirmed")));
+  return decline(tx, eq(evaluationRequests.sessionId, sessionId));
+}
+
+/** The session with what its emails need from the organization */
+export async function slotOf(sessionId: string) {
+  const [row] = await db.select({ session: trainingSessions, organization: organizations.name, settings: sessionSettings })
+    .from(trainingSessions)
+    .innerJoin(organizations, eq(organizations.id, trainingSessions.organizationId))
+    .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
+    .where(eq(trainingSessions.id, sessionId));
+  return row;
+}
+
+/** After the commit, and not awaited by the coach's request. cancelled: the whole session, with the coach's line; otherwise the coach declined the request. */
+export async function sendDeclinedEmails(sessionId: string, declined: Declined[], cancelled?: { note?: string | null }): Promise<void> {
   if (declined.length === 0) return;
   try {
-    const [{ session, organization, slug }] = await db.select({ session: trainingSessions, organization: organizations.name, slug: sessionSettings.publicSlug })
-      .from(trainingSessions)
-      .innerJoin(organizations, eq(organizations.id, trainingSessions.organizationId))
-      .innerJoin(sessionSettings, eq(sessionSettings.organizationId, organizations.id))
-      .where(eq(trainingSessions.id, sessionId));
+    const { session, organization, settings } = await slotOf(sessionId);
     const content: SessionEmailContent = {
-      subject: `Evaluation cancelled: ${organization}`,
+      subject: `${cancelled ? "Evaluation cancelled" : "Your evaluation request"}: ${organization}`,
       lines: [
-        `${organization} cancelled the evaluation you requested.`,
+        cancelled ? `${organization} cancelled the evaluation you requested.` : `${organization} cannot offer you the evaluation time you requested.`,
         `${session.name}: ${whenText(session)}`,
-        ...(note ? [`From the coach: ${note}`] : []),
-        ...(slug ? [{ label: "See other times", url: `${appUrl()}/schedule/${slug}` }] : []),
+        ...(cancelled?.note ? [`From the coach: ${cancelled.note}`] : []),
+        ...(settings.publicPageEnabled && settings.publicSlug ? [{ label: "See other times", url: `${appUrl()}/schedule/${settings.publicSlug}` }] : []),
         footer(organization),
       ],
     };
-    for (const [i, { id, contactEmail }] of declined.entries()) {
-      if (i > 0) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
-      await send(contactEmail, content, `evalreq-cancelled:${id}`);
-    }
+    await sendAll(declined.map(({ id, contactEmail }) => ({ to: contactEmail!, content, key: `evalreq-${cancelled ? "cancelled" : "declined"}:${id}` })));
   } catch (error) {
-    console.error("Evaluation cancel emails failed:", sessionId, error instanceof Error ? error.name : "unknown error");
+    console.error("Evaluation decline emails failed:", sessionId, error instanceof Error ? error.name : "unknown error");
   }
 }
 
 // Cleanup
 
+/** Nothing waits for this job: what has run out counts as over by the clock */
 export async function cleanUpEvaluationRequests(): Promise<void> {
   const now = new Date();
+  const ofSessionsBefore = (at: Date) => inArray(evaluationRequests.sessionId, db.select({ id: trainingSessions.id }).from(trainingSessions).where(lte(trainingSessions.startsAt, at)));
   await db.delete(evaluationRequests).where(and(eq(evaluationRequests.status, "unconfirmed"), lte(evaluationRequests.createdAt, ago(EVALUATION_CONFIRM_HOURS * HOUR))));
-  await db.update(evaluationRequests).set({ status: "expired", closedAt: now, updatedAt: now }).where(and(
-    inArray(evaluationRequests.status, [...WAITING]),
-    inArray(evaluationRequests.sessionId, db.select({ id: trainingSessions.id }).from(trainingSessions).where(lte(trainingSessions.startsAt, now))),
-  ));
+  await db.update(evaluationRequests).set({ status: "expired", holdUntil: null, closedAt: now, updatedAt: now })
+    .where(or(lte(evaluationRequests.holdUntil, now), and(eq(evaluationRequests.status, "requested"), ofSessionsBefore(now))));
   // Only declined and expired requests have closed_at
   await db.delete(evaluationRequests).where(lte(evaluationRequests.closedAt, ago(KEEP_CLOSED)));
+  // The athlete's profile has what is still needed. Its address then needs another proof (verified-address.ts).
+  await db.update(evaluationRequests)
+    .set({ contactEmail: null, contactPhone: null, parentFirstName: null, parentLastName: null, injuryAnswer: null, updatedAt: now })
+    .where(and(eq(evaluationRequests.status, "booked"), isNotNull(evaluationRequests.contactEmail), ofSessionsBefore(ago(KEEP_CLOSED))));
 }

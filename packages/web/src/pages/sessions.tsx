@@ -37,6 +37,9 @@ function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZ
         <p className="break-words text-sm text-muted-foreground">
           {s.location.publicArea}{!cancelled && <> · <span className="font-medium text-foreground">{s.bookedCount} of {s.spots} booked{s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}</span></>}
         </p>
+        {s.waitingRequests > 0 && (
+          <p><Link href="/sessions/requests" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{s.waitingRequests} {s.waitingRequests === 1 ? "request" : "requests"}</Link></p>
+        )}
         <div className="flex flex-wrap gap-1 pt-1">
           {labels.map((label) => <Badge key={label} variant={label === "Cancelled" ? "destructive" : label === "Draft" || label === "Full" ? "secondary" : "outline"}>{label}</Badge>)}
         </div>
@@ -66,6 +69,7 @@ export default function Sessions() {
         <h1 className="text-2xl font-semibold text-gray-900">Sessions</h1>
         {!error && (
           <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline"><Link href="/sessions/requests">Requests</Link></Button>
             <Button asChild variant="outline"><Link href="/programs">Programs</Link></Button>
             <LocationsDialog organizationId={organizationId} />
             <Button asChild><Link href="/sessions/new"><Plus className="mr-2 h-4 w-4" aria-hidden="true" />New session</Link></Button>

@@ -81,6 +81,11 @@ export function sessionTimeText(startsAt: Date, endsAt: Date, timeZone: string):
   return `${text(startsAt, { weekday: "long", month: "long", day: "numeric" })}, ${text(startsAt, clock)} to ${text(endsAt, clock)} (${zone})`;
 }
 
+/** "Thursday, January 7 at 9:00 AM Central Time" */
+export const momentText = (at: Date, timeZone: string) => new Intl.DateTimeFormat("en-US", {
+  timeZone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "longGeneric",
+}).format(at).replace(/\u202f/g, " ");
+
 // Recipients
 
 const athletesOf = (executor: Transaction | typeof db, organizationId: string, ids: string[]) => executor.select({
@@ -107,7 +112,7 @@ function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipi
 }
 
 /** Coaches and org admins: either may be the one at the session */
-async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; emails: string[] }>> {
+export async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; emails: string[] }>> {
   const coaches = await executor.select({ id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
     .where(and(eq(userOrganizations.organizationId, organizationId), inArray(userOrganizations.role, ["coach", "org_admin"]), isNull(users.deletedAt), eq(users.isActive, true)));
   return coaches.map(({ id, emails }) => ({ id, emails: deliverable(emails) })).filter((c) => c.emails.length > 0);

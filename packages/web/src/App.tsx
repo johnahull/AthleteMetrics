@@ -144,6 +144,7 @@ const MySessionsSchedule = React.lazy(() => import("./pages/my-sessions-schedule
 const MySession = React.lazy(() => import("./pages/my-session"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
 const SessionRoster = React.lazy(() => import("./pages/session-roster"));
+const SessionRequests = React.lazy(() => import("./pages/session-requests"));
 const Programs = React.lazy(() => import("./pages/programs"));
 const ProgramDetail = React.lazy(() => import("./pages/program-detail"));
 const ProgramEdit = React.lazy(() => import("./pages/program-edit"));
@@ -666,6 +667,11 @@ function Router() {
       <Route path="/sessions/:id/edit">
         <RouteWrapper loadingText="Loading Session...">
           <SessionEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/sessions/requests">
+        <RouteWrapper loadingText="Loading Requests...">
+          <SessionRequests />
         </RouteWrapper>
       </Route>
       <Route path="/sessions/:id">

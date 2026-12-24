@@ -15,7 +15,7 @@ import { organizationsWithSessions } from "../middleware/require-sessions-enable
 import { linkedChildren } from "../permissions/parent-middleware";
 import { listSessionMemberships, waiversOnFile, type SessionAthlete } from "./session-athlete-service";
 import { familyRefusal } from "./session-booking-service";
-import type { SessionRow } from "./session-changes";
+import { isFull, type SessionRow } from "./session-changes";
 import { hhmm } from "./training-session-service";
 
 type BookingRow = typeof sessionBookings.$inferSelect;
@@ -76,7 +76,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     area: sessionLocations.publicArea,
     address: sessionLocations.address,
     mapUrl: sessionLocations.mapUrl,
-    full: sql<boolean>`(SELECT count(*) FROM session_bookings b WHERE b.session_id = ${trainingSessions.id} AND b.status = 'active') >= ${trainingSessions.spots}`,
+    full: isFull(),
   })
     .from(trainingSessions).innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
     .where(and(

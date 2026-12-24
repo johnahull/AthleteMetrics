@@ -168,6 +168,7 @@ export const sessionAgeGroupEnum = ['youth', 'adult'] as const;
 export const sessionBookingModeEnum = ['open', 'coach_assigned', 'request'] as const;
 /** unconfirmed: the family has not opened the emailed link yet. From requested on, the coach answers. */
 export const evaluationRequestStatusEnum = ['unconfirmed', 'requested', 'awaiting_payment', 'awaiting_consent', 'booked', 'declined', 'expired'] as const;
+export const evaluationPaymentEnum = ['paid', 'waived'] as const;
 export const injuryAnswerEnum = ['yes', 'no', 'not_sure'] as const;
 export const trainingSessionStatusEnum = ['draft', 'published', 'cancelled'] as const;
 export const trainingProgramStatusEnum = ['draft', 'published', 'retired'] as const;

@@ -141,6 +141,8 @@ export async function exportAthleteSessionData(athleteId: string) {
     sport: evaluationRequests.sport,
     injuryAnswer: evaluationRequests.injuryAnswer,
     confirmedAt: evaluationRequests.confirmedAt,
+    holdUntil: evaluationRequests.holdUntil,
+    payment: evaluationRequests.payment,
     closedAt: evaluationRequests.closedAt,
     createdAt: evaluationRequests.createdAt,
   })

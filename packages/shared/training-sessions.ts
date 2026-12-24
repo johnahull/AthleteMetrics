@@ -80,6 +80,8 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId" | 
   missingWaivers: number;
   /** An athlete was booked at some time: it cannot be deleted, and youth or adult is fixed */
   everBooked: boolean;
+  /** Evaluation requests that wait for the coach, a payment or consent */
+  waitingRequests: number;
   /** Past its end time: its details are locked */
   ended: boolean;
   updatedAt: string;

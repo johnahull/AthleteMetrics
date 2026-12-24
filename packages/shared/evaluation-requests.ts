@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
-import { injuryAnswerEnum } from "./schema/enums";
+import { bookingOverrideEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum } from "./schema/enums";
 import { SESSION_PHONE_MAX, isPhoneNumber } from "./session-settings";
 
 /** A family asks for an evaluation without an account (AM-FEAT-038). The same schema validates the web form and the API. */
@@ -12,6 +12,9 @@ export const EVALUATION_EMAIL_MAX = 254;
 export const EVALUATION_CONFIRM_HOURS = 48;
 /** Requests of one email address that can wait at the same time, per organization */
 export const EVALUATION_MAX_LIVE = 3;
+
+/** An approved request keeps its place this long, but not past the start of the session. The time for parental consent is another one. */
+export const EVALUATION_HOLD_HOURS = 72;
 
 /** A list, not free text: nobody can type health details about a child into it */
 export const EVALUATION_SPORTS = [
@@ -51,4 +54,48 @@ export interface EvaluationRequestLinkView {
   when: string;
   /** The organization's message and link after a request; null until it is confirmed */
   next: { message: string | null; url: string | null } | null;
+}
+
+/** The coach marks the payment. athleteId: a member the coach recognized; null makes a new athlete. accept: warnings the coach saw. */
+export const evaluationCompleteSchema = z.object({
+  payment: z.enum(evaluationPaymentEnum),
+  athleteId: z.string().uuid().nullable(),
+  accept: z.array(z.enum(bookingOverrideEnum)).optional(),
+}).strict();
+export type EvaluationCompleteInput = z.infer<typeof evaluationCompleteSchema>;
+
+/** One request, for the coaches and admins of its organization only */
+export interface CoachEvaluationRequest {
+  id: string;
+  sessionId: string;
+  sessionName: string;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  timeZone: string;
+  /** By the clock: a request whose time is over is expired, also before the cleanup job runs */
+  status: Exclude<(typeof evaluationRequestStatusEnum)[number], "unconfirmed">;
+  confirmedAt: string;
+  holdUntil: string | null;
+  payment: (typeof evaluationPaymentEnum)[number] | null;
+  athleteId: string | null;
+  /** While it waits for consent */
+  consent: "waiting" | "confirmed" | "refused" | null;
+  athleteName: string;
+  birthDate: string;
+  sport: string;
+  /** null: the athlete is an adult who asked for themself */
+  parentName: string | null;
+  contactEmail: string;
+  contactPhone: string;
+  /** null: the caller is a site admin without a role in the organization */
+  injuryAnswer: (typeof injuryAnswerEnum)[number] | null;
+  /** Members who may be the same athlete. Only a suggestion: the coach decides. */
+  matches: Array<{ athleteId: string; name: string; birthDate: string | null }>;
+}
+
+/** emailed: whether the invitation or the consent email went out; null when none was due */
+export interface EvaluationOutcome {
+  status: "booked" | "awaiting_consent";
+  emailed: boolean | null;
 }

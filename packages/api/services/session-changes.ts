@@ -6,7 +6,7 @@
  * transaction that changes several sessions locks them in the order of their ids.
  */
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sessionHistory, trainingSessions } from "@shared/schema";
 
@@ -29,6 +29,20 @@ export async function record(tx: Transaction, entry: HistoryEntry | HistoryEntry
   const entries = [entry].flat();
   if (entries.length > 0) await tx.insert(sessionHistory).values(entries.map((e) => ({ actorType: "coach" as const, ...e })));
 }
+
+/** The coach approved it, and its time to pay or to get consent is not over */
+export const holdsPlace = (request: "r" | "evaluation_requests") => sql`${sql.raw(request)}.hold_until > ${new Date().toISOString()}::timestamptz`;
+
+/**
+ * The bookings and the approved evaluation requests take every place. For a query on training_sessions. Read it under
+ * lockSession before a write that takes a place.
+ */
+export const isFull = () => sql<boolean>`(
+  (SELECT count(*) FROM session_bookings b WHERE b.session_id = training_sessions.id AND b.status = 'active')
+  + (SELECT count(*) FROM evaluation_requests r WHERE r.session_id = training_sessions.id AND ${holdsPlace("r")})) >= training_sessions.spots`;
+
+export const isSessionFull = async (tx: Transaction | typeof db, id: string) =>
+  (await tx.select({ full: isFull() }).from(trainingSessions).where(eq(trainingSessions.id, id)))[0]?.full ?? true;
 
 /**
  * Every change to a session or its bookings starts here, so they take turns. Not FOR UPDATE: that also blocks the

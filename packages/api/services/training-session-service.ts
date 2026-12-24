@@ -17,8 +17,8 @@ import { checkInOpensAt } from "@shared/session-bookings";
 import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings } from "./session-booking-service";
-import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
-import { declineRequests, hasWaitingRequests, sendCancelledEmails } from "./evaluation-request-service";
+import { holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { declineRequests, hasWaitingRequests, sendDeclinedEmails } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
@@ -122,6 +122,7 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     location: sessionLocations,
     bookedCount: sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active')`.mapWith(Number),
     everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`.mapWith(Boolean),
+    waitingRequests: sql<number>`(SELECT count(*) FROM evaluation_requests r WHERE r.session_id = training_sessions.id AND (r.status = 'requested' OR ${holdsPlace("r")}))`.mapWith(Number),
   })
     .from(trainingSessions)
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -130,10 +131,10 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     .groupBy(trainingSessions.id, sessionLocations.id)
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
   const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
-  return rows.map(({ session: s, location, bookedCount, everBooked }) => ({
+  return rows.map(({ session: s, location, bookedCount, everBooked, waitingRequests }) => ({
     id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ageGroup: s.ageGroup, location: locationView(location),
     sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
-    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked,
+    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
   }));
 }
@@ -274,7 +275,7 @@ export async function cancelSession(id: string, actorId: string, note?: string |
     }
     return { declined: await declineRequests(tx, id), view: await getSession(id, tx) };
   });
-  void sendCancelledEmails(id, declined, note);
+  void sendDeclinedEmails(id, declined, { note });
   return view;
 }
 
