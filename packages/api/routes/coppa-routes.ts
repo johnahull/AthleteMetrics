@@ -9,7 +9,7 @@ import type { Express } from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth, requireSiteAdmin } from "../middleware";
-import { coppaService } from "../services/coppa-service";
+import { coppaService, restrictPublicLinks } from "../services/coppa-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { storage } from "../storage";
 import { db } from "../db";
@@ -389,6 +389,7 @@ export function registerCoppaRoutes(app: Express) {
               await db.update(users)
                 .set({ coppaStatus: 'needs_parent_email', isMinor: true })
                 .where(eq(users.id, minor.id));
+              await restrictPublicLinks(db, minor.id);
               skipped++;
             } catch (e) {
               console.error(`[COPPA] Failed to update user ${minor.id} to needs_parent_email:`, e);

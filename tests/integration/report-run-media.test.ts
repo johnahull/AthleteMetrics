@@ -19,7 +19,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, reportSnapshots, athleteFormReviews } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, reportSnapshots, athleteFormReviews, parentalConsents } from '@shared/schema';
 import { eq } from 'drizzle-orm';
 import bcrypt from 'bcrypt';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -27,6 +27,8 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { coppaService } from '../../packages/api/services/coppa-service';
+import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { REPORT_RUN_MEDIA_CAP, loadReportRunMedia } from '../../packages/api/services/report-run-media';
 
 let app: Express;
@@ -213,10 +215,57 @@ describe('public snapshots carry video links, never kinograms', () => {
     return { snapshot, runMedia: (snapshot.snapshotData as any).runMedia };
   };
 
-  it.each([['an unflagged minor', '2015-01-01'], ['no birth date', null]])('an open link carries no videos for %s', async (_n, birthDate) => {
+  it.each([['an unflagged minor', '2015-01-01'], ['no birth date', null]])('an open link keeps the videos for %s (media release on file)', async (_n, birthDate) => {
     await db.update(users).set({ birthDate }).where(eq(users.id, testAthlete.id));
+    const r = await review();
+    const { snapshot, runMedia } = await publicRunMedia();
+    expect(runMedia).toEqual([expect.objectContaining({ id: r.id, videoUrl: r.videoUrl, hasImage: false })]);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(200);
+  });
+
+  it.each(['deny', 'revoke'] as const)('parental consent %s makes an existing open link sign-in only', async (action) => {
+    await db.update(users).set({ birthDate: '2015-01-01' }).where(eq(users.id, testAthlete.id));
     await review();
-    expect((await publicRunMedia()).runMedia).toBeUndefined();
+    const { snapshot } = await publicRunMedia();
+    const [consent] = await db.insert(parentalConsents).values({
+      athleteUserId: testAthlete.id, parentEmail: 'parent@test.com', tokenHash: crypto.randomUUID(),
+      status: action === 'deny' ? 'pending' : 'confirmed', expiresAt: new Date(Date.now() + 86_400_000),
+    }).returning();
+    const result = action === 'deny' ? await coppaService.denyConsent(consent.id) : await coppaService.revokeConsent(testAthlete.id, false, testCoach.id);
+    expect(result.success).toBe(true);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(403);
+  });
+
+  const openLinkStatus = async (token: string) => (await request(app).get(`/api/public/reports/${token}`)).status;
+
+  it('starting parental consent makes an existing open link sign-in only', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    await coppaService.initiateConsent({ athleteUserId: testAthlete.id, parentEmail: 'parent@test.com' });
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(403);
+  });
+
+  it('revoking only AI consent leaves the link open', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    await db.insert(parentalConsents).values({
+      athleteUserId: testAthlete.id, parentEmail: 'parent@test.com', tokenHash: crypto.randomUUID(), status: 'confirmed', expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect((await coppaService.revokeConsent(testAthlete.id, true, testCoach.id)).success).toBe(true);
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(200);
+  });
+
+  it('merging an open link into a flagged minor makes it sign-in only', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    const stamp = `${Date.now()}`;
+    const [admin, target] = await db.insert(users).values([
+      { username: `rmadmin_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Admin', fullName: 'RM Admin', isSiteAdmin: true },
+      { username: `rmtarget_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Target', fullName: 'RM Target', isMinor: true },
+    ]).returning();
+    await db.insert(userOrganizations).values({ userId: target.id, organizationId: testOrg.id, role: 'athlete' });
+    await new ProfileMergeService().mergeProfiles(testOrg.id, testAthlete.id, target.id, admin.id);
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(403);
   });
 
   it('a flagged minor keeps the videos on a link that refuses a signed-out reader', async () => {
