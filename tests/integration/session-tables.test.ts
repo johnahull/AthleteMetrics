@@ -13,7 +13,7 @@ import { and, eq, getTableName, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, evaluationRequests, organizations, parentAthleteLinks, programEnrollments, sessionAthleteSettings,
+  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, emailVerificationTokens, evaluationRequests, organizations, parentAthleteLinks, parentalConsents, programEnrollments, sessionAthleteSettings,
   sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSeries, sessionStandingSpots,
   trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
@@ -422,39 +422,86 @@ describe('COPPA export and deletion', () => {
   });
 });
 
-describe('evaluation requests from before the account (COPPA, by contact email)', () => {
+describe('evaluation requests from before the account (by proven contact email, in the organizations of the athlete)', () => {
   const PARENT = `${PREFIX}parent_${uid()}@example.com`;
+  const consent = (athleteUserId: string, parentEmail: string, confirmedAt: Date | null = new Date()) =>
+    db.insert(parentalConsents).values({ athleteUserId, parentEmail, tokenHash: uid(), status: confirmedAt ? 'confirmed' : 'pending', confirmedAt, expiresAt: new Date() } as any);
+  /** An account that redeemed the link emailed to its address */
+  const provenAccount = async (tag: string, email: string) => {
+    const id = await mkUser(tag, { emails: [email] });
+    await db.insert(emailVerificationTokens).values({ userId: id, email, token: uid(), isUsed: true, expiresAt: new Date() });
+    return id;
+  };
   const seed = async () => {
     const session = await mkSession(orgA, { bookingMode: 'request' });
-    const ask = (extra: object) => askEvaluation(orgA, session.id, { status: 'requested', contactEmail: PARENT, ...extra });
+    const ask = (extra: object) => askEvaluation(orgA, session.id, { status: 'requested', contactEmail: PARENT, athleteFirstName: 'Sam', ...extra });
     const child = await mkUser('evchild', { firstName: 'Sam', parentEmail: PARENT.toUpperCase() });
-    const linked = await mkUser('evparent');
+    await join(child, orgA);
+    await consent(child, PARENT.toUpperCase());
+    await consent(child, 'pending@example.com', null);
+    const linkedEmail = `${PREFIX}linked_${uid()}@example.com`;
+    const linked = await provenAccount('evparent', linkedEmail);
     await db.insert(parentAthleteLinks).values({ parentUserId: linked, parentEmail: 'Invited@Example.com', athleteUserId: child, isActive: true } as any);
-    const [{ emails }] = await db.select({ emails: users.emails }).from(users).where(eq(users.id, linked));
     const theirs = [
-      await ask({ athleteFirstName: ' sam', birthDate: '2016-03-02' }), // birth date typed wrong
-      await ask({ athleteFirstName: 'Samuel' }), // other spelling, same birth date
-      await ask({ athleteFirstName: 'Sam', status: 'unconfirmed', confirmedAt: null }),
-      await ask({ athleteFirstName: 'Sam', contactEmail: emails![0].toLowerCase() }), // the account of a linked parent
-      await ask({ athleteFirstName: 'Sam', contactEmail: 'invited@example.com' }), // where that parent was invited
+      await ask({ athleteFirstName: ' sam' }),
+      await ask({ status: 'unconfirmed', confirmedAt: null }),
+      await ask({ contactEmail: linkedEmail }), // the account of a linked parent
     ].map((r) => r.id).sort();
     const others = [
       await ask({ athleteFirstName: 'Kim', birthDate: '2013-01-01' }), // a sibling
-      await ask({ athleteFirstName: 'Sam', contactEmail: 'someone.else@example.com' }),
-      await ask({ athleteFirstName: 'Sam', athleteId: await mkUser('linked') }), // already another athlete's
+      await ask({ athleteFirstName: 'Kim' }), // a twin
+      await ask({ birthDate: '2013-01-01' }), // a relative of the same name
+      await ask({ contactEmail: 'someone.else@example.com' }),
+      await ask({ contactEmail: 'pending@example.com' }), // asked for consent, never answered
+      await ask({ contactEmail: 'invited@example.com' }), // on the parent link, never proven
+      await ask({ athleteId: await mkUser('linked') }), // already another athlete's
     ].map((r) => r.id).sort();
     return { child, theirs, others, session };
   };
   const left = async (sessionId: string) => (await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, sessionId))).map((r) => r.id).sort();
+  const exported = async (athleteId: string) =>
+    (await (new CoppaExportService() as any).buildExportBundle(athleteId)).sessionData.evaluationRequests.map((r: any) => r.id).sort();
+  const processDeletion = async (athleteUserId: string) => {
+    const [req] = await db.insert(dataDeletionRequests).values({ athleteUserId, requestedByEmail: PARENT, status: 'pending' } as any).returning({ id: dataDeletionRequests.id });
+    return new CoppaDeletionService().processDeletion(req.id, siteAdmin);
+  };
 
-  it('are exported and deleted with the athlete; those of a sibling or another family are not', async () => {
+  it('are exported and deleted with the athlete; those of a sibling, a twin or another family are not', async () => {
     const { child, theirs, others, session } = await seed();
-    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child);
-    expect(sessionData.evaluationRequests.map((r: any) => r.id).sort()).toEqual(theirs);
-    const [req] = await db.insert(dataDeletionRequests).values({ athleteUserId: child, requestedByEmail: PARENT, status: 'pending' } as any).returning({ id: dataDeletionRequests.id });
-    const result = await new CoppaDeletionService().processDeletion(req.id, siteAdmin);
-    expect(result.deletedCategories).toContain('evaluation_requests (5)');
+    expect(await exported(child)).toEqual(theirs);
+    expect((await processDeletion(child)).deletedCategories).toContain('evaluation_requests (3)');
     expect(await left(session.id)).toEqual(others);
+  });
+
+  it('an organization that makes a child with the address of a family gets nothing of that family, also when the family has a proven account', async () => {
+    const victimEmail = `${PREFIX}victim_${uid()}@example.com`;
+    const victim = await provenAccount('victim', victimEmail);
+    const [here, elsewhere] = [await mkSession(orgA, { bookingMode: 'request' }), await mkSession(orgB, { bookingMode: 'request' })];
+    for (const [org, session] of [[orgA, here], [orgB, elsewhere]] as const) await askEvaluation(org, session.id, { status: 'requested', contactEmail: victimEmail, athleteFirstName: 'Sam' });
+    const fake = await mkUser('fake', { firstName: 'Sam', emails: [victimEmail], parentEmail: victimEmail });
+    await join(fake, orgA);
+    expect(await exported(fake)).toEqual([]);
+    // Even a link to the account of the family opens only the organization's own requests
+    await db.insert(parentAthleteLinks).values({ parentUserId: victim, parentEmail: victimEmail, athleteUserId: fake, isActive: true } as any);
+    expect(await exported(fake)).toEqual(await left(here.id));
+    await processDeletion(fake);
+    expect(await left(elsewhere.id)).toHaveLength(1);
+  });
+
+  it.each(['deleteUser', 'hardDeleteUser', 'deleteAthlete'] as const)('storage.%s deletes them too, and only them', async (fn) => {
+    const { child, others, session } = await seed();
+    await storage[fn](child);
+    expect(await left(session.id)).toEqual(others);
+  });
+
+  it('the proof of the athlete\'s own account counts too', async () => {
+    const email = `${PREFIX}own_${uid()}@example.com`;
+    const adult = await provenAccount('own', email);
+    await join(adult, orgA);
+    const session = await mkSession(orgA, { bookingMode: 'request' });
+    await askEvaluation(orgA, session.id, { status: 'requested', contactEmail: email, parentFirstName: null, parentLastName: null });
+    await storage.deleteUser(adult);
+    expect(await left(session.id)).toEqual([]);
   });
 });
 

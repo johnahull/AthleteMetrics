@@ -12,6 +12,8 @@ export const EVALUATION_EMAIL_MAX = 254;
 export const EVALUATION_CONFIRM_HOURS = 48;
 /** Requests of one email address that can wait at the same time, per organization */
 export const EVALUATION_MAX_LIVE = 3;
+/** Requests of one organization that nobody confirmed yet: each one sent an email to an address nobody has proven */
+export const EVALUATION_MAX_UNCONFIRMED = 50;
 
 /** A list, not free text: nobody can type health details about a child into it */
 export const EVALUATION_SPORTS = [
