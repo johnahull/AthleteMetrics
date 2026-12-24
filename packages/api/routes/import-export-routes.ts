@@ -14,6 +14,7 @@ import { sanitizeCSVValue } from "../utils/csv-utils";
 import { ocrService } from "../ocr/ocr-service";
 import { findBestAthleteMatch, type MatchingCriteria, type MatchResult } from "../athlete-matching";
 import { isSiteAdmin } from "@shared/auth-utils";
+import { isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { parseImportValue, formatMeasurement } from "@shared/duration-format";
 import { OCR_REQUIRED_CHOICE_MESSAGES, type OcrRequiredChoice } from "@shared/ocr-types";
 import { COMMON_METRICS, type ImportResult } from "@shared/import-types";
@@ -1119,9 +1120,18 @@ export function registerImportExportRoutes(app: Express) {
                 if (athleteMode === 'smart_import' || athleteMode === 'match_and_update') {
                   // Update athlete info
                   if (options.updateExisting !== false) {
+                    // The importer's own row: a minor cannot change their birth date this way either
+                    const birthDateLocked = athlete.id === req.session.user!.id && !!athleteData.birthDate
+                      && isOwnBirthDateLocked(athlete, athleteData.birthDate);
+                    if (birthDateLocked) {
+                      warnings.push({
+                        row: `Row ${rowNum} (${firstName} ${lastName})`,
+                        warning: `Birth date not changed. ${OWN_BIRTH_DATE_LOCKED_MESSAGE}`
+                      });
+                    }
                     await storage.updateUser(athlete.id, {
-                      birthDate: athleteData.birthDate,
-                      birthYear: athleteData.birthYear,
+                      birthDate: birthDateLocked ? undefined : athleteData.birthDate,
+                      birthYear: birthDateLocked ? undefined : athleteData.birthYear,
                       graduationYear: athleteData.graduationYear,
                       sports: athleteData.sports,
                       height: athleteData.height,

@@ -313,3 +313,24 @@ export function isTeenMinor(birthDate: Date | string): boolean {
   const age = calculateAge(birthDate);
   return age >= COPPA_AGE_THRESHOLD && age < MINOR_AGE_THRESHOLD;
 }
+
+export const OWN_BIRTH_DATE_LOCKED_MESSAGE =
+  "Only your coach or organization admin can change your birth date while you are under 18";
+
+/**
+ * True when a user must be refused setting their OWN birth date to `submitted` (null = clear it): a minor per the
+ * birth date or birth year on file never changes it, whatever roles they hold. An unchanged value is not a change,
+ * and a minor with no birth date may set it once (in the birth year on file, if there is one). Every route where
+ * users write their own birth date must check this. An unusable stored date counts as a minor's.
+ */
+export function isOwnBirthDateLocked(
+  stored: { birthDate?: string | null; birthYear?: number | null },
+  submitted: string | null,
+): boolean {
+  if (submitted === (stored.birthDate ?? null)) return false;
+  if (stored.birthDate) return isUnderAgeOrUnknownDob(stored.birthDate, MINOR_AGE_THRESHOLD);
+  if (stored.birthYear == null) return false;
+  // With only a year, assume the birthday is still to come
+  const mayBeMinor = new Date().getFullYear() - stored.birthYear - 1 < MINOR_AGE_THRESHOLD;
+  return mayBeMinor && Number(submitted?.slice(0, 4)) !== stored.birthYear;
+}

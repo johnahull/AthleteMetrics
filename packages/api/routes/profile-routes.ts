@@ -15,7 +15,7 @@ import { isSiteAdmin } from "@shared/auth-utils";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { updateProfileSchema, completeProfileSchema, userOrganizations, users, sessions, measurements, membershipRequests } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
+import { isUnder13, isMinorAge, isTeenMinor, isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { isPlaceholderEmail } from "@shared/email-utils";
 import { getMissingProfileFields } from "../services/profile-completion";
 import { loadProfileStatus } from "../services/profile-status";
@@ -448,6 +448,8 @@ export function registerProfileRoutes(app: Express) {
         // A stored birthdate still needs its age rules (consent / parent link) when only the email is missing.
         const dob = needDob ? body.birthDate : user.birthDate;
         if (needDob && !dob) return fail(400, "Birthdate is required.", "birthDate");
+        // No date is stored here, so this only refuses one that contradicts a minor's birth year on file
+        if (needDob && dob && isOwnBirthDateLocked(user, dob)) return fail(403, OWN_BIRTH_DATE_LOCKED_MESSAGE, "birthDate");
         if (dob) {
           const [y, m, d] = dob.split("-").map(Number);
           const probe = new Date(Date.UTC(y, m - 1, d));
