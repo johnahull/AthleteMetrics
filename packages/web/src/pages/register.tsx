@@ -25,7 +25,16 @@ import { validateUsername, getUsernameRequirementsText } from '@shared/username-
 import { OAuthButtons } from '@/components/auth/oauth-buttons';
 import { isUnder13, isMinorAge } from '@shared/coppa-utils';
 import { joinCodeFromRedirect } from '@/utils/safe-redirect';
-import { joinOrganizationByCode, type JoinResult } from '@/lib/join-by-code';
+
+/** `join` in the POST /api/auth/register response */
+interface JoinResult {
+  status: 'approved' | 'pending';
+  organizationName: string;
+  /** The organization sees the request only after a parent consents */
+  awaitingParentalConsent?: true;
+  /** Pending only until the user verifies their email; the org then adds them automatically. */
+  awaitingEmailVerification?: true;
+}
 
 interface PasswordRequirement {
   label: string;
@@ -252,6 +261,7 @@ export default function Register() {
       if (!isParentMode) {
         body.birthDate = formData.birthDate || undefined;
         body.parentEmail = minor && formData.parentEmail ? formData.parentEmail.trim().toLowerCase() : undefined;
+        body.joinCode = joinCode ?? undefined;
       } else if (prefilledRef) {
         body.ref = prefilledRef;
       }
@@ -270,21 +280,17 @@ export default function Register() {
         throw new Error(data.message || 'Registration failed');
       }
 
+      // The server requested membership. A failed join must not undo the account: show it.
+      if (joinCode) {
+        if (data.join?.organizationName) setJoinResult(data.join);
+        else setJoinError(data.join?.error || 'Could not join the organization');
+      }
+
       // COPPA: minor registration — show "consent sent" state, no redirect
       if (data.requiresParentalConsent) {
         setConsentEmailSent(true);
         setConsentParentEmail(formData.parentEmail);
         return;
-      }
-
-      // The API opened a session, so the join page's membership request can be made now.
-      // A failure must not undo the account: show it and link back to the join page.
-      if (joinCode) {
-        try {
-          setJoinResult(await joinOrganizationByCode(joinCode));
-        } catch (joinErr) {
-          setJoinError(joinErr instanceof Error ? joinErr.message : 'Could not join the organization');
-        }
       }
 
       // Success!
@@ -334,6 +340,40 @@ export default function Register() {
     );
   }
 
+  const joinNotice = (
+    <>
+      {joinResult && (
+        <Alert>
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertDescription>
+            {joinResult.status === 'approved'
+              ? `You've joined ${joinResult.organizationName}.`
+              : joinResult.awaitingParentalConsent
+                ? `Your request to join ${joinResult.organizationName} is saved. It goes through once a parent or guardian approves your account.`
+                : joinResult.awaitingEmailVerification
+                  ? `Verify your email and you'll be added to ${joinResult.organizationName} automatically.`
+                  : `Your request to join ${joinResult.organizationName} was submitted and is pending approval.`}
+          </AlertDescription>
+        </Alert>
+      )}
+      {joinError && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            {joinError}{' '}
+            {consentEmailSent ? (
+              'You can open the join link again once your account is approved.'
+            ) : (
+              <a href={`/join/${joinCode}`} className="underline">
+                Try joining again
+              </a>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+    </>
+  );
+
   // COPPA consent sent state — minor awaiting parental approval
   if (consentEmailSent) {
     return (
@@ -355,6 +395,7 @@ export default function Register() {
                 before you can log in. Please ask them to check their email.
               </AlertDescription>
             </Alert>
+            {joinNotice}
             <p className="text-xs text-muted-foreground text-center">
               Once a parent or guardian clicks the approval link in the email, your account will be activated.
             </p>
@@ -382,29 +423,7 @@ export default function Register() {
             <p className="text-sm text-muted-foreground text-center">
               Click the link in the email to verify your account and start using AthleteMetrics.
             </p>
-            {joinResult && (
-              <Alert>
-                <CheckCircle2 className="h-4 w-4" />
-                <AlertDescription>
-                  {joinResult.status === 'approved'
-                    ? `You've joined ${joinResult.organizationName}.`
-                    : joinResult.awaitingEmailVerification
-                      ? `Verify your email and you'll be added to ${joinResult.organizationName} automatically.`
-                      : `Your request to join ${joinResult.organizationName} was submitted and is pending approval.`}
-                </AlertDescription>
-              </Alert>
-            )}
-            {joinError && (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
-                <AlertDescription>
-                  {joinError}{' '}
-                  <a href={`/join/${joinCode}`} className="underline">
-                    Try joining again
-                  </a>
-                </AlertDescription>
-              </Alert>
-            )}
+            {joinNotice}
             <p className="text-xs text-muted-foreground text-center">
               Didn't receive the email? Check your spam folder or{' '}
               <button

@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, isNull, sql, inArray } from 'drizzle-orm';
+import { eq, and, gt, isNull, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -24,6 +24,7 @@ import {
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users } from '@shared/schema/tables/core';
+import { membershipRequests } from '@shared/schema/tables/membership';
 import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
@@ -135,7 +136,7 @@ export class CoppaService extends BaseService {
    * 2. Expire any existing pending consents (deduplication)
    * 3. Store consent record (hash only) — within transaction
    * 4. Update user coppaStatus → 'pending_consent' — within transaction
-   * 5. Upsert parent-athlete link — within transaction
+   * 5. Upsert parent-athlete link, move pending join requests to the token's expiry — within transaction
    * 6. Write audit log
    * 7. Send parental consent email (with raw token in link)
    *
@@ -188,6 +189,10 @@ export class CoppaService extends BaseService {
           })
           .where(eq(users.id, athleteUserId));
 
+        // A join request waits on this consent, so it must live as long as the new token (also after a resend)
+        await tx.update(membershipRequests)
+          .set({ expiresAt })
+          .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
         await restrictPublicLinks(tx, athleteUserId);
 
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
@@ -393,6 +398,15 @@ export class CoppaService extends BaseService {
             })
             .where(eq(users.id, consent.athleteUserId));
 
+          // Staff see a join request only from now on, so give them the full 30 days to decide
+          await tx.update(membershipRequests)
+            .set({ expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) })
+            .where(and(
+              eq(membershipRequests.userId, consent.athleteUserId),
+              eq(membershipRequests.status, 'pending'),
+              gt(membershipRequests.expiresAt, new Date()),
+            ));
+
           return consent;
         });
         updatedConsent = result;
@@ -490,6 +504,10 @@ export class CoppaService extends BaseService {
             .set({ coppaStatus: 'consent_revoked' })
             .where(eq(users.id, consent.athleteUserId));
 
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, consent.athleteUserId), eq(membershipRequests.status, 'pending')));
           await restrictPublicLinks(tx, consent.athleteUserId);
 
           await tx.update(parentAthleteLinks)
@@ -606,6 +624,11 @@ export class CoppaService extends BaseService {
           // End live sessions so the revocation takes effect immediately.
           await deleteUserSessions(athleteUserId, tx);
           await restrictPublicLinks(tx, athleteUserId);
+
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })

@@ -23,7 +23,8 @@ import {
   parentalConsents,
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
-import { users } from '@shared/schema/tables/core';
+import { users, organizations } from '@shared/schema/tables/core';
+import { membershipRequests } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations } from '@shared/schema/tables/events';
@@ -158,6 +159,18 @@ export interface ExportBundle {
     reviewedOn: string;
     createdAt: Date;
     updatedAt: Date;
+  }>;
+  /** Requests to join an organization (also those still waiting on parental consent) */
+  membershipRequests: Array<{
+    id: string;
+    organizationId: string;
+    organizationName: string;
+    status: string;
+    discoveryMethod: string | null;
+    rejectionReason: string | null;
+    createdAt: Date;
+    processedAt: Date | null;
+    expiresAt: Date | null;
   }>;
 }
 
@@ -380,6 +393,7 @@ export class CoppaExportService extends BaseService {
    * - Event participations
    * - Report snapshots (metadata, not full PDF/data blobs)
    * - Eval reports (full config including the frozen model)
+   * - Requests to join an organization
    */
   private async buildExportBundle(athleteUserId: string): Promise<ExportBundle> {
     const athlete = await this.storage.getUser(athleteUserId);
@@ -518,6 +532,21 @@ export class CoppaExportService extends BaseService {
       .from(athleteFormReviews)
       .where(eq(athleteFormReviews.athleteId, athleteUserId));
 
+    const membershipRequestRows = await db.select({
+      id: membershipRequests.id,
+      organizationId: membershipRequests.organizationId,
+      organizationName: organizations.name,
+      status: membershipRequests.status,
+      discoveryMethod: membershipRequests.discoveryMethod,
+      rejectionReason: membershipRequests.rejectionReason,
+      createdAt: membershipRequests.createdAt,
+      processedAt: membershipRequests.processedAt,
+      expiresAt: membershipRequests.expiresAt,
+    })
+      .from(membershipRequests)
+      .innerJoin(organizations, eq(membershipRequests.organizationId, organizations.id))
+      .where(eq(membershipRequests.userId, athleteUserId));
+
     return {
       exportedAt: new Date().toISOString(),
       athlete: {
@@ -541,6 +570,7 @@ export class CoppaExportService extends BaseService {
       coachNotes: athleteCoachNotes,
       athleteNotes: athleteNoteRows,
       formReviews: formReviewRows.map((r) => ({ ...r, imageFile: r.hasImage ? `form-review-${r.id}.jpg` : null })),
+      membershipRequests: membershipRequestRows,
     };
   }
 

@@ -63,6 +63,7 @@ const EXPECTED_DECISION_ERRORS = new Set([
   "Only pending requests can be approved",
   "Only pending requests can be rejected",
   "This request can no longer be approved",
+  "This request can no longer be rejected",
 ]);
 
 export function registerMembershipRequestRoutes(app: Express) {
