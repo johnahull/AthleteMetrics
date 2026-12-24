@@ -96,6 +96,19 @@ describe('AthleteReportView hook order', () => {
     expect(screen.queryByTestId('growth-line')).not.toBeInTheDocument();
   });
 
+  it('shows a coach note on a metric without a status: no chip, no editor, no dash', async () => {
+    payload = { ...individualData, athlete: { ...(individualData as any).athlete, resultNotes: {}, unratedNotes: { FLY10_TIME: { note: 'Coach words' } } } };
+    const { unmount } = render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words'));
+    expect(screen.getByText('Benchmarks and notes')).toBeInTheDocument();
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    expect(screen.queryByText('-')).not.toBeInTheDocument();
+    unmount();
+    payload = individualData;
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('-')).toBeInTheDocument());
+  });
+
   it('drops the best fly 10 cards when the payload has fly drill rows', async () => {
     const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
       metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,

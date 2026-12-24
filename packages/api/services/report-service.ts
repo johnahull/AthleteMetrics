@@ -24,7 +24,7 @@ import {
   type ReportBenchmark,
   type MetricType,
 } from '@shared/schema';
-import { buildIndividualResultNotes, applyResultNoteOverrides, isUnder16, type MetricResultNote } from './result-note';
+import { buildIndividualResultNotes, applyResultNoteOverrides, resolveResultNotes, isUnder16, type MetricResultNote, type UnratedNote } from './result-note';
 import { isUnder13OrUnknownDob } from '@shared/coppa-utils';
 import { eq, and, or, isNull, gte, lte, inArray, desc, sql, like } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -113,6 +113,8 @@ interface AthletePerformance {
   benchmarkComparisons: Record<string, BenchmarkComparison[]>;
   /** Individual reports only: status chip band and note per metric (AM-FEAT-033); absent on older reports and snapshots */
   resultNotes?: Record<string, MetricResultNote>;
+  /** Individual reports only: coach notes on metrics that have a result but no status; never in a stored snapshot */
+  unratedNotes?: Record<string, UnratedNote>;
   /** True when the growth-timing line is shown once under the results (athlete under 16 on the report date) */
   resultNotesGrowthLine?: boolean;
 }
@@ -195,7 +197,7 @@ interface IndividualReportData {
   flyRunsCapped?: boolean;
   /** Oldest date kept, only when flyRunsCapped */
   flyRunsFrom?: string;
-  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Stripped from public snapshots. */
+  /** Form reviews the coach opted into reports (AM-FEAT-035), in the window; present only when sprint or flying runs is selected and there are some. Public snapshots keep the video items only. */
   runMedia?: ReportRunMedia[];
   comparisonLabel?: string; // cohort name for the "Where You Stand" caption (undefined = org-wide)
 }
@@ -583,10 +585,11 @@ export class ReportService extends BaseService {
   }
 
   /**
-   * The automatic result notes (band and note per metric) that generateIndividualReport would show, without the
-   * percentiles, trends and charts. For a note save, which only needs to know the metrics and their current band.
+   * The automatic result notes (band and note per metric) that generateIndividualReport would show, and the codes of
+   * all metrics with a result (banded or not), without the percentiles, trends and charts. For a note save, which only
+   * needs to know the metrics and their current band.
    */
-  async getCurrentResultNotes(reportId: string, userId: string, athleteId: string): Promise<Record<string, MetricResultNote>> {
+  async getCurrentResultNotes(reportId: string, userId: string, athleteId: string): Promise<{ notes: Record<string, MetricResultNote>; resultCodes: string[] }> {
     this.metricInfoCache.clear();
     const [report] = await db.select().from(reports).where(eq(reports.id, reportId)).limit(1);
     if (!report) throw new Error('Report not found');
@@ -610,7 +613,7 @@ export class ReportService extends BaseService {
       bestPerformances[metric] = info.lowerIsBetter ? Math.min(...values) : Math.max(...values);
     }
     const comparisons = await this.getBenchmarkComparisons(athleteId, report.organizationId, reportId, bestPerformances, config);
-    return buildIndividualResultNotes(comparisons);
+    return { notes: buildIndividualResultNotes(comparisons), resultCodes: Object.keys(bestPerformances) };
   }
 
   /**
@@ -932,7 +935,12 @@ export class ReportService extends BaseService {
       eventPercentiles,
       teamAverages,
       benchmarkComparisons,
-      resultNotes: applyResultNoteOverrides(buildIndividualResultNotes(benchmarkComparisons), report.resultNotes),
+      // The stored notes are about the configured athlete: a report shared with (or generated for) another must not carry them
+      ...resolveResultNotes(
+        buildIndividualResultNotes(benchmarkComparisons),
+        (config as { athleteId?: string }).athleteId === athleteId ? report.resultNotes : null,
+        Object.keys(bestPerformances),
+      ),
       // Age when the results were taken: the end of the report window, not today (an athlete who was 15 then is still shown the line)
       resultNotesGrowthLine: isUnder16(athlete.birthDate, endDate < todayYmd ? endDate : todayYmd),
     };
@@ -1442,9 +1450,19 @@ export class ReportService extends BaseService {
       },
     };
 
-    // Decision 12: media links never appear in a public snapshot. runMedia carries video links under a name the deep
-    // strip below does not know, so it is dropped here (AM-FEAT-035).
-    delete (snapshotData as { runMedia?: unknown }).runMedia;
+    // Coach notes are merged live into public links, so only the automatic notes are frozen: COPPA deletion clears
+    // reports.result_notes but does not rewrite snapshots.
+    if ('athlete' in snapshotData) {
+      const { unratedNotes: _live, ...athlete } = snapshotData.athlete;
+      snapshotData = { ...snapshotData, athlete: { ...athlete, resultNotes: applyResultNoteOverrides(athlete.resultNotes, null) } };
+    }
+
+    // AM-FEAT-035: the coach's opted-in video links are frozen into the snapshot. Kinograms are not: their image route
+    // needs a signed-in viewer, so image-only items are dropped.
+    const withMedia = snapshotData as { runMedia?: ReportRunMedia[] };
+    if (withMedia.runMedia) {
+      withMedia.runMedia = withMedia.runMedia.filter(m => m.videoUrl).map(m => ({ ...m, hasImage: false }));
+    }
     // defense in depth for the measurement mediaUrl keys
     snapshotData = stripMediaUrlDeep(snapshotData);
 
@@ -1465,7 +1483,7 @@ export class ReportService extends BaseService {
     // COPPA: detect minor athlete data at snapshot creation time.
     // IMPORTANT: use isMinor field (set at registration based on birthDate) —
     // NOT current age — because we need age-at-collection, not current age.
-    // This flag is immutable after snapshot creation.
+    // containsMinorData is immutable; consent withdrawal can later set publicAccessRestricted.
     let containsMinorData = false;
     if (report.reportType === 'eval') {
       containsMinorData = await isEvalSnapshotRestricted(

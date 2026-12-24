@@ -41,7 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { ResultNote, ResultGrowthLine } from "@/components/reports/ResultNote";
+import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
@@ -232,7 +232,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                   <TableHead>Best Result</TableHead>
                   {showComparison && <TableHead>Group Average</TableHead>}
                   {showComparison && <TableHead>Percentile</TableHead>}
-                  <TableHead>Benchmark Comparisons</TableHead>
+                  <TableHead>Benchmarks and notes</TableHead>
                 </TableRow>
               </TableHeader>
               {groupedCodes(Object.keys(athlete.measurements), reportData.metricGroups).map((g) => (
@@ -244,6 +244,7 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                   const teamAverage = athlete.teamAverages?.[metricCode];
                   const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
                   const resultNote = athlete.resultNotes?.[metricCode];
+                  const unratedNote = athlete.unratedNotes?.[metricCode];
                   const metricLabel = resolveLabel(metricCode);
                   const unit = metricUnits?.[metricCode] || "";
 
@@ -276,29 +277,26 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
                         </TableCell>
                       )}
                       <TableCell>
-                        {benchmarks.length > 0 ? (
-                          <div className="space-y-1">
-                            <ResultNote result={resultNote} />
-                            {benchmarks.map((b: BenchmarkComparison, idx: number) => (
-                              <div key={idx} className="text-sm">
-                                <span className="font-medium">{b.benchmarkName}:</span>{" "}
-                                {isFly10Metric(metricCode)
-                                  ? formatFly10Dual(b.benchmarkValue)
-                                  : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ""}`)}
-                                {!resultNote && (
-                                  <Badge
-                                    variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                    className="ml-2"
-                                  >
-                                    {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                  </Badge>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          "-"
-                        )}
+                        <div className="space-y-1">
+                          <ResultNote result={resultNote} unrated={unratedNote} />
+                          {benchmarks.map((b: BenchmarkComparison, idx: number) => (
+                            <div key={idx} className="text-sm">
+                              <span className="font-medium">{b.benchmarkName}:</span>{" "}
+                              {isFly10Metric(metricCode)
+                                ? formatFly10Dual(b.benchmarkValue)
+                                : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ""}`)}
+                              {!resultNote && !unratedNote?.hidden && (
+                                <Badge
+                                  variant={b.meetsOrExceeds ? "default" : "secondary"}
+                                  className="ml-2"
+                                >
+                                  {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
+                                </Badge>
+                              )}
+                            </div>
+                          ))}
+                          {benchmarks.length === 0 && !hasResultNote({ result: resultNote, unrated: unratedNote }) && "-"}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );

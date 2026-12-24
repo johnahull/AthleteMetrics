@@ -157,6 +157,14 @@ export interface MetricResultNote {
   stale?: boolean;
 }
 
+/** A coach note on a metric that has a result but no band. Kept apart from MetricResultNote, whose band is always set. */
+export interface UnratedNote {
+  note: string | null;
+  hidden?: boolean;
+  /** The note was written when the metric had a band (its benchmark is gone): the text is not shown. */
+  stale?: boolean;
+}
+
 /**
  * True when the growth-timing line applies to the report: age on `asOf` (YYYY-MM-DD, the report date) is under 16.
  * An unknown or malformed birth date counts as under 16 (fail safe: the extra line is only ever added).
@@ -210,9 +218,35 @@ export function applyResultNoteOverrides(
   return out;
 }
 
-/** Public links read the coach's overrides live (like insights): re-resolves `athlete.resultNotes` of a frozen individual snapshot. */
+/**
+ * What a reader gets from the automatic notes plus the coach's stored entries. `resultCodes` = every metric with a
+ * result; one without a band is in `unratedNotes`, only when the coach stored something for it.
+ */
+export function resolveResultNotes(
+  notes: Record<string, MetricResultNote>,
+  stored: StoredResultNotes | null | undefined,
+  resultCodes: string[],
+): { resultNotes: Record<string, MetricResultNote>; unratedNotes: Record<string, UnratedNote> } {
+  const unratedNotes: Record<string, UnratedNote> = {};
+  for (const code of resultCodes) {
+    const saved = stored?.[code];
+    if (!saved || notes[code]) continue;
+    if (saved.hidden) unratedNotes[code] = { note: null, hidden: true };
+    else if (saved.status === null) unratedNotes[code] = { note: saved.text };
+    else unratedNotes[code] = { note: null, stale: true };
+  }
+  return { resultNotes: applyResultNoteOverrides(notes, stored)!, unratedNotes };
+}
+
+/**
+ * Public links read the coach's notes live (like insights): re-resolves the notes of a frozen individual snapshot.
+ * Stale is for the coach only, so it is dropped here.
+ */
 export function withLiveResultNotes<T>(data: T, stored: StoredResultNotes | null | undefined): T {
-  const athlete = (data as { athlete?: { resultNotes?: Record<string, MetricResultNote> } } | null)?.athlete;
+  const athlete = (data as { athlete?: { measurements?: Record<string, number>; resultNotes?: Record<string, MetricResultNote> } } | null)?.athlete;
   if (!athlete?.resultNotes) return data;
-  return { ...data, athlete: { ...athlete, resultNotes: applyResultNoteOverrides(athlete.resultNotes, stored) } };
+  const live = resolveResultNotes(athlete.resultNotes, stored, Object.keys(athlete.measurements ?? {}));
+  for (const entry of Object.values(live.resultNotes)) delete entry.stale;
+  for (const [code, entry] of Object.entries(live.unratedNotes)) if (entry.stale) delete live.unratedNotes[code];
+  return { ...data, athlete: { ...athlete, ...live } };
 }

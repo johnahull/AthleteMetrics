@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, waitFor, cleanup } from '@testing-library/react';
+import { render, waitFor, cleanup, screen, fireEvent } from '@testing-library/react';
 
 const setLocation = vi.fn();
 vi.mock('wouter', () => ({ useLocation: () => ['/dashboard', setLocation] }));
@@ -15,7 +15,10 @@ const clearFormStorageForUser = vi.fn();
 vi.mock('../form-storage', () => ({ clearFormStorageForUser: (id: string) => clearFormStorageForUser(id) }));
 
 import { queryClient, getQueryFn, setSessionExpiredHandler } from '../queryClient';
-import { AuthProvider } from '../auth';
+import { AuthProvider, useAuth } from '../auth';
+import { getPendingJoinCode, savePendingJoinCode } from '../pending-join-code';
+
+const LogoutButton = () => <button onClick={useAuth().logout}>Log out</button>;
 
 const unauthorized = () => Object.assign(new Error('API Error: Unauthorized'), { status: 401 });
 const run = (queryFn: () => Promise<unknown>) =>
@@ -74,7 +77,7 @@ describe('AuthProvider', () => {
       return new Response('[]', { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
-    const view = render(<AuthProvider><div /></AuthProvider>);
+    const view = render(<AuthProvider><LogoutButton /></AuthProvider>);
     // signed in once the provider has fetched /api/auth/me and registered its handler
     await waitFor(() => expect(fetchMock.mock.calls.map((c) => c[0])).toContain('/api/auth/me/organizations'));
     return { meCalls: () => meCalls, unmount: view.unmount };
@@ -82,10 +85,20 @@ describe('AuthProvider', () => {
 
   it('a 401 from a query, confirmed by /api/auth/me, clears the user and goes to /login', async () => {
     await signIn(401);
+    savePendingJoinCode('JOINBTA');
     await run(async () => { throw unauthorized(); });
     await waitFor(() => expect(setLocation).toHaveBeenCalledWith('/login'));
     // drafts saved on this device are cleared as on logout (shared devices)
     expect(clearFormStorageForUser).toHaveBeenCalledWith('u1');
+    expect(getPendingJoinCode()).toBeNull();
+  });
+
+  it('logout forgets a stored join code (shared devices)', async () => {
+    await signIn(200);
+    savePendingJoinCode('JOINBTA');
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    await waitFor(() => expect(setLocation).toHaveBeenCalledWith('/login'));
+    expect(getPendingJoinCode()).toBeNull();
   });
 
   it('a 401 from a query while /api/auth/me still answers 200 is not treated as session expiry', async () => {

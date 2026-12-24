@@ -24,6 +24,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { ReportService } from '../../packages/api/services/report-service';
 
 const stamp = Date.now();
 const PASSWORD = 'TestAthlete123!';
@@ -161,5 +162,88 @@ describe('PUT /api/reports/:id field whitelist', () => {
     const res = await put({ config });
     expect(res.status).toBe(400);
     expect((await reload()).config).toEqual(BASE_CONFIG);
+  });
+});
+
+describe('PUT /api/reports/:id individual report target and timeframe', () => {
+  let other: any;
+  let individual: any;
+  const config = () => ({ ...BASE_CONFIG, athleteId: athlete.id });
+
+  beforeAll(async () => {
+    [other] = await db.insert(users).values({
+      username: `putwl_outsider_${stamp}`, emails: [`putwl_outsider_${stamp}@test.com`], password: 'x',
+      firstName: 'Out', lastName: 'Sider', fullName: 'Out Sider',
+    }).returning();
+    [individual] = await db.insert(reports).values({
+      name: 'Individual', organizationId: org.id, reportType: 'individual', config: config(), createdBy: athlete.id,
+    }).returning();
+  });
+  afterAll(async () => {
+    await db.delete(reports).where(eq(reports.id, individual.id));
+    await db.delete(users).where(eq(users.id, other.id));
+  });
+
+  const putIndividual = (body: object) => request(app).put(`/api/reports/${individual.id}`).set('Cookie', cookie).send(body);
+  const stored = async () => (await db.select().from(reports).where(eq(reports.id, individual.id)))[0];
+
+  it.each([
+    ['athleteId', () => ({ athleteId: other.id })],
+    ['athleteIds', () => ({ athleteIds: [other.id] })],
+    ['no athlete', () => ({})],
+  ])('refuses to retarget through %s', async (_n, target) => {
+    const res = await putIndividual({ config: { ...BASE_CONFIG, ...target() } });
+    expect(res.status).toBe(400);
+    expect((await stored()).config).toEqual(config());
+  });
+
+  it('answers 404, not a conflict, when a team report is deleted during the save', async () => {
+    const [team] = await db.insert(reports).values({
+      name: 'Gone', organizationId: org.id, reportType: 'team', config: BASE_CONFIG, createdBy: athlete.id,
+    }).returning();
+    const spy = vi.spyOn(ReportService.prototype as any, 'validateOrganizationAccess').mockImplementationOnce(async () => {
+      await db.delete(reports).where(eq(reports.id, team.id));
+      return true;
+    });
+    const res = await request(app).put(`/api/reports/${team.id}`).set('Cookie', cookie).send({ name: 'Renamed' });
+    spy.mockRestore();
+    expect(res.status).toBe(404);
+  });
+
+  it('answers 404 when an individual report is deleted during the save', async () => {
+    const [gone] = await db.insert(reports).values({
+      name: 'Gone', organizationId: org.id, reportType: 'individual', config: config(), createdBy: athlete.id,
+    }).returning();
+    const spy = vi.spyOn(ReportService.prototype as any, 'validateOrganizationAccess').mockImplementationOnce(async () => {
+      await db.delete(reports).where(eq(reports.id, gone.id));
+      return true;
+    });
+    const res = await request(app).put(`/api/reports/${gone.id}`).set('Cookie', cookie).send({ config: config() });
+    spy.mockRestore();
+    expect(res.status).toBe(404);
+  });
+
+  it('keeps the stored athlete and drops athleteIds on a same-athlete edit', async () => {
+    const res = await putIndividual({ config: { ...config(), athleteIds: [other.id], metrics: ['VERTICAL_JUMP'] } });
+    expect(res.status).toBe(200);
+    expect((await stored()).config).toEqual({ ...config(), metrics: ['VERTICAL_JUMP'] });
+    await db.update(reports).set({ config: config() }).where(eq(reports.id, individual.id));
+  });
+
+  it('lets an event report keep a timeframe that ends before it starts', async () => {
+    const timeframe = { type: 'custom', customStart: '2026-02-01', customEnd: '2026-01-01' };
+    const res = await putIndividual({ config: { ...config(), timeframe, eventId: '11111111-1111-4111-8111-111111111111' } });
+    expect(res.status).toBe(200);
+    await db.update(reports).set({ config: config() }).where(eq(reports.id, individual.id));
+  });
+
+  it.each([
+    ['missing dates', { type: 'custom' }],
+    ['unparseable date', { type: 'custom', customStart: 'soon', customEnd: '2026-01-02' }],
+    ['end before start', { type: 'custom', customStart: '2026-02-01', customEnd: '2026-01-01' }],
+  ])('refuses a custom timeframe with %s', async (_n, timeframe) => {
+    const res = await putIndividual({ config: { ...config(), timeframe } });
+    expect(res.status).toBe(400);
+    expect((await stored()).config).toEqual(config());
   });
 });

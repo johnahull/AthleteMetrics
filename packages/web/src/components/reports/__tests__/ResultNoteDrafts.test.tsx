@@ -65,7 +65,7 @@ describe("Draft notes with AI", () => {
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls[1][1].method).toBe("PATCH");
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ FLY10_TIME: { text: DRAFT, hidden: false } });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ FLY10_TIME: { text: DRAFT, hidden: false, band: "ahead" } });
   });
 
   it("says so when nothing could be drafted", async () => {
