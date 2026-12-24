@@ -12,7 +12,7 @@ A coach posts a short YouTube video review for one athlete: what to look at, a f
 | Site admin | yes | yes | own only | any |
 | Parent, teammate, coach of another organization | 404 | 404 | 404 | 404 |
 
-**Public report links:** anyone holding a link sees the title, focus cue and video link of each opted-in review, never a kinogram. A link open without sign-in carries videos only when the athlete's birth date shows they are 18 or older at the time the link is created; an athlete flagged as a minor gets a sign-in-only link, videos included. Videos are picked from the newest 12 opted-in items, so newer image-only ones can push them out. COPPA deletion removes the athlete's public links.
+**Public report links:** anyone holding a link sees the title, focus cue and video link of each opted-in review, never a kinogram. A link open without sign-in carries videos for every athlete, minors included, because every review requires the parent media release; an athlete flagged as a minor gets a sign-in-only link, videos included. Videos are picked from the newest 12 opted-in items, so newer image-only ones can push them out. COPPA deletion removes the athlete's public links. Starting parental consent, or a parent denying or fully revoking it, makes the athlete's existing individual-report links sign-in only.
 
 Roles are resolved with `getOrgRole(user, review.organizationId)`, never `session.user.role`. The athlete card only appears for sessions that carry an `athleteId` (same limit as the rest of `/my-dashboard`).
 

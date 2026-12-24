@@ -26,6 +26,7 @@ import {
 } from '@shared/schema/tables/coppa';
 import { users, organizations } from '@shared/schema/tables/core';
 import { membershipRequests, userOrganizations } from '@shared/schema/tables/membership';
+import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
@@ -106,6 +107,16 @@ export interface AuditParams {
 // ============================================================================
 // Service
 // ============================================================================
+
+/** Public links are frozen copies (name, results, review videos): without consent they need a sign-in. */
+export async function restrictPublicLinks(tx: Pick<typeof db, 'select' | 'update'>, athleteUserId: string): Promise<void> {
+  await tx.update(reportSnapshots)
+    .set({ publicAccessRestricted: true })
+    .where(inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(and(
+      eq(reports.reportType, 'individual'),
+      sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+    ))));
+}
 
 export class CoppaService extends BaseService {
   private emailService = new EmailService();
@@ -188,6 +199,7 @@ export class CoppaService extends BaseService {
         await tx.update(membershipRequests)
           .set({ expiresAt })
           .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
+        await restrictPublicLinks(tx, athleteUserId);
 
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
         await tx.insert(parentAthleteLinks).values({
@@ -540,6 +552,7 @@ export class CoppaService extends BaseService {
           await tx.update(membershipRequests)
             .set({ status: 'cancelled' })
             .where(and(eq(membershipRequests.userId, consent.athleteUserId), eq(membershipRequests.status, 'pending')));
+          await restrictPublicLinks(tx, consent.athleteUserId);
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })
@@ -654,6 +667,7 @@ export class CoppaService extends BaseService {
 
           // End live sessions so the revocation takes effect immediately.
           await deleteUserSessions(athleteUserId, tx);
+          await restrictPublicLinks(tx, athleteUserId);
 
           // A later consent must not join the child through a request made before this refusal
           await tx.update(membershipRequests)
