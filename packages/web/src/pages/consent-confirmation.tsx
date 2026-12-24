@@ -14,7 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Shield, CheckCircle2, XCircle, AlertCircle, Loader2, UserPlus, ChevronDown } from 'lucide-react';
-import { CONSENT_TOKEN_EXPIRY_DAYS } from '@shared/coppa-utils';
+import { CONSENT_TOKEN_EXPIRY_DAYS, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 
 type TokenStatus = 'loading' | 'valid' | 'expired' | 'used' | 'invalid';
 type SubmitStatus = 'idle' | 'submitting' | 'granted' | 'denied';
@@ -24,6 +24,7 @@ interface ConsentData {
   expiresAt: string;
   consentId?: string;
   parentEmail?: string;
+  joinRequests?: ConsentJoinRequest[];
 }
 
 export default function ConsentConfirmation() {
@@ -243,6 +244,18 @@ export default function ConsentConfirmation() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          {/* What approving does with the child's requests to join an organization */}
+          {!!consentData?.joinRequests?.length && (
+            <Alert>
+              <UserPlus className="h-4 w-4" />
+              <AlertDescription className="text-sm text-foreground">
+                {consentData.joinRequests.map((joinRequest, i) => (
+                  <p key={i} className="break-words">{consentJoinEffect(joinRequest)}</p>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+
           {/* Collapsible data collection details */}
           <Collapsible open={dataCollectionOpen} onOpenChange={setDataCollectionOpen}>
             <CollapsibleTrigger asChild>

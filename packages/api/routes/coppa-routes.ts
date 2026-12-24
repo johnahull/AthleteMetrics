@@ -159,6 +159,7 @@ export function registerCoppaRoutes(app: Express) {
         athleteName: athlete ? `${athlete.firstName} ${athlete.lastName}` : 'an athlete',
         expiresAt: consent.expiresAt.toISOString(),
         parentEmail: maskedEmail,
+        joinRequests: await coppaService.getPendingJoinRequests(consent.athleteUserId),
       });
     } catch (error) {
       console.error("[COPPA] GET /consent/verify/:token error:", error);

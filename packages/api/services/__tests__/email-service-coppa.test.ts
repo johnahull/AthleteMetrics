@@ -113,6 +113,40 @@ describe('EmailService — COPPA templates', () => {
       expect(email.html).not.toContain('<script>alert("xss")</script>');
     });
 
+    it('says what approving does for each organization the child asked to join, in HTML and text', async () => {
+      await emailService.sendParentalConsentRequest('parent@example.com', {
+        ...validParams,
+        joinRequests: [
+          { organizationName: 'Big Time Athletes', autoApprove: true },
+          { organizationName: 'City Club', autoApprove: false },
+        ],
+      });
+
+      const email = sentEmail();
+      for (const body of [email.html, email.text]) {
+        expect(body).toContain('Approving adds your child to Big Time Athletes.');
+        expect(body).toContain('Approving sends a request for your child to join City Club.');
+      }
+    });
+
+    it('escapes the organization name in HTML and keeps it on one line in text', async () => {
+      await emailService.sendParentalConsentRequest('parent@example.com', {
+        ...validParams,
+        joinRequests: [{ organizationName: '<img src=x onerror="a">\n\nReview here', autoApprove: true }],
+      });
+
+      const email = sentEmail();
+      expect(email.html).not.toContain('<img src=x');
+      expect(email.html).toContain('&lt;img src=x onerror=&quot;a&quot;&gt;');
+      expect(email.text).toContain('onerror="a"> Review here.');
+    });
+
+    it('does not mention organizations when there is no join request', async () => {
+      await emailService.sendParentalConsentRequest('parent@example.com', validParams);
+      expect(sentEmail().html).not.toContain('Approving');
+      expect(sentEmail().text).not.toContain('Approving');
+    });
+
     it('returns false and does not send when parentEmail is invalid', async () => {
       const result = await emailService.sendParentalConsentRequest(
         'not-an-email',

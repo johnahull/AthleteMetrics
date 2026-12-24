@@ -49,6 +49,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
 
 import { registerRoutes } from '../../packages/api/routes';
 import { coppaService } from '../../packages/api/services/coppa-service';
+import { generateParentEmailToken } from '../../packages/api/services/coppa-email-token-store';
 import { coppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { coppaExportService } from '../../packages/api/services/coppa-export-service';
 
@@ -63,6 +64,7 @@ let manualOrg: typeof organizations.$inferSelect;
 let closedOrg: typeof organizations.$inferSelect;
 let adminId: string;
 let coachCookie: string;
+let siteAdminCookie: string;
 let counter = 0;
 
 async function register(age: number, extra: Record<string, unknown> = {}) {
@@ -126,6 +128,10 @@ beforeAll(async () => {
   const coach = await staff('coach', 'coach');
   const login = await request(app).post('/api/auth/login').send({ username: coach.username, password: PASSWORD });
   coachCookie = login.headers['set-cookie'][0];
+  const siteAdmin = await staff('siteadmin', 'coach');
+  await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, siteAdmin.id));
+  siteAdminCookie = (await request(app).post('/api/auth/login')
+    .send({ username: siteAdmin.username, password: PASSWORD })).headers['set-cookie'][0];
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -268,6 +274,73 @@ describe('under-13 signup with a join code', () => {
     expect(result.success).toBe(true);
     expect(result.deletedCategories).toContain('membership_requests (1)');
     expect(await requestsOf(user.id)).toHaveLength(0);
+  });
+});
+
+describe('the consent request names the organization', () => {
+  /** joinRequests given to the newest consent email */
+  const emailed = () => emailMocks.sendParentalConsentRequest.mock.lastCall![1].joinRequests;
+  const auto = () => ({ organizationName: autoOrg.name, autoApprove: true });
+  const manual = () => ({ organizationName: manualOrg.name, autoApprove: false });
+  const verifyPage = async (userId: string) => {
+    await coppaService.initiateConsent({ athleteUserId: userId, parentEmail: 'parent@example.com' });
+    const token = emailMocks.sendParentalConsentRequest.mock.lastCall![1].consentToken;
+    return (await request(app).get(`/api/coppa/consent/verify/${token}`)).body;
+  };
+
+  it('in the signup email and on the consent page, with the effect of approving', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    expect(emailed()).toEqual([auto()]);
+    expect((await verifyPage(user.id)).joinRequests).toEqual([auto()]);
+
+    const second = await register(10, { joinCode: manualOrg.joinCode });
+    expect(emailed()).toEqual([manual()]);
+    expect((await verifyPage(second.user.id)).joinRequests).toEqual([manual()]);
+  });
+
+  it('is empty without a join code', async () => {
+    const { user } = await register(10);
+    expect(emailed()).toEqual([]);
+    expect((await verifyPage(user.id)).joinRequests).toEqual([]);
+  });
+
+  it('in the email resent from the parent-email page, even after the request expired', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    await db.update(membershipRequests).set({ expiresAt: new Date(Date.now() - DAY) }).where(eq(membershipRequests.userId, user.id));
+    emailMocks.sendParentalConsentRequest.mockClear();
+    await request(app).post('/api/coppa/consent/update-parent-email')
+      .send({ token: generateParentEmailToken(user.id), parentEmail: user.parentEmail });
+    expect(emailed()).toEqual([auto()]);
+  });
+
+  it('in the email an admin re-sends', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    emailMocks.sendParentalConsentRequest.mockClear();
+    const res = await request(app).post(`/api/admin/coppa/re-initiate/${user.id}`)
+      .set('Cookie', siteAdminCookie).send({ parentEmail: user.parentEmail });
+    expect(res.status).toBe(200);
+    expect(emailed()).toEqual([auto()]);
+  });
+
+  it('leaves out cancelled requests and deactivated organizations', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    await db.update(organizations).set({ isActive: false }).where(eq(organizations.id, autoOrg.id));
+    try {
+      expect((await verifyPage(user.id)).joinRequests).toEqual([]);
+    } finally {
+      await db.update(organizations).set({ isActive: true }).where(eq(organizations.id, autoOrg.id));
+    }
+    await coppaService.denyConsent((await newestConsent(user.id)).id);
+    expect((await verifyPage(user.id)).joinRequests).toEqual([]);
+  });
+
+  it('no email is sent when the organizations cannot be read', async () => {
+    const { user } = await register(10, { joinCode: autoOrg.joinCode });
+    emailMocks.sendParentalConsentRequest.mockClear();
+    vi.spyOn(coppaService, 'getPendingJoinRequests').mockRejectedValueOnce(new Error('db down'));
+    const result = await coppaService.initiateConsent({ athleteUserId: user.id, parentEmail: user.parentEmail! });
+    expect(result).toMatchObject({ success: true, emailSent: false });
+    expect(emailMocks.sendParentalConsentRequest).not.toHaveBeenCalled();
   });
 });
 

@@ -4,6 +4,7 @@
  */
 
 import { Resend } from 'resend';
+import { consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 
 /**
  * HTML escape function to prevent XSS in email templates
@@ -1681,6 +1682,7 @@ export class EmailService {
       consentToken: string;
       consentId: string;
       expiresAt: Date;
+      joinRequests?: ConsentJoinRequest[];
     }
   ): Promise<boolean> {
     if (!isValidEmail(parentEmail)) {
@@ -1694,6 +1696,8 @@ export class EmailService {
       year: 'numeric', month: 'long', day: 'numeric'
     }));
     const athleteName = escapeHtml(data.athleteName);
+    // Organization names are user-controlled: one line each (plain text), escaped (HTML)
+    const joinEffects = (data.joinRequests ?? []).map((r) => consentJoinEffect(r).replace(/\s+/g, ' '));
 
     try {
       const html = `
@@ -1723,6 +1727,8 @@ export class EmailService {
                 tracking platform. Because your child is under 13 years of age, the Children's Online Privacy Protection
                 Act (COPPA) requires us to obtain your verifiable consent before we can activate their account.
               </p>
+              ${joinEffects.map((effect) => `
+              <p style="margin:0 0 16px;color:#1a202c;font-size:15px;line-height:1.6;"><strong>${escapeHtml(effect)}</strong></p>`).join('')}
 
               <h2 style="margin:24px 0 8px;color:#2d3748;font-size:16px;">What Information We Collect</h2>
               <ul style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.8;padding-left:20px;">
@@ -1796,6 +1802,7 @@ export class EmailService {
       const text = `Parental Consent Required for ${data.athleteName}\n\n` +
         `${data.athleteName} has registered for AthleteMetrics. Because they are under 13, ` +
         `federal law (COPPA) requires your consent before we can activate their account.\n\n` +
+        joinEffects.map((effect) => `${effect}\n\n`).join('') +
         `Review and respond here: ${consentPageUrl}\n\n` +
         `This link expires on ${data.expiresAt.toLocaleDateString()}.\n\n` +
         `If you did not expect this, you can safely ignore it.`;

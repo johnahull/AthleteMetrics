@@ -13,7 +13,7 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, gt, isNull, sql, inArray } from 'drizzle-orm';
+import { eq, and, or, gt, isNull, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -23,7 +23,7 @@ import {
   parentAthleteLinks,
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
-import { users } from '@shared/schema/tables/core';
+import { users, organizations } from '@shared/schema/tables/core';
 import { membershipRequests } from '@shared/schema/tables/membership';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
@@ -34,6 +34,7 @@ import {
   getAuditRetentionDate,
   COPPA_ACTIONS,
   type CoppaAction,
+  type ConsentJoinRequest,
 } from '@shared/coppa-utils';
 
 // ============================================================================
@@ -219,6 +220,7 @@ export class CoppaService extends BaseService {
           consentToken: rawToken,
           consentId: consentId!,
           expiresAt,
+          joinRequests: await this.getPendingJoinRequests(athleteUserId),
         });
 
         if (!emailSent) {
@@ -236,6 +238,27 @@ export class CoppaService extends BaseService {
         error: 'Failed to initiate consent',
       };
     }
+  }
+
+  /**
+   * Organizations the athlete asked to join, for the consent email and page: what granting consent will do.
+   * autoApprove mirrors storage.approvePendingAutoJoinRequests, which confirmConsent runs.
+   */
+  async getPendingJoinRequests(athleteUserId: string): Promise<ConsentJoinRequest[]> {
+    return await db.select({
+      organizationName: organizations.name,
+      autoApprove: sql<boolean>`${organizations.autoApproveRequests} AND ${organizations.allowMembershipRequests}`,
+    })
+      .from(membershipRequests)
+      .innerJoin(organizations, eq(membershipRequests.organizationId, organizations.id))
+      .where(and(
+        eq(membershipRequests.userId, athleteUserId),
+        eq(membershipRequests.status, 'pending'),
+        or(isNull(membershipRequests.expiresAt), gt(membershipRequests.expiresAt, new Date())),
+        eq(organizations.isActive, true),
+        isNull(organizations.deletedAt),
+      ))
+      .orderBy(membershipRequests.createdAt);
   }
 
   /**
