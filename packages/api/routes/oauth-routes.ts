@@ -9,7 +9,7 @@ import { OAuthService } from '../services/oauth-service';
 import { AuthService } from '../services/auth-service';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { isOAuthEnabled } from '../auth/passport-config';
-import { issueOAuthState, requireOAuthState, OAUTH_STATE_LENGTH } from '../auth/oauth-state';
+import { issueOAuthState, requireOAuthState } from '../auth/oauth-state';
 import { storage } from '../storage';
 
 const oauthService = new OAuthService();
@@ -77,7 +77,7 @@ export function registerOAuthRoutes(app: Express) {
      * Uses custom callback to handle account linking scenario separately from failures
      */
     app.get('/api/auth/google/callback', requireOAuthState('google'), (req, res, next) => {
-      const returnTo = sessionPage(String(req.query.state).slice(OAUTH_STATE_LENGTH));
+      const returnTo = sessionPage(String(req.query.state).slice(64));
       passport.authenticate('google', async (err: any, oauthResult: any, info: any) => {
         try {
           // Handle account linking scenario (not a failure - just needs email confirmation)
@@ -209,7 +209,7 @@ export function registerOAuthRoutes(app: Express) {
      * Uses custom callback to handle account linking scenario separately from failures
      */
     app.post('/api/auth/apple/callback', requireOAuthState('apple'), (req, res, next) => {
-      const returnTo = sessionPage(String(req.body?.state).slice(OAUTH_STATE_LENGTH));
+      const returnTo = sessionPage(String(req.body?.state).slice(64));
       passport.authenticate('apple', async (err: any, oauthResult: any, info: any) => {
         try {
           // Handle account linking scenario (not a failure - just needs email confirmation)

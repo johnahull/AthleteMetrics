@@ -12,9 +12,6 @@ type OAuthProvider = 'google' | 'apple';
 
 const MAX_AGE_MS = 10 * 60 * 1000;
 
-/** Length of the random part. Callers may append a return path after it; that part is not covered by the check. */
-export const OAUTH_STATE_LENGTH = 64;
-
 function stateCookie(provider: OAuthProvider): { name: string; options: CookieOptions } {
   // Apple answers with a cross-site POST: only a SameSite=None cookie is sent with it, and browsers require Secure for that
   const apple = provider === 'apple';
@@ -49,7 +46,8 @@ export function requireOAuthState(provider: OAuthProvider) {
     const valid = typeof state === 'string' &&
       timingSafeTokenCompare(signature, sign(provider, `${expected}.${expires}`)) &&
       Number(expires) > Date.now() &&
-      timingSafeTokenCompare(state.slice(0, OAUTH_STATE_LENGTH), expected);
+      // Only the 64 random characters: the routes append a return path, which they check themselves
+      timingSafeTokenCompare(state.slice(0, 64), expected);
     if (!valid) {
       console.warn(`[OAuth Security] Refused a ${provider} callback without a matching state`);
       return res.redirect('/login?error=oauth_failed');

@@ -27,8 +27,7 @@ vi.mock('../../services/auth-service', () => ({
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
 
 // The state check itself is covered by oauth-login-csrf.test.ts; the path follows its 64 random characters
-vi.mock('../../auth/oauth-state', async (original) => ({
-  ...(await original<typeof import('../../auth/oauth-state')>()),
+vi.mock('../../auth/oauth-state', () => ({
   issueOAuthState: () => 'a'.repeat(64),
   requireOAuthState: () => (_req: any, _res: any, next: any) => next(),
 }));
