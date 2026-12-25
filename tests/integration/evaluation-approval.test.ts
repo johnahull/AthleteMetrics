@@ -27,7 +27,8 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   emailVerificationTokens, evaluationRequests, invitations, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory,
-  evaluationRefundChecks, measurements, parentalConsents, sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  evaluationRefundChecks, eventRegistrations, events, measurements, parentalConsents, sessionLocations, sessionSettings, sprintFvProfiles, trainingSessions, userOrganizations, users,
+  waiverRecords, wellnessResponses,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -1012,6 +1013,23 @@ describe('the cleanup job', () => {
       for (const { r } of [consented, measured]) await decline(r);
       await cleanUpEvaluationRequests();
       expect(await Promise.all([consented, measured, booked].map((x) => exists(x.id)))).toEqual([true, true, true]);
+    });
+
+    it('never one with data in a table that has no foreign key to users', async () => {
+      const [registered, sprinted, answered] = [await waiting(), await waiting(), await waiting()];
+      const [event] = await db.insert(events).values({ organizationId: org, name: 'Combine', startDate: new Date('2027-02-01') } as any).returning({ id: events.id });
+      await db.insert(eventRegistrations).values({ eventId: event.id, userId: registered.id, userFullNameSnapshot: 'Sam Lee' });
+      await db.insert(sprintFvProfiles).values({ userId: sprinted.id, submittedBy: u.coach.id, organizationId: org, date: '2027-01-04', bodyMassKg: '40', distanceUnit: 'yards', splitTimesJson: {}, sourceMeasurementIds: [] } as any);
+      await db.insert(wellnessResponses).values({ organizationId: org, templateId: 'none', userId: answered.id, userFullName: 'Sam Lee', submittedAt: new Date(), date: '2027-01-04', responses: {} } as any);
+      try {
+        for (const { r } of [registered, sprinted, answered]) await decline(r);
+        await cleanUpEvaluationRequests();
+        expect(await Promise.all([registered, sprinted, answered].map((x) => exists(x.id)))).toEqual([true, true, true]);
+      } finally {
+        await db.delete(events).where(eq(events.id, event.id));
+        await db.delete(sprintFvProfiles).where(eq(sprintFvProfiles.userId, sprinted.id));
+        await db.delete(wellnessResponses).where(eq(wellnessResponses.userId, answered.id));
+      }
     });
 
     it('never an account that this flow did not make, also when a merge moved the request to it', async () => {
