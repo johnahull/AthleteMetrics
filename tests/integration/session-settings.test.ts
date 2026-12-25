@@ -282,6 +282,8 @@ describe('waiver versions', () => {
     try {
       expect((await publish(u.orgadmin, orgB, { everyoneMustSignAgain: true })).status).toBe(500);
       expect(await stored(orgB)).toBeUndefined();
+      // A database error's message holds the query parameters, so only its code is logged
+      expect(spy).toHaveBeenCalledWith(expect.stringContaining('error:'), '23514');
     } finally {
       await db.execute(sql`ALTER TABLE audit_logs DROP CONSTRAINT sset_no_audit`);
       spy.mockRestore();

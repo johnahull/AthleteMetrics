@@ -74,7 +74,8 @@ function sendError(res: Response, error: unknown, what: string) {
   if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
     return res.status(409).json({ message: "That link name is already in use" });
   }
-  console.error(`${what} error:`, error);
+  // Not the error itself: the message of a database error holds the query parameters
+  console.error(`${what} error:`, getPgErrorCode(error) ?? (error instanceof Error ? error.name : "unknown error"));
   return res.status(500).json({ message: `An error occurred while ${what}` });
 }
 
