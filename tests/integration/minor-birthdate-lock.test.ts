@@ -172,6 +172,26 @@ describe('PUT /api/athletes/:id', () => {
     expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: MINOR_DOB })).status).toBe(200);
   });
 
+  it('refuses a minor site admin with only a birth year on file, also after sending an empty date', async () => {
+    const user = await makeUser([[orgA, 'athlete']], { birthDate: null, birthYear: MINOR_YEAR, isSiteAdmin: true });
+    const agent = await signedIn(user);
+    expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: '' })).status).toBe(200);
+    expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: ADULT_DOB })).status).toBe(403);
+    expect(await reload(user.id)).toMatchObject({ birthDate: null, birthYear: MINOR_YEAR });
+  });
+
+  it.each([
+    ['a birth date', 'a coach', MINOR_DOB, false], ['only a birth year', 'a coach', null, false],
+    ['a birth date', 'another site admin', MINOR_DOB, true], ['only a birth year', 'another site admin', null, true],
+  ])('refuses a minor site admin with %s on file who impersonates %s to change their own', async (_label, _who, birthDate, isSiteAdmin) => {
+    const staff = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB, isSiteAdmin });
+    const minor = await makeUser([[orgA, 'athlete']], { birthDate, birthYear: MINOR_YEAR, isSiteAdmin: true });
+    const agent = await signedIn(minor);
+    expect((await agent.post(`/api/admin/impersonate/${staff.id}`)).status).toBe(200);
+    expect((await agent.put(`/api/athletes/${minor.id}`).send({ birthDate: ADULT_DOB })).status).toBe(403);
+    expect((await reload(minor.id)).birthDate).toBe(birthDate);
+  });
+
   it('clears the birth year with the date, so a cleared athlete can set a new date once', async () => {
     const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
     const minor = await makeUser([[orgA, 'athlete']]);
@@ -221,11 +241,43 @@ describe('POST /api/invitations/:token/accept on an existing account', () => {
     expect((await agent.post(`/api/invitations/${token}/accept`).send(body(MINOR_DOB))).status).toBeLessThan(300);
     expect((await reload(minor.id)).birthDate).toBe(MINOR_DOB);
   });
+
+  /** Sends the invitation through the API; the link is only emailed, so the stored token is replaced with a known one. */
+  async function inviteThroughApi(inviter: Awaited<ReturnType<typeof signedIn>>, email: string) {
+    const created = await inviter.post('/api/invitations')
+      .send({ email, firstName: 'Minor', lastName: 'Dob', role: 'athlete', organizationId: orgB, birthDate: ADULT_DOB });
+    expect(created.status).toBe(201);
+    const raw = crypto.randomUUID();
+    await db.update(invitations).set({ token: crypto.createHash('sha256').update(raw).digest('hex') }).where(eq(invitations.email, email));
+    return raw;
+  }
+
+  it('refuses the birth date on an invitation the minor sent to themself before leaving the organization', async () => {
+    await makeUser([[orgB, 'org_admin']], { birthDate: ADULT_DOB }); // so the minor is not the last admin
+    const minor = await makeUser([[orgB, 'org_admin']], { birthDate: null, birthYear: MINOR_YEAR });
+    const agent = await signedIn(minor);
+    const token = await inviteThroughApi(agent, minor.emails[0]);
+    expect((await agent.delete(`/api/organizations/${orgB}/users/${minor.id}`)).status).toBeLessThan(300);
+
+    const res = await (await signedIn(minor)).post(`/api/invitations/${token}/accept`).send(body(ADULT_DOB));
+    expect(res.status).toBe(403);
+    expect(await reload(minor.id)).toMatchObject({ birthDate: null, birthYear: MINOR_YEAR });
+  });
+
+  it('still accepts a birth date entered by other staff that corrects the birth year on file', async () => {
+    const admin = await makeUser([[orgB, 'org_admin']], { birthDate: ADULT_DOB });
+    const minor = await makeUser([[orgA, 'coach']], { birthDate: null, birthYear: MINOR_YEAR });
+    const token = await inviteThroughApi(await signedIn(admin), minor.emails[0]);
+    expect((await (await signedIn(minor)).post(`/api/invitations/${token}/accept`).send(body(MINOR_DOB))).status).toBeLessThan(300);
+    expect((await reload(minor.id)).birthDate).toBe(ADULT_DOB);
+  });
 });
 
 describe('POST /api/import/athletes', () => {
   const importRow = async (editor: { username: string }, target: { firstName: string; lastName: string }, birthDate: string) =>
-    (await signedIn(editor)).post('/api/import/athletes')
+    sendRow(await signedIn(editor), target, birthDate);
+  const sendRow = (agent: Awaited<ReturnType<typeof signedIn>>, target: { firstName: string; lastName: string }, birthDate: string) =>
+    agent.post('/api/import/athletes')
       .field('options', JSON.stringify({ organizationId: orgA, athleteMode: 'smart_import', teamHandling: 'require_existing' }))
       .attach('file', Buffer.from(
         `firstName,lastName,birthDate,teamName,school\n${target.firstName},${target.lastName},${birthDate},${teamName},Import High`,
@@ -250,6 +302,17 @@ describe('POST /api/import/athletes', () => {
     expect(res.status).toBe(200);
     expect(await reload(minor.id)).toMatchObject({ birthDate: MINOR_DOB, birthYear: MINOR_YEAR, school: 'Import High' });
   });
+
+  it.each([['signed in as themself', false], ['impersonating a coach', true]])(
+    'keeps the birth year of a minor site admin with no birth date, %s', async (_label, impersonate) => {
+      const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+      const minor = await makeUser([[orgA, 'athlete']], { birthDate: null, birthYear: MINOR_YEAR, isSiteAdmin: true });
+      const agent = await signedIn(minor);
+      if (impersonate) expect((await agent.post(`/api/admin/impersonate/${coach.id}`)).status).toBe(200);
+      const res = await sendRow(agent, minor, ADULT_DOB);
+      expect(res.status).toBe(200);
+      expect(await reload(minor.id)).toMatchObject({ birthDate: null, birthYear: MINOR_YEAR, school: 'Import High' });
+    });
 
   it('still lets a coach correct an athlete by import', async () => {
     const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });

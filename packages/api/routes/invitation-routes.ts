@@ -1067,9 +1067,11 @@ export function registerInvitationRoutes(app: Express) {
       const acceptingUser = account?.user; // same choice acceptInvitation makes
       if (acceptingUser?.birthDate) {
         effectiveBirthDate = String(acceptingUser.birthDate);
-      } else if (acceptingUser && effectiveBirthDate && !(invitation.role === 'athlete' && invitation.birthDate)
+      } else if (acceptingUser && effectiveBirthDate
+        && !(invitation.role === 'athlete' && invitation.birthDate && invitation.invitedBy !== acceptingUser.id)
         && isOwnBirthDateLocked(acceptingUser, effectiveBirthDate)) {
-        // The form value contradicts a minor's birth year on file (a date entered by staff may correct it)
+        // Contradicts a minor's birth year on file. A date entered by other staff may correct it, one from an
+        // invitation the minor sent to themself may not.
         return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
       }
 
