@@ -19,7 +19,7 @@ vi.mock('@/lib/sports-api', () => ({
 }));
 
 const MINOR_DOB = `${new Date().getFullYear() - 14}-01-01`;
-const NOTE = /only your coach or organization admin can change/i;
+const NOTE = /only your coach, organization admin or support can change/i;
 
 describe('AthleteModal birth date', () => {
   beforeEach(() => {

@@ -111,7 +111,8 @@ export default function Profile() {
   });
 
   const onProfileSubmit = (data: UpdateProfile) => {
-    updateProfileMutation.mutate(data);
+    // Sent only when filled in: null would clear the address on file
+    updateProfileMutation.mutate({ ...data, parentEmail: data.parentEmail || undefined });
   };
 
   const onPasswordSubmit = (data: ChangePassword) => {

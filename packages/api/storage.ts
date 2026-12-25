@@ -3644,7 +3644,7 @@ export class DatabaseStorage implements IStorage {
       'lastLoginAt', 'loginAttempts', 'lockedUntil', 'isEmailVerified',
       'requiresPasswordChange', 'passwordChangedAt', 'isSiteAdmin', 'isActive',
       'showPeerComparisons', 'hasCompletedOnboarding',
-      'parentEmail',
+      'parentEmail', 'isMinor',
     ];
 
     // Filter out undefined values and non-database columns to prevent UNDEFINED_VALUE errors

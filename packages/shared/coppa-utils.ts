@@ -315,21 +315,37 @@ export function isTeenMinor(birthDate: Date | string): boolean {
 }
 
 export const OWN_BIRTH_DATE_LOCKED_MESSAGE =
-  "Only your coach or organization admin can change your birth date while you are under 18";
+  "This account is set up as under 18, so only your coach, organization admin or support can change the birth date";
 
 /**
  * True when a user must be refused setting their OWN birth date to `submitted` (null = clear it): a minor per the
  * birth date or birth year on file never changes it, whatever roles they hold. An unchanged value is not a change,
- * and a minor with no birth date may set it once (in the birth year on file, if there is one). Every route where
- * users write their own birth date must check this. An unusable stored date counts as a minor's.
+ * and a minor with no birth date may set it once (in the birth year on file, if there is one). With neither on file,
+ * an account the server knows to be a minor's (minor flag, consent status or parent email) may only enter a real date
+ * that is under 18. Every route where users write their own birth date must check this. An unusable stored date counts
+ * as a minor's.
  */
 export function isOwnBirthDateLocked(
-  stored: { birthDate?: string | null; birthYear?: number | null },
+  stored: {
+    birthDate?: string | null;
+    birthYear?: number | null;
+    // Required keys, so that tsc flags a caller that leaves the evidence out
+    isMinor: boolean | null;
+    coppaStatus: string | null;
+    parentEmail: string | null;
+  },
   submitted: string | null,
 ): boolean {
   if (submitted === (stored.birthDate ?? null)) return false;
   if (stored.birthDate) return isUnderAgeOrUnknownDob(stored.birthDate, MINOR_AGE_THRESHOLD);
-  if (stored.birthYear == null) return false;
+  if (stored.birthYear == null) {
+    const minorOnRecord = stored.isMinor === true
+      || (!!stored.coppaStatus && stored.coppaStatus !== 'not_applicable')
+      || !!stored.parentEmail?.trim();
+    if (!minorOnRecord || !submitted) return false;
+    // "Under 0" is true only for a date that is not usable
+    return isUnderAgeOrUnknownDob(submitted, 0) || !isUnderAgeOrUnknownDob(submitted, MINOR_AGE_THRESHOLD);
+  }
   // With only a year, assume the birthday is still to come
   const mayBeMinor = new Date().getFullYear() - stored.birthYear - 1 < MINOR_AGE_THRESHOLD;
   return mayBeMinor && Number(submitted?.slice(0, 4)) !== stored.birthYear;
