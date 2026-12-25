@@ -309,7 +309,7 @@ export const evaluationRequests = pgTable("evaluation_requests", {
 
 /**
  * A payment the coach had marked for a child under 13 whose account and request were deleted without parental consent, so
- * the organization can refund it. Until a coach dismisses it. Nothing about the child: no name, birth date or athlete_id.
+ * the organization can refund it. Until a coach dismisses it, or EVALUATION_REFUND_DAYS. Nothing about the child: no name, birth date or athlete_id.
  */
 export const evaluationRefundChecks = pgTable("evaluation_refund_checks", {
   id: id(),

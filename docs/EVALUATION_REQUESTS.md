@@ -15,7 +15,7 @@ A family without an account asks for an evaluation on the public schedule. The c
 | `declined`, `expired` | The coach declined, the session was cancelled, or the session started before the booking. Deleted after 30 days, or with the account (see "Under 13"). | No |
 
 - `hold_until` is the organization's hours to pay after the approval (see "Settings"), but not later than the start of the session. The time for consent is another 72 hours (`EVALUATION_CONSENT_HOURS`), whatever the setting.
-- **After `hold_until` the place is free for others, but the request stays open** until the session starts: a family may have paid in time. The coach can still mark it paid, book it or decline it. Marking paid and booking then need a free place (409 `full`), checked under the session lock.
+- **After `hold_until` the place is free for others, but the request stays open** until the session starts: a family may have paid in time. The coach can still mark it paid, book it or decline it. Marking paid and booking then need a free place (409 `full`), checked under the session lock. The confirm link of the family answers 404 from then on, because it may no longer promise the time.
 - **The clock decides, not the job.** `holdsPlace()` and `isFull()` in `services/session-changes.ts` compare `hold_until` with now; the hourly job only stores the result. `isFull()` is the one count of taken places, for bookings, the family schedule and the public page. Read it under `lockSession` before a write that takes a place.
 - Approving declines the other requests for the session once it is full. With one spot, that is always.
 
@@ -57,7 +57,7 @@ AthleteMetrics does not see the payment; the coach checks the payment page. The 
 
 ### Refunds
 
-When the job deletes such an account, it keeps one note in `evaluation_refund_checks`: the parent's email, paid or waived, and the date it was marked. Nothing about the child. The requests page shows it to the coaches and admins of the organization, so they can refund, until one of them dismisses it; that deletes the note. There is no other end date.
+When the job deletes such an account and the coach had marked it **paid**, it keeps one note in `evaluation_refund_checks`: the parent's email and the date it was marked. A waived payment leaves no note, because there is nothing to refund. Nothing about the child. The requests page shows it to the coaches and admins of the organization, so they can refund, until one of them dismisses it; that deletes the note. The job deletes a note 180 days after the payment was marked (`EVALUATION_REFUND_DAYS`). **Provisional: this period still needs the owner's decision.**
 
 A parent's data request covers these notes: the export has them and the deletion deletes them, in every organization, when the athlete, a linked parent or a consent has proven that address. Deleting the organization deletes them too. Deleting an athlete without a data request does not.
 

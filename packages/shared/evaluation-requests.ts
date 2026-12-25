@@ -23,6 +23,9 @@ export const EVALUATION_INVITE_HOURS = 72;
 /** Open invitations of one organization */
 export const EVALUATION_MAX_INVITED = 50;
 
+/** A refund note is deleted this long after it was marked paid. Provisional: the owner decides. */
+export const EVALUATION_REFUND_DAYS = 180;
+
 /** A list, not free text: nobody can type health details about a child into it */
 export const EVALUATION_SPORTS = [
   "Baseball", "Basketball", "Football", "Hockey", "Lacrosse", "Soccer", "Softball", "Tennis", "Track & Field", "Volleyball", "Other",

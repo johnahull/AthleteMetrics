@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, Redirect } from "wouter";
 import { format } from "date-fns";
 import { ArrowLeft, Phone } from "lucide-react";
-import type { CoachEvaluationRequest, CoachEvaluationRequests, EvaluationOutcome, EvaluationRefundCheck } from "@shared/evaluation-requests";
+import { EVALUATION_REFUND_DAYS, type CoachEvaluationRequest, type CoachEvaluationRequests, type EvaluationOutcome, type EvaluationRefundCheck } from "@shared/evaluation-requests";
 import { CompleteRequestDialog } from "@/components/sessions/CompleteRequestDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +88,7 @@ function Refunds({ refunds, busy, onDismiss }: { refunds: EvaluationRefundCheck[
   return (
     <section className="mb-8" aria-labelledby="refunds">
       <h2 id="refunds" className="mb-1 text-base font-semibold">Refunds to check</h2>
-      <p className="mb-2 text-sm text-muted-foreground">The parent did not give consent, so the athlete's account and the request were deleted. Refund what the family paid, then dismiss the note.</p>
+      <p className="mb-2 text-sm text-muted-foreground">The parent did not give consent, so the athlete's account and the request were deleted. Refund what the family paid, then dismiss the note. It is deleted {EVALUATION_REFUND_DAYS} days after the payment was marked.</p>
       <ul className="space-y-3">
         {refunds.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-4 text-sm">
