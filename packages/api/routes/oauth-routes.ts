@@ -9,6 +9,7 @@ import { OAuthService } from '../services/oauth-service';
 import { AuthService } from '../services/auth-service';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { isOAuthEnabled } from '../auth/passport-config';
+import { issueOAuthState, requireOAuthState } from '../auth/oauth-state';
 import { storage } from '../storage';
 
 const oauthService = new OAuthService();
@@ -54,18 +55,19 @@ export function registerOAuthRoutes(app: Express) {
      */
     app.get('/api/auth/google',
       oauthLimiter,
-      passport.authenticate('google', {
+      (req, res, next) => passport.authenticate('google', {
         scope: ['profile', 'email'],
         accessType: 'offline',
         prompt: 'select_account',  // Always show account picker
-      })
+        state: issueOAuthState(res, 'google'),
+      })(req, res, next)
     );
 
     /**
      * Google OAuth - Callback
      * Uses custom callback to handle account linking scenario separately from failures
      */
-    app.get('/api/auth/google/callback', (req, res, next) => {
+    app.get('/api/auth/google/callback', requireOAuthState('google'), (req, res, next) => {
       passport.authenticate('google', async (err: any, oauthResult: any, info: any) => {
         try {
           // Handle account linking scenario (not a failure - just needs email confirmation)
@@ -182,16 +184,18 @@ export function registerOAuthRoutes(app: Express) {
      */
     app.get('/api/auth/apple',
       oauthLimiter,
-      passport.authenticate('apple', {
+      // Options are built per request: passport-apple writes its own state into a shared options object and reuses it
+      (req, res, next) => passport.authenticate('apple', {
         scope: ['name', 'email'],
-      })
+        state: issueOAuthState(res, 'apple'),
+      })(req, res, next)
     );
 
     /**
      * Apple Sign In - Callback
      * Uses custom callback to handle account linking scenario separately from failures
      */
-    app.post('/api/auth/apple/callback', (req, res, next) => {
+    app.post('/api/auth/apple/callback', requireOAuthState('apple'), (req, res, next) => {
       passport.authenticate('apple', async (err: any, oauthResult: any, info: any) => {
         try {
           // Handle account linking scenario (not a failure - just needs email confirmation)

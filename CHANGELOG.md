@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- Google and Apple sign-in are protected against login CSRF: a callback is accepted only in the browser that started the sign-in (#940).
 - A user under 18 can no longer change or clear their own birth date, whatever roles they hold. Staff who manage them, or a site admin, can still correct it; a minor with no birth date on file can set it once, in the birth year on file if there is one (#932).
 - The birth date lock for users under 18 can no longer be bypassed by accepting an invitation the user sent to themself, or by a site admin under 18 impersonating another user to edit or import their own record.
 
 ### Fixed
+- The service worker no longer caches the Google and Apple sign-in redirects, which could send a user to the provider with an old state (#940).
 - Clearing an athlete's birth date also clears the birth year derived from it (#932).
 
 ### Changed

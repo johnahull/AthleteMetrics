@@ -558,20 +558,6 @@ describe.skip("OAuth Routes", () => {
       });
     });
 
-    describe("CSRF Protection", () => {
-      it("should validate state parameter in OAuth callbacks", () => {
-        // Passport.js automatically handles state parameter for CSRF protection
-        // This test verifies the expectation exists
-        const csrfProtection = {
-          stateParameter: true,
-          automaticValidation: true,
-        };
-
-        expect(csrfProtection.stateParameter).toBe(true);
-        expect(csrfProtection.automaticValidation).toBe(true);
-      });
-    });
-
     describe("Token Security", () => {
       it("should mark tokens as used after linking", async () => {
         const token = crypto.randomBytes(32).toString('hex');
