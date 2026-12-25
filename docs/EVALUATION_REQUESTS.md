@@ -28,9 +28,9 @@ On the page of a published evaluation session, "Invite a family" takes the paren
 - **Accepting does what an approval does** (`takePlace`): the organization's hours to pay, the "after approval" message with the payment and waiver links, and the other requests are declined once the session is full. The coach then marks it paid.
 - **With a waived payment it also does what "waived" does** (`complete`): it books a new, paused athlete at once, or waits for parental consent under 13. So the coach decides about a possible duplicate when inviting: the server answers 409 `maybe_member` with the names of the members, and the coach can send it again with `newAthlete: true`. A member is added to the session with "Add athlete" instead.
 - **The members are checked again when the family accepts.** One the coach has not seen (`known_matches`), for example from another invitation of the same child, stops the booking: the invitation waits as `awaiting_payment` with the payment waived, and the coach chooses who the athlete is.
-- **An injury stops the booking too.** When the family's last confirmed request for the same athlete (same mailbox, first name and birth date, any session of the organization) says "Yes" or "Not sure", an invitation with a waived payment waits in the same way, with the badge "Call first". The answer, phone and sport move to the invitation. A "No" from another session is not taken over. The emails do not mention it.
+- **An injury stops the booking too.** When the family's last confirmed request for the same athlete (same mailbox, first name and birth date, any session of the organization) says "Yes" or "Not sure", an invitation with a waived payment waits in the same way, with the badge "Call first". The answer moves to the invitation, and the phone and sport too when the family sent no request for this session. A "No" from another session is not taken over. The emails do not mention it.
 - The right of the coach who invited is checked again too. When they are no longer a coach or admin there, or their account is gone, the link answers 409 `unavailable`.
-- The family's own confirmed request for the same athlete and session goes when they accept. Its phone, sport and injury answer move to the invitation.
+- The family's own confirmed request for the same athlete and session goes when they accept. Its phone, sport and injury answer move to the invitation; a newer "Yes" or "Not sure" from another session replaces only the injury answer.
 - After `hold_until` the link still works, but says that the time is no longer held and shows no payment link.
 - If the consent email or the invitation to the account does not go out, the page of the family (`emailed: false`) and the email to the coaches say so.
 - The coaches get an email when a family accepts, without a name.
@@ -96,5 +96,5 @@ Child data requests (export, deletion, profile merge) cover the requests: `servi
 
 - `services/evaluation-request-service.ts` (family, decline, job), `services/evaluation-account-cleanup.ts`, `services/evaluation-approval-service.ts` (coach), `services/evaluation-invitation-service.ts` (invite and accept), `routes/evaluation-request-routes.ts`, `routes/evaluation-approval-routes.ts`
 - `packages/web/src/pages/session-requests.tsx`, `accept-evaluation.tsx`, `components/sessions/CompleteRequestDialog.tsx`, `InviteFamilyDialog.tsx`
-- Migrations 0204 to 0208 (numbers provisional)
+- Migrations 0204 to 0207 (numbers provisional)
 - `tests/integration/evaluation-requests.test.ts`, `evaluation-approval.test.ts`, `evaluation-invitations.test.ts`; `tests/e2e/evaluation-requests.spec.ts` (run locally until #490)

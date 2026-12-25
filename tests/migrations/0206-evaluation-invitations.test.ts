@@ -21,7 +21,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
   beforeAll(() => { sql = postgres(dbUrl, { max: 1, onnotice: () => {} }); });
   afterAll(async () => { await sql.end(); });
 
-  it('down deletes open invitations and keeps booked ones, up makes what the Drizzle schema declares and can run twice', async () => {
+  it('works while 0207 is applied: down deletes open invitations and keeps booked ones and requests without an injury answer, up makes what the Drizzle schema declares and can run twice', async () => {
     const ROLLBACK = new Error('rollback');
     await sql.begin(async (tx: any) => {
       const shape = async () => ({
@@ -46,18 +46,19 @@ describe.skipIf(!isDisposableTestDb)('Migration 0206: against a disposable DB (r
       await add('awaiting_payment', 'b@example.com', null);
       await add('booked', 'c@example.com', null);
       await add('requested', 'd@example.com', '555-0100');
+      await add('requested', 'f@example.com', '555-0100');
+      await tx`UPDATE evaluation_requests SET injury_answer = NULL WHERE contact_email = 'f@example.com'`; // 0207 allows it
       await expect(tx.savepoint((sp: any) => sp`UPDATE evaluation_requests SET contact_phone = NULL WHERE contact_email = 'd@example.com'`)).rejects.toMatchObject({ constraint_name: 'evaluation_requests_contact_kept' });
 
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
       await tx.unsafe(read(`${NAME}_down.sql`));
-      expect([...await tx`SELECT status, sport FROM evaluation_requests WHERE organization_id = ${org} ORDER BY 1`]).toEqual([{ status: 'booked', sport: 'Other' }, { status: 'requested', sport: 'Soccer' }]);
+      expect([...await tx`SELECT status, sport FROM evaluation_requests WHERE organization_id = ${org} ORDER BY 1`]).toEqual([{ status: 'booked', sport: 'Other' }, { status: 'requested', sport: 'Soccer' }, { status: 'requested', sport: 'Soccer' }]);
       expect((await shape()).columns.map((c) => c.column_name)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(invited_by|invitation|known_matches)$/)]));
       expect([...await tx`SELECT 1 FROM manual_migrations WHERE migration_name = ${NAME}`]).toEqual([]);
 
       await tx.unsafe(read(`${NAME}.sql`));
       await tx.unsafe(read(`${NAME}.sql`));
-      await tx.unsafe(read('0207_add_evaluation_policies.sql')); // changes evaluation_requests
       expect(await shape()).toEqual(declared);
       throw ROLLBACK;
     }).catch((e) => { if (e !== ROLLBACK) throw e; });

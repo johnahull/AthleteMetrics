@@ -151,8 +151,8 @@ export async function acceptInvitation(token: string, client: Client): Promise<E
     // The family's own request for the same athlete goes, so it is not declined by email. What they confirmed in it stays: the injury answer.
     const own = (await tx.delete(evaluationRequests).where(and(sameAthleteAndSession(request), inArray(evaluationRequests.status, ["unconfirmed", "requested"]))).returning())
       .find((r) => r.status === "requested");
-    const from = injured ?? own;
-    const answers = from && { contactPhone: from.contactPhone, sport: from.sport, injuryAnswer: from.injuryAnswer };
+    const details = own ?? injured; // for this session first: the injured one may be older
+    const answers = details && { contactPhone: details.contactPhone, sport: details.sport, injuryAnswer: (injured ?? details).injuryAnswer };
     if (answers) await tx.update(evaluationRequests).set(answers).where(eq(evaluationRequests.id, request.id));
     const { request: held, declined } = await takePlace(tx, session, { ...request, ...answers }, actorId);
     const completed = request.payment === "waived" && !needsCall(answers?.injuryAnswer) && !(await hasNewMatch(tx, request)) ? await complete(tx, session, held, actorId, { payment: "waived", athleteId: null }) : null;

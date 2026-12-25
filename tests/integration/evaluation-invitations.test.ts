@@ -536,6 +536,17 @@ describe('accept, with nothing to pay', () => {
       await sent(2);
     });
 
+    it('an older answer moves alone: the phone and sport are those of the request for this session', async () => {
+      const slot = await mkSlot();
+      const { r, token } = await invited(slot, { payment: 'waived' });
+      const own = { athleteLastName: r.athleteLastName };
+      await ask(await mkSlot(FAR), { ...own, injuryAnswer: 'yes', contactPhone: '512-555-0111', sport: 'Tennis', confirmedAt: new Date(Date.now() - HOUR) });
+      await ask(slot, { ...own, injuryAnswer: null }); // not asked
+      expect((await accept(token)).body.status).toBe('awaiting_payment');
+      await sent(2);
+      expect(await row(r)).toMatchObject({ injuryAnswer: 'yes', contactPhone: '512-555-0100', sport: 'Soccer' });
+    });
+
     it('the last answer counts', async () => {
       const slot = await mkSlot();
       const { r, token } = await invited(slot, { payment: 'waived' });
