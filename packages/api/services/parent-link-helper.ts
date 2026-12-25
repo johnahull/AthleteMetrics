@@ -22,6 +22,21 @@ import { isMinorAge } from '@shared/coppa-utils';
 import { emailService } from './email-service';
 import { storage } from '../storage';
 
+/**
+ * For the routes where users edit their own record: returns the refusal when the submitted body clears a parent email
+ * while no birth date is on file, undefined to go on. The address then marks the account as a minor's (see
+ * isOwnBirthDateLocked), so its owner must not remove it.
+ */
+export async function refuseOwnParentEmailChange(
+  userId: string,
+  body: { parentEmail?: unknown },
+): Promise<{ status: number; message: string } | undefined> {
+  if (body?.parentEmail === undefined || String(body.parentEmail ?? '').trim()) return undefined;
+  const user = await storage.getUser(userId);
+  if (!user?.parentEmail || user.birthDate) return undefined;
+  return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin to change it.' };
+}
+
 export async function handleParentEmailUpdate(
   athleteUserId: string,
   parentEmail: string | null | undefined,

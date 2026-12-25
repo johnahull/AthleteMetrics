@@ -25,7 +25,7 @@ import { emailService } from "../services/email-service";
 import { availabilityCheckLimiter } from "./registration-routes";
 import type { OnboardingStatusResponse } from "@shared/schema/types";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
-import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 import { requestMembershipByJoinCode } from "../services/join-by-code-service";
 
 // Rate limiting for username check endpoint to prevent enumeration attacks
@@ -287,6 +287,8 @@ export function registerProfileRoutes(app: Express) {
       }
 
       const profileData = updateProfileSchema.parse(req.body);
+      const refusal = await refuseOwnParentEmailChange(currentUser.id, profileData);
+      if (refusal) return res.status(refusal.status).json({ message: refusal.message });
       const updatedUser = await storage.updateUser(currentUser.id, profileData);
 
       // Handle parentEmail: create parentAthleteLinks row for minor athletes
@@ -448,7 +450,7 @@ export function registerProfileRoutes(app: Express) {
         // A stored birthdate still needs its age rules (consent / parent link) when only the email is missing.
         const dob = needDob ? body.birthDate : user.birthDate;
         if (needDob && !dob) return fail(400, "Birthdate is required.", "birthDate");
-        // No date is stored here, so this only refuses one that contradicts a minor's birth year on file
+        // No date is stored here, so this only refuses one that contradicts a minor's birth year or other evidence on file
         if (needDob && dob && isOwnBirthDateLocked(user, dob)) return fail(403, OWN_BIRTH_DATE_LOCKED_MESSAGE, "birthDate");
         if (dob) {
           const [y, m, d] = dob.split("-").map(Number);
@@ -518,6 +520,8 @@ export function registerProfileRoutes(app: Express) {
           // Undo the committed write so the child keeps a usable session and can retry.
           const restore: Record<string, unknown> = {};
           for (const key of Object.keys(updates)) restore[key] = (user as Record<string, unknown>)[key] ?? null;
+          // The child has shown to be a minor: keep the flag, or the retry could enter an adult date
+          delete restore.isMinor;
           await db.transaction(async (tx) => {
             await tx.update(users).set(restore).where(eq(users.id, userId));
             // Without pending_consent the request would become visible to staff

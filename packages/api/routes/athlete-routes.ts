@@ -39,9 +39,9 @@ import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { MeasurementService } from "../services/measurement-service";
 import { getApiRateLimit } from "../utils/rate-limit-utils";
 import { dateStringSchema } from "@shared/date-utils";
-import { isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
+import { isOwnBirthDateLocked, isUnderAgeOrUnknownDob, MINOR_AGE_THRESHOLD, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { z } from "zod";
-import { handleParentEmailUpdate } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user";
 // Session types are loaded globally
 
@@ -412,6 +412,9 @@ export function registerAthleteRoutes(app: Express) {
       const currentUser = req.session.user!;
       const userIsSiteAdmin = currentUser.isSiteAdmin === true;
       const isSelf = currentUser.id === athleteId;
+      // Also while a site admin impersonates someone else
+      const isOwnRecord = isSelf || req.session.originalUser?.id === athleteId;
+      let staffSetMinor: boolean | undefined;
       // Set by requireAthleteAccessPermission for everyone but site admins
       const authority = res.locals.athleteAuthority as AthleteAuthority | undefined;
 
@@ -456,7 +459,7 @@ export function registerAthleteRoutes(app: Express) {
           delete validatedData.birthDate;
         } else {
           // Before any role check: a minor who is also a coach or site admin is refused too, also while impersonating
-          if ((isSelf || req.session.originalUser?.id === athleteId) && target && isOwnBirthDateLocked(target, submitted)) {
+          if (isOwnRecord && target && isOwnBirthDateLocked(target, submitted)) {
             return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
           }
           if (!userIsSiteAdmin && !isSelf && !(authority && managesWholeAccount(authority))) {
@@ -466,6 +469,8 @@ export function registerAthleteRoutes(app: Express) {
           }
           // "" clears the date
           (validatedData as { birthDate?: string | null }).birthDate = submitted;
+          // The minor flag follows a date entered by staff. Clearing the date keeps it: it is what locks the next entry.
+          if (!isOwnRecord && submitted) staffSetMinor = isUnderAgeOrUnknownDob(submitted, MINOR_AGE_THRESHOLD);
         }
       }
 
@@ -491,6 +496,8 @@ export function registerAthleteRoutes(app: Express) {
       // (alphabetically-first) org the athlete happens to also belong to.
       let parentLinkOrgId: string | null = null;
       if (validatedData.parentEmail !== undefined) {
+        const refusal = isOwnRecord ? await refuseOwnParentEmailChange(athleteId, validatedData) : undefined;
+        if (refusal) return res.status(refusal.status).json({ message: refusal.message });
         const athleteOrgs = await storage.getUserOrganizations(athleteId);
         if (currentUser.isSiteAdmin) {
           // A site admin has no requester-org context; fall back to the
@@ -523,7 +530,7 @@ export function registerAthleteRoutes(app: Express) {
 
       const updatedAthlete = await storage.updateAthlete(
         athleteId,
-        validatedData,
+        { ...validatedData, isMinor: staffSetMinor },
         userIsSiteAdmin ? undefined : { teamScopeOrgIds: authority?.managedOrgIds ?? [] },
       );
 

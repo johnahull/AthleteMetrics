@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - A user under 18 can no longer change or clear their own birth date, whatever roles they hold. Staff who manage them, or a site admin, can still correct it; a minor with no birth date on file can set it once, in the birth year on file if there is one (#932).
 - The birth date lock for users under 18 can no longer be bypassed by accepting an invitation the user sent to themself, or by a site admin under 18 impersonating another user to edit or import their own record.
+- An account with no birth date or birth year on file that is known to be a minor's (minor flag, parental consent status, or a parent email on the account or on the athlete invitation) can no longer enter an adult or unusable birth date as its first one; a coach or organization admin who manages the whole account, or a site admin, enters it instead. Limits: a birth date is self-declared, so a new signup with no such record can still enter any date, and a child known to be a minor can still claim to be 13 to 17.
+- Users can no longer clear their own parent email while no birth date is on file, and saving the profile page no longer clears it.
+- When starting parental consent fails during profile completion, the account stays marked as a minor's.
 
 ### Fixed
 - Clearing an athlete's birth date also clears the birth year derived from it (#932).
+- When staff enter an athlete's birth date in the athlete form, the minor flag now follows it. The parental consent status does not change.
 
 ### Changed
 - Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
