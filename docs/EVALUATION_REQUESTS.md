@@ -36,7 +36,7 @@ On the page of a published evaluation session, "Invite a family" takes the paren
 - The coaches get an email when a family accepts, without a name.
 - The coach withdraws an open invitation on the requests page. That, and cancelling the session, ends it without an email. The row stays, hidden, until its link would have ended, because it still counts for the limit per mailbox.
 - The answer to the coach never says whether the address has an account. If the email does not go out, nothing is kept (`not_sent`).
-- Limits: 20 invitations per coach in 15 minutes, 3 per mailbox in 72 hours (open or withdrawn, not accepted), 50 open ones per organization, and one per athlete and session.
+- Limits: 20 invitations per coach in 15 minutes, 3 per mailbox in 72 hours (open or withdrawn, not accepted), 50 open ones per organization, and one per athlete and session. An athlete who holds a place in the session (booked, or waiting to pay or for consent within the time) cannot be invited to it again (409 `has_place`).
 - The phone, sport and injury answer are empty, because the coach does not enter them, unless the family had sent a request. **Ask about injuries before the evaluation**; the page says so. The column `invitation` marks one in the database.
 
 ## Settings
@@ -83,7 +83,7 @@ Child data requests (export, deletion, profile merge) cover the requests: `servi
 |---|---|
 | `GET /api/organizations/:id/evaluation-requests` | `{ requests, refunds, holdHours }` |
 | `DELETE /api/evaluation-refunds/:id` | Dismisses a refund note |
-| `POST /api/sessions/:id/evaluation-invitations` | Invite a family; 409 `full`, `unavailable`, `already_invited`, `too_many_invitations`, `maybe_member` or `not_sent` |
+| `POST /api/sessions/:id/evaluation-invitations` | Invite a family; 409 `full`, `unavailable`, `already_invited`, `has_place`, `too_many_invitations`, `maybe_member` or `not_sent` |
 | `POST /api/public/evaluation-invitations/lookup`, `/accept` | `{ token }`, no sign-in; 404 when it is over, 409 `unavailable` when the place is taken |
 | `POST /api/evaluation-requests/:id/approve` | 409 `full` or `answered` |
 | `POST /api/evaluation-requests/:id/decline` | Withdraws an open invitation |
