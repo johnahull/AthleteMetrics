@@ -1,8 +1,9 @@
 /**
- * Session emails (AM-FEAT-038, requirements E1-E7, M1, M7, R5).
+ * Session emails (AM-FEAT-038, requirements E1-E7, E9, M1, M7, R5).
  *
- * A change queues its emails in its own transaction (queueFamilyEmails, queueCoachEmails). A row holds only ids and what
- * cannot be read later (the earlier time and place, the coach's line); jobs/session-email-job.ts sends it at send_at.
+ * A change queues its emails in its own transaction (queueFamilyEmails, queueCoachEmails); the job queues the day-before
+ * reminders (queueReminderEmails). A row holds only ids and what cannot be read later (the earlier time and place, the
+ * coach's line); jobs/session-email-job.ts sends it at send_at.
  * The text is made then, from what is true at that moment, so an email held for the night never says something old; one
  * that is no longer true is dropped. Never put medical notes, an emergency contact or, to a family, a name in an email.
  *
@@ -14,7 +15,7 @@
  */
 
 import crypto from "crypto";
-import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingPrograms, trainingSessions,
@@ -30,7 +31,7 @@ import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
 import { firstVerifiedAddress } from "./verified-address";
 
-type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "cancelled" | "removed" | "cancelled_by_link";
+type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "cancelled" | "removed" | "cancelled_by_link" | "reminder";
 type Recipient = "parent" | "athlete" | "coach";
 /** What a change replaced; the instants are left out when only the address or map link of a location changed */
 interface Earlier { startsAt?: string; endsAt?: string; address: string | null; mapUrl: string | null }
@@ -155,6 +156,35 @@ export async function queueCoachEmails(tx: Transaction, organizationId: string, 
   if (rows.length > 0) await tx.insert(sessionEmailOutbox).values(rows).onConflictDoNothing({ target: sessionEmailOutbox.dedupeKey });
 }
 
+/**
+ * E9: at 9:00 the day before, in the zone of the session, or later that day until 21:00 when no server ran at 9:00. Not
+ * for a booking or session that changed since 9:00: the family just got an email about that.
+ */
+export async function queueReminderEmails(): Promise<void> {
+  const local = sql`(${new Date().toISOString()}::timestamptz AT TIME ZONE ${trainingSessions.timeZone})`;
+  const nine = sql`((${trainingSessions.sessionDate} - 1 + time '09:00') AT TIME ZONE ${trainingSessions.timeZone})`;
+  const due = await db.select({
+    id: sessionBookings.id, athleteId: sessionBookings.athleteId, sessionId: sessionBookings.sessionId, organizationId: sessionBookings.organizationId, sessionDate: trainingSessions.sessionDate,
+  }).from(sessionBookings)
+    .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
+    .innerJoin(organizations, eq(organizations.id, sessionBookings.organizationId))
+    .innerJoin(sessionSettings, eq(sessionSettings.organizationId, sessionBookings.organizationId))
+    .where(and(
+      eq(sessionBookings.status, "active"), eq(trainingSessions.status, "published"), eq(organizations.isActive, true), eq(sessionSettings.sessionsEnabled, true),
+      sql`${trainingSessions.sessionDate} = ${local}::date + 1`, sql`${local}::time >= '09:00' AND ${local}::time < '21:00'`,
+      sql`${sessionBookings.bookedAt} < ${nine}`, sql`${trainingSessions.updatedAt} < ${nine}`,
+      // Only saves work, every minute until 21:00: the dedupe key already stops a second one
+      sql`NOT EXISTS (SELECT 1 FROM session_email_outbox o WHERE o.athlete_id = ${sessionBookings.athleteId}
+        AND starts_with(o.dedupe_key, 'reminder:' || ${sessionBookings.id} || ':' || ${trainingSessions.sessionDate}::text || ':'))`,
+    ))
+    .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
+  // One session per call: an athlete with two sessions gets an email for each
+  for (const sessionId of new Set(due.map((b) => b.sessionId))) {
+    const bookings = due.filter((b) => b.sessionId === sessionId);
+    await db.transaction((tx) => queueFamilyEmails(tx, "reminder", bookings[0].organizationId, bookings, { version: bookings[0].sessionDate }));
+  }
+}
+
 // Content
 
 export const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
@@ -185,6 +215,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     const booked = status === "active" && s.status === "published";
     if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address || earlier.mapUrl !== mapUrl);
+    if (mail.kind === "reminder") return booked && s.sessionDate === addDays(localParts(now, s.timeZone).date, 1);
     return !bookedAgain.has(s.id);
   });
   if (items.length === 0) return null;
@@ -201,8 +232,8 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
 
-  const waiverLines = async () => (waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id)
-    ? ["Sign the waiver before training:", { label: "Sign the waiver", url: waiverUrl }] : []);
+  const waiverLines = async (before = "training") => (waiverUrl && !(await waiversOnFile(db, mail.organizationId, [athlete])).has(athlete.id)
+    ? [`Sign the waiver before ${before}:`, { label: "Sign the waiver", url: waiverUrl }] : []);
 
   // The page is gone while Sessions is off
   const otherSessions = sessionsEnabled ? [{ label: "See other sessions", url: `${appUrl()}/my-sessions/schedule` }] : [];
@@ -214,6 +245,15 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         lines: [
           parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]),
           ...(await waiverLines()),
+          "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
+        ],
+      };
+    case "reminder":
+      return {
+        subject: subject("Reminder"),
+        lines: [
+          parent ? "Your athlete has a session tomorrow:" : "You have a session tomorrow:", ...list, ...placeOf(items[0]),
+          ...(await waiverLines("the session")), // it can be an evaluation
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
       };
@@ -264,7 +304,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
 
 // Send
 
-/** The oldest email that is due, or whose server stopped while sending it. SKIP LOCKED and the committed gave_up_at keep every other server away from it. */
+/** The oldest email that is due, or whose server stopped while sending it; reminders after all others. SKIP LOCKED and the committed gave_up_at keep every other server away from it. */
 const claim = () => db.transaction(async (tx): Promise<OutboxRow | undefined> => {
   const now = new Date();
   const [due] = await tx.select({ id: sessionEmailOutbox.id, attempts: sessionEmailOutbox.attempts }).from(sessionEmailOutbox)
@@ -272,7 +312,7 @@ const claim = () => db.transaction(async (tx): Promise<OutboxRow | undefined> =>
       isNull(sessionEmailOutbox.gaveUpAt),
       and(eq(sessionEmailOutbox.lastError, INTERRUPTED), lte(sessionEmailOutbox.gaveUpAt, new Date(now.getTime() - TAKE_OVER_AFTER))),
     )))
-    .orderBy(asc(sessionEmailOutbox.sendAt), asc(sessionEmailOutbox.createdAt)).limit(1).for("update", { skipLocked: true });
+    .orderBy(sql`${sessionEmailOutbox.kind} = 'reminder'`, asc(sessionEmailOutbox.sendAt), asc(sessionEmailOutbox.createdAt)).limit(1).for("update", { skipLocked: true });
   if (!due) return undefined;
   // Counted now, so an email that stops the server every time is given up too
   const [claimed] = await tx.update(sessionEmailOutbox).set({ gaveUpAt: now, lastError: INTERRUPTED, attempts: due.attempts + 1 }).where(eq(sessionEmailOutbox.id, due.id)).returning();

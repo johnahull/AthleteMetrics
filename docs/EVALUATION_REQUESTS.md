@@ -68,6 +68,7 @@ A parent's data request covers these notes: the export has them and the deletion
 - An athlete cannot be checked in to an evaluation without a waiver on file, also when the organization does not require waivers for training.
 - While a request waits, the session's date, time, location, booking mode and age group cannot change, and it cannot be deleted. Cancelling declines the requests and emails the families. After `hold_until` a request no longer blocks these changes.
 - A new address or map link of the location is told to the families whose request holds a place. That email has no address: they get it with the booking.
+- A booked athlete gets the day-before reminder, also while the account is paused (`docs/SESSION_EMAILS.md`).
 - The confirmed request proves the address for this athlete only (`services/verified-address.ts`), so the booking emails can be sent before the parent has an account. For an adult it counts for their own account.
 
 ## Data kept
