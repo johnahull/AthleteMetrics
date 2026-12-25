@@ -249,6 +249,20 @@ describe('locations (S8, M12)', () => {
     await expect(db.insert(sessionLocations).values({ organizationId: orgB, publicArea: 'Austin' })).rejects.toThrow();
   });
 
+  it('a failed save never logs what was entered', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Drizzle puts the query parameters in its error message
+    const failing = vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('Failed query: params: 1 Secret Rd'));
+    try {
+      const res = await send(u.coach, 'post', url(), { publicArea: 'Austin', address: '1 Secret Rd', mapUrl: null });
+      expect(res.status).toBe(500);
+      expect(logged).toHaveBeenCalledWith('saving the location error:', 'Error');
+    } finally {
+      failing.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
   it('a retired location leaves the list, stays on its sessions, and cannot be chosen for another one', async () => {
     const session = await made();
     expect((await send(u.coach, 'post', `/api/session-locations/${location}/retire`)).body.retired).toBe(true);

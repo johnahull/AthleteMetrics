@@ -58,6 +58,15 @@ describe.skipIf(!isDisposableTestDb)('Migration 0205: against a disposable DB (r
       await tx.unsafe(read(`${NAME}.sql`));
       for (const later of ['0206_add_evaluation_invitations.sql', '0207_add_evaluation_policies.sql']) await tx.unsafe(read(later)); // change evaluation_requests
       expect(await shape()).toEqual(declared);
+
+      // Again while 0206 and 0207 are applied, with the rows they allow
+      const later = (status: string, phone: string | null) => tx`INSERT INTO evaluation_requests
+        (organization_id, session_id, status, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, confirm_token_hash, confirmed_at)
+        VALUES (${org}, ${session.id}, ${status}, 'c@example.com', ${phone}, 'A', 'B', '2012-01-01', ${phone && 'Soccer'}, ${crypto.randomUUID()}, ${phone && '2027-01-01'})`;
+      await later('requested', '555-0100');
+      await later('invited', null);
+      await tx.unsafe(read(`${NAME}.sql`));
+      expect(await shape()).toEqual(declared);
       throw ROLLBACK;
     }).catch((e) => { if (e !== ROLLBACK) throw e; });
   });

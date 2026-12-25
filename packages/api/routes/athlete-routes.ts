@@ -41,7 +41,7 @@ import { getApiRateLimit } from "../utils/rate-limit-utils";
 import { dateStringSchema } from "@shared/date-utils";
 import { isOwnBirthDateLocked, isUnderAgeOrUnknownDob, MINOR_AGE_THRESHOLD, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { z } from "zod";
-import { handleParentEmailUpdate, isParentEmailLocked, refuseOwnParentEmailChange } from "../services/parent-link-helper";
+import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 import { visibilityForRole, withoutPrivateMemberDetails } from "../lib/safe-user";
 // Session types are loaded globally
 
@@ -475,11 +475,6 @@ export function registerAthleteRoutes(app: Express) {
             return res.status(403).json({
               message: "You cannot remove your birth date. Enter the correct date, or ask your coach, organization admin or support",
             });
-          }
-          // The birth date decides whether a minor's parent email is locked, so its owner cannot unlock it this way
-          if (!userIsSiteAdmin && isSelf && authority?.target && isParentEmailLocked(authority.target)
-            && !isParentEmailLocked({ ...authority.target, birthDate: submitted })) {
-            return res.status(403).json({ message: "Ask your organization admin to change your birth date" });
           }
           if (!userIsSiteAdmin && !isSelf && !(authority && managesWholeAccount(authority))) {
             return res.status(403).json({

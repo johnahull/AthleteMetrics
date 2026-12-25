@@ -26,7 +26,7 @@ import { storage } from '../storage';
  * A parent email on file is locked for its owner unless the birth date shows an adult: only an organization admin or
  * site admin may change or clear it. An unknown or unreadable birth date counts as a minor.
  */
-export function isParentEmailLocked(user: { parentEmail?: string | null; birthDate?: string | null }): boolean {
+function isParentEmailLocked(user: { parentEmail?: string | null; birthDate?: string | null }): boolean {
   if (!user.parentEmail) return false;
   try {
     return !user.birthDate || isMinorAge(user.birthDate);

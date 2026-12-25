@@ -37,8 +37,9 @@ const linkingLimiter = rateLimit({
 
 /**
  * The page a family goes back to after signing in from the schedule (AM-FEAT-038, F2). It travels in the OAuth state, not
- * the session: the session cookie is SameSite=Strict, so the provider's callback arrives without it. Anyone can write the
- * state, so only these pages are followed.
+ * the session: the session cookie is SameSite=Strict, so the provider's callback arrives without it. The first 64
+ * characters of the state are the login CSRF check (requireOAuthState). Only the path after them is unprotected: anyone
+ * can change it, so only these pages are followed.
  */
 const SESSION_PAGE = /^\/my-sessions(\/(schedule|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}))?$/;
 const sessionPage = (raw: unknown) => (typeof raw === 'string' && SESSION_PAGE.test(raw) ? raw : undefined);

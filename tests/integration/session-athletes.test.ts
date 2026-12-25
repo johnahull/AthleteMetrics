@@ -247,6 +247,7 @@ describe('pause and group', () => {
     const list = async (who: any) => request(app).get(`/api/organizations/${orgB}/session-clearance`).set('Cookie', await as(who));
     const res = await list(u.coach);
     expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('private, no-store');
     const byId = Object.fromEntries(res.body.athletes.map((a: any) => [a.athleteId, a.status]));
     expect(byId).toEqual({
       [u.minor.id]: 'paused', [u.adult.id]: 'cleared', [u.nodob.id]: 'needs_age_group', [u.teammate.id]: 'cleared', [u.mixed.id]: 'cleared',

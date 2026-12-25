@@ -10,6 +10,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { requireAuth, type AuthenticatedRequest } from "../middleware";
 import { requireSessionsEnabled } from "../middleware/require-sessions-enabled";
+import { getPgErrorCode } from "../lib/pg-error";
 import { hasOrgRole } from "../permissions/measurement-helpers";
 import {
   cancelSession, createLocation, createSessions, deleteSession, getSession, listLocations, listWeek, locationOrganizationId, retireLocation,
@@ -40,7 +41,8 @@ export const handle = (what: string, handler: (req: AuthenticatedRequest, res: R
     } catch (error) {
       if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid input", errors: error.issues });
       if (error instanceof SessionRuleError) return res.status(error.status).json({ message: error.message, code: error.code, ...error.details });
-      console.error(`${what} error:`, error);
+      // Not the error itself: the message of a database error holds the query parameters
+      console.error(`${what} error:`, getPgErrorCode(error) ?? (error instanceof Error ? error.name : "unknown error"));
       res.status(500).json({ message: `An error occurred while ${what}` });
     }
   };

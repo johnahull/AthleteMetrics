@@ -119,7 +119,7 @@ export function registerSessionAthleteRoutes(app: Express) {
     try {
       const { organizationId } = req.params;
       if (!(await hasOrgRole(req.session.user!, organizationId, "coach"))) return res.status(404).json(NOT_FOUND);
-      res.json({ athletes: await listClearance(organizationId) });
+      res.set("Cache-Control", "private, no-store").json({ athletes: await listClearance(organizationId) });
     } catch (error) {
       sendError(res, error, "loading the athletes' status");
     }
