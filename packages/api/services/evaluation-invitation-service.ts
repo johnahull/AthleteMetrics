@@ -29,6 +29,10 @@ const matchesOf = async (tx: Transaction, { id, organizationId }: RequestRow) =>
 
 export async function inviteFamily(sessionId: string, actorId: string, { relation, payment, newAthlete, ...family }: EvaluationInvitationInput): Promise<void> {
   const token = crypto.randomBytes(32).toString("hex");
+  // Before the invitation is saved: after it, only the email can fail, and then the invitation goes again
+  const slot = await slotOf(sessionId);
+  if (!slot) throw notFound();
+  const { organization } = slot;
   const { session, request } = await db.transaction(async (tx) => {
     const session = await lockSession(tx, sessionId);
     if (!isOpen(session)) throw new SessionRuleError(409, "This session does not take evaluation requests.", "unavailable");
@@ -67,7 +71,6 @@ export async function inviteFamily(sessionId: string, actorId: string, { relatio
     await recordAnswer(tx, session, request.id, "evaluation_invited", actorId);
     return { session, request };
   });
-  const { organization } = await slotOf(sessionId);
   const sent = await send(request.contactEmail!, {
     subject: `Invitation to an evaluation: ${organization}`,
     lines: [

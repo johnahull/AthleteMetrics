@@ -45,6 +45,13 @@ vi.mock('../../packages/api/utils/rate-limit-utils', async (importOriginal) => {
   return { ...actual, shouldSkipRateLimiting: (...args: Parameters<typeof actual.shouldSkipRateLimiting>) => !limits.on && actual.shouldSkipRateLimiting(...args) };
 });
 
+// One test makes the read of the organization fail
+const slots = vi.hoisted(() => ({ fail: false }));
+vi.mock('../../packages/api/services/evaluation-request-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../packages/api/services/evaluation-request-service')>();
+  return { ...actual, slotOf: async (id: string) => { if (slots.fail) throw new Error('down'); return actual.slotOf(id); } };
+});
+
 import { registerRoutes } from '../../packages/api/routes';
 
 const PREFIX = 'evinv_';
@@ -292,6 +299,21 @@ describe('invite', () => {
     const slot = await mkSlot();
     expect((await invite(slot)).body.code).toBe('not_sent');
     expect(await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, slot.id))).toEqual([]);
+  });
+
+  it('keeps nothing when a step around the email fails, so the coach can invite again', async () => {
+    const slot = await mkSlot();
+    const family = { athleteLastName: 'Retry', newAthlete: true };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    slots.fail = true;
+    try {
+      expect((await invite(slot, family)).status).toBe(500);
+    } finally {
+      slots.fail = false;
+      log.mockRestore();
+    }
+    expect(sender).not.toHaveBeenCalled();
+    expect((await invite(slot, family)).status).toBe(201);
   });
 
   it('with nothing to pay, asks first when a member may be the same athlete: accepting makes a new one', async () => {
