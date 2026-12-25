@@ -23,7 +23,7 @@ import {
 } from "@shared/legal-acceptance";
 import { db } from "../db";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { isUnder13, isMinorAge } from "@shared/coppa-utils";
+import { isUnder13, isMinorAge, isOwnBirthDateLocked, isUnderAgeOrUnknownDob, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { coppaService } from "../services/coppa-service";
 import { AuthService } from "../services/auth-service";
 import crypto from "crypto";
@@ -1065,9 +1065,6 @@ export function registerInvitationRoutes(app: Express) {
         effectiveBirthDate = String(invitation.birthDate);
       }
       const acceptingUser = account?.user; // same choice acceptInvitation makes
-      if (acceptingUser?.birthDate) {
-        effectiveBirthDate = String(acceptingUser.birthDate);
-      }
 
       // Consent revocation must be resolved through support/org channels, and
       // it must be checked BEFORE acceptInvitation so the token is not
@@ -1076,6 +1073,25 @@ export function registerInvitationRoutes(app: Express) {
         return res.status(403).json({
           message: "Parental consent for this account was revoked. Please contact your organization or support to re-initiate consent."
         });
+      }
+
+      if (acceptingUser?.birthDate) {
+        effectiveBirthDate = String(acceptingUser.birthDate);
+      } else if (effectiveBirthDate
+        && !(invitation.role === 'athlete' && invitation.birthDate && invitation.invitedBy !== acceptingUser?.id)
+        && isOwnBirthDateLocked({
+          birthYear: acceptingUser?.birthYear,
+          isMinor: acceptingUser?.isMinor ?? null,
+          coppaStatus: acceptingUser?.coppaStatus ?? null,
+          parentEmail: acceptingUser?.parentEmail || (invitation.role === 'athlete' ? invitation.parentEmail : null),
+        }, effectiveBirthDate)) {
+        // Contradicts a minor's birth year, or other evidence of a minor, on the account or the invitation. A date
+        // entered by other staff may correct it, one from an invitation the minor sent to themself may not.
+        // ("Under 0" is true only for a date that is not usable.)
+        if (isUnderAgeOrUnknownDob(effectiveBirthDate, 0)) {
+          return res.status(400).json({ message: "Invalid date of birth." });
+        }
+        return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
       }
 
       // Parent email: the form value wins (fresher), falling back to the

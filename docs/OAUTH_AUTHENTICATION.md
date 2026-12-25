@@ -51,7 +51,7 @@ AthleteMetrics now supports **Google and Apple OAuth authentication** as an alte
 - **Migration 0022**: SQL migration for OAuth support
 
 #### Security
-- **CSRF Protection**: Passport.js state parameter
+- **CSRF Protection**: OAuth state bound to the browser by a signed cookie
 - **Email Verification**: Prevents account takeover via email confirmation
 - **Token Expiry**: 1-hour window for account linking
 - **Rate Limiting**: Prevents brute force OAuth attempts
@@ -483,15 +483,28 @@ const oauthLimiter = rateLimit({
 
 ### 3. CSRF Protection
 
-**Threat**: Cross-site request forgery during OAuth flow
+**Threat**: Login CSRF. An attacker sends a victim to a callback URL that holds the attacker's own authorization code. The victim is signed in to the attacker's account and enters their data there.
 
-**Mitigation**: Passport.js automatically includes `state` parameter
+**Mitigation**: A callback is accepted only in the browser that started the sign-in. Passport does not check this in our configuration; `packages/api/auth/oauth-state.ts` does, before Passport uses the code.
 
 **How it works**:
-1. Generate random state value before redirect
-2. Store in session
-3. Verify state matches on callback
-4. Reject if state is missing or mismatched
+1. `GET /api/auth/google` or `/apple` creates a random 32-byte state, sends it to the provider and stores it in a cookie of its own (`__Host-oauth_state_google`, `__Host-oauth_state_apple`)
+2. The cookie is `HttpOnly`, expires after 10 minutes and is signed with `SESSION_SECRET` for that provider; the server checks the expiry and the signature too
+3. The callback compares the returned `state` with the cookie and clears the cookie
+4. If the cookie or the state is missing, expired, altered or different, the callback redirects to `/login?error=oauth_failed`. The code is not exchanged, so there is no session, no new account and no account-linking email
+
+**Why not the session**: the session cookie is `SameSite=Strict`, so the browser does not send it when the provider returns the user.
+
+| Provider | Callback | State cookie |
+|----------|----------|--------------|
+| Google | Top-level `GET` | `SameSite=Lax`, `Secure` when `APP_URL` is https (without the `__Host-` prefix on http) |
+| Apple | Cross-site `POST` | `SameSite=None; Secure` always |
+
+**Account linking**: linking starts inside the callback, so it is covered by the same check. The emailed link (`/api/auth/link-account/:token`) needs no state: the token proves access to the mailbox, the link may be opened on another device, and it does not sign anyone in.
+
+**Service worker**: `packages/web/src/sw.ts` never caches `/api/auth/google*` and `/api/auth/apple*`. A cached start redirect would carry an old state, and the callback would be refused.
+
+**Limits**: the sign-in must start on the host in `APP_URL`, because the cookie belongs to one host. If a user starts two sign-ins with the same provider in two tabs, only the last one completes.
 
 ### 4. URL Sanitization
 
@@ -578,7 +591,7 @@ Handles Google OAuth callback
 
 **Query Parameters**:
 - `code`: Authorization code from Google
-- `state`: CSRF protection token
+- `state`: CSRF protection token, must match the state cookie
 
 **Success Response**: Redirect to dashboard with session established
 
@@ -593,7 +606,7 @@ Handles Apple Sign In callback
 
 **Body Parameters**:
 - `code`: Authorization code from Apple
-- `state`: CSRF protection token
+- `state`: CSRF protection token, must match the state cookie
 - `user`: User info (first time only)
 
 **Success Response**: Redirect to dashboard with session established

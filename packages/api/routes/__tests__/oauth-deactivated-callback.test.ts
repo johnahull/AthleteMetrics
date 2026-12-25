@@ -23,6 +23,11 @@ vi.mock('passport', () => ({
 vi.mock('../../auth/passport-config', () => ({
   isOAuthEnabled: () => ({ googleEnabled: true, appleEnabled: true, anyEnabled: true }),
 }));
+// The state check has its own tests in oauth-login-csrf.test.ts
+vi.mock('../../auth/oauth-state', () => ({
+  issueOAuthState: () => 'state',
+  requireOAuthState: () => (_req: any, _res: any, next: any) => next(),
+}));
 vi.mock('../../services/oauth-service', () => ({
   OAuthService: vi.fn().mockImplementation(() => ({ getUserById: mocks.getUserById })),
 }));

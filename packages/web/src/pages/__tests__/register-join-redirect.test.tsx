@@ -1,29 +1,28 @@
 /**
- * /join/:code sends logged-out users to /register?redirect=/join/CODE. After a successful
- * signup (the API already opened a session) the page must request membership in that org.
+ * /join/:code sends logged-out users to /register?redirect=/join/CODE. The page sends the code with the
+ * registration; the server creates the membership request and its answer is shown (also to an under-13 user,
+ * who gets no session).
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import Register from '../register';
-import { joinOrganizationByCode } from '@/lib/join-by-code';
+import { getPendingJoinCode, savePendingJoinCode } from '@/lib/pending-join-code';
 
 vi.mock('wouter', () => ({ useLocation: () => ['/register', vi.fn()] }));
 vi.mock('@/components/auth/oauth-buttons', () => ({ OAuthButtons: () => null }));
-vi.mock('@/lib/join-by-code', () => ({ joinOrganizationByCode: vi.fn() }));
 
-const joinMock = vi.mocked(joinOrganizationByCode);
+const fetchMock = vi.fn();
 
+/** Registers and returns the body sent to /api/auth/register */
 async function registerWith(search: string, registerResponse: object = { success: true }) {
   vi.stubGlobal('location', { search, origin: 'http://localhost', pathname: '/register' });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (url: string) => {
-      if (url.startsWith('/api/auth/check-')) return { ok: true, json: async () => ({ available: true }) };
-      return { ok: true, json: async () => registerResponse };
-    }),
-  );
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url.startsWith('/api/auth/check-')) return { ok: true, json: async () => ({ available: true }) };
+    return { ok: true, json: async () => registerResponse };
+  });
+  vi.stubGlobal('fetch', fetchMock);
   render(<Register />);
   const type = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -38,63 +37,103 @@ async function registerWith(search: string, registerResponse: object = { success
   // let the debounced availability checks resolve
   await waitFor(() => expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled(), { timeout: 3000 });
   fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/auth/register', expect.anything()));
+  const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/register')!;
+  return JSON.parse(call[1].body);
 }
 
 describe('Register page — join link signup', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-    joinMock.mockReset();
+    fetchMock.mockReset();
   });
 
-  it('requests membership for the code in ?redirect and says the user joined', async () => {
-    joinMock.mockResolvedValue({ status: 'approved', organizationName: 'Big Time Athletes' });
-    await registerWith('?redirect=/join/JOINBTA');
+  const pending = { status: 'pending', organizationName: 'Big Time Athletes' };
+
+  it('sends the code from ?redirect with the registration and makes no second call', async () => {
+    savePendingJoinCode('JOINBTA');
+    const body = await registerWith('?redirect=/join/JOINBTA', { success: true, join: { ...pending, status: 'approved' } });
+    expect(body.joinCode).toBe('JOINBTA');
     expect(await screen.findByText(/you've joined big time athletes/i)).toBeInTheDocument();
-    expect(joinMock).toHaveBeenCalledWith('JOINBTA');
+    const urls = fetchMock.mock.calls.map(([url]) => url as string).filter((url) => !url.startsWith('/api/auth/check-'));
+    expect(urls).toEqual(['/api/auth/register']);
+    expect(getPendingJoinCode()).toBeNull(); // used: the next sign-in must not ask again
   });
 
   it('says the request is pending when the org needs approval', async () => {
-    joinMock.mockResolvedValue({ status: 'pending', organizationName: 'Big Time Athletes' });
-    await registerWith('?redirect=/join/JOINBTA');
+    await registerWith('?redirect=/join/JOINBTA', { success: true, join: pending });
     expect(await screen.findByText(/request to join big time athletes was submitted/i)).toBeInTheDocument();
   });
 
   it('tells the user they will be added once their email is verified', async () => {
-    joinMock.mockResolvedValue({
-      status: 'pending',
-      organizationName: 'Big Time Athletes',
-      awaitingEmailVerification: true,
-    });
-    await registerWith('?redirect=/join/JOINBTA');
+    await registerWith('?redirect=/join/JOINBTA', { success: true, join: { ...pending, awaitingEmailVerification: true } });
     expect(
       await screen.findByText(/verify your email and you'll be added to big time athletes automatically/i),
     ).toBeInTheDocument();
   });
 
   it('keeps the new account and links back to the join page when joining fails', async () => {
-    joinMock.mockRejectedValue(new Error('Organization does not accept membership requests'));
-    await registerWith('?redirect=/join/JOINBTA');
+    await registerWith('?redirect=/join/JOINBTA', {
+      success: true, join: { error: 'Organization does not accept membership requests' },
+    });
     expect(await screen.findByText(/check your email/i)).toBeInTheDocument();
     expect(await screen.findByText(/does not accept membership requests/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /try joining again/i })).toHaveAttribute('href', '/join/JOINBTA');
   });
 
-  it('does not try to join without a join redirect', async () => {
-    await registerWith('');
-    expect(await screen.findByText(/check your email/i)).toBeInTheDocument();
-    expect(joinMock).not.toHaveBeenCalled();
+  it('does not stay silent when the server returns no join result for a code', async () => {
+    await registerWith('?redirect=/join/JOINBTA');
+    expect(await screen.findByText(/could not join the organization/i)).toBeInTheDocument();
   });
 
-  it('does not try to join for an unsafe redirect', async () => {
-    await registerWith('?redirect=//evil.com/join/JOINBTA');
-    expect(await screen.findByText(/check your email/i)).toBeInTheDocument();
-    expect(joinMock).not.toHaveBeenCalled();
-  });
+  it.each([['no redirect', ''], ['an unsafe redirect', '?redirect=//evil.com/join/JOINBTA']])(
+    'sends no code for %s',
+    async (_label, search) => {
+      const body = await registerWith(search);
+      expect(body).not.toHaveProperty('joinCode');
+      expect(await screen.findByText(/check your email/i)).toBeInTheDocument();
+      expect(screen.queryByText(/could not join/i)).not.toBeInTheDocument();
+    },
+  );
 
-  it('does not join when the account awaits parental consent (no session)', async () => {
-    await registerWith('?redirect=/join/JOINBTA', { success: true, requiresParentalConsent: true });
+  it('the consent-sent screen says the request waits for the parent', async () => {
+    await registerWith('?redirect=/join/JOINBTA', {
+      success: true, requiresParentalConsent: true, join: { ...pending, awaitingParentalConsent: true },
+    });
     expect(await screen.findByText('Consent Email Sent')).toBeInTheDocument();
-    expect(joinMock).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/request to join big time athletes is saved.*once a parent or guardian approves/i),
+    ).toBeInTheDocument();
+  });
+
+  it('the consent-sent screen shows a join failure without a link (the child cannot sign in yet)', async () => {
+    await registerWith('?redirect=/join/JOINBTA', {
+      success: true, requiresParentalConsent: true, join: { error: 'Organization not found or join code is invalid' },
+    });
+    expect(await screen.findByText('Consent Email Sent')).toBeInTheDocument();
+    expect(screen.getByText(/join code is invalid/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /try joining again/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('Register page — "Sign in" link', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const signInHref = (search: string) => {
+    vi.stubGlobal('location', { search, origin: 'http://localhost', pathname: '/register' });
+    render(<Register />);
+    return screen.getByRole('link', { name: 'Sign in' }).getAttribute('href');
+  };
+
+  it('keeps the join link', () => {
+    expect(signInHref('?redirect=/join/JOINBTA')).toBe('/login?redirect=/join/JOINBTA');
+  });
+
+  it('is plain /login without one', () => {
+    expect(signInHref('')).toBe('/login');
   });
 });

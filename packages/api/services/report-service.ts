@@ -54,7 +54,7 @@ import type { ReportTrends, ReportDistributions, TeamReportTrends, TeamReportDis
 import type { ReportFvProfile } from '@shared/report-fv-types';
 import type { FlyRunMeasurement, SprintRunMeasurement } from '@shared/report-sprint-runs-types';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { isMinorAge, wasUnder13At } from '@shared/coppa-utils';
+import { wasUnder13At } from '@shared/coppa-utils';
 import type { MeasurementFormat } from '@shared/duration-format';
 
 interface TimeframeConfig {
@@ -1483,7 +1483,7 @@ export class ReportService extends BaseService {
     // COPPA: detect minor athlete data at snapshot creation time.
     // IMPORTANT: use isMinor field (set at registration based on birthDate) —
     // NOT current age — because we need age-at-collection, not current age.
-    // This flag is immutable after snapshot creation.
+    // containsMinorData is immutable; consent withdrawal can later set publicAccessRestricted.
     let containsMinorData = false;
     if (report.reportType === 'eval') {
       containsMinorData = await isEvalSnapshotRestricted(
@@ -1519,16 +1519,6 @@ export class ReportService extends BaseService {
         console.error('[COPPA] Failed to check minor data in snapshot:', err);
         containsMinorData = true;
       }
-    }
-
-    // AM-FEAT-035: a link open without sign-in carries videos only of a known adult. isMinor alone is not enough:
-    // coach-created athletes never get it set, so check the birth date and fail closed when there is none.
-    if ((snapshotData as { runMedia?: unknown }).runMedia && !containsMinorData) {
-      const [athlete] = await db
-        .select({ birthDate: users.birthDate })
-        .from(users)
-        .where(eq(users.id, (report.config as { athleteId: string }).athleteId));
-      if (!athlete?.birthDate || isMinorAge(athlete.birthDate)) delete (snapshotData as { runMedia?: unknown }).runMedia;
     }
 
     // Create snapshot
