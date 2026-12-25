@@ -50,7 +50,7 @@ const ROLE_LABELS: Record<string, string> = {
 export default function JoinOrganization() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { user, isLoading: authLoading, userOrganizations } = useAuth();
+  const { user, isLoading: authLoading, userOrganizations, refetchOrganizations } = useAuth();
   const queryClient = useQueryClient();
 
   // Helper to check if user is already a member of an organization
@@ -132,6 +132,8 @@ export default function JoinOrganization() {
         description: data.message,
       });
       if (data.request.status === 'approved') {
+        // Memberships are held in the auth context; without this the new organization shows only after a reload
+        refetchOrganizations();
         // Redirect to dashboard after auto-approval
         setLocation('/');
       } else {
