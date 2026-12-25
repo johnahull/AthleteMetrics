@@ -12,7 +12,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, flags: [], ...over });
+const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, flags: [], canMarkWaiver: true, ...over });
 const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
   session: {
     id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
@@ -119,14 +119,39 @@ describe("Session roster", () => {
       waiverRequired: false, checkInOpen: false,
       athletes: [athlete({ flags: ["no_waiver"] }), athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray" })],
     }));
-    await userEvent.click(within(await row("Ana Lee")).getByRole("checkbox", { name: "Signed waiver on file (by a parent if under 18) Ana Lee" }));
+    const box = within(await row("Ana Lee")).getByRole("checkbox", { name: "Signed waiver on file (by a parent if under 18 when signed) Ana Lee" });
+    expect(box).toHaveAccessibleDescription("Current waiver: version 2");
+    await userEvent.click(box);
     expect(api.put).toHaveBeenCalledWith("/organizations/o1/athletes/a1/waiver", { onFile: true, waiverVersion: 2 });
     expect(within(await row("Ben Ray")).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("names the athlete after a tick, also when the tick is gone by then", async () => {
+    renderPage(roster({ athletes: [athlete({ flags: ["no_waiver"] })] }));
+    api.put.mockImplementation(async () => { api.get.mockResolvedValue(roster()); });
+    await userEvent.click(within(await row("Ana Lee")).getByRole("checkbox"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Waiver of Ana Lee marked on file" }));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("says why a tick is refused, also when the tick is gone by then", async () => {
+    renderPage(roster({ athletes: [athlete({ flags: ["no_waiver"] })] }));
+    api.put.mockImplementation(async () => { api.get.mockResolvedValue(roster()); throw new Error("The current waiver is version 3."); });
+    await userEvent.click(within(await row("Ana Lee")).getByRole("checkbox"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Waiver not saved", description: "The current waiver is version 3.", variant: "destructive" }));
   });
 
   it("offers no tick for an athlete who left the organization", async () => {
     renderPage(roster({ athletes: [athlete({ flags: ["no_waiver", "not_a_member"] })] }));
     expect(within(await row("Ana Lee")).queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText(/another coach or admin/i)).toBeNull();
+  });
+
+  it("says who can mark the viewer's own waiver when the server would refuse it", async () => {
+    renderPage(roster({ athletes: [athlete({ flags: ["no_waiver"], canMarkWaiver: false }), athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", canMarkWaiver: false })] }));
+    expect(within(await row("Ana Lee")).queryByRole("checkbox")).toBeNull();
+    expect(await row("Ana Lee")).toHaveTextContent("Another coach or admin must change your status, age group and waiver.");
+    expect(await row("Ben Ray")).not.toHaveTextContent("Another coach or admin");
   });
 
   it("a missing waiver does not stop check-in when none is required", async () => {

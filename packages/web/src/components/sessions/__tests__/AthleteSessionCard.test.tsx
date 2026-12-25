@@ -30,7 +30,7 @@ const renderCard = (...organizations: SessionAthleteView[]) => {
 const click = (name: RegExp | string, scope = screen as Pick<typeof screen, "getByRole">) => fireEvent.click(scope.getByRole("button", { name }));
 const type = (label: RegExp | string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-const waiverBox = () => screen.getByRole("checkbox", { name: "Signed waiver on file (by a parent if under 18)" });
+const waiverBox = () => screen.getByRole("checkbox", { name: "Signed waiver on file (by a parent if under 18 when signed)" });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -119,6 +119,7 @@ describe("waiver", () => {
     renderCard(org());
     await screen.findByText("Cleared");
     expect(waiverBox()).not.toBeChecked();
+    expect(waiverBox()).toHaveAccessibleDescription("Current waiver: version 3");
     fireEvent.click(waiverBox());
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(URL, { onFile: true, waiverVersion: 3 }));
   });

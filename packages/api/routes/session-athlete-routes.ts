@@ -26,10 +26,10 @@ import { hasOrgRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { organizations } from "@shared/schema";
-import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverSchema, type SessionAthleteView } from "@shared/session-athletes";
+import { safetyInfoSchema, sessionStatusSchema, waiverSchema, type SessionAthleteView } from "@shared/session-athletes";
 import {
   AthleteGoneError, ConsentRevokedError, InvalidChangeError, StaleSafetyInfoError, StaleWaiverVersionError, getCoachView,
-  getSafetyInfo, getSessionAthlete, isConsentRevoked, listClearance,
+  getSafetyInfo, getSessionAthlete, isConsentRevoked, listClearance, mayWriteAbout,
   saveSafetyInfo, setWaiver, updateSessionStatus, type SessionAthlete,
 } from "../services/session-athlete-service";
 
@@ -46,10 +46,7 @@ async function rightsOver(athlete: SessionAthlete, user: { id: string; isSiteAdm
   const coach = staff || isSiteAdmin(user);
   const editor = staff || !!(await linkedChildAmong(user, [athlete.id]));
   const self = user.id === athlete.id;
-  // A coach or admin can be a minor too: about themself they write nothing until they are known to be an adult. Without a
-  // date of birth someone else sets their group.
-  // Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
-  const mayWrite = !self || isAdultOn(athlete, todayIn("UTC"));
+  const mayWrite = mayWriteAbout(athlete, user.id);
   return {
     coach,
     writeCoach: coach && mayWrite,
@@ -76,7 +73,7 @@ function sendError(res: Response, error: unknown, what: string) {
     return res.status(403).json({ message: "Parental consent was revoked or denied, so this information cannot be changed" });
   }
   if (error instanceof StaleWaiverVersionError) {
-    return res.status(409).json({ code: "stale", message: "The waiver has a new version. Check that the signed copy is the new one, then tick again." });
+    return res.status(409).json({ code: "stale", message: `The current waiver is version ${error.currentVersion}. Check that the signed copy is version ${error.currentVersion}, then tick again.` });
   }
   if (error instanceof StaleSafetyInfoError) {
     return res.status(409).json({ code: "stale", message: "Someone else changed this information. Close this window to see their changes, then make yours again." });

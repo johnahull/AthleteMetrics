@@ -7,7 +7,10 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useSessionAthleteMutations } from "@/lib/session-athletes-api";
 
-/** "Signed waiver on file" as one tick; unticking asks first. With a name in a list of athletes, for screen readers. */
+/** Shown to a coach or admin about themself when the server refuses their changes */
+export const ASK_ANOTHER_COACH = "Another coach or admin must change your status, age group and waiver.";
+
+/** "Signed waiver on file" as one tick; unticking asks first. With a name in a list of athletes, where a tick only marks: for screen readers and the toast. */
 export function WaiverTick({ organizationId, athleteId, version, onFile, disabled, name }: {
   organizationId: string; athleteId: string; version: number; onFile: boolean; disabled?: boolean; name?: string;
 }) {
@@ -15,9 +18,15 @@ export function WaiverTick({ organizationId, athleteId, version, onFile, disable
   const { toast } = useToast();
   const { setWaiver } = useSessionAthleteMutations(organizationId, athleteId);
   const { confirm, ConfirmationComponent } = useConfirmation();
-  const save = (next: boolean) => setWaiver.mutate({ onFile: next, waiverVersion: version }, {
-    onError: (error) => toast({ title: "Waiver not saved", description: error.message, variant: "destructive" }),
-  });
+  // Awaited, not mutate callbacks: those are skipped if the refreshed roster has removed this tick first
+  const save = async (next: boolean) => {
+    try {
+      await setWaiver.mutateAsync({ onFile: next, waiverVersion: version });
+      if (name) toast({ title: `Waiver of ${name} marked on file` });
+    } catch (error) {
+      toast({ title: "Waiver not saved", description: (error as Error).message, variant: "destructive" });
+    }
+  };
   const askRemove = () => confirm({
     title: "Remove the waiver?",
     description: "It no longer counts as on file. Your name and the date are kept in the history.",
@@ -30,14 +39,18 @@ export function WaiverTick({ organizationId, athleteId, version, onFile, disable
       <div className="flex min-h-11 items-center gap-3">
         <Checkbox
           id={id}
+          aria-describedby={`${id}-version`}
           className="h-5 w-5"
           checked={setWaiver.isPending ? setWaiver.variables.onFile : onFile}
           disabled={disabled || setWaiver.isPending}
           onCheckedChange={(next) => (next === true ? save(true) : askRemove())}
         />
-        <Label htmlFor={id} className="py-2 leading-normal">
-          Signed waiver on file (by a parent if under 18){name && <span className="sr-only"> {name}</span>}
-        </Label>
+        <div className="py-2">
+          <Label htmlFor={id} className="leading-normal">
+            Signed waiver on file (by a parent if under 18 when signed){name && <span className="sr-only"> {name}</span>}
+          </Label>
+          <p id={`${id}-version`} className="text-sm text-muted-foreground">Current waiver: version {version}</p>
+        </div>
       </div>
       {ConfirmationComponent}
     </>

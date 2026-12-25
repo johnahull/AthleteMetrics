@@ -63,8 +63,9 @@ test('a coach pauses an athlete, ticks and unticks the waiver, and enters safety
     await expect(card.getByText('Cleared', { exact: true })).toBeVisible();
 
     const dialog = page.getByRole('dialog');
-    const waiver = card.getByRole('checkbox', { name: 'Signed waiver on file (by a parent if under 18)' });
+    const waiver = card.getByRole('checkbox', { name: 'Signed waiver on file (by a parent if under 18 when signed)' });
     await expect(waiver).not.toBeChecked();
+    await expect(card.getByText(/^Current waiver: version \d+$/)).toBeVisible();
     await waiver.click();
     await expect(card.getByText(/^Marked by Casey Coach on /)).toBeVisible();
     await page.reload();

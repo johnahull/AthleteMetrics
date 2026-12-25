@@ -147,6 +147,8 @@ describe('access', () => {
   it('401 when signed out', async () => {
     expect((await request(app).get(`/api/athletes/${u.minor.id}/session-info`)).status).toBe(401);
     expect((await request(app).put(url(orgB, u.minor.id, 'safety-info')).send(SAFETY)).status).toBe(401);
+    expect((await request(app).put(url(orgB, u.minor.id, 'waiver')).send({ onFile: true, waiverVersion: 1 })).status).toBe(401);
+    expect(await waiversOf(u.minor)).toEqual([]);
   });
 
   it.each(NOBODY)('404 for %s on every route, and nothing is written', async (tag) => {
@@ -344,6 +346,7 @@ describe('waiver on file', () => {
     for (const version of [1, 3]) {
       const res = await tick(u.coach, u.minor, version);
       expect([res.status, res.body.code]).toEqual([409, 'stale']);
+      expect(res.body.message).toContain('version 2');
     }
     expect(await waiversOf(u.minor)).toEqual([]);
     await tick(u.coach, u.minor, 2);
@@ -598,6 +601,7 @@ describe('Sessions settings or the organization change while a request is under 
 
   it.each([
     ['everyone must sign a new version', { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 }, 409],
+    ['a new version, the old one still counts', { waiverCurrentVersion: 2 }, 409],
     ['Sessions is turned off', { sessionsEnabled: false, timeZone: null }, 404],
   ])('a waiver tick is checked again: %s', async (_, change, status) => {
     await as(u.coach);
@@ -609,6 +613,21 @@ describe('Sessions settings or the organization change while a request is under 
     });
     expect((await response).status).toBe(status);
     expect(await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, u.minor.id))).toEqual([]);
+  });
+
+  it('a tick and publishing a version at once: the tick is saved for the version it showed, or refused', async () => {
+    await as(u.orgadmin);
+    for (let version = 1; version <= 5; version++) {
+      const [ticked, published] = await Promise.all([
+        tick(u.coach, u.minor, version),
+        request(app).post(`/api/organizations/${orgB}/session-settings/waiver-versions`).set('Cookie', await as(u.orgadmin))
+          .send({ everyoneMustSignAgain: true, expectedCurrentVersion: version }),
+      ]);
+      expect(published.status, JSON.stringify(published.body)).toBeLessThan(300);
+      expect([200, 409]).toContain(ticked.status);
+      expect((await waiversOf(u.minor)).filter((r) => r.waiverVersion === version)).toHaveLength(ticked.status === 200 ? 1 : 0);
+      expect((await view(u.coach, u.minor)).coach.waiver).toMatchObject({ currentVersion: version + 1, onFile: false });
+    }
   });
 
   // Reading the parent link comes after the first checks, so locking that table holds the request between them

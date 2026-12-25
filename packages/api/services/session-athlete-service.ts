@@ -23,11 +23,21 @@ export class InvalidChangeError extends Error {}
 /** The caller edited values that have changed since; nothing is written */
 export class StaleSafetyInfoError extends Error {}
 /** A tick from a page that shows another waiver version than the current one */
-export class StaleWaiverVersionError extends Error {}
+export class StaleWaiverVersionError extends Error {
+  constructor(readonly currentVersion: number) { super(); }
+}
 /** The athlete was deleted or left the organization, or Sessions was turned off */
 export class AthleteGoneError extends Error {}
 /** Parental consent was revoked or denied */
 export class ConsentRevokedError extends Error {}
+
+/**
+ * A coach or admin can be a minor too: about themself they write nothing until they are known to be an adult. Without a
+ * date of birth someone else sets their group.
+ * Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
+ */
+export const mayWriteAbout = (athlete: AgeFacts & { id: string }, userId: string): boolean =>
+  userId !== athlete.id || isAdultOn(athlete, todayIn("UTC"));
 
 /** One row per role: a person can hold two in one organization until the role repair */
 const athleteMembers = (executor: typeof db | Tx = db) => executor.select({
@@ -203,7 +213,7 @@ export async function setWaiver(member: SessionAthlete, { onFile, waiverVersion 
       }
       return;
     }
-    if (waiverVersion !== settings.waiverCurrentVersion) throw new StaleWaiverVersionError();
+    if (waiverVersion !== settings.waiverCurrentVersion) throw new StaleWaiverVersionError(settings.waiverCurrentVersion);
     const age = { id: athlete.id, birthDate: athlete.birthDate, coachSetGroup };
     if ((await waiversOnFile(tx, athlete.organizationId, [age])).has(athlete.id)) return;
     const today = todayIn(settings.timeZone!); // Sessions cannot be on without a time zone (session_settings_enabled_needs_time_zone)

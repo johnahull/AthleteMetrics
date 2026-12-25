@@ -56,7 +56,7 @@ export const sessionStatusSchema = z.object({
   coachSetGroup: z.enum(sessionAgeGroupEnum).nullable().optional(),
 }).strict().refine((v) => v.paused !== undefined || v.coachSetGroup !== undefined, "Nothing to update");
 
-/** One tick: whoever sets it confirms that the signed copy exists, from a parent or guardian if the athlete is under 18 (A3) */
+/** One tick: whoever sets it confirms that the signed copy exists, from a parent or guardian if the athlete was under 18 when it was signed (A3) */
 export const waiverSchema = z.object({
   onFile: z.boolean(),
   /** The version the page shows; a tick for another one than the current is refused */

@@ -8,12 +8,12 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { athleteSafetyInfo, sessionBookings, sessionLocations, trainingSessions, users } from "@shared/schema";
 import { attendanceOutcome, bookingBlock, checkInOpensAt, type AttendanceEntry, type RosterFlag, type SessionRoster } from "@shared/session-bookings";
-import { getSessionAthlete, settingsOf, waiversOnFile } from "./session-athlete-service";
+import { getSessionAthlete, mayWriteAbout, settingsOf, waiversOnFile } from "./session-athlete-service";
 import { activeBookings } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { getSession } from "./training-session-service";
 
-export async function getRoster(sessionId: string): Promise<SessionRoster> {
+export async function getRoster(sessionId: string, viewerId: string): Promise<SessionRoster> {
   const session = await getSession(sessionId);
   const { organizationId } = session;
   const [row] = await db.select().from(trainingSessions).where(eq(trainingSessions.id, sessionId));
@@ -43,7 +43,7 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
       ];
       return {
         bookingId: b.bookingId, athleteId: b.id, name: b.name, checkedInAt: b.checkedInAt?.toISOString() ?? null,
-        flags: flags.filter((flag): flag is RosterFlag => !!flag),
+        flags: flags.filter((flag): flag is RosterFlag => !!flag), canMarkWaiver: member && mayWriteAbout(b, viewerId),
       };
     }),
   };

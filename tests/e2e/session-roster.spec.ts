@@ -96,7 +96,9 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await expect(row('Ana')).toContainText('No waiver');
     await expect(row('Ana')).toContainText('No emergency contact');
     await expect(page.getByRole('button', { name: `Waiver needed for ${name('Ana')}` })).toBeVisible();
+    await expect(row('Ana')).toContainText(/Current waiver: version \d+/);
     await row('Ana').getByRole('checkbox', { name: /Signed waiver on file/ }).click();
+    await expect(page.getByText(`Waiver of ${name('Ana')} marked on file`, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: `Check in ${name('Ana')}` })).toBeVisible();
     await page.getByRole('button', { name: `Open card of ${name('Ana')}` }).click();
     const card = page.getByRole('dialog').filter({ hasText: 'Tap a phone number to call.' });
