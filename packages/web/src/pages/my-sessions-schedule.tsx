@@ -8,7 +8,7 @@ import { useFamilySchedule } from "@/lib/family-sessions-api";
 import { clock, day, zoneNote } from "@/lib/session-format";
 
 export const AVAILABILITY: Record<SessionAvailability, string> = {
-  open: "Open", full: "Full", coach_placement: "Coach placement", started: "Started", cancelled: "Cancelled",
+  open: "Open", full: "Full", coach_placement: "Coach placement", request: "By request", unavailable: "Unavailable", started: "Started", cancelled: "Cancelled",
 };
 const FIRST = 30;
 
@@ -30,7 +30,7 @@ function SessionRow({ session: s, athletes, organizationName }: { session: Famil
       {s.focus && <p className="break-words text-sm">{s.focus}</p>}
       <p className="break-words text-sm text-muted-foreground">{organizationName && `${organizationName} · `}{s.area}</p>
       <div className="flex flex-wrap gap-1 pt-1">
-        <Badge variant={s.availability === "cancelled" ? "destructive" : s.availability === "full" ? "secondary" : "outline"}>{AVAILABILITY[s.availability]}</Badge>
+        <Badge variant={s.availability === "cancelled" ? "destructive" : s.availability === "full" || s.availability === "unavailable" ? "secondary" : "outline"}>{AVAILABILITY[s.availability]}</Badge>
         {booked.length > 0 && <Badge className="whitespace-normal">Booked: {booked.join(", ")}</Badge>}
       </div>
       {refusals(s, name).map((reason) => <p key={reason} className="text-sm text-muted-foreground">{reason}</p>)}

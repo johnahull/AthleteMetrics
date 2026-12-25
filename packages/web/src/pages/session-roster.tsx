@@ -4,6 +4,7 @@ import { ArrowLeft, Check, X } from "lucide-react";
 import type { RosterAthlete, RosterFlag, SessionRoster } from "@shared/session-bookings";
 import { AddAthleteDialog } from "@/components/sessions/AddAthleteDialog";
 import { AthleteCardDialog } from "@/components/sessions/AthleteCardDialog";
+import { InviteFamilyDialog } from "@/components/sessions/InviteFamilyDialog";
 import { MapLink } from "@/components/sessions/MapLink";
 import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -71,8 +72,9 @@ function Roster({ roster }: { roster: SessionRoster }) {
   const failed = (title: string) => (error: Error) => toast({ title, description: error.message, variant: "destructive" });
 
   // The same rule as the server: a draft and a session that started send none. Check-in opens an hour before the start.
+  const started = Date.parse(roster.checkInOpensAt) + 60 * 60 * 1000 <= Date.now();
   const emailNote = s.status === "draft" ? "This is a draft, so no email is sent now."
-    : Date.parse(roster.checkInOpensAt) + 60 * 60 * 1000 <= Date.now() ? "The session has started, so no email is sent."
+    : started ? "The session has started, so no email is sent."
     : "The family is told by email, if their address is verified.";
 
   const askRemove = (a: RosterAthlete) => confirm({
@@ -110,6 +112,7 @@ function Roster({ roster }: { roster: SessionRoster }) {
           {done && <p className="mb-3 text-sm text-muted-foreground">Attendance is done. Whoever is not checked in counts as not there. You can still correct it.</p>}
           <div className="mb-4 flex flex-wrap gap-2">
             <AddAthleteDialog sessionId={s.id} organizationId={s.organizationId} bookedIds={athletes.map((a) => a.athleteId)} emailNote={emailNote} />
+            {s.bookingMode === "request" && s.status === "published" && !started && <InviteFamilyDialog session={s} />}
             {roster.checkInOpen && (
               <Button variant="outline" className="h-11" disabled={mutations.setDone.isPending} onClick={() => mutations.setDone.mutate(!done, { onError: failed("Attendance not saved") })}>
                 {done ? "Reopen attendance" : "Mark attendance done"}

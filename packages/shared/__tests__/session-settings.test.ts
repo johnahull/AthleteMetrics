@@ -40,6 +40,23 @@ describe("sessionSettingsSchema", () => {
     }
   });
 
+  it.each(["afterRequestUrl", "paymentUrl"])("%s follows the rules of a map link: http(s) only, no user name, stored as the browser reads it", (field) => {
+    expect(parse({ [field]: ' https://example.com/a "b" ' }).data![field as "paymentUrl"]).toBe("https://example.com/a%20%22b%22");
+    expect(parse({ [field]: " " }).data![field as "paymentUrl"]).toBeNull();
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "buy.example.com", "https:example.com", "https://stripe.com@example.com/", `https://example.com/${"a".repeat(2000)}`]) {
+      expect(errorPaths({ [field]: bad }), bad).toContain(field);
+    }
+  });
+
+  it("the evaluation messages are optional, keep their line breaks and hold up to 1000 characters", () => {
+    for (const field of ["messageAfterRequest", "messageAfterApproval"] as const) {
+      expect(parse({ [field]: " One\nTwo " }).data![field]).toBe("One\nTwo");
+      expect(parse({ [field]: "  " }).data![field]).toBeNull();
+      expect(errorPaths({ [field]: "a".repeat(1000) })).toEqual([]);
+      expect(errorPaths({ [field]: "a".repeat(1001) })).toContain(field);
+    }
+  });
+
   it("checks links without URL.canParse, which older phones lack", () => {
     const spy = vi.spyOn(URL, "canParse").mockImplementation(() => { throw new TypeError("URL.canParse is not a function"); });
     expect(errorPaths({ websiteUrl: "https://example.com" })).toEqual([]);

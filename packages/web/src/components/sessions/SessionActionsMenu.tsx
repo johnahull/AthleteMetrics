@@ -27,7 +27,8 @@ export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSe
   const run = (action: Promise<unknown>, done: string, failed: string) =>
     action.then(() => { toast({ title: done }); return true; }, (err: Error) => { toast({ title: failed, description: err.message, variant: "destructive" }); return false; });
 
-  const emailed = s.bookedCount > 0 && s.status === "published"; // families never heard of a draft
+  const emailed = (s.bookedCount > 0 || s.waitingRequests > 0) && s.status === "published"; // families never heard of a draft
+  const requested = s.waitingRequests > 0 && `${s.waitingRequests} ${s.waitingRequests === 1 ? "family" : "families"} requested it. The requests are declined, and the families are told by email. `;
   const booked = s.bookedCount > 0 && `${s.bookedCount} ${s.bookedCount === 1 ? "athlete is" : "athletes are"} booked. ${emailed ? "Families with a verified email address are told by email." : "This is a draft, so no email is sent."} `;
   const confirmCancel = () => {
     setCancelling(false);
@@ -58,13 +59,13 @@ export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSe
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Cancel {s.name} on {day(s.sessionDate, "EEEE, MMMM d")}?</DialogTitle>
-            <DialogDescription>{booked}The session stays in the list as cancelled. This cannot be undone.</DialogDescription>
+            <DialogDescription>{booked}{requested}The session stays in the list as cancelled. This cannot be undone.</DialogDescription>
           </DialogHeader>
           {emailed && (
             <div className="space-y-2">
               <Label htmlFor="cancel-note">Line for the email (optional)</Label>
               <Input id="cancel-note" value={note} maxLength={SESSION_CANCEL_NOTE_MAX} onChange={(e) => setNote(e.target.value)} aria-describedby="cancel-note-help" autoComplete="off" />
-              <p id="cancel-note-help" className="text-sm text-muted-foreground">Logistics only, such as the reason. Every booked family reads it: no names and nothing about health.</p>
+              <p id="cancel-note-help" className="text-sm text-muted-foreground">Logistics only, such as the reason. Every family reads it: no names and nothing about health.</p>
             </div>
           )}
           <DialogFooter>

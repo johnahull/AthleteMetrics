@@ -2,7 +2,7 @@ import { z } from "zod";
 import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 import { sessionAgeGroupEnum, sessionBookingModeEnum, trainingSessionStatusEnum } from "./schema/enums";
-import { SESSION_URL_MAX, isHttpUrl, optionalText } from "./session-settings";
+import { emailLink, optionalText } from "./session-settings";
 
 /** Coach sessions and saved locations (AM-FEAT-038). The same schemas validate the web form and the API. */
 
@@ -20,19 +20,10 @@ const localTime = (message: string) => z.string().regex(/^([01]\d|2[0-3]):[0-5]\
 /** A local calendar date, YYYY-MM-DD */
 export const sessionDateSchema = z.string().regex(/^20\d\d-\d\d-\d\d$/, "Choose a date").refine(isRealDate, "Choose a date");
 
-/** Not with a user name: "https://google.com@example.com" opens example.com */
-const isMapUrl = (value: string) => {
-  if (!isHttpUrl(value)) return false;
-  const { username, password } = new URL(value);
-  return !username && !password;
-};
-
 export const sessionLocationSchema = z.object({
   publicArea: requiredText(SESSION_AREA_MAX, "Enter the public area"),
   address: optionalText(SESSION_ADDRESS_MAX),
-  // Stored as the browser reads it: no spaces or quotes in an email
-  mapUrl: optionalText(SESSION_URL_MAX, isMapUrl, "Paste the full link. It starts with https://")
-    .transform((v) => v && new URL(v).href).pipe(z.string().max(SESSION_URL_MAX).nullable()),
+  mapUrl: emailLink,
 }).strict().refine((v) => v.address || v.mapUrl, { path: ["address"], message: "Enter an address, a map link, or both" });
 
 const fields = {
@@ -52,7 +43,7 @@ const weeks = z.number("Enter the number of weeks").int("Enter a whole number").
 
 function checkRules(v: { startTime: string; endTime: string; hidden: boolean; bookingMode: string }, ctx: z.RefinementCtx) {
   if (v.endTime <= v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "The end time must be after the start time" });
-  if (v.hidden && v.bookingMode === "open") ctx.addIssue({ code: "custom", path: ["hidden"], message: "Only a coach-assigned session can be hidden" });
+  if (v.hidden && v.bookingMode !== "coach_assigned") ctx.addIssue({ code: "custom", path: ["hidden"], message: "Only a coach-assigned session can be hidden" });
 }
 
 export const sessionFormSchema = z.object({ ...fields, weeks }).strict().superRefine(checkRules);
@@ -89,6 +80,8 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId" | 
   missingWaivers: number;
   /** An athlete was booked at some time: it cannot be deleted, and youth or adult is fixed */
   everBooked: boolean;
+  /** Evaluation requests that wait for the coach, a payment or consent */
+  waitingRequests: number;
   /** Past its end time: its details are locked */
   ended: boolean;
   updatedAt: string;

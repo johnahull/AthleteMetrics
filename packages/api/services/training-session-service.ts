@@ -17,7 +17,8 @@ import { checkInOpensAt } from "@shared/session-bookings";
 import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings } from "./session-booking-service";
-import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { declineRequests, hasWaitingRequests, requestsHeldAt, sendDeclinedEmails, sendPlaceChangedEmails } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
 /** The fields of `next` that differ from `before`, with both values */
@@ -55,15 +56,16 @@ export async function createLocation(organizationId: string, actorId: string, in
   });
 }
 
-/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address or map link is sent to the families booked there (M7). */
+/** Sessions point to the location, so an edit shows on all of them, past ones too; the earlier values are in the history. A new address or map link is sent to the families booked there (M7), and those with an approved evaluation request are told. */
 async function changeLocation(id: string, actorId: string, action: "edited" | "retired", next: Partial<typeof sessionLocations.$inferInsert>) {
-  return db.transaction(async (tx) => {
+  const { row, held } = await db.transaction(async (tx) => {
     const [before] = await tx.select().from(sessionLocations).where(eq(sessionLocations.id, id)).for("update");
     if (!before) throw notFound();
     if (before.retiredAt) throw new SessionRuleError(409, "This location is retired.");
     const [row] = await tx.update(sessionLocations).set({ ...next, updatedAt: new Date() }).where(eq(sessionLocations.id, id)).returning();
     await record(tx, { organizationId: row.organizationId, entityType: "location", entityId: id, action, ...changes(before, next), actorId });
-    if (row.address !== before.address || row.mapUrl !== before.mapUrl) {
+    const moved = row.address !== before.address || row.mapUrl !== before.mapUrl;
+    if (moved) {
       const booked = await tx.select({ id: sessionBookings.id, athleteId: sessionBookings.athleteId, sessionId: sessionBookings.sessionId, startsAt: trainingSessions.startsAt })
         .from(sessionBookings).innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
         .where(and(eq(trainingSessions.locationId, id), eq(trainingSessions.status, "published"), gt(trainingSessions.endsAt, new Date()), eq(sessionBookings.status, "active")));
@@ -71,8 +73,10 @@ async function changeLocation(id: string, actorId: string, action: "edited" | "r
         isUrgent: (b) => startsWithin12Hours(b.startsAt), earlier: { address: before.address, mapUrl: before.mapUrl }, version: row.updatedAt.toISOString(),
       });
     }
-    return locationView(row);
+    return { row, held: moved ? await requestsHeldAt(tx, id) : [] };
   });
+  void sendPlaceChangedEmails(held, row.updatedAt.toISOString());
+  return locationView(row);
 }
 
 export const updateLocation = (id: string, actorId: string, input: SessionLocationInput) => changeLocation(id, actorId, "edited", input);
@@ -121,6 +125,7 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     location: sessionLocations,
     bookedCount: sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active')`.mapWith(Number),
     everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`.mapWith(Boolean),
+    waitingRequests: sql<number>`(SELECT count(*) FROM evaluation_requests r WHERE r.session_id = training_sessions.id AND (r.status = 'requested' OR ${holdsPlace("r")}))`.mapWith(Number),
   })
     .from(trainingSessions)
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -129,10 +134,10 @@ async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof
     .groupBy(trainingSessions.id, sessionLocations.id)
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
   const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
-  return rows.map(({ session: s, location, bookedCount, everBooked }) => ({
+  return rows.map(({ session: s, location, bookedCount, everBooked, waitingRequests }) => ({
     id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ageGroup: s.ageGroup, location: locationView(location),
     sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
-    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked,
+    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
   }));
 }
@@ -225,13 +230,17 @@ export async function updateSession(id: string, actorId: string, { publish, upda
     if (before.updatedAt.getTime() !== Date.parse(updatedAt)) {
       throw new SessionRuleError(409, "Someone else changed this session. Reload the page to see their changes, then make yours again.", "stale");
     }
-    if (before.programId && input.bookingMode === "open") throw new SessionRuleError(409, "A program session is always coach-assigned.");
+    if (before.programId && input.bookingMode !== "coach_assigned") throw new SessionRuleError(409, "A program session is always coach-assigned.");
     if (input.ageGroup !== before.ageGroup && (before.programId || (await wasEverBooked(tx, id)))) {
       throw new SessionRuleError(409, before.programId ? "The program sets youth or adult." : "Youth or adult cannot change once an athlete was booked.");
     }
     if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
 
     const moved = input.sessionDate !== before.sessionDate || input.startTime !== hhmm(before.startTime) || input.endTime !== hhmm(before.endTime);
+    // The families asked for this time and place
+    if ((moved || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
+      throw new SessionRuleError(409, "Families requested or were invited to this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
+    }
     // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
     const timeZone = moved ? await organizationTimeZone(tx, before.organizationId) : before.timeZone;
     const next = { ...input, timeZone, status: publish ? "published" as const : before.status };
@@ -260,15 +269,17 @@ export async function cancelLocked(tx: Transaction, { id, organizationId, status
 
 /** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. note: the coach's line in the email (E4). */
 export async function cancelSession(id: string, actorId: string, note?: string | null): Promise<CoachSessionView> {
-  return db.transaction(async (tx) => {
+  const { view, declined } = await db.transaction(async (tx) => {
     const before = await lockSession(tx, id);
     requireOpenForChanges(before);
     const ended = await cancelLocked(tx, before, actorId);
     if (before.status === "published") {
       await queueFamilyEmails(tx, "cancelled", before.organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
     }
-    return getSession(id, tx);
+    return { declined: await declineRequests(tx, id), view: await getSession(id, tx) };
   });
+  void sendDeclinedEmails(id, declined, { note });
+  return view;
 }
 
 /** Only a session nobody was ever booked on (M6); a program date is cancelled instead */
@@ -277,6 +288,7 @@ export async function deleteSession(id: string, actorId: string): Promise<void> 
     const before = await lockSession(tx, id);
     if (before.programId) throw new SessionRuleError(409, "A program session cannot be deleted. Cancel it instead.");
     if (await wasEverBooked(tx, id)) throw new SessionRuleError(409, "An athlete was booked on this session, so it cannot be deleted. Cancel it instead.");
+    if (await hasWaitingRequests(tx, id)) throw new SessionRuleError(409, "Families requested or were invited to this session, so it cannot be deleted. Cancel it instead.", "has_requests");
     await tx.delete(trainingSessions).where(eq(trainingSessions.id, id));
     await record(tx, { organizationId: before.organizationId, entityType: "session", entityId: id, action: "deleted", earlierValues: before, actorId });
   });

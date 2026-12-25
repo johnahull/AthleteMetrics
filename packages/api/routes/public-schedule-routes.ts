@@ -8,13 +8,14 @@
 
 import type { Express } from "express";
 import rateLimit from "express-rate-limit";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { organizations, sessionLocations, sessionSettings, trainingSessions } from "@shared/schema";
 import type { PublicScheduleView } from "@shared/public-schedule";
 import { sessionSettingsSchema } from "@shared/session-settings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
-import { notFound } from "../services/session-changes";
+import { bookingAvailability } from "../services/family-session-service";
+import { isFull, notFound } from "../services/session-changes";
 import { hhmm } from "../services/training-session-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { handle } from "./training-session-routes";
@@ -38,7 +39,7 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
     id: organizations.id,
     organization: {
       name: organizations.name, logoUrl: organizations.brandLogoUrl, introSentence: sessionSettings.introSentence, websiteUrl: sessionSettings.websiteUrl,
-      contactNumber: sessionSettings.contactNumber, evaluationUrl: sessionSettings.evaluationUrl, messageNewVisitor: sessionSettings.messageNewVisitor,
+      contactNumber: sessionSettings.contactNumber, evaluationUrl: sessionSettings.evaluationUrl, evaluationAsksInjury: sessionSettings.evaluationAsksInjury, messageNewVisitor: sessionSettings.messageNewVisitor,
       messageFull: sessionSettings.messageFull, messageEmpty: sessionSettings.messageEmpty,
     },
   })
@@ -49,8 +50,8 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
   const sessions = await db.select({
     id: trainingSessions.id, name: trainingSessions.name, focus: trainingSessions.focus, sessionDate: trainingSessions.sessionDate,
     startTime: trainingSessions.startTime, endTime: trainingSessions.endTime, timeZone: trainingSessions.timeZone, area: sessionLocations.publicArea,
-    open: sql<boolean>`${trainingSessions.bookingMode} = 'open'`,
-    full: sql<boolean>`(SELECT count(*) FROM session_bookings b WHERE b.session_id = ${trainingSessions.id} AND b.status = 'active') >= ${trainingSessions.spots}`,
+    bookingMode: trainingSessions.bookingMode,
+    full: isFull(),
   })
     .from(trainingSessions).innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
     .where(and(
@@ -60,8 +61,8 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
 
   return {
     organization: row.organization,
-    sessions: sessions.map(({ open, full, startTime, endTime, ...s }) => ({
-      ...s, startTime: hhmm(startTime), endTime: hhmm(endTime), availability: !open ? "coach_placement" : full ? "full" : "open",
+    sessions: sessions.map(({ bookingMode, full, startTime, endTime, ...s }) => ({
+      ...s, startTime: hhmm(startTime), endTime: hhmm(endTime), availability: bookingAvailability(bookingMode, full),
     })),
   };
 }
@@ -74,8 +75,8 @@ export function registerPublicScheduleRoutes(app: Express) {
     res.json(schedule);
   }));
 
-  // The page itself is the web app, served further on. Not robots.txt: a blocked page can still be listed by its address.
-  app.get("/schedule/:slug", (_req, res, next) => {
+  // The pages themselves are the web app, served further on. Not robots.txt: a blocked page can still be listed by its address.
+  app.get(["/schedule/:slug", "/schedule/:slug/request/:sessionId"], (_req, res, next) => {
     res.set(...NO_ROBOTS);
     next();
   });

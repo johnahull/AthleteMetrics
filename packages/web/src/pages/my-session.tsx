@@ -53,7 +53,7 @@ function AthletePlace({ place, athlete, session, organization }: { place: Family
         </div>
         {bookingId && place.canCancel && (
           <Button variant="outline" className="h-11" disabled={cancelling} aria-label={athlete.isSelf ? "Cancel your spot" : `Cancel the spot of ${athlete.name}`}
-            onClick={() => cancelSpot({ bookingId, session, athleteName: athlete.isSelf ? null : athlete.name, coachAssigned: session.availability === "coach_placement" })}>
+            onClick={() => cancelSpot({ bookingId, session, athleteName: athlete.isSelf ? null : athlete.name, coachAssigned: session.availability !== "open" && session.availability !== "full" })}>
             Cancel spot
           </Button>
         )}

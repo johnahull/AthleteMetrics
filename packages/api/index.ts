@@ -8,6 +8,7 @@ import { startWellnessDigestJob, stopWellnessDigestJob } from "./jobs/wellness-d
 import { startWellnessScheduledJob, stopWellnessScheduledJob } from "./jobs/wellness-scheduled-job";
 import { startCoppaTokenCleanupJob, stopCoppaTokenCleanupJob } from "./jobs/coppa-token-cleanup";
 import { startSessionEmailJob, stopSessionEmailJob } from "./jobs/session-email-job";
+import { startEvaluationRequestJob, stopEvaluationRequestJob } from "./jobs/evaluation-request-job";
 import { registerProcessSafetyHandlers } from "./lib/process-safety";
 import { validateEnvOrExit, DEFAULT_NODE_ENV } from "./config/env";
 
@@ -328,6 +329,13 @@ registerProcessSafetyHandlers({
     } catch (error) {
       console.error('Failed to start session email job:', error);
     }
+
+    // Start expiring and deleting evaluation requests
+    try {
+      startEvaluationRequestJob();
+    } catch (error) {
+      console.error('Failed to start evaluation request job:', error);
+    }
   });
 
   // Assign the graceful shutdown implementation - properly close database connections on process termination
@@ -342,6 +350,7 @@ registerProcessSafetyHandlers({
         stopWellnessDigestJob();
         stopWellnessScheduledJob();
         stopCoppaTokenCleanupJob();
+        stopEvaluationRequestJob();
         await stopSessionEmailJob();
         log('Scheduled jobs stopped');
 

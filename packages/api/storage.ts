@@ -37,7 +37,7 @@ import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
-import { mergeAthleteSessionData } from "./services/athlete-session-data";
+import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -341,7 +341,8 @@ export interface IStorage {
   getAthlete(id: string): Promise<User | undefined>;
   createAthlete(athlete: Partial<InsertUser>): Promise<User>;
   updateAthlete(id: string, athlete: Partial<InsertUser>, options?: { teamScopeOrgIds?: string[] }): Promise<User>;
-  deleteAthlete(id: string): Promise<void>;
+  /** mayDelete: checked first, in the same transaction. False when it refused; nothing is deleted then. */
+  deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean>;
 
   // Measurements
   getMeasurements(filters?: {
@@ -896,6 +897,9 @@ export class DatabaseStorage implements IStorage {
       // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
 
+      // They hold an injury answer. First, while the records that prove the address exist.
+      await deleteEvaluationRequests(tx, id);
+
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
@@ -998,6 +1002,8 @@ export class DatabaseStorage implements IStorage {
       await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
 
       const { sessions } = await import('@shared/schema');
+
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
@@ -3891,13 +3897,17 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async deleteAthlete(id: string): Promise<void> {
+  async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
-    await db.transaction(async (tx: any) => {
+    const deleted = await db.transaction(async (tx: any) => {
+      if (mayDelete && !(await mayDelete(tx))) return false;
+
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
+
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -3953,8 +3963,10 @@ export class DatabaseStorage implements IStorage {
 
       // Finally, delete the user record
       await tx.delete(users).where(eq(users.id, id));
+      return true;
     });
     await deleteObjects(imageKeys);
+    return deleted;
   }
 
   async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {

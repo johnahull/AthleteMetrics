@@ -18,7 +18,7 @@ const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoste
     id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
     location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
     sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
-    status: "published", programId: null, bookedCount: 1, missingWaivers: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...session,
+    status: "published", programId: null, bookedCount: 1, missingWaivers: 0, waitingRequests: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...session,
   },
   checkInOpensAt: "2027-01-05T22:00:00.000Z", checkInOpen: true, waiverRequired: true, attendanceDoneAt: null, athletes: [athlete()], ...over,
 });
@@ -242,5 +242,65 @@ describe("Session roster", () => {
   it("says so when the roster cannot be loaded", async () => {
     renderPage(new Error("boom"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+
+  describe("invite a family", () => {
+    const SLOT = { bookingMode: "request", sessionDate: "2099-01-05" } as const;
+    const slot = (session: object = {}) => roster({ checkInOpensAt: "2099-01-05T22:00:00.000Z", checkInOpen: false, athletes: [] }, { ...SLOT, ...session });
+    const fill = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
+      const dialog = within(screen.getByRole("dialog"));
+      for (const [label, value] of [["Parent's first name", "Pat"], ["Parent's last name", "Lee"], ["Parent's email", "pat@example.com"], ["Athlete's first name", "Sam"], ["Athlete's last name", "Lee"]]) {
+        await userEvent.type(dialog.getByLabelText(label), value);
+      }
+      await userEvent.type(dialog.getByLabelText("Athlete's date of birth"), "2012-03-01");
+      return dialog;
+    };
+
+    it("only on an evaluation slot that is published and ahead", async () => {
+      renderPage(roster());
+      await screen.findByRole("button", { name: "Add athlete" });
+      expect(screen.queryByRole("button", { name: "Invite a family" })).toBeNull();
+    });
+
+    it("not on a draft", async () => {
+      renderPage(slot({ status: "draft" }));
+      await screen.findByRole("button", { name: "Add athlete" });
+      expect(screen.queryByRole("button", { name: "Invite a family" })).toBeNull();
+    });
+
+    it("shows what is missing and sends nothing; no payment is preselected", async () => {
+      renderPage(slot());
+      await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
+      for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
+      await userEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+      expect(await screen.findByText("Enter the parent's first name")).toBeInTheDocument();
+      expect(screen.getByText("Choose what the family pays")).toBeInTheDocument();
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it("sends the invitation, and asks before it makes a new athlete who may be a member", async () => {
+      api.post.mockRejectedValueOnce(Object.assign(new Error("A member may be the same athlete."), { details: { code: "maybe_member", matches: ["Samuel Lee"] } })).mockResolvedValue({});
+      renderPage(slot());
+      const dialog = await fill();
+      await userEvent.click(dialog.getByRole("radio", { name: /Nothing/ }));
+      await userEvent.click(dialog.getByRole("button", { name: "Send invitation" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("Samuel Lee");
+      const body = {
+        relation: "parent", parentFirstName: "Pat", parentLastName: "Lee", contactEmail: "pat@example.com", athleteFirstName: "Sam", athleteLastName: "Lee", birthDate: "2012-03-01", payment: "waived",
+      };
+      expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/evaluation-invitations", body);
+      await userEvent.click(dialog.getByRole("button", { name: "Invite as a new athlete" }));
+      await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/evaluation-invitations", { ...body, newAthlete: true }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Invitation sent" })));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("an adult session invites the athlete, without a parent", async () => {
+      renderPage(slot({ ageGroup: "adult" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
+      expect(screen.queryByLabelText("Parent's first name")).toBeNull();
+      expect(screen.getByLabelText("Athlete's email")).toBeInTheDocument();
+    });
   });
 });

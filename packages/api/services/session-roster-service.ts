@@ -32,7 +32,7 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
     session,
     checkInOpensAt: opensAt.toISOString(),
     checkInOpen: opensAt <= new Date(),
-    waiverRequired: settings.waiverRequired,
+    waiverRequired: needsWaiver(row, settings),
     attendanceDoneAt: row.attendanceDoneAt?.toISOString() ?? null,
     athletes: booked.map((b) => {
       const member = b.isMember && !b.deletedAt;
@@ -48,6 +48,9 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
   };
 }
 
+/** Everyone who comes to an evaluation needs one: they are new here, and only then does the coach meet them */
+const needsWaiver = (session: Pick<SessionRow, "bookingMode">, settings: { waiverRequired: boolean }) => settings.waiverRequired || session.bookingMode === "request";
+
 /** Attendance of a cancelled session is never taken (A6) */
 async function lockForAttendance(tx: Transaction, sessionId: string): Promise<SessionRow> {
   const session = await lockSession(tx, sessionId);
@@ -59,14 +62,15 @@ async function lockForAttendance(tx: Transaction, sessionId: string): Promise<Se
 /** Checks in, or undoes it. Also after the session, and for an athlete who has left since (A4). Setting what is already set writes nothing. */
 export async function setCheckIn(sessionId: string, bookingId: string, checkedIn: boolean, actorId: string): Promise<void> {
   await db.transaction(async (tx) => {
-    const { organizationId } = await lockForAttendance(tx, sessionId);
+    const session = await lockForAttendance(tx, sessionId);
+    const { organizationId } = session;
     const which = and(eq(sessionBookings.id, bookingId), eq(sessionBookings.sessionId, sessionId));
     const [booking] = await activeBookings(tx, which);
     if (!booking) throw new SessionRuleError(404, "The athlete is not booked on this session any more.");
     if (checkedIn === !!booking.checkedInAt) return;
     const [settings] = await settingsOf(tx, organizationId);
     if (!settings) throw notFound();
-    if (checkedIn && settings.waiverRequired && !(await waiversOnFile(tx, organizationId, [booking])).has(booking.id)) {
+    if (checkedIn && needsWaiver(session, settings) && !(await waiversOnFile(tx, organizationId, [booking])).has(booking.id)) {
       throw new SessionRuleError(409, "No waiver on file. Mark the signed waiver first.", "no_waiver");
     }
     // The history row needs the athlete; locked before the booking, like a deletion does

@@ -16,7 +16,7 @@ import {
 import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { AthleteGoneError, lockAthlete, type SessionAthlete } from "./session-athlete-service";
-import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { isSessionFull, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueCoachEmails, queueFamilyEmails } from "./session-email-service";
 
 /** email_link: whoever has the cancel link. system: no one person did it, for example consent that was revoked */
@@ -49,6 +49,7 @@ function warningsFor(session: SessionRow, athlete: SessionAthlete, full: boolean
 /** Why a family cannot book this athlete on a published session they can see, or null. The schedule shows the same answer that booking gives. */
 export function familyRefusal(session: SessionRow, athlete: SessionAthlete, full: boolean): SessionRuleError | null {
   if (session.startsAt <= new Date()) return started();
+  if (session.bookingMode === "request") return new SessionRuleError(409, "Request this time on the public schedule.", "by_request");
   if (session.bookingMode !== "open") return new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
   const block = bookingBlock(athlete, session);
   if (block) return block === "wrong_age_group" ? new SessionRuleError(409, "This session is for a different age group.", block) : contactCoach();
@@ -76,7 +77,7 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
     .where(and(eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active")));
   if (active.some((b) => b.athleteId === athleteId)) throw new SessionRuleError(409, "The athlete is already booked on this session.", "already_booked");
 
-  const full = active.length >= session.spots;
+  const full = await isSessionFull(tx, sessionId);
   const refusal = family ? familyRefusal(session, athlete, full) : null;
   if (refusal) throw refusal;
   const block = bookingBlock(athlete, session);

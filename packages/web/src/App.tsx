@@ -112,6 +112,9 @@ const ReportView = React.lazy(() => import("./pages/report-view"));
 const MultiReportView = React.lazy(() => import("./pages/multi-report-view"));
 const CancelBooking = React.lazy(() => import("./pages/cancel-booking"));
 const PublicSchedule = React.lazy(() => import("./pages/public-schedule"));
+const RequestEvaluation = React.lazy(() => import("./pages/request-evaluation"));
+const AcceptEvaluation = React.lazy(() => import("./pages/accept-evaluation"));
+const ConfirmRequest = React.lazy(() => import("./pages/confirm-request"));
 const PublicReport = React.lazy(() => import("./pages/public-report"));
 const MyReports = React.lazy(() => import("./pages/my-reports"));
 const MyReportView = React.lazy(() => import("./pages/my-report-view"));
@@ -142,6 +145,7 @@ const MySessionsSchedule = React.lazy(() => import("./pages/my-sessions-schedule
 const MySession = React.lazy(() => import("./pages/my-session"));
 const Sessions = React.lazy(() => import("./pages/sessions"));
 const SessionRoster = React.lazy(() => import("./pages/session-roster"));
+const SessionRequests = React.lazy(() => import("./pages/session-requests"));
 const Programs = React.lazy(() => import("./pages/programs"));
 const ProgramDetail = React.lazy(() => import("./pages/program-detail"));
 const ProgramEdit = React.lazy(() => import("./pages/program-edit"));
@@ -257,6 +261,21 @@ function Router() {
       <Route path="/schedule/:slug">
         <Suspense fallback={<LoadingSpinner text="Loading..." />}>
           <PublicSchedule />
+        </Suspense>
+      </Route>
+      <Route path="/schedule/:slug/request/:sessionId">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <RequestEvaluation />
+        </Suspense>
+      </Route>
+      <Route path="/accept-evaluation">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <AcceptEvaluation />
+        </Suspense>
+      </Route>
+      <Route path="/confirm-request">
+        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+          <ConfirmRequest />
         </Suspense>
       </Route>
       <Route path="/public/reports/:token">
@@ -654,6 +673,11 @@ function Router() {
       <Route path="/sessions/:id/edit">
         <RouteWrapper loadingText="Loading Session...">
           <SessionEdit />
+        </RouteWrapper>
+      </Route>
+      <Route path="/sessions/requests">
+        <RouteWrapper loadingText="Loading Requests...">
+          <SessionRequests />
         </RouteWrapper>
       </Route>
       <Route path="/sessions/:id">

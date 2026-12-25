@@ -68,6 +68,17 @@ describe("Public schedule", () => {
     for (const row of rows.slice(1)) expect(within(row).queryByRole("link")).toBeNull();
   });
 
+  it("an evaluation slot: open with a request button, signed in or not, or unavailable without one", async () => {
+    auth.user = { id: "me" };
+    await show([session({ name: "Evaluation", availability: "request" }), session({ id: "s2", name: "Evaluation B", availability: "unavailable" })]);
+    const [free, taken] = screen.getAllByRole("listitem");
+    expect(free).toHaveTextContent("Open");
+    expect(within(free).getByRole("link", { name: "Request Evaluation" })).toHaveAttribute("href", "/schedule/big-org/request/s1");
+    expect(taken).toHaveTextContent("Unavailable");
+    expect(taken).not.toHaveTextContent("This session is full");
+    expect(within(taken).queryByRole("link", { name: /Request/ })).toBeNull();
+  });
+
   it("signed out: sign-in returns to the chosen session (F2)", async () => {
     await show([session()]);
     expect(screen.getByRole("link", { name: "Sign in to book Acceleration" })).toHaveAttribute("href", `/login?redirect=${encodeURIComponent("/my-sessions/s1")}`);

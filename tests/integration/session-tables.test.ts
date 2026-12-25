@@ -13,7 +13,7 @@ import { and, eq, getTableName, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, organizations, programEnrollments, sessionAthleteSettings,
+  athleteSafetyInfo, auditLogs, coppaAuditLog, dataDeletionRequests, emailVerificationTokens, evaluationRefundChecks, evaluationRequests, organizations, parentAthleteLinks, parentalConsents, programEnrollments, sessionAthleteSettings,
   sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSeries, sessionStandingSpots,
   trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
@@ -89,8 +89,13 @@ const book = async (organizationId: string, sessionId: string, athleteId: string
 const ATHLETE_TABLES = {
   session_bookings: sessionBookings, program_enrollments: programEnrollments, session_standing_spots: sessionStandingSpots,
   session_history: sessionHistory, session_athlete_settings: sessionAthleteSettings, athlete_safety_info: athleteSafetyInfo,
-  waiver_records: waiverRecords, session_email_outbox: sessionEmailOutbox,
+  waiver_records: waiverRecords, session_email_outbox: sessionEmailOutbox, evaluation_requests: evaluationRequests,
 };
+const askEvaluation = async (organizationId: string, sessionId: string, extra: Record<string, unknown> = {}) =>
+  (await db.insert(evaluationRequests).values({
+    organizationId, sessionId, status: 'booked', confirmedAt: new Date(), parentFirstName: 'Pat', parentLastName: 'Lee', contactEmail: `${PREFIX}${uid()}@example.com`, contactPhone: '555-0100',
+    athleteFirstName: 'Test', athleteLastName: 'Kid', birthDate: '2016-03-01', sport: 'Soccer', injuryAnswer: 'yes', confirmTokenHash: `HASH-${uid()}`, ...extra,
+  } as any).returning())[0];
 const seedAll = async (organizationId: string, athleteId: string) => {
   const p = await mkProgram(organizationId);
   const session = await programSession(organizationId, p);
@@ -111,7 +116,8 @@ const seedAll = async (organizationId: string, athleteId: string) => {
     organizationId, athleteId, recipientEmail: 'pat@example.com', kind: 'booking_confirmed', payload: { cancelToken: 'SECRET-TOKEN' },
     sendAt: new Date(), dedupeKey: `${PREFIX}${uid()}`,
   });
-  return { p, session, enrollment, spot, booking };
+  const evaluation = await askEvaluation(organizationId, session.id, { athleteId });
+  return { p, session, enrollment, spot, booking, evaluation };
 };
 const countAll = async (athleteId: string) =>
   Object.fromEntries(await Promise.all(Object.entries(ATHLETE_TABLES).map(async ([name, t]) =>
@@ -150,6 +156,8 @@ describe('training_sessions', () => {
     ['no spots', { spots: 0 }, 'training_sessions_spots_positive'],
     ['hidden but open', { hidden: true }, 'training_sessions_hidden_is_assigned'],
     ['unknown age group', { ageGroup: 'all' }, 'training_sessions_age_group_valid'],
+    ['hidden but by request', { hidden: true, bookingMode: 'request' }, 'training_sessions_hidden_is_assigned'],
+    ['an unknown booking mode', { bookingMode: 'invite' }, 'training_sessions_booking_mode_valid'],
     ['cancelled without a time', { status: 'cancelled' }, 'training_sessions_cancelled_at'],
   ])('refuses a session that is/has %s', async (_label, extra, constraint) => {
     await expect(mkSession(orgA, extra)).rejects.toEqual(violates(constraint));
@@ -270,6 +278,7 @@ describe('references stay inside one organization', () => {
       ['training_sessions_makeup_org_fk', () => mkSession(orgA, { programId: a.program.id, bookingMode: 'coach_assigned', makeupForSessionId: sessionB.id })],
       ['session_bookings_session_org_fk', () => book(orgA, sessionB.id, athlete)],
       ['session_bookings_enrollment_org_fk', async () => book(orgA, (await mkSession(orgA)).id, athlete, { enrollmentId: enrolledB.enrollment.id })],
+      ['evaluation_requests_session_org_fk', () => askEvaluation(orgA, sessionB.id)],
       ['session_email_outbox_session_org_fk', async () => db.insert(sessionEmailOutbox).values({
         organizationId: orgA, athleteId: athlete, sessionId: sessionB.id, recipientEmail: 'a@example.com', kind: 'x', sendAt: new Date(), dedupeKey: `${PREFIX}${uid()}` })],
     ];
@@ -338,7 +347,7 @@ describe('deleting people and organizations', () => {
     expect(row).toMatchObject({ bookedBy: null, checkedInBy: null, checkedInAt: expect.any(Date) });
   });
 
-  it('storage.deleteUser (soft delete) removes safety info and unsent emails, ends the future booking and the enrollment, and keeps the history', async () => {
+  it('storage.deleteUser (soft delete) removes safety info, evaluation requests and unsent emails, ends the future booking and the enrollment, and keeps the history', async () => {
     const athlete = await mkUser('soft');
     await seedAll(orgA, athlete);
     await db.insert(sessionEmailOutbox).values({
@@ -346,7 +355,7 @@ describe('deleting people and organizations', () => {
     });
     await storage.deleteUser(athlete);
     // The sent email stays; the ends of the booking and the enrollment are two more history rows
-    expect(await countAll(athlete)).toEqual({ ...each(1), athlete_safety_info: 0, session_history: 3 });
+    expect(await countAll(athlete)).toEqual({ ...each(1), athlete_safety_info: 0, evaluation_requests: 0, session_history: 3 });
     const [enrollment] = await db.select().from(programEnrollments).where(eq(programEnrollments.athleteId, athlete));
     expect(enrollment.endReason).toBe('left_organization');
     const [booking] = await db.select().from(sessionBookings).where(eq(sessionBookings.athleteId, athlete));
@@ -359,10 +368,13 @@ describe('deleting people and organizations', () => {
     const doomed = await mkOrg();
     const athlete = await mkUser('doomed');
     const { session } = await seedAll(doomed, athlete);
+    await askEvaluation(doomed, session.id, { status: 'requested' });
+    await db.insert(evaluationRefundChecks).values({ organizationId: doomed, contactEmail: 'pat@example.com', payment: 'paid', markedAt: new Date() });
     await mkSession(doomed, { makeupForSessionId: session.id, programId: session.programId, bookingMode: 'coach_assigned' });
     await storage.deleteOrganization(doomed);
     expect(await countAll(athlete)).toEqual(each(0));
-    for (const t of [trainingSessions, trainingPrograms, sessionSeries, sessionLocations]) {
+    await askEvaluation(orgA, (await mkSession(orgA)).id); // of another organization
+    for (const t of [trainingSessions, trainingPrograms, sessionSeries, sessionLocations, evaluationRequests, evaluationRefundChecks]) {
       expect(await db.select().from(t).where(eq(t.organizationId, doomed))).toEqual([]);
     }
   });
@@ -387,6 +399,9 @@ describe('COPPA export and deletion', () => {
     expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', emergencyContactPhone: '555-0100' });
     expect(sessionData.waivers[0]).toMatchObject({ signerName: 'Pat', waiverVersion: 1 });
     expect(sessionData.emails).toHaveLength(2);
+    expect(sessionData.evaluationRequests.map((r: any) => r.id).sort()).toEqual([a.evaluation.id, b.evaluation.id].sort());
+    expect(sessionData.evaluationRequests[0]).toMatchObject({ sessionDate: '2027-01-05', athleteFirstName: 'Test', injuryAnswer: 'yes' });
+    expect(JSON.stringify(sessionData)).not.toContain('HASH-');
     expect(JSON.stringify(sessionData)).not.toContain('SECRET-TOKEN');
     expect(JSON.stringify(sessionData)).not.toContain(y);
   });
@@ -405,6 +420,122 @@ describe('COPPA export and deletion', () => {
     expect(await countAll(x)).toEqual(each(0));
     expect(await countAll(y)).toEqual(each(1));
     expect(await db.select().from(trainingSessions).where(eq(trainingSessions.id, session.id))).toHaveLength(1);
+  });
+});
+
+describe('evaluation requests from before the account (by proven contact email, in the organizations of the athlete)', () => {
+  const PARENT = `${PREFIX}parent_${uid()}@example.com`;
+  const consent = (athleteUserId: string, parentEmail: string, confirmedAt: Date | null = new Date()) =>
+    db.insert(parentalConsents).values({ athleteUserId, parentEmail, tokenHash: uid(), status: confirmedAt ? 'confirmed' : 'pending', confirmedAt, expiresAt: new Date() } as any);
+  /** An account that redeemed the link emailed to its address */
+  const provenAccount = async (tag: string, email: string) => {
+    const id = await mkUser(tag, { emails: [email] });
+    await db.insert(emailVerificationTokens).values({ userId: id, email, token: uid(), isUsed: true, expiresAt: new Date() });
+    return id;
+  };
+  const seed = async () => {
+    const session = await mkSession(orgA, { bookingMode: 'request' });
+    const ask = (extra: object) => askEvaluation(orgA, session.id, { status: 'requested', contactEmail: PARENT, athleteFirstName: 'Sam', ...extra });
+    const child = await mkUser('evchild', { firstName: 'Sam', parentEmail: PARENT.toUpperCase() });
+    await join(child, orgA);
+    await consent(child, PARENT.toUpperCase());
+    await consent(child, 'pending@example.com', null);
+    const linkedEmail = `${PREFIX}linked_${uid()}@example.com`;
+    const linked = await provenAccount('evparent', linkedEmail);
+    await db.insert(parentAthleteLinks).values({ parentUserId: linked, parentEmail: 'Invited@Example.com', athleteUserId: child, isActive: true } as any);
+    const theirs = [
+      await ask({ athleteFirstName: ' sam' }),
+      await ask({ status: 'unconfirmed', confirmedAt: null }),
+      await ask({ contactEmail: linkedEmail }), // the account of a linked parent
+    ].map((r) => r.id).sort();
+    const others = [
+      await ask({ athleteFirstName: 'Kim', birthDate: '2013-01-01' }), // a sibling
+      await ask({ athleteFirstName: 'Kim' }), // a twin
+      await ask({ birthDate: '2013-01-01' }), // a relative of the same name
+      await ask({ contactEmail: 'someone.else@example.com' }),
+      await ask({ contactEmail: 'pending@example.com' }), // asked for consent, never answered
+      await ask({ contactEmail: 'invited@example.com' }), // on the parent link, never proven
+      await ask({ athleteId: await mkUser('linked') }), // already another athlete's
+    ].map((r) => r.id).sort();
+    return { child, theirs, others, session };
+  };
+  const left = async (sessionId: string) => (await db.select().from(evaluationRequests).where(eq(evaluationRequests.sessionId, sessionId))).map((r) => r.id).sort();
+  const exported = async (athleteId: string) =>
+    (await (new CoppaExportService() as any).buildExportBundle(athleteId)).sessionData.evaluationRequests.map((r: any) => r.id).sort();
+  const processDeletion = async (athleteUserId: string) => {
+    const [req] = await db.insert(dataDeletionRequests).values({ athleteUserId, requestedByEmail: PARENT, status: 'pending' } as any).returning({ id: dataDeletionRequests.id });
+    return new CoppaDeletionService().processDeletion(req.id, siteAdmin);
+  };
+
+  it('are exported and deleted with the athlete; those of a sibling, a twin or another family are not', async () => {
+    const { child, theirs, others, session } = await seed();
+    expect(await exported(child)).toEqual(theirs);
+    expect((await processDeletion(child)).deletedCategories).toContain('evaluation_requests (3)');
+    expect(await left(session.id)).toEqual(others);
+  });
+
+  it('an organization that makes a child with the address of a family gets nothing of that family, also when the family has a proven account', async () => {
+    const victimEmail = `${PREFIX}victim_${uid()}@example.com`;
+    const victim = await provenAccount('victim', victimEmail);
+    const [here, elsewhere] = [await mkSession(orgA, { bookingMode: 'request' }), await mkSession(orgB, { bookingMode: 'request' })];
+    for (const [org, session] of [[orgA, here], [orgB, elsewhere]] as const) await askEvaluation(org, session.id, { status: 'requested', contactEmail: victimEmail, athleteFirstName: 'Sam' });
+    const fake = await mkUser('fake', { firstName: 'Sam', emails: [victimEmail], parentEmail: victimEmail });
+    await join(fake, orgA);
+    expect(await exported(fake)).toEqual([]);
+    // Even a link to the account of the family opens only the organization's own requests
+    await db.insert(parentAthleteLinks).values({ parentUserId: victim, parentEmail: victimEmail, athleteUserId: fake, isActive: true } as any);
+    expect(await exported(fake)).toEqual(await left(here.id));
+    await processDeletion(fake);
+    expect(await left(elsewhere.id)).toHaveLength(1);
+  });
+
+  it('refund notes of the family are exported and deleted by proven parent email, in every organization; a plain delete of the athlete keeps them', async () => {
+    const { child } = await seed();
+    const note = async (organizationId: string, contactEmail: string) =>
+      (await db.insert(evaluationRefundChecks).values({ organizationId, contactEmail, payment: 'paid', markedAt: new Date() }).returning())[0].id;
+    const theirs = [await note(orgA, PARENT), await note(orgB, PARENT)].sort();
+    const others = [await note(orgA, 'someone.else@example.com'), await note(orgA, 'pending@example.com'), await note(orgA, 'invited@example.com')].sort();
+    const all = async () => (await db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, [orgA, orgB]))).map((r) => r.id).sort();
+    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child);
+    expect(sessionData.evaluationRefundChecks.map((r: any) => r.id).sort()).toEqual(theirs);
+    expect(sessionData.evaluationRefundChecks[0]).toMatchObject({ contactEmail: PARENT, payment: 'paid', markedAt: expect.any(Date) });
+    const sibling = await mkUser('evsibling', { parentEmail: PARENT });
+    await consent(sibling, PARENT);
+    await storage.deleteAthlete(sibling);
+    expect(await all()).toEqual([...theirs, ...others].sort());
+    expect((await processDeletion(child)).deletedCategories).toContain('evaluation_refund_checks (2)');
+    expect(await all()).toEqual(others);
+    await db.delete(evaluationRefundChecks).where(inArray(evaluationRefundChecks.id, others));
+  });
+
+  it.each(['deleteUser', 'hardDeleteUser', 'deleteAthlete'] as const)('storage.%s deletes them too, and only them', async (fn) => {
+    const { child, others, session } = await seed();
+    await storage[fn](child);
+    expect(await left(session.id)).toEqual(others);
+  });
+
+  it('the proof of the athlete\'s own account counts too', async () => {
+    const email = `${PREFIX}own_${uid()}@example.com`;
+    const adult = await provenAccount('own', email);
+    await join(adult, orgA);
+    const session = await mkSession(orgA, { bookingMode: 'request' });
+    await askEvaluation(orgA, session.id, { status: 'requested', contactEmail: email, parentFirstName: null, parentLastName: null });
+    await storage.deleteUser(adult);
+    expect(await left(session.id)).toEqual([]);
+  });
+});
+
+describe('evaluation_requests', () => {
+  it('is confirmed or not, and closed or not, never half', async () => {
+    const session = await mkSession(orgA, { bookingMode: 'request' });
+    const ask = (extra: object) => askEvaluation(orgA, session.id, extra);
+    await expect(ask({ status: 'unconfirmed' })).rejects.toEqual(violates('evaluation_requests_confirmed_at'));
+    await expect(ask({ status: 'requested', confirmedAt: null })).rejects.toEqual(violates('evaluation_requests_confirmed_at'));
+    await expect(ask({ status: 'declined' })).rejects.toEqual(violates('evaluation_requests_closed_at'));
+    await expect(ask({ closedAt: new Date() })).rejects.toEqual(violates('evaluation_requests_closed_at'));
+    await expect(ask({ parentLastName: null })).rejects.toEqual(violates('evaluation_requests_parent_name'));
+    await expect(ask({ injuryAnswer: 'knee' })).rejects.toEqual(violates('evaluation_requests_injury_valid'));
+    await expect(ask({ status: 'x' })).rejects.toEqual(violates('evaluation_requests_status_valid'));
   });
 });
 

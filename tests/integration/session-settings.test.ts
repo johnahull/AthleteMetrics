@@ -166,6 +166,7 @@ describe('access', () => {
 describe('read and save', () => {
   it('returns the defaults, everything off, before anything is saved', async () => {
     const res = await get(u.orgadmin, orgB);
+    expect(res.body).toMatchObject({ evaluationHoldHours: 72, evaluationAsksInjury: true });
     expect(res.body).toEqual({ ...DEFAULT_SESSION_SETTINGS, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1, updatedAt: SETTINGS_NEVER_SAVED });
     expect(await stored(orgB)).toBeUndefined();
   });
@@ -175,6 +176,8 @@ describe('read and save', () => {
       sessionsEnabled: true, publicPageEnabled: true, publicSlug: `bta-${uid()}`, timeZone: 'America/Chicago',
       websiteUrl: 'https://example.com', contactNumber: '(512) 555-0100', introSentence: 'Speed for young athletes.',
       messageNewVisitor: 'New?', messageFull: 'Full.', messageEmpty: 'None yet.',
+      messageAfterRequest: 'Fill in the form.', afterRequestUrl: 'https://example.com/form', messageAfterApproval: 'Pay to keep it.', paymentUrl: 'https://example.com/pay',
+      evaluationHoldHours: 24, evaluationAsksInjury: false,
       evaluationUrl: 'https://example.com/eval', waiverUrl: 'https://example.com/waiver', waiverRequired: true,
     };
     expect((await put(u.orgadmin, orgB, values)).body).toEqual({ ...values, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1, updatedAt: expect.any(String) });
@@ -185,8 +188,9 @@ describe('read and save', () => {
 
   it('400 on invalid input, and nothing is written', async () => {
     for (const bad of [
-      { websiteUrl: 'javascript:alert(1)' }, { publicSlug: 'Not OK!' }, { timeZone: 'Mars/Olympus' },
+      { websiteUrl: 'javascript:alert(1)' }, { paymentUrl: 'javascript:alert(1)' }, { afterRequestUrl: 'https://user@example.com/' }, { publicSlug: 'Not OK!' }, { timeZone: 'Mars/Olympus' },
       { sessionsEnabled: true }, { publicPageEnabled: true }, { waiverCurrentVersion: 5 },
+      { evaluationHoldHours: 23 }, { evaluationHoldHours: 169 }, { evaluationHoldHours: 48.5 }, { evaluationHoldHours: null }, { evaluationAsksInjury: null },
     ]) expect((await put(u.orgadmin, orgB, bad)).status, JSON.stringify(bad)).toBe(400);
     expect(await stored(orgB)).toBeUndefined();
   });

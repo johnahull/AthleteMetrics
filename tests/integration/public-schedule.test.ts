@@ -90,7 +90,8 @@ afterAll(async () => {
 
 describe('what a visitor receives (P1-P4)', () => {
   it('exactly the header, the messages and the sessions, nothing else', async () => {
-    await settings({ websiteUrl: 'https://example.com', contactNumber: '512-555-0100', introSentence: 'Speed for field athletes.', evaluationUrl: 'https://example.com/start', waiverUrl: 'https://example.com/secret-waiver' });
+    await settings({ websiteUrl: 'https://example.com', contactNumber: '512-555-0100', introSentence: 'Speed for field athletes.', evaluationUrl: 'https://example.com/start', waiverUrl: 'https://example.com/secret-waiver',
+      messageAfterRequest: 'Secret message', afterRequestUrl: 'https://example.com/secret-form', messageAfterApproval: 'Secret approval', paymentUrl: 'https://example.com/secret-pay' });
     const session = await mkSession();
     await seat(session, await mkAthlete('Ana'));
     const res = await get();
@@ -98,7 +99,7 @@ describe('what a visitor receives (P1-P4)', () => {
     expect(res.body).toEqual({
       organization: {
         name: expect.stringContaining(`${PREFIX}org`), logoUrl: 'https://example.com/logo.png', introSentence: 'Speed for field athletes.', websiteUrl: 'https://example.com',
-        contactNumber: '512-555-0100', evaluationUrl: 'https://example.com/start', ...SESSION_MESSAGE_DEFAULTS,
+        contactNumber: '512-555-0100', evaluationUrl: 'https://example.com/start', evaluationAsksInjury: true, ...SESSION_MESSAGE_DEFAULTS,
       },
       sessions: [{
         id: session.id, name: 'Acceleration', focus: 'First steps', sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago',
@@ -123,6 +124,13 @@ describe('what a visitor receives (P1-P4)', () => {
     expect((await sessions()).map((s: any) => [s.name, s.availability])).toEqual([
       ['full', 'full'], ['freed', 'open'], ['placed', 'coach_placement'], ['placed, empty', 'coach_placement'],
     ]);
+  });
+
+  it('an evaluation slot is open to requests, or unavailable once an athlete is booked; never full', async () => {
+    const taken = await mkSession({ name: 'taken', bookingMode: 'request', spots: 1 });
+    await seat(taken, await mkAthlete('Ana'));
+    await mkSession({ name: 'free', startTime: '17:30', bookingMode: 'request', spots: 1 });
+    expect((await sessions()).map((s: any) => [s.name, s.availability])).toEqual([['taken', 'unavailable'], ['free', 'request']]);
   });
 
   it('in date order, only what has not started', async () => {

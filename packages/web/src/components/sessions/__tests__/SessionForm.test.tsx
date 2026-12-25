@@ -17,7 +17,7 @@ const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: 
 const session: CoachSessionView = {
   id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", ageGroup: "youth", location, sessionDate: "2027-01-05",
   startTime: "17:00", endTime: "18:00", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false, status: "published", programId: null,
-  missingWaivers: 0, bookedCount: 0, everBooked: false, ended: false, updatedAt: "2027-01-01T00:00:00.000Z",
+  missingWaivers: 0, waitingRequests: 0, bookedCount: 0, everBooked: false, ended: false, updatedAt: "2027-01-01T00:00:00.000Z",
 };
 const saved = {
   name: "Acceleration", focus: "First steps", ageGroup: "youth", locationId: L1, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00",
@@ -100,6 +100,17 @@ describe("new session", () => {
     await userEvent.click(screen.getByRole("radio", { name: /^open/i }));
     await click("Publish");
     await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ bookingMode: "open", hidden: false })));
+  });
+
+  it("an evaluation slot is booked by request, and choosing it clears hidden", async () => {
+    await renderForm();
+    await fill();
+    await userEvent.click(screen.getByRole("radio", { name: /coach-assigned/i }));
+    await userEvent.click(screen.getByRole("switch", { name: /hide/i }));
+    await userEvent.click(screen.getByRole("radio", { name: /by request/i }));
+    expect(screen.getByText(/65 minutes and 1 spot/i)).toBeInTheDocument();
+    await click("Publish");
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ bookingMode: "request", hidden: false })));
   });
 
   it("warns against school and team names, which would be public", async () => {

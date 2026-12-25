@@ -1,7 +1,7 @@
 /**
  * Session schedule and programs (AM-FEAT-038)
  *
- * Tables only; the events tables are separate and unchanged. The SQL migration (0199) must match this file exactly.
+ * Tables only; the events tables are separate and unchanged. The SQL migrations (0199 and later) must match this file exactly.
  *
  * - Every table has organization_id ON DELETE CASCADE, so deleteOrganization removes everything in one statement.
  *   session_cancel_tokens has no organization or athlete of its own: it goes with its booking.
@@ -18,7 +18,7 @@
 import { sql, type AnyColumn } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, foreignKey } from "drizzle-orm/pg-core";
 import {
-  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
+  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
   sessionBookingModeEnum, sessionHistoryEntityEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
 } from "../enums";
 import { organizations, users } from "./core";
@@ -246,6 +246,81 @@ export const sessionBookings = pgTable("session_bookings", {
   endedComplete: check("session_bookings_ended_complete", sql`(${table.status} = 'ended') = (${table.endedAt} IS NOT NULL) AND (${table.status} = 'ended') = (${table.endReason} IS NOT NULL)`),
   endReasonValid: check("session_bookings_end_reason_valid", oneOf(table.endReason, bookingEndReasonEnum)),
   overridesValid: check("session_bookings_overrides_valid", overridesValid(table.overrides)),
+}));
+
+/**
+ * A family asks for an evaluation on a session with booking mode "request", without an account. It takes a place only
+ * once the coach approved it, until hold_until (services/session-changes.ts, isFull). The job in
+ * services/evaluation-request-service.ts deletes unconfirmed requests after 48 hours, and declined and expired ones 30
+ * days after closed_at; 30 days after the session it clears the contact fields and the injury answer of a booked one.
+ * injury_answer is for coaches and admins of the organization only: never in a public response, an email, AI features or
+ * the MCP server.
+ */
+export const evaluationRequests = pgTable("evaluation_requests", {
+  id: id(),
+  organizationId: organizationId(),
+  sessionId: varchar("session_id", { length: 36 }).notNull(),
+  // NULL until the request is linked to an account
+  athleteId: varchar("athlete_id", { length: 36 }).references(() => users.id, { onDelete: "cascade" }),
+  status: text("status", { enum: evaluationRequestStatusEnum }).default("unconfirmed").notNull(),
+  // NULL: the athlete is an adult who asked for themself, or the contact fields were cleared
+  parentFirstName: text("parent_first_name"),
+  parentLastName: text("parent_last_name"),
+  // Always lowercase. NULL, like the parent name, phone and injury answer, after the cleanup of a booked request.
+  contactEmail: text("contact_email"),
+  contactPhone: varchar("contact_phone", { length: 30 }),
+  athleteFirstName: text("athlete_first_name").notNull(),
+  athleteLastName: text("athlete_last_name").notNull(),
+  birthDate: date("birth_date").notNull(),
+  // NULL: a coach invited the family (Q10), who had not sent a request of their own. Like the phone and the injury answer.
+  sport: text("sport"),
+  // Also NULL when the organization did not ask (session_settings.evaluation_asks_injury)
+  injuryAnswer: text("injury_answer", { enum: injuryAnswerEnum }),
+  // The coach who invited the family; what the acceptance books is recorded as theirs
+  invitedBy: actor("invited_by"),
+  // It started as a coach's invitation, so its link works on the page for invitations
+  invitation: boolean("invitation").default(false).notNull(),
+  // The members the coach saw as maybe the same athlete, and still invited a new one with nothing to pay
+  knownMatches: varchar("known_matches", { length: 36 }).array(),
+  // SHA-256 of the token in the confirm link
+  confirmTokenHash: varchar("confirm_token_hash", { length: 64 }).notNull(),
+  confirmedAt: instant("confirmed_at"),
+  // The approved request keeps its place until then: the hours in session_settings (72 for consent), and never past the start of the session
+  holdUntil: instant("hold_until"),
+  payment: text("payment", { enum: evaluationPaymentEnum }),
+  closedAt: instant("closed_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (table) => ({
+  sessionOrgFk: foreignKey({ name: "evaluation_requests_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }).onDelete("cascade"),
+  tokenUnique: unique("evaluation_requests_confirm_token_hash_unique").on(table.confirmTokenHash),
+  sessionIdx: index("evaluation_requests_session_idx").on(table.sessionId),
+  athleteIdx: index("evaluation_requests_athlete_idx").on(table.athleteId),
+  orgEmailIdx: index("evaluation_requests_org_email_idx").on(table.organizationId, table.contactEmail),
+  statusValid: check("evaluation_requests_status_valid", oneOf(table.status, evaluationRequestStatusEnum)),
+  injuryValid: check("evaluation_requests_injury_valid", oneOf(table.injuryAnswer, injuryAnswerEnum)),
+  paymentValid: check("evaluation_requests_payment_valid", oneOf(table.payment, evaluationPaymentEnum)),
+  parentName: check("evaluation_requests_parent_name", sql`(${table.parentFirstName} IS NULL) = (${table.parentLastName} IS NULL)`),
+  confirmedAtSet: check("evaluation_requests_confirmed_at", sql`(${table.status} IN ('unconfirmed', 'invited')) = (${table.confirmedAt} IS NULL) OR (${table.status} = 'declined' AND ${table.invitation})`),
+  holdUntilSet: check("evaluation_requests_hold_until", sql`(${table.status} IN ('awaiting_payment', 'awaiting_consent')) = (${table.holdUntil} IS NOT NULL)`),
+  contactKept: check("evaluation_requests_contact_kept", sql`${table.status} = 'booked' OR (${table.contactEmail} IS NOT NULL AND (num_nonnulls(${table.contactPhone}, ${table.sport}) = 2 OR num_nonnulls(${table.contactPhone}, ${table.sport}, ${table.injuryAnswer}) = 0))`),
+  closedAtSet: check("evaluation_requests_closed_at", sql`(${table.status} IN ('declined', 'expired')) = (${table.closedAt} IS NOT NULL)`),
+}));
+
+/**
+ * A payment the coach had marked for a child under 13 whose account and request were deleted without parental consent, so
+ * the organization can refund it. Until a coach dismisses it, or EVALUATION_REFUND_DAYS. Nothing about the child: no name, birth date or athlete_id.
+ */
+export const evaluationRefundChecks = pgTable("evaluation_refund_checks", {
+  id: id(),
+  organizationId: organizationId(),
+  // Always lowercase
+  contactEmail: text("contact_email").notNull(),
+  payment: text("payment", { enum: evaluationPaymentEnum }).notNull(),
+  markedAt: instant("marked_at").notNull(),
+}, (table) => ({
+  orgIdx: index("evaluation_refund_checks_org_idx").on(table.organizationId),
+  paymentValid: check("evaluation_refund_checks_payment_valid", oneOf(table.payment, evaluationPaymentEnum)),
 }));
 
 /** The cancel links in emails (F3): only the hash of each token. Every email has its own link, so a booking can have several. A link works only while the address of its email is on file. */

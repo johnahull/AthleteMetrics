@@ -12,7 +12,7 @@ interface FieldProps<T extends FieldValues> { control: Control<T, unknown, any>;
 
 export function InputField<T extends FieldValues>({ control, name, label, description, ...input }: FieldProps<T> & {
   label: string; description?: string;
-} & Pick<React.ComponentProps<"input">, "type" | "maxLength" | "min" | "max" | "disabled">) {
+} & Pick<React.ComponentProps<"input">, "type" | "maxLength" | "min" | "max" | "disabled" | "autoComplete">) {
   return (
     <FormField control={control as Control<T>} name={name} render={({ field }) => (
       <FormItem>

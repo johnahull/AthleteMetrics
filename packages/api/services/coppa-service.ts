@@ -52,10 +52,14 @@ export interface InitiateConsentParams {
   organizationId?: string;
   ip?: string;
   userAgent?: string;
+  /** Only while the athlete waits for the consent of this parent. Otherwise nothing changes, and the result has `answered`. */
+  onlyIfWaiting?: boolean;
 }
 
 export interface InitiateConsentResult {
   success: boolean;
+  /** onlyIfWaiting: the parent answered meanwhile, or another parent email is on file */
+  answered?: boolean;
   consentId?: string;
   error?: string;
   emailSent?: boolean;
@@ -135,7 +139,7 @@ export class CoppaService extends BaseService {
    * exists — they could log in without parental consent (COPPA violation).
    */
   async initiateConsent(params: InitiateConsentParams): Promise<InitiateConsentResult> {
-    const { athleteUserId, parentEmail, organizationId, ip, userAgent } = params;
+    const { athleteUserId, parentEmail, organizationId, ip, userAgent, onlyIfWaiting } = params;
 
     try {
       const rawToken = this.generateRawToken();
@@ -169,14 +173,19 @@ export class CoppaService extends BaseService {
         consentId = consent.id;
 
         // Update user COPPA status and link to consent record
-        await tx.update(users)
+        const updated = await tx.update(users)
           .set({
             coppaStatus: 'pending_consent',
             isMinor: true,
             parentEmail,
             parentConsentId: consent.id,
           })
-          .where(eq(users.id, athleteUserId));
+          .where(and(
+            eq(users.id, athleteUserId),
+            onlyIfWaiting ? and(eq(users.coppaStatus, 'pending_consent'), sql`lower(trim(${users.parentEmail})) = lower(trim(${parentEmail}))`) : undefined,
+          ))
+          .returning({ id: users.id });
+        if (onlyIfWaiting && updated.length === 0) throw new Error('CONSENT_ANSWERED');
 
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
         await tx.insert(parentAthleteLinks).values({
@@ -225,6 +234,9 @@ export class CoppaService extends BaseService {
 
       return { success: true, consentId: consentId!, emailSent };
     } catch (error) {
+      if (error instanceof Error && error.message === 'CONSENT_ANSWERED') {
+        return { success: false, answered: true, error: 'The parent already answered.' };
+      }
       console.error('[COPPA] initiateConsent failed:', error);
       return {
         success: false,

@@ -12,7 +12,7 @@ export interface FamilyAthlete {
   isSelf: boolean;
 }
 
-export type SessionAvailability = "open" | "full" | "coach_placement" | "started" | "cancelled";
+export type SessionAvailability = "open" | "full" | "coach_placement" | "request" | "unavailable" | "started" | "cancelled";
 
 /** One of the viewer's athletes on one session */
 export interface FamilyPlace {

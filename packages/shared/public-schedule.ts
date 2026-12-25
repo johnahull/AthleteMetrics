@@ -14,7 +14,7 @@ export interface PublicScheduleSession {
   endTime: string;
   timeZone: string;
   area: string;
-  availability: Extract<SessionAvailability, "open" | "full" | "coach_placement">;
+  availability: Exclude<SessionAvailability, "started" | "cancelled">;
 }
 
 export interface PublicScheduleView {
@@ -25,6 +25,8 @@ export interface PublicScheduleView {
     websiteUrl: string | null;
     contactNumber: string | null;
     evaluationUrl: string | null;
+    /** Whether the request form has the injury question */
+    evaluationAsksInjury: boolean;
     messageNewVisitor: string;
     messageFull: string;
     messageEmpty: string;

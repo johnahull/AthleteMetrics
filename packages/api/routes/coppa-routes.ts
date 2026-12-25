@@ -23,7 +23,7 @@ import { isUnder13, wasUnder13At, COPPA_ACTIONS } from "@shared/coppa-utils";
 const RETROACTIVE_EMAIL_DELAY_MS = 100;
 
 // Rate limiter for consent mutation endpoints (strict — prevents email flooding)
-const consentMutateLimiter = rateLimit({
+export const consentMutateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   limit: 5,
   message: { message: "Too many consent requests, please try again later." },
