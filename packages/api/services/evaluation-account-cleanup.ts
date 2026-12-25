@@ -14,7 +14,8 @@ import { coppaService } from "./coppa-service";
 import type { Transaction } from "./session-changes";
 
 const {
-  evaluationRefundChecks, evaluationRequests, measurements, parentalConsents, parentAthleteLinks, reports, sessionAthleteSettings, sessionHistory, userGlobalAthleteLinks, userOrganizations, users,
+  evaluationRefundChecks, evaluationRequests, eventRegistrations, measurements, parentalConsents, parentAthleteLinks, reports, sessionAthleteSettings, sessionHistory, sprintFvProfiles, userGlobalAthleteLinks,
+  userOrganizations, users, wellnessResponses,
 } = schema;
 
 /** Tells these accounts from the ones a coach adds, also after a merge moved their request to another athlete */
@@ -41,8 +42,8 @@ const neverConsented = (): SQL | undefined => and(
 async function hasOtherData(tx: Transaction, id: string): Promise<boolean> {
   const [{ found }] = await tx.execute<{ found: boolean }>(sql`SELECT ${or(
     sql`(SELECT count(*) FROM ${userOrganizations} WHERE ${userOrganizations.userId} = ${id}) > 1`,
-    // These two have no foreign key
-    sql`EXISTS (SELECT 1 FROM ${measurements} WHERE ${measurements.userId} = ${id})`,
+    // These have no foreign key
+    ...[measurements, eventRegistrations, sprintFvProfiles, wellnessResponses].map((table) => sql`EXISTS (SELECT 1 FROM ${table} WHERE ${table.userId} = ${id})`),
     sql`EXISTS (SELECT 1 FROM ${reports} WHERE ${reports.config}->>'athleteId' = ${id})`,
     ...otherColumns.map((column) => sql`EXISTS (SELECT 1 FROM ${column.table} WHERE ${column} = ${id})`),
   )} AS found`);
