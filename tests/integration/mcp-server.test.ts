@@ -475,9 +475,12 @@ describe('form reviews (AM-FEAT-037)', () => {
     }
     expect(fakeBucket.objects.size).toBe(0);
     // Refused uploads are audited too, naming an athlete only once the caller passed the gate
-    const uploads = (await db.select().from(auditLogs).where(eq(auditLogs.userId, u.coach.id)))
-      .map((r) => JSON.parse(r.details as string)).filter((d) => d.tool === 'upload_form_review_image' && d.athleteId !== u.athlete.id);
-    expect(uploads).toContainEqual(expect.objectContaining({ athleteId: null, organizationId: null }));
+    // This route writes its audit row after it has answered, so wait for the row
+    await vi.waitFor(async () => {
+      const uploads = (await db.select().from(auditLogs).where(eq(auditLogs.userId, u.coach.id)))
+        .map((r) => JSON.parse(r.details as string)).filter((d) => d.tool === 'upload_form_review_image' && d.athleteId !== u.athlete.id);
+      expect(uploads).toContainEqual(expect.objectContaining({ athleteId: null, organizationId: null }));
+    }, { timeout: 5000 }); // the 1s default is tight on a loaded runner
     // The suite runs with CSRF off; a token upload must also pass with it on (there is no session to ride)
     process.env.DISABLE_CSRF = 'false';
     const ok = await upload(tokens['coach:rw'], mine.id).finally(() => { process.env.DISABLE_CSRF = 'true'; });
@@ -592,15 +595,17 @@ describe('review hardening', () => {
   });
 
   it('the site-wide wellness switch cuts wellness off even when the organization switch is on', async () => {
-    const [settings] = await db.select().from(siteSettings).limit(1);
-    if (!settings) return; // no site_settings row on this database: the app treats wellness as on
+    // No row means wellness is on, so create one: whether another file left one behind depends on file order and sharding
+    const [existing] = await db.select().from(siteSettings).limit(1);
+    const settings = existing ?? (await db.insert(siteSettings).values({}).returning())[0];
     await db.update(siteSettings).set({ wellnessModuleEnabled: false } as any).where(eq(siteSettings.id, settings.id));
     try {
       const client = await connect(tokens['coach:read']);
       expect((await call(client, 'get_wellness', { athleteId: u.athlete.id })).isError).toBe(true);
       expect((await call(client, 'get_athlete_profile', { athleteId: u.athlete.id })).json.recentWellness).toEqual([]);
     } finally {
-      await db.update(siteSettings).set({ wellnessModuleEnabled: settings.wellnessModuleEnabled } as any).where(eq(siteSettings.id, settings.id));
+      if (existing) await db.update(siteSettings).set({ wellnessModuleEnabled: settings.wellnessModuleEnabled } as any).where(eq(siteSettings.id, settings.id));
+      else await db.delete(siteSettings).where(eq(siteSettings.id, settings.id));
     }
   });
 

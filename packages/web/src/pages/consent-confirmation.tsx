@@ -5,7 +5,7 @@
  *
  * Route: /consent/:token
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useLocation } from 'wouter';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Shield, CheckCircle2, XCircle, AlertCircle, Loader2, UserPlus, ChevronDown } from 'lucide-react';
-import { CONSENT_TOKEN_EXPIRY_DAYS } from '@shared/coppa-utils';
+import { CONSENT_TOKEN_EXPIRY_DAYS, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 
 type TokenStatus = 'loading' | 'valid' | 'expired' | 'used' | 'invalid';
 type SubmitStatus = 'idle' | 'submitting' | 'granted' | 'denied';
@@ -24,6 +24,7 @@ interface ConsentData {
   expiresAt: string;
   consentId?: string;
   parentEmail?: string;
+  joinRequests?: ConsentJoinRequest[];
 }
 
 export default function ConsentConfirmation() {
@@ -35,6 +36,8 @@ export default function ConsentConfirmation() {
   const [aiConsentGranted, setAiConsentGranted] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<SubmitStatus>('idle');
   const [submitError, setSubmitError] = useState('');
+  // The organizations changed after the page loaded: the parent must review the new version
+  const [requestChanged, setRequestChanged] = useState(false);
   const [registrationToken, setRegistrationToken] = useState('');
   const [showParentAccountCta, setShowParentAccountCta] = useState(true);
   const [dataCollectionOpen, setDataCollectionOpen] = useState(false);
@@ -42,8 +45,8 @@ export default function ConsentConfirmation() {
   // React state update (setSubmitStatus) disables the buttons
   const submittingRef = useRef(false);
 
-  // Verify the token on mount
-  useEffect(() => {
+  // Verify the token and load what the parent is asked to approve
+  const loadConsent = useCallback(() => {
     if (!token) {
       setTokenStatus('invalid');
       return;
@@ -65,6 +68,15 @@ export default function ConsentConfirmation() {
       .catch(() => setTokenStatus('invalid'));
   }, [token]);
 
+  useEffect(loadConsent, [loadConsent]);
+
+  const handleReload = () => {
+    setSubmitError('');
+    setRequestChanged(false);
+    setTokenStatus('loading');
+    loadConsent();
+  };
+
   const handleSubmit = async (granted: boolean) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -74,7 +86,7 @@ export default function ConsentConfirmation() {
       const res = await fetch(`/api/coppa/consent/verify/${encodeURIComponent(token!)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ granted, aiConsentGranted: granted ? aiConsentGranted : false }),
+        body: JSON.stringify({ granted, aiConsentGranted: granted ? aiConsentGranted : false, joinRequests: consentData?.joinRequests }),
       });
       if (res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -85,6 +97,7 @@ export default function ConsentConfirmation() {
       } else {
         const body = await res.json().catch(() => ({}));
         setSubmitError(body.message || 'Something went wrong. Please try again.');
+        setRequestChanged(res.status === 409);
         setSubmitStatus('idle');
       }
     } catch {
@@ -243,6 +256,18 @@ export default function ConsentConfirmation() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          {/* What approving does with the child's requests to join an organization */}
+          {!!consentData?.joinRequests?.length && (
+            <Alert>
+              <UserPlus className="h-4 w-4" />
+              <AlertDescription className="text-sm text-foreground">
+                {consentData.joinRequests.map((joinRequest, i) => (
+                  <p key={i} className="break-words">{consentJoinEffect(joinRequest)}</p>
+                ))}
+              </AlertDescription>
+            </Alert>
+          )}
+
           {/* Collapsible data collection details */}
           <Collapsible open={dataCollectionOpen} onOpenChange={setDataCollectionOpen}>
             <CollapsibleTrigger asChild>
@@ -318,7 +343,14 @@ export default function ConsentConfirmation() {
           {submitError && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{submitError}</AlertDescription>
+              <AlertDescription>
+                {submitError}
+                {requestChanged && (
+                  <Button variant="outline" size="sm" className="mt-2 block" onClick={handleReload}>
+                    Reload
+                  </Button>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 

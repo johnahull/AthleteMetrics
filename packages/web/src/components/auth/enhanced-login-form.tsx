@@ -502,7 +502,7 @@ export function EnhancedLoginForm() {
             <>
               <div className="text-center text-sm text-gray-600">
                 Don't have an account?{' '}
-                <a href="/register" className="text-blue-600 hover:underline">
+                <a href={`/register${window.location.search}`} className="text-blue-600 hover:underline">
                   Sign up
                 </a>
               </div>

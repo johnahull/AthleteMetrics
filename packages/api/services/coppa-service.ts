@@ -13,7 +13,8 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, sql, inArray } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'util';
+import { eq, and, or, gt, isNull, notExists, sql, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
@@ -24,7 +25,9 @@ import {
   parentAthleteLinks,
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
-import { users } from '@shared/schema/tables/core';
+import { users, organizations } from '@shared/schema/tables/core';
+import { membershipRequests, userOrganizations } from '@shared/schema/tables/membership';
+import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
@@ -34,6 +37,7 @@ import {
   getAuditRetentionDate,
   COPPA_ACTIONS,
   type CoppaAction,
+  type ConsentJoinRequest,
 } from '@shared/coppa-utils';
 
 // ============================================================================
@@ -81,6 +85,8 @@ export type VerifyConfirmedTokenResult =
 export interface ConfirmConsentParams {
   consentId: string;
   aiConsentGranted: boolean;
+  /** What the parent was shown; when given, consent is refused if it no longer matches */
+  shownJoinRequests?: ConsentJoinRequest[];
   ip?: string;
   userAgent?: string;
 }
@@ -88,6 +94,8 @@ export interface ConfirmConsentParams {
 export interface ConfirmConsentResult {
   success: boolean;
   error?: string;
+  /** HTTP status when it is not 400 */
+  statusCode?: number;
 }
 
 export interface AuditParams {
@@ -104,6 +112,16 @@ export interface AuditParams {
 // ============================================================================
 // Service
 // ============================================================================
+
+/** Public links are frozen copies (name, results, review videos): without consent they need a sign-in. */
+export async function restrictPublicLinks(tx: Pick<typeof db, 'select' | 'update'>, athleteUserId: string): Promise<void> {
+  await tx.update(reportSnapshots)
+    .set({ publicAccessRestricted: true })
+    .where(inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(and(
+      eq(reports.reportType, 'individual'),
+      sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+    ))));
+}
 
 export class CoppaService extends BaseService {
   private emailService = new EmailService();
@@ -129,7 +147,7 @@ export class CoppaService extends BaseService {
    * 2. Expire any existing pending consents (deduplication)
    * 3. Store consent record (hash only) — within transaction
    * 4. Update user coppaStatus → 'pending_consent' — within transaction
-   * 5. Upsert parent-athlete link — within transaction
+   * 5. Upsert parent-athlete link, move pending join requests to the token's expiry — within transaction
    * 6. Write audit log
    * 7. Send parental consent email (with raw token in link)
    *
@@ -187,6 +205,12 @@ export class CoppaService extends BaseService {
           .returning({ id: users.id });
         if (onlyIfWaiting && updated.length === 0) throw new Error('CONSENT_ANSWERED');
 
+        // A join request waits on this consent, so it must live as long as the new token (also after a resend)
+        await tx.update(membershipRequests)
+          .set({ expiresAt })
+          .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
+        await restrictPublicLinks(tx, athleteUserId);
+
         // Upsert parent-athlete link (unique on parentEmail+athleteUserId)
         await tx.insert(parentAthleteLinks).values({
           parentEmail,
@@ -223,6 +247,7 @@ export class CoppaService extends BaseService {
           consentToken: rawToken,
           consentId: consentId!,
           expiresAt,
+          joinRequests: await this.getPendingJoinRequests(athleteUserId),
         });
 
         if (!emailSent) {
@@ -243,6 +268,32 @@ export class CoppaService extends BaseService {
         error: 'Failed to initiate consent',
       };
     }
+  }
+
+  /**
+   * Organizations the athlete asked to join, for the consent email and page: what granting consent will do.
+   * autoApprove mirrors storage.approvePendingAutoJoinRequests, which confirmConsent runs.
+   */
+  async getPendingJoinRequests(athleteUserId: string, executor: Pick<typeof db, 'select'> = db): Promise<ConsentJoinRequest[]> {
+    return await executor.select({
+      organizationName: organizations.name,
+      autoApprove: sql<boolean>`${organizations.autoApproveRequests} AND ${organizations.allowMembershipRequests}`,
+    })
+      .from(membershipRequests)
+      .innerJoin(organizations, eq(membershipRequests.organizationId, organizations.id))
+      .where(and(
+        eq(membershipRequests.userId, athleteUserId),
+        eq(membershipRequests.status, 'pending'),
+        or(isNull(membershipRequests.expiresAt), gt(membershipRequests.expiresAt, new Date())),
+        eq(organizations.isActive, true),
+        isNull(organizations.deletedAt),
+        // Consent changes nothing for an organization the child already belongs to
+        notExists(executor.select({ id: userOrganizations.id }).from(userOrganizations).where(and(
+          eq(userOrganizations.userId, athleteUserId),
+          eq(userOrganizations.organizationId, organizations.id),
+        ))),
+      ))
+      .orderBy(membershipRequests.createdAt, membershipRequests.id);
   }
 
   /**
@@ -352,7 +403,7 @@ export class CoppaService extends BaseService {
    * 4. Write audit log
    */
   async confirmConsent(params: ConfirmConsentParams): Promise<ConfirmConsentResult> {
-    const { consentId, aiConsentGranted, ip, userAgent } = params;
+    const { consentId, aiConsentGranted, shownJoinRequests, ip, userAgent } = params;
 
     try {
       // Atomically confirm consent AND update the user's coppaStatus.
@@ -381,6 +432,14 @@ export class CoppaService extends BaseService {
             throw new Error('CONSENT_REPLAY');
           }
 
+          // The parent consents to what the page showed. Throwing rolls back, so the token stays usable.
+          if (shownJoinRequests) {
+            const current = await this.getPendingJoinRequests(consent.athleteUserId, tx);
+            if (!isDeepStrictEqual(shownJoinRequests, current)) {
+              throw new Error('REQUEST_CHANGED');
+            }
+          }
+
           // Mark email as verified when consent is confirmed — the parent's
           // email-link verification of the VPC token is equivalent to email
           // ownership proof for the athlete's account. Under-13 athletes can't
@@ -394,10 +453,22 @@ export class CoppaService extends BaseService {
             .where(eq(users.id, consent.athleteUserId));
           await this.storage.markEmailVerified(consent.athleteUserId, null, tx);
 
+          // Staff see a join request only from now on, so give them the full 30 days to decide
+          await tx.update(membershipRequests)
+            .set({ expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) })
+            .where(and(
+              eq(membershipRequests.userId, consent.athleteUserId),
+              eq(membershipRequests.status, 'pending'),
+              gt(membershipRequests.expiresAt, new Date()),
+            ));
+
           return consent;
         });
         updatedConsent = result;
       } catch (txError) {
+        if (txError instanceof Error && txError.message === 'REQUEST_CHANGED') {
+          return { success: false, error: 'The request changed. Reload the page and review it again.', statusCode: 409 };
+        }
         if (txError instanceof Error && txError.message === 'CONSENT_REPLAY') {
           await this.writeCoppaAudit({
             action: COPPA_ACTIONS.TOKEN_REPLAY_ATTEMPT,
@@ -428,7 +499,7 @@ export class CoppaService extends BaseService {
           actorEmail: updatedConsent.parentEmail,
           ip,
           userAgent,
-          details: { aiConsentGranted },
+          details: { aiConsentGranted, joinRequests: shownJoinRequests },
         });
       } catch (auditErr) {
         console.error(`[COPPA] Audit log write failed for confirmConsent (${consentId}):`, auditErr);
@@ -490,6 +561,12 @@ export class CoppaService extends BaseService {
           await tx.update(users)
             .set({ coppaStatus: 'consent_revoked' })
             .where(eq(users.id, consent.athleteUserId));
+
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, consent.athleteUserId), eq(membershipRequests.status, 'pending')));
+          await restrictPublicLinks(tx, consent.athleteUserId);
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })
@@ -605,6 +682,12 @@ export class CoppaService extends BaseService {
 
           // End live sessions so the revocation takes effect immediately.
           await deleteUserSessions(athleteUserId, tx);
+          await restrictPublicLinks(tx, athleteUserId);
+
+          // A later consent must not join the child through a request made before this refusal
+          await tx.update(membershipRequests)
+            .set({ status: 'cancelled' })
+            .where(and(eq(membershipRequests.userId, athleteUserId), eq(membershipRequests.status, 'pending')));
 
           await tx.update(parentAthleteLinks)
             .set({ isActive: false })

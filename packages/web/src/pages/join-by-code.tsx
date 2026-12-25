@@ -39,7 +39,7 @@ export default function JoinByCode() {
   const code = params.code || '';
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, refetchOrganizations } = useAuth();
   const queryClient = useQueryClient();
 
   // Fetch organization by join code
@@ -85,6 +85,8 @@ export default function JoinByCode() {
         description: data.message,
       });
       if (data.request.status === 'approved') {
+        // Memberships are held in the auth context; without this the new organization shows only after a reload
+        refetchOrganizations();
         setLocation('/');
       } else {
         setLocation('/my-requests');

@@ -39,7 +39,7 @@ function KinogramBlock({ item }: { item: ReportRunMedia }) {
  * Form reviews the coach opted into this report (AM-FEAT-035): date, run or session, title, focus cue, phase and the
  * link to the unlisted video. The review's summary and drill are never in the payload. The list is captured for the PDF in
  * blocks of six; each of the newest 8 kinograms is its own block after the list.
- * Not rendered on public links: the snapshot never carries these items.
+ * Public links carry the video items only, never kinograms.
  */
 export function RunMediaReportCard({ items, className }: { items: ReportRunMedia[]; className?: string }) {
   if (items.length === 0) return null;

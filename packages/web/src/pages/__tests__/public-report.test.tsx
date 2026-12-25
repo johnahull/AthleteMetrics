@@ -78,6 +78,22 @@ describe('public report: growth line', () => {
   });
 });
 
+describe('public report: coach notes on metrics without a status', () => {
+  const withUnrated = (unrated: unknown) => ({ ...individual, athlete: { ...individual.athlete, resultNotes: {}, unratedNotes: { VERTICAL_JUMP: unrated }, resultNotesGrowthLine: true } });
+  it('shows the note without a chip and counts it for the growth line', () => {
+    show(withUnrated({ note: 'Coach words' }));
+    expect(screen.getByText('Benchmarks and notes')).toBeInTheDocument();
+    expect(screen.getByTestId('result-note-text')).toHaveTextContent('Coach words');
+    expect(screen.queryByTestId('result-chip')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('growth-line')).toHaveLength(1);
+  });
+  it('shows a dash when the note is hidden', () => {
+    show(withUnrated({ note: null, hidden: true }));
+    expect(screen.queryByTestId('result-note')).not.toBeInTheDocument();
+    expect(screen.getByText('-')).toBeInTheDocument();
+  });
+});
+
 describe('public report: coaching insights', () => {
   it('individual: Athlete Information → Coaching Insights → Performance Summary', () => {
     show({ ...individual, coachingInsights: INSIGHTS, coachingInsightsGeneratedAt: '2026-11-02T12:00:00Z' });
@@ -222,5 +238,18 @@ describe('public report: flying runs', () => {
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: false } }, flyRunMeasurements: [fly] });
     show({ ...individual, reportConfig: { ...individual.reportConfig, charts: { flyRuns: true } } });
     expect(flyProps()).toHaveLength(0);
+  });
+});
+
+describe('public report: form review videos', () => {
+  const runMedia = [{ id: 'r1', sessionDate: '2026-10-15', runLinked: false, title: 'Start review', cue: null, sprintPhase: null, videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', hasImage: false }];
+  const data = (charts: Record<string, unknown>) => ({ ...individual, reportConfig: { ...individual.reportConfig, charts }, runMedia });
+  it('links the video when a run section is selected', () => {
+    show(data({ sprintRuns: true }));
+    expect(screen.getByRole('link', { name: 'Start review' })).toHaveAttribute('href', runMedia[0].videoUrl);
+  });
+  it('shows nothing without a run section', () => {
+    show(data({}));
+    expect(screen.queryByText('Form reviews')).toBeNull();
   });
 });

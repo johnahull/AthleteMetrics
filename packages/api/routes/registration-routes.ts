@@ -17,6 +17,7 @@ import {
   AUDIT_ACTION_LEGAL_ACCEPTED
 } from "@shared/legal-acceptance";
 import { coppaService } from "../services/coppa-service";
+import { requestMembershipByJoinCode } from "../services/join-by-code-service";
 import { regenerateSession, saveSession } from "../lib/session-helpers";
 import { consumeRegistrationToken } from "../services/registration-token-store";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
@@ -87,6 +88,8 @@ const registrationSchema = z.object({
     .toLowerCase()
     .trim()
     .optional(),
+  // From a /join/CODE link; a malformed code is dropped, never a reason to refuse the account
+  joinCode: z.string().max(20).optional().catch(undefined),
 }).superRefine((data, ctx) => {
   let under13 = false;
   let teenMinor = false;
@@ -187,7 +190,7 @@ export function registerRegistrationRoutes(app: Express) {
         });
       }
 
-      const { firstName, lastName, email, username, password, legalAcceptedAt, birthDate, parentEmail } = validationResult.data;
+      const { firstName, lastName, email, username, password, legalAcceptedAt, birthDate, parentEmail, joinCode } = validationResult.data;
 
       // Determine age classification before creating the user
       // birthDate is guaranteed by the Zod schema (required field)
@@ -310,6 +313,12 @@ export function registerRegistrationRoutes(app: Express) {
         });
       }
 
+      // Before the under-13 branch: a child gets no session, so this is their only chance to use the join link.
+      // Must also precede initiateConsent, which aligns the request's expiry with the consent token.
+      const join = joinCode
+        ? (await requestMembershipByJoinCode({ userId, joinCode, ip: req.ip, userAgent: req.get('user-agent') })).join
+        : undefined;
+
       // COPPA branch: under-13 athletes cannot receive a session.
       // Initiate VPC flow and return early — NO session cookie set.
       if (under13 && parentEmail) {
@@ -330,6 +339,7 @@ export function registerRegistrationRoutes(app: Express) {
           success: true,
           requiresParentalConsent: true,
           message: consentMessage,
+          join,
         });
       }
 
@@ -393,6 +403,7 @@ export function registerRegistrationRoutes(app: Express) {
         success: true,
         message: "Account created successfully. Please check your email to verify your account.",
         emailSent,
+        join,
       });
 
     } catch (error) {

@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-24
+
+### Added
+- The parental consent email and consent page name the organization the child asked to join. If the pending requests changed since the page loaded, the parent is asked to reload (#957).
+- A join link is kept through Google sign-in and profile completion. Profile completion names the organization and lets an under-13 athlete decline it (#958).
+
+### Security
+- Google and Apple sign-in are protected against login CSRF: a callback is accepted only in the browser that started the sign-in (#940).
+- A user under 18 can no longer change or clear their own birth date, whatever roles they hold. Staff who manage them, or a site admin, can still correct it; a minor with no birth date on file can set it once, in the birth year on file if there is one (#932).
+- The birth date lock for users under 18 can no longer be bypassed by accepting an invitation the user sent to themself, or by a site admin under 18 impersonating another user to edit or import their own record.
+- An account with no birth date or birth year on file that is known to be a minor's (minor flag, parental consent status, or a parent email on the account or on the athlete invitation) can no longer enter an adult or unusable birth date as its first one; a coach or organization admin who manages the whole account, or a site admin, enters it instead. Limits: a birth date is self-declared, so a new signup with no such record can still enter any date, and a child known to be a minor can still claim to be 13 to 17.
+- An adult whose account is marked as a minor's can change but no longer clear their own birth date, since they could not enter it again.
+- Users can no longer clear their own parent email while no birth date is on file, and saving the profile page no longer clears it.
+- When starting parental consent fails during profile completion, the account stays marked as a minor's.
+
+### Fixed
+- After joining an auto-approve organization, the organization appears in the switcher without a page reload (#967).
+- Join links work for signed-out visitors, and the join request is created at registration, including for under-13 athletes. Staff do not see it until the parent consents (#954, #956).
+- The service worker no longer caches the Google and Apple sign-in redirects, which could send a user to the provider with an old state (#940).
+- Clearing an athlete's birth date also clears the birth year derived from it (#932).
+- When staff enter or confirm an athlete's birth date in the athlete form or an athlete CSV import, the minor flag now follows it. Clearing an under-18 date in the form sets the flag. The parental consent status does not change.
+
+### Changed
+- Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
+- Starting parental consent, or a parent denying or revoking it, now makes the athlete's existing individual-report public links sign-in only.
+
+### Deployment notes
+- No migrations and no new environment variables.
+
+## [0.48.0] - 2026-12-23
+
+### Added
+- Public report links show the form-review videos the coach ticked "include on reports". Kinogram images stay off public links. A link open without sign-in carries videos only when the athlete's birth date shows 18 or older when the link is created (#950).
+
+### Security
+- COPPA deletion now removes the athlete's individual report snapshots, so an existing public link no longer survives a deletion request (#950).
+
+### Changed
+- CI: integration tests run faster and in 4 shards, on pull requests and in the deploy workflows (#944, #945, #946).
+- CLAUDE.md correction (#942).
+
+### Deployment notes
+- No migrations and no new environment variables.
+- Existing public links do not change; create a new link to include videos.
+
+## [0.47.0] - 2026-12-23
+
+### Added
+- A saved team or individual report can be edited (`/reports/:id/edit`): name, description, timeframe, metrics, benchmarks and charts. For coaches, org admins and site admins of the report's organization; eval reports stay frozen (#931).
+- The benchmark list has a "Selected only" toggle (#931).
+- Coaches can write a note on any measured metric in an individual report, including metrics with no benchmark (#933).
+
+### Security
+- `PUT /api/reports/:id` no longer lets an individual report be pointed at an athlete outside the report's organization (#931).
+
+### Changed
+- Dependencies: `react-hook-form` 7.90.0 (#917).
+
+### Fixed
+- CI: the E2E suite no longer exhausts the athlete rate limit. New optional `ATHLETE_RATE_LIMIT`, default 100 unchanged (#938).
+
+### Deployment notes
+- No migrations and no required environment variables.
+
 ## [0.46.0] - 2026-12-21
 
 ### Added

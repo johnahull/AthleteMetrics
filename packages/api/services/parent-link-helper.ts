@@ -49,7 +49,7 @@ export async function refuseOwnParentEmailChange(
   const submitted = String(body.parentEmail ?? '').trim().toLowerCase();
   if (isParentEmailLocked(user)) {
     if (submitted !== user.parentEmail!.trim().toLowerCase()) {
-      return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin to change it.' };
+      return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin or support to change it.' };
     }
     delete body.parentEmail;
   } else if (submitted && user.emails?.some((e) => e.toLowerCase() === submitted)) {

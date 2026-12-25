@@ -2550,7 +2550,26 @@ export class DatabaseStorage implements IStorage {
       insertValues.processedAt = new Date();
     }
 
-    const [request] = await db.insert(membershipRequests).values(insertValues).returning();
+    // An expired row is still 'pending', and the unique index allows one pending row per user and organization
+    await db.update(membershipRequests)
+      .set({ status: 'cancelled' })
+      .where(and(
+        eq(membershipRequests.userId, data.userId),
+        eq(membershipRequests.organizationId, data.organizationId),
+        eq(membershipRequests.status, 'pending'),
+        lte(membershipRequests.expiresAt, new Date()),
+      ));
+
+    let request: MembershipRequest;
+    try {
+      [request] = await db.insert(membershipRequests).values(insertValues).returning();
+    } catch (error) {
+      // A concurrent request got past the check above first
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        throw new Error('You already have a pending membership request for this organization');
+      }
+      throw error;
+    }
 
     // If auto-approved, add user to organization immediately
     if (autoApprove) {
@@ -2704,11 +2723,15 @@ export class DatabaseStorage implements IStorage {
     return request;
   }
 
+  /** Staff list: a requester without parental consent is never shown (same rule as the pending list above). */
   async getMembershipRequestsByOrganization(
     organizationId: string,
     filters?: { status?: string }
   ): Promise<(MembershipRequest & { user: User })[]> {
-    const conditions = [eq(membershipRequests.organizationId, organizationId)];
+    const conditions = [
+      eq(membershipRequests.organizationId, organizationId),
+      inArray(users.coppaStatus, ['not_applicable', 'consented']),
+    ];
     if (filters?.status) {
       conditions.push(eq(membershipRequests.status, filters.status as any));
     }
@@ -2943,6 +2966,11 @@ export class DatabaseStorage implements IStorage {
     if (request.status !== 'pending') {
       throw new Error('Only pending requests can be rejected');
     }
+    // Staff may not see or decide a child's request before parental consent (approve has the same rule)
+    const requester = await this.getUser(request.userId);
+    if (!coppaStatusAllowsJoining(requester?.coppaStatus)) {
+      throw new Error('This request can no longer be rejected');
+    }
 
     const [updated] = await db.update(membershipRequests)
       .set({
@@ -2981,7 +3009,8 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(membershipRequests.userId, userId),
         eq(membershipRequests.organizationId, organizationId),
-        eq(membershipRequests.status, 'pending')
+        eq(membershipRequests.status, 'pending'),
+        or(isNull(membershipRequests.expiresAt), gt(membershipRequests.expiresAt, new Date()))
       ))
       .limit(1);
     return !!existing;
@@ -3818,7 +3847,7 @@ export class DatabaseStorage implements IStorage {
       'lastLoginAt', 'loginAttempts', 'lockedUntil', 'isEmailVerified',
       'requiresPasswordChange', 'passwordChangedAt', 'isSiteAdmin', 'isActive',
       'showPeerComparisons', 'hasCompletedOnboarding',
-      'parentEmail',
+      'parentEmail', 'isMinor',
     ];
 
     // Filter out undefined values and non-database columns to prevent UNDEFINED_VALUE errors

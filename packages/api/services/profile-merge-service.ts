@@ -53,6 +53,7 @@ import { mergeAthleteSessionData } from "./athlete-session-data";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { verifiedAfterEmailChange } from "./verified-address";
+import { restrictPublicLinks } from "./coppa-service";
 
 /**
  * Result of a merge preview operation
@@ -544,6 +545,8 @@ export class ProfileMergeService extends BaseService {
         ))
         .returning({ id: reports.id });
       summary.individualReportsTransferred = individualReportsResult.length;
+      // Links that moved to a flagged or revoked athlete follow that athlete's rule: sign-in only
+      if (targetUser.isMinor || targetUser.coppaStatus === 'consent_revoked') await restrictPublicLinks(tx, targetUserId);
 
       // 8d. Re-point the source athlete's coaching notes in EVERY organization (AM-FEAT-025), like step 8c:
       // COPPA deletion and export key on athlete_id, so notes must follow the surviving athlete wherever they live.

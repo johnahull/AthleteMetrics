@@ -19,6 +19,16 @@ describe("resultNotesPatchSchema", () => {
   it("rejects meaning violations", () => {
     expect(resultNotesPatchSchema.safeParse({ A: { text: "Watch the hamstring injury" } }).success).toBe(false);
   });
+  it("names the problem in the first issue, worded for a note", () => {
+    const wording = resultNotesPatchSchema.safeParse({ A: { text: "Weight is up 4 lbs" } });
+    expect(wording.error?.issues[0].message).toMatch(/^The note must not contain body weight/);
+    const long = resultNotesPatchSchema.safeParse({ A: { text: "x".repeat(201) } });
+    expect(long.error?.issues[0].message).toBe("The note must be 200 characters or less");
+  });
+  it("accepts the band the coach saw, null when the metric has no status", () => {
+    expect(resultNotesPatchSchema.parse({ A: { text: "x", band: null }, B: { hidden: true, band: "near" } })).toEqual({ A: { text: "x", band: null }, B: { hidden: true, band: "near" } });
+    expect(resultNotesPatchSchema.safeParse({ A: { text: "x", band: "great" } }).success).toBe(false);
+  });
 });
 
 describe("resultNotesSchema", () => {
@@ -26,5 +36,6 @@ describe("resultNotesSchema", () => {
     const ok = { A: { text: "hi", status: "near", editedBy: "u", editedAt: "2026-01-01T00:00:00.000Z" } };
     expect(resultNotesSchema.safeParse(ok).success).toBe(true);
     expect(resultNotesSchema.safeParse({ A: { ...ok.A, status: "great" } }).success).toBe(false);
+    expect(resultNotesSchema.safeParse({ A: { ...ok.A, status: null } }).success).toBe(true);
   });
 });

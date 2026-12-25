@@ -20,7 +20,7 @@
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
  * 6f. Session and program data (code STEP 5c): bookings, attendance, history, enrollments, pause settings, safety info,
  *     waiver records, queued emails; EVERY organization; see athlete-session-data.ts (retention question V5)
- * 7.  Organization memberships + team memberships
+ * 7.  Organization memberships + membership requests (code STEP 6a) + team memberships
  * 8.  Parent-athlete links
  * 9.  Parental consent records (marked revoked — NOT deleted; retained for audit)
  * 10. User profile data → soft-delete (isActive=false, deletedAt=now)
@@ -46,11 +46,11 @@ import {
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users, userTeams, athleteProfiles } from '@shared/schema/tables/core';
-import { userOrganizations } from '@shared/schema/tables/membership';
+import { userOrganizations, membershipRequests } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
-import { reportShares, reports } from '@shared/schema/tables/reports';
+import { reportShares, reportSnapshots, reports } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
@@ -394,6 +394,8 @@ export class CoppaDeletionService extends BaseService {
           .returning({ id: reports.id });
         if (clearedNotes.length > 0) {
           deletedCategories.push(`coach_notes_cleared (${clearedNotes.length} reports)`);
+          // Public links serve a frozen copy (name, results, review videos) that clearing the report row does not reach
+          await tx.delete(reportSnapshots).where(inArray(reportSnapshots.reportId, clearedNotes.map(r => r.id)));
         }
 
         // STEP 4c: Delete the athlete's eval reports, shared or not. The athlete is only named in
@@ -427,6 +429,14 @@ export class CoppaDeletionService extends BaseService {
           .returning({ id: userOrganizations.id });
         if (deletedOrgMemberships.length > 0) {
           deletedCategories.push(`organization_memberships (${deletedOrgMemberships.length})`);
+        }
+
+        // STEP 6a: Delete requests to join an organization, whatever their status
+        const deletedMembershipRequests = await tx.delete(membershipRequests)
+          .where(eq(membershipRequests.userId, athleteUserId))
+          .returning({ id: membershipRequests.id });
+        if (deletedMembershipRequests.length > 0) {
+          deletedCategories.push(`membership_requests (${deletedMembershipRequests.length})`);
         }
 
         // STEP 6b: Delete team memberships

@@ -26,6 +26,13 @@ vi.mock('../../services/auth-service', () => ({
 }));
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
 
+// The state check itself is covered by oauth-login-csrf.test.ts; the path follows its 64 random characters
+vi.mock('../../auth/oauth-state', async (original) => ({
+  ...(await original<typeof import('../../auth/oauth-state')>()),
+  issueOAuthState: () => 'a'.repeat(64),
+  requireOAuthState: () => (_req: any, _res: any, next: any) => next(),
+}));
+
 import { registerOAuthRoutes } from '../oauth-routes';
 
 const PATH = '/my-sessions/3f2b8c1e-5d4a-4b6c-8e7f-0a1b2c3d4e5f';
@@ -33,6 +40,9 @@ const UNSAFE = [
   '//evil.com', 'https://evil.com', '/\\evil.com', '/my-sessions/..//evil.com', '/my-sessions//evil.com', `${PATH}?next=//evil.com`, `${PATH}\n`, `${PATH}/..`,
   `https://evil.com${PATH}`, '/admin', '/my-sessions/not-an-id', 'javascript:alert(1)', '',
 ];
+
+const STATE = 'a'.repeat(64);
+const withState = (path?: any) => (Array.isArray(path) ? path.map((p) => STATE + p) : STATE + (path ?? ''));
 
 const makeApp = () => {
   const app = express();
@@ -43,8 +53,8 @@ const makeApp = () => {
 };
 
 const providers = [
-  ['google', (state?: any) => request(makeApp()).get('/api/auth/google/callback').query(state === undefined ? {} : { state })],
-  ['apple', (state?: any) => request(makeApp()).post('/api/auth/apple/callback').type('form').send(state === undefined ? {} : { state })],
+  ['google', (state?: any) => request(makeApp()).get('/api/auth/google/callback').query({ state: withState(state) })],
+  ['apple', (state?: any) => request(makeApp()).post('/api/auth/apple/callback').type('form').send({ state: withState(state) })],
 ] as const;
 
 beforeEach(() => {
@@ -58,10 +68,10 @@ describe.each(providers)('%s', (provider, callback) => {
 
   it('sends the session page along, and nothing else', async () => {
     await start(PATH);
-    expect(mocks.options).toMatchObject({ state: PATH, scope: expect.any(Array) });
+    expect(mocks.options).toMatchObject({ state: STATE + PATH, scope: expect.any(Array) });
     for (const path of [undefined, ...UNSAFE]) {
       await start(path);
-      expect(mocks.options.state, String(path)).toBeUndefined();
+      expect(mocks.options.state, String(path)).toBe(STATE);
     }
   });
 

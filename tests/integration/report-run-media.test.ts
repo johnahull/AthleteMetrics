@@ -4,7 +4,7 @@
  * generateIndividualReport (via POST /api/reports/:id/generate) adds `runMedia`: the athlete's form reviews of the report
  * organization the coach opted in (include_on_reports), whose session date is in the window, slimmed to what a family
  * sees (title, focus cue, phase, link), newest first, capped. It is present only when the sprint runs or flying runs
- * section is selected. It NEVER reaches a public snapshot (Decision 12: media links stay out of public links).
+ * section is selected. A public snapshot carries the video items only, never kinograms.
  * Own file because the generate route allows 20 requests per window per process.
  */
 process.env.NODE_ENV = 'test';
@@ -19,7 +19,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, reportSnapshots, athleteFormReviews } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, reportSnapshots, athleteFormReviews, parentalConsents } from '@shared/schema';
 import { eq } from 'drizzle-orm';
 import bcrypt from 'bcrypt';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
@@ -27,9 +27,13 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { coppaService } from '../../packages/api/services/coppa-service';
+import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 import { REPORT_RUN_MEDIA_CAP, loadReportRunMedia } from '../../packages/api/services/report-run-media';
 
 let app: Express;
+const extraUserIds: string[] = [];
 let testOrg: any;
 let otherOrg: any;
 let testCoach: any;
@@ -54,7 +58,7 @@ beforeEach(async () => {
   }).returning();
   [testAthlete] = await db.insert(users).values({
     username: `rmathlete_${stamp}`, emails: [`rmathlete_${stamp}@test.com`], password: await bcrypt.hash('AthletePass123!', BCRYPT_SALT_ROUNDS),
-    firstName: 'RM', lastName: 'Athlete', fullName: 'RM Athlete',
+    firstName: 'RM', lastName: 'Athlete', fullName: 'RM Athlete', birthDate: '1995-01-01',
   }).returning();
   await db.insert(userOrganizations).values([
     { userId: testCoach.id, organizationId: testOrg.id, role: 'coach' },
@@ -72,6 +76,7 @@ afterEach(async () => {
   await db.delete(users).where(eq(users.id, testCoach.id));
   await db.delete(organizations).where(eq(organizations.id, testOrg.id));
   await db.delete(organizations).where(eq(organizations.id, otherOrg.id));
+  await purgeTestRows({ userIds: extraUserIds.splice(0) });
 });
 
 const config = (extra: Record<string, any> = {}) => ({
@@ -186,21 +191,93 @@ describe('who gets runMedia (same read gate as the reviews)', () => {
   });
 });
 
-describe('public snapshots never carry run media (Decision 12)', () => {
-  it('is not frozen into the snapshot and not served by the public endpoint', async () => {
-    const r = await review();
+describe('public snapshots carry video links, never kinograms', () => {
+  it('freezes the video items with hasImage false and drops image-only items', async () => {
+    const r = await review({ hasImage: true });
+    const imageOnly = await review({ videoId: null, videoUrl: null, hasImage: true });
     const report = await createReport();
-    expect((await generate(report.id)).body.runMedia).toHaveLength(1);
+    expect((await generate(report.id)).body.runMedia).toHaveLength(2);
 
     const created = await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({});
     expect(created.status).toBe(201);
     const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
-    expect('runMedia' in (snapshot.snapshotData as any)).toBe(false);
+    const expected = [expect.objectContaining({ id: r.id, videoUrl: r.videoUrl, hasImage: false })];
+    expect((snapshot.snapshotData as any).runMedia).toEqual(expected);
+    expect(JSON.stringify(snapshot.snapshotData)).not.toContain(imageOnly.id);
     const served = await request(app).get(`/api/public/reports/${snapshot.publicToken}`);
     expect(served.status).toBe(200);
     const text = JSON.stringify(served.body);
-    expect(text).not.toContain(r.videoId);
-    expect(text).not.toContain(r.title);
+    expect(served.body.snapshotData.runMedia).toEqual(expected);
+    expect(text).not.toContain(SECRET_SUMMARY);
+  });
+
+  const publicRunMedia = async () => {
+    const report = await createReport();
+    expect((await request(app).post(`/api/reports/${report.id}/snapshots`).set('Cookie', coachAuthCookie).send({})).status).toBe(201);
+    const [snapshot] = await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id));
+    return { snapshot, runMedia: (snapshot.snapshotData as any).runMedia };
+  };
+
+  it.each([['an unflagged minor', '2015-01-01'], ['no birth date', null]])('an open link keeps the videos for %s (media release on file)', async (_n, birthDate) => {
+    await db.update(users).set({ birthDate }).where(eq(users.id, testAthlete.id));
+    const r = await review();
+    const { snapshot, runMedia } = await publicRunMedia();
+    expect(runMedia).toEqual([expect.objectContaining({ id: r.id, videoUrl: r.videoUrl, hasImage: false })]);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(200);
+  });
+
+  it.each(['deny', 'revoke'] as const)('parental consent %s makes an existing open link sign-in only', async (action) => {
+    await db.update(users).set({ birthDate: '2015-01-01' }).where(eq(users.id, testAthlete.id));
+    await review();
+    const { snapshot } = await publicRunMedia();
+    const [consent] = await db.insert(parentalConsents).values({
+      athleteUserId: testAthlete.id, parentEmail: 'parent@test.com', tokenHash: crypto.randomUUID(),
+      status: action === 'deny' ? 'pending' : 'confirmed', expiresAt: new Date(Date.now() + 86_400_000),
+    }).returning();
+    const result = action === 'deny' ? await coppaService.denyConsent(consent.id) : await coppaService.revokeConsent(testAthlete.id, false, testCoach.id);
+    expect(result.success).toBe(true);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(403);
+  });
+
+  const openLinkStatus = async (token: string) => (await request(app).get(`/api/public/reports/${token}`)).status;
+
+  it('starting parental consent makes an existing open link sign-in only', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    await coppaService.initiateConsent({ athleteUserId: testAthlete.id, parentEmail: 'parent@test.com' });
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(403);
+  });
+
+  it('revoking only AI consent leaves the link open', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    await db.insert(parentalConsents).values({
+      athleteUserId: testAthlete.id, parentEmail: 'parent@test.com', tokenHash: crypto.randomUUID(), status: 'confirmed', expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    expect((await coppaService.revokeConsent(testAthlete.id, true, testCoach.id)).success).toBe(true);
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(200);
+  });
+
+  it('merging an open link into a flagged minor makes it sign-in only', async () => {
+    await review();
+    const { snapshot } = await publicRunMedia();
+    const stamp = `${Date.now()}`;
+    const [admin, target] = await db.insert(users).values([
+      { username: `rmadmin_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Admin', fullName: 'RM Admin', isSiteAdmin: true },
+      { username: `rmtarget_${stamp}`, emails: [], password: 'x', firstName: 'RM', lastName: 'Target', fullName: 'RM Target', isMinor: true },
+    ]).returning();
+    extraUserIds.push(admin.id, target.id);
+    await db.insert(userOrganizations).values({ userId: target.id, organizationId: testOrg.id, role: 'athlete' });
+    await new ProfileMergeService().mergeProfiles(testOrg.id, testAthlete.id, target.id, admin.id);
+    expect(await openLinkStatus(snapshot.publicToken)).toBe(403);
+  });
+
+  it('a flagged minor keeps the videos on a link that refuses a signed-out reader', async () => {
+    await db.update(users).set({ birthDate: '2015-01-01', isMinor: true }).where(eq(users.id, testAthlete.id));
+    await review();
+    const { snapshot, runMedia } = await publicRunMedia();
+    expect(runMedia).toHaveLength(1);
+    expect((await request(app).get(`/api/public/reports/${snapshot.publicToken}`)).status).toBe(403);
   });
 
   it('a kinogram review leaves no image URL or review id in the snapshot or the public response (AM-FEAT-035)', async () => {

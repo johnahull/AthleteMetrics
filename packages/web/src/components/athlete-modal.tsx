@@ -33,6 +33,8 @@ export default function AthleteModal({ isOpen, onClose, athlete }: AthleteModalP
   const { user, organizationContext } = useAuth();
   const isEditing = !!athlete;
   const birthDateLocked = !!athlete && user?.id === athlete.id && isOwnBirthDateLocked(athlete, null);
+  // Only a birth year on file: a minor may enter the date once, but only in that year ("" is in no year)
+  const birthYearHint = !!athlete && user?.id === athlete.id && !athlete.birthDate && isOwnBirthDateLocked(athlete, "");
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
   const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
@@ -442,7 +444,7 @@ export default function AthleteModal({ isOpen, onClose, athlete }: AthleteModalP
                         min="1900-01-01"
                         disabled={isPending}
                         readOnly={birthDateLocked}
-                        {...(birthDateLocked && { "aria-describedby": "birthdate-locked-note" })}
+                        {...((birthDateLocked || birthYearHint) && { "aria-describedby": "birthdate-locked-note" })}
                         className={birthDateLocked ? "bg-muted" : undefined}
                         data-testid="input-athlete-birthdate"
                         value={field.value || ""}
@@ -507,6 +509,9 @@ export default function AthleteModal({ isOpen, onClose, athlete }: AthleteModalP
             </div>
             {birthDateLocked && (
               <p id="birthdate-locked-note" className="text-sm text-muted-foreground">{OWN_BIRTH_DATE_LOCKED_MESSAGE}.</p>
+            )}
+            {birthYearHint && (
+              <p id="birthdate-locked-note" className="text-sm text-muted-foreground">Your birth date must be in {athlete.birthYear}, the birth year on file.</p>
             )}
 
 

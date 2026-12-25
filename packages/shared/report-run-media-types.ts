@@ -2,7 +2,7 @@ import type { SprintPhase } from './athlete-form-reviews';
 
 /**
  * A form review the coach opted into the individual report (AM-FEAT-035), slimmed to what a family sees: no summary,
- * drill, author or organization. Never part of a public snapshot.
+ * drill, author or organization. Public snapshots carry the video items only, with hasImage false.
  */
 export interface ReportRunMedia {
   id: string;

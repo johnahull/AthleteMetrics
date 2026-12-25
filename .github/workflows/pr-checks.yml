@@ -91,66 +91,22 @@ jobs:
         env:
           DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
 
+  integration-shards:
+    name: Integration Shards
+    uses: ./.github/workflows/integration-tests.yml
+
+  # Branch protection on main requires a check with exactly this name. always() matters: a skipped required
+  # check counts as passing, so this job must run and fail when a shard fails or is cancelled.
   integration-tests:
     name: Integration Tests
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          # Use defaults for Dependabot PRs (no access to secrets)
-          # These are safe - ephemeral container destroyed after job
-          POSTGRES_USER: ${{ secrets.CI_POSTGRES_USER || 'postgres' }}
-          POSTGRES_PASSWORD: ${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}
-          POSTGRES_DB: ${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-          POSTGRES_MAX_CONNECTIONS: 100
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
+    needs: integration-shards
+    if: always()
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Setup project
-        uses: ./.github/actions/setup
-
-      # Use fixed test credentials for integration tests
-      # Random passwords were causing bcrypt comparison failures
-
-      - name: Run database migrations
-        run: npm run db:push
+      - name: Require every shard to pass
+        run: test "$SHARDS_RESULT" = success
         env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Seed default metrics
-        run: npx tsx scripts/seed-default-metrics.ts
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Apply cascade delete triggers
-        run: ./scripts/apply-cascade-triggers.sh
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Run integration tests
-        run: npm run test:integration
-        env:
-          NODE_ENV: test
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-          SESSION_SECRET: test-secret-key-for-ci
-          # ADMIN_PASSWORD not set - will use default 'TestPassword123!' from test file
-
-      - name: Cleanup test database
-        if: always()
-        run: ./scripts/ci-test-cleanup.sh
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
+          SHARDS_RESULT: ${{ needs.integration-shards.result }}
 
   build:
     name: Build Verification

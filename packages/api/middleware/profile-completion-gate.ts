@@ -33,6 +33,8 @@ const INCOMPLETE_ALLOWED: Rule[] = [
   re(/^\/invitations\/(?!athletes$)[^/]+$/, 'GET'),
   re(/^\/invitations\/[^/]+\/accept$/, 'POST'),
   re(/^\/public\/.*/),
+  // The profile page shows which organization a stored join code belongs to (public endpoint)
+  re(/^\/organizations\/join\/[^/]+$/, 'GET'),
 ];
 
 const matches = (rules: Rule[], method: string, path: string) =>
