@@ -4,7 +4,7 @@ import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpe
 /**
  * PAUSE, WAIVER AND SAFETY INFO E2E Tests (AM-FEAT-038)
  *
- * On the athlete profile a coach pauses and resumes an athlete, marks a waiver on file and voids it, and enters the
+ * On the athlete profile a coach pauses and resumes an athlete, ticks and unticks the waiver, and enters the
  * emergency contact. The default E2E user must be a site admin: it creates the coach and the athlete.
  * The coach signs in, because a site admin without a role in the organization does not see the safety info. The
  * athlete's and parent's side is covered by tests/integration/session-athletes.test.ts. Run locally until the E2E
@@ -44,7 +44,7 @@ async function setup(page: Page) {
   return { username, athleteId: (await athlete.json()).id as string, restore };
 }
 
-test('a coach pauses an athlete, marks and voids a waiver, and enters safety info', async ({ page }) => {
+test('a coach pauses an athlete, ticks and unticks the waiver, and enters safety info', async ({ page }) => {
   const { username, athleteId, restore } = await setup(page);
   try {
     await loginWithCredentials(page, username, PASSWORD);
@@ -62,23 +62,20 @@ test('a coach pauses an athlete, marks and voids a waiver, and enters safety inf
     await card.getByRole('button', { name: 'Resume' }).click();
     await expect(card.getByText('Cleared', { exact: true })).toBeVisible();
 
-    await expect(card.getByText('Missing', { exact: true })).toBeVisible();
-    await card.getByRole('button', { name: 'Mark waiver on file' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel("Signer's name").fill('Pat Parent');
-    await dialog.getByLabel('Date signed').fill('2026-01-10');
-    await dialog.getByLabel('Where the copy is kept').fill('Office binder');
-    await dialog.getByRole('button', { name: 'Save waiver' }).click();
-    await expect(dialog.getByText('Confirm that a parent or guardian signed')).toBeVisible();
-    await dialog.getByRole('checkbox', { name: /parent or guardian/ }).click();
-    await dialog.getByRole('button', { name: 'Save waiver' }).click();
-    await expect(card.getByText('On file', { exact: true })).toBeVisible();
-    await expect(card.getByText(/signed by Pat Parent on Jan 10, 2026/)).toBeVisible();
-
-    await card.getByRole('button', { name: 'Void waiver signed by Pat Parent' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Void waiver' }).click();
-    await expect(card.getByText('Missing', { exact: true })).toBeVisible();
-    await expect(card.getByText(/Voided by Casey Coach/)).toBeVisible();
+    const waiver = card.getByRole('checkbox', { name: 'Signed waiver on file (by a parent if under 18)' });
+    await expect(waiver).not.toBeChecked();
+    await waiver.click();
+    await expect(card.getByText(/^Marked by Casey Coach on /)).toBeVisible();
+    await page.reload();
+    await expect(waiver).toBeChecked();
+    await waiver.click();
+    await dialog.getByRole('button', { name: 'Remove waiver' }).click();
+    await expect(waiver).not.toBeChecked();
+    await page.reload();
+    await expect(card.getByText('Cleared', { exact: true })).toBeVisible();
+    await expect(waiver).not.toBeChecked();
+    await expect(card.getByText(/^Marked by/)).toHaveCount(0);
 
     await expect(card.getByText('No emergency contact')).toBeVisible();
     await card.getByRole('button', { name: 'Edit emergency contact' }).click();

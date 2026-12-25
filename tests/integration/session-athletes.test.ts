@@ -26,6 +26,7 @@ import {
   sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { todayIn } from '@shared/session-athletes';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
@@ -77,11 +78,15 @@ const read = async (who: any, athlete: any) => request(app).get(`/api/athletes/$
 const view = async (who: any, athlete: any, org = orgB) => (await read(who, athlete)).body.organizations?.find((o: any) => o.organizationId === org);
 const patchStatus = async (who: any, athlete: any, body: object, org = orgB) =>
   request(app).patch(url(org, athlete.id, 'session-status')).set('Cookie', await as(who)).send(body);
-const WAIVER = { signerName: 'Pat Parent', signedOn: '2026-01-10', waiverVersion: 1, copyLocation: 'Drive/Pat', signedByGuardian: true };
-const mark = async (who: any, athlete: any, over: object = {}, org = orgB) =>
-  request(app).post(url(org, athlete.id, 'waivers')).set('Cookie', await as(who)).send({ ...WAIVER, ...over });
-const voidWaiver = async (who: any, athlete: any, id: string, org = orgB) =>
-  request(app).post(url(org, athlete.id, `waivers/${id}/void`)).set('Cookie', await as(who)).send({});
+const putWaiver = async (who: any, athlete: any, body: object, org = orgB) =>
+  request(app).put(url(org, athlete.id, 'waiver')).set('Cookie', await as(who)).send(body);
+const tick = (who: any, athlete: any, waiverVersion = 1, org = orgB) => putWaiver(who, athlete, { onFile: true, waiverVersion }, org);
+const untick = (who: any, athlete: any, waiverVersion = 1, org = orgB) => putWaiver(who, athlete, { onFile: false, waiverVersion }, org);
+const waiversOf = (athlete: any) => db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, athlete.id)).orderBy(asc(waiverRecords.createdAt));
+/** A record as the earlier form saved it */
+const formRecord = (athlete: any, over: object = {}) => db.insert(waiverRecords).values({
+  organizationId: orgB, athleteId: athlete.id, signerName: 'Pat Parent', signedOn: '2026-01-10', waiverVersion: 1, copyLocation: 'Drive/Pat', signedByGuardian: true, ...over,
+});
 const SAFETY = { emergencyContactName: 'Gran Example', emergencyContactPhone: '512-555-0100' };
 const saveSafety = async (who: any, athlete: any, over: object = {}, org = orgB) =>
   request(app).put(url(org, athlete.id, 'safety-info')).set('Cookie', await as(who)).send({ ...SAFETY, updatedAt: null, ...over });
@@ -145,35 +150,39 @@ describe('access', () => {
   });
 
   it.each(NOBODY)('404 for %s on every route, and nothing is written', async (tag) => {
-    const [waiver] = await db.insert(waiverRecords).values({ organizationId: orgB, athleteId: u.minor.id, signerName: 'P', signedOn: '2026-01-01', waiverVersion: 1, copyLocation: 'x' }).returning();
+    await formRecord(u.minor);
     expect((await read(u[tag], u.minor)).status).toBe(404);
     expect((await patchStatus(u[tag], u.minor, { paused: true })).status).toBe(404);
-    expect((await mark(u[tag], u.minor)).status).toBe(404);
-    expect((await voidWaiver(u[tag], u.minor, waiver.id)).status).toBe(404);
+    expect((await tick(u[tag], u.minor)).status).toBe(404);
+    expect((await untick(u[tag], u.minor)).status).toBe(404);
+    expect(await waiversOf(u.minor)).toMatchObject([{ voidedAt: null }]);
     expect((await saveSafety(u[tag], u.minor)).status).toBe(404);
     expect((await request(app).get(`/api/organizations/${orgB}/session-clearance`).set('Cookie', await as(u[tag]))).status).toBe(404);
     expect(await history(u.minor)).toEqual([]);
     expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, u.minor.id))).toEqual([]);
   });
 
-  it.each(['minor', 'parent', 'adult'])('the family (%s) cannot pause, set a group, or mark or void a waiver', async (tag) => {
+  it.each(['minor', 'parent', 'adult'])('the family (%s) cannot pause, set a group, or tick or untick the waiver', async (tag) => {
     const athlete = tag === 'adult' ? u.adult : u.minor;
-    const [waiver] = await db.insert(waiverRecords).values({ organizationId: orgB, athleteId: athlete.id, signerName: 'P', signedOn: '2026-01-01', waiverVersion: 1, copyLocation: 'x' }).returning();
+    await formRecord(athlete);
     expect((await patchStatus(u[tag], athlete, { paused: false })).status).toBe(404);
-    expect((await mark(u[tag], athlete)).status).toBe(404);
-    expect((await voidWaiver(u[tag], athlete, waiver.id)).status).toBe(404);
+    expect((await tick(u[tag], athlete)).status).toBe(404);
+    expect((await untick(u[tag], athlete)).status).toBe(404);
+    expect(await waiversOf(athlete)).toMatchObject([{ voidedAt: null }]);
   });
 
-  it.each(['coach', 'orgadmin', 'mixedReverse', 'siteadmin'])('%s can pause and mark a waiver', async (tag) => {
+  it.each(['coach', 'orgadmin', 'mixedReverse', 'siteadmin'])('%s can pause, and tick and untick the waiver', async (tag) => {
     expect((await patchStatus(u[tag], u.minor, { paused: true })).status).toBe(200);
-    expect((await mark(u[tag], u.minor)).status).toBe(201);
+    expect((await tick(u[tag], u.minor)).status).toBe(200);
+    expect((await untick(u[tag], u.minor)).status).toBe(200);
   });
 
   it('404 with Sessions off, also for reading', async () => {
     await setSettings(orgB, { sessionsEnabled: false });
     expect((await read(u.coach, u.minor)).status).toBe(404);
     expect((await patchStatus(u.coach, u.minor, { paused: true })).status).toBe(404);
-    expect((await mark(u.coach, u.minor)).status).toBe(404);
+    expect((await tick(u.coach, u.minor)).status).toBe(404);
+    expect((await untick(u.coach, u.minor)).status).toBe(404);
     expect((await saveSafety(u.coach, u.minor)).status).toBe(404);
   });
 
@@ -245,82 +254,144 @@ describe('pause and group', () => {
   });
 });
 
-describe('waivers', () => {
-  it('marks a waiver on file and shows who marked it; the history holds no names or copy location', async () => {
-    expect((await view(u.coach, u.minor)).coach.waiver).toEqual({ required: true, currentVersion: 1, oldestAcceptedVersion: 1, onFile: false, records: [] });
-    expect((await mark(u.coach, u.minor)).status).toBe(201);
-    const { waiver } = (await view(u.orgadmin, u.minor)).coach;
-    expect(waiver.onFile).toBe(true);
-    expect(waiver.records).toEqual([{
-      id: expect.any(String), signerName: 'Pat Parent', signedOn: '2026-01-10', waiverVersion: 1, copyLocation: 'Drive/Pat', signedByGuardian: true,
-      markedByName: 'Test coach', createdAt: expect.any(String), voidedAt: null, voidedByName: null,
-    }]);
+describe('waiver on file', () => {
+  const waiverView = async (athlete: any) => (await view(u.coach, athlete)).coach.waiver;
+
+  it('a tick puts it on file and shows who marked it; no signing date or signer is invented', async () => {
+    expect(await waiverView(u.minor)).toEqual({ required: true, currentVersion: 1, onFile: false, signAgain: false, markedByName: null, markedAt: null });
+    expect((await tick(u.coach, u.minor)).status).toBe(200);
+    expect(await waiverView(u.minor)).toEqual({ required: true, currentVersion: 1, onFile: true, signAgain: false, markedByName: 'Test coach', markedAt: expect.any(String) });
+    const [record, ...more] = await waiversOf(u.minor);
+    expect(more).toEqual([]);
+    expect(record).toMatchObject({ signerName: '', copyLocation: '', waiverVersion: 1, signedByGuardian: true, markedBy: u.coach.id, voidedAt: null });
     const [row] = await history(u.minor);
-    expect(row).toMatchObject({ entityType: 'waiver', entityId: waiver.records[0].id, action: 'marked', actorId: u.coach.id });
-    expect(row.newValues).toEqual({ waiverVersion: 1, signedOn: '2026-01-10', signedBy: 'guardian' });
+    expect(row).toMatchObject({ entityType: 'waiver', entityId: record.id, action: 'marked', actorId: u.coach.id, newValues: { waiverVersion: 1 } });
+    expect(Object.keys(row.newValues as object)).toEqual(['waiverVersion']);
   });
 
-  it('the signer must be confirmed as a parent or guardian when the athlete was a minor on the date signed', async () => {
-    expect((await mark(u.coach, u.minor, { signedByGuardian: false })).status).toBe(400);
-    expect((await mark(u.coach, u.nodob, { signedByGuardian: false })).status).toBe(400);
-    expect((await mark(u.coach, u.adult, { signedByGuardian: true })).status).toBe(400);
-    expect((await mark(u.coach, u.adult, { signedByGuardian: false })).status).toBe(201);
-    expect((await history(u.adult))[0].newValues).toMatchObject({ signedBy: 'athlete' });
-    await patchStatus(u.coach, u.nodob, { coachSetGroup: 'adult' });
-    expect((await mark(u.coach, u.nodob, { signedByGuardian: false })).status).toBe(201);
+  it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])('the stored day is today in the organization\'s time zone (%s)', async (timeZone) => {
+    await setSettings(orgB, { timeZone });
+    await tick(u.coach, u.minor);
+    expect((await waiversOf(u.minor))[0].signedOn).toBe(todayIn(timeZone));
   });
 
-  it('counts versions from the oldest accepted one to the current one', async () => {
-    await mark(u.coach, u.minor);
-    await setSettings(orgB, { waiverCurrentVersion: 3, waiverOldestAcceptedVersion: 1 });
-    expect((await view(u.coach, u.minor)).coach.waiver.onFile).toBe(true);
-    await setSettings(orgB, { waiverCurrentVersion: 3, waiverOldestAcceptedVersion: 2 });
-    expect((await view(u.coach, u.minor)).coach.waiver.onFile).toBe(false);
-    expect((await mark(u.coach, u.minor, { waiverVersion: 1 })).status).toBe(400);
-    expect((await mark(u.coach, u.minor, { waiverVersion: 4 })).status).toBe(400);
-    expect((await mark(u.coach, u.minor, { waiverVersion: 2 })).status).toBe(201);
-    expect((await view(u.coach, u.minor)).coach.waiver.onFile).toBe(true);
+  it('an unknown age counts as a minor, an adult signs for themself', async () => {
+    await tick(u.coach, u.nodob);
+    await tick(u.coach, u.adult);
+    expect((await waiversOf(u.nodob))[0].signedByGuardian).toBe(true);
+    expect((await waiversOf(u.adult))[0].signedByGuardian).toBe(false);
+    expect((await waiverView(u.nodob)).onFile).toBe(true);
+    expect((await waiverView(u.adult)).onFile).toBe(true);
   });
 
-  it('400 on a missing field, an impossible date or a date in the future', async () => {
-    const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-    for (const bad of [{ signerName: ' ' }, { copyLocation: '' }, { signedOn: '2026-02-30' }, { signedOn: future }, { signedOn: '2011-04-30' }, { signedOn: '0202-01-10' }, { waiverVersion: 0 }, { extra: 1 }]) {
-      expect((await mark(u.coach, u.minor, bad)).status).toBe(400);
+  it('a second tick writes nothing, also two at once; so does a second untick', async () => {
+    const both = await Promise.all([tick(u.coach, u.minor), tick(u.orgadmin, u.minor)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect((await tick(u.coach, u.minor)).status).toBe(200);
+    expect(await waiversOf(u.minor)).toHaveLength(1);
+    expect(await history(u.minor)).toHaveLength(1);
+    expect((await untick(u.coach, u.minor)).status).toBe(200);
+    expect((await untick(u.coach, u.minor)).status).toBe(200);
+    expect((await history(u.minor)).map((r) => r.action)).toEqual(['marked', 'voided']);
+  });
+
+  it('unticking voids every live record, one history row each, and keeps them; then it can be ticked again', async () => {
+    await formRecord(u.minor, { voidedAt: new Date('2026-02-01T00:00:00Z'), voidedBy: u.coach.id });
+    await formRecord(u.minor);
+    await setSettings(orgB, { waiverCurrentVersion: 2 });
+    await formRecord(u.minor, { waiverVersion: 2 });
+    await formRecord(u.adult);
+    expect((await untick(u.orgadmin, u.minor, 2)).status).toBe(200);
+    expect((await waiverView(u.minor))).toMatchObject({ onFile: false, signAgain: false, markedByName: null });
+    const records = await waiversOf(u.minor);
+    expect(records).toHaveLength(3);
+    expect(records.filter((r) => r.voidedBy === u.orgadmin.id)).toHaveLength(2);
+    expect(records.find((r) => r.voidedBy === u.coach.id)!.voidedAt).toEqual(new Date('2026-02-01T00:00:00Z'));
+    const rows = await history(u.minor);
+    expect(rows.map((r) => [r.action, r.actorId, r.earlierValues])).toEqual(Array(2).fill(['voided', u.orgadmin.id, { voidedAt: null }]));
+    expect(rows.map((r) => r.entityId).sort()).toEqual(records.filter((r) => r.voidedBy === u.orgadmin.id).map((r) => r.id).sort());
+    expect((await waiversOf(u.adult))[0].voidedAt).toBeNull();
+    await tick(u.coach, u.minor, 2);
+    expect((await waiverView(u.minor)).onFile).toBe(true);
+  });
+
+  it('a tick and an untick at once take turns', async () => {
+    for (let i = 0; i < 5; i++) {
+      await tick(u.coach, u.minor);
+      const both = await Promise.all([tick(u.coach, u.minor), untick(u.orgadmin, u.minor)]);
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+      const live = (await waiversOf(u.minor)).filter((r) => !r.voidedAt);
+      expect(live.length).toBeLessThanOrEqual(1);
+      expect((await waiverView(u.minor)).onFile).toBe(live.length === 1);
+      const actions = (await history(u.minor)).map((r) => r.action);
+      expect(actions.filter((a) => a === 'marked').length - actions.filter((a) => a === 'voided').length).toBe(live.length);
     }
-    expect(await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, u.minor.id))).toEqual([]);
   });
 
-  it('refuses the same waiver twice, also at once; a different or voided one is no duplicate', async () => {
-    const both = await Promise.all([mark(u.coach, u.minor), mark(u.orgadmin, u.minor)]);
-    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
-    expect((await mark(u.coach, u.minor)).status).toBe(409);
-    expect((await mark(u.coach, u.minor, { signedOn: '2026-01-11' })).status).toBe(201);
-    await voidWaiver(u.coach, u.minor, both.find((r) => r.status === 201)!.body.id);
-    expect((await mark(u.coach, u.minor)).status).toBe(201);
+  it('everyone must sign again: it is off file and says so, and a tick for the new version counts', async () => {
+    await tick(u.coach, u.minor);
+    await setSettings(orgB, { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 1 });
+    expect(await waiverView(u.minor)).toMatchObject({ onFile: true, signAgain: false });
+    await setSettings(orgB, { waiverCurrentVersion: 3, waiverOldestAcceptedVersion: 3 });
+    expect(await waiverView(u.minor)).toMatchObject({ onFile: false, signAgain: true, markedByName: null, markedAt: null });
+    expect((await tick(u.coach, u.minor, 3)).status).toBe(200);
+    expect(await waiverView(u.minor)).toMatchObject({ onFile: true, signAgain: false });
+    expect((await waiversOf(u.minor)).map((r) => r.waiverVersion)).toEqual([1, 3]);
   });
 
-  it('an own signature stops counting when the birth date turns out to be a minor\'s', async () => {
-    await mark(u.coach, u.adult, { signedByGuardian: false });
-    expect((await view(u.coach, u.adult)).coach.waiver.onFile).toBe(true);
+  it('a page with an old version cannot tick, but can untick', async () => {
+    await setSettings(orgB, { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 1 });
+    for (const version of [1, 3]) {
+      const res = await tick(u.coach, u.minor, version);
+      expect([res.status, res.body.code]).toEqual([409, 'stale']);
+    }
+    expect(await waiversOf(u.minor)).toEqual([]);
+    await tick(u.coach, u.minor, 2);
+    expect((await untick(u.coach, u.minor, 1)).status).toBe(200);
+    expect((await waiverView(u.minor)).onFile).toBe(false);
+  });
+
+  it('after a corrected birth date an own signature stops counting, and it can be ticked again', async () => {
+    await tick(u.coach, u.adult);
     await db.update(users).set({ birthDate: '2012-01-01' }).where(eq(users.id, u.adult.id));
     try {
-      expect((await view(u.coach, u.adult)).coach.waiver.onFile).toBe(false);
+      expect(await waiverView(u.adult)).toMatchObject({ onFile: false, signAgain: true, markedByName: null });
+      expect((await tick(u.orgadmin, u.adult)).status).toBe(200);
+      expect(await waiverView(u.adult)).toMatchObject({ onFile: true, signAgain: false, markedByName: 'Test orgadmin' });
+      expect((await waiversOf(u.adult)).map((r) => r.signedByGuardian)).toEqual([false, true]);
     } finally {
       await db.update(users).set({ birthDate: '1990-01-01' }).where(eq(users.id, u.adult.id));
     }
   });
 
-  it('voids once, keeps the record, and refuses the record of another athlete', async () => {
-    const { body: { id } } = await mark(u.coach, u.minor);
-    expect((await voidWaiver(u.coach, u.adult, id)).status).toBe(404);
-    expect((await voidWaiver(u.orgadmin, u.minor, id)).status).toBe(200);
-    expect((await voidWaiver(u.coach, u.minor, id)).status).toBe(404);
-    const { waiver } = (await view(u.coach, u.minor)).coach;
-    expect(waiver.onFile).toBe(false);
-    expect(waiver.records[0]).toMatchObject({ id, signerName: 'Pat Parent', voidedAt: expect.any(String), voidedByName: 'Test orgadmin' });
-    const rows = await history(u.minor);
-    expect(rows.map((r) => [r.action, r.actorId])).toEqual([['marked', u.coach.id], ['voided', u.orgadmin.id]]);
-    expect(rows[1].earlierValues).toEqual({ voidedAt: null });
+  it('"marked by" comes from a record that counts, not from a newer one that does not', async () => {
+    await setSettings(orgB, { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 });
+    await formRecord(u.minor, { waiverVersion: 2, markedBy: u.coach.id, createdAt: new Date('2026-03-01T00:00:00Z') });
+    await formRecord(u.minor, { waiverVersion: 1, markedBy: u.orgadmin.id, createdAt: new Date('2026-04-01T00:00:00Z') });
+    await formRecord(u.minor, { waiverVersion: 2, markedBy: u.orgadmin.id, createdAt: new Date('2026-05-01T00:00:00Z'), voidedAt: new Date() });
+    expect(await waiverView(u.minor)).toMatchObject({ onFile: true, markedByName: 'Test coach', markedAt: '2026-03-01T00:00:00.000Z' });
+  });
+
+  it('is per organization: another organization\'s coach gets 404, and its own mark is separate', async () => {
+    await setSettings(orgA);
+    expect((await tick(u.outsider, u.minor)).status).toBe(404);
+    expect((await tick(u.outsider, u.minor, 1, orgA)).status).toBe(200);
+    expect((await waiverView(u.minor)).onFile).toBe(false);
+    await tick(u.coach, u.minor);
+    await untick(u.outsider, u.minor, 1, orgA);
+    expect((await waiverView(u.minor)).onFile).toBe(true);
+  });
+
+  it('an adult coach ticks their own', async () => {
+    expect((await tick(u.coach, u.coach)).status).toBe(200);
+    expect((await waiverView(u.coach)).onFile).toBe(true);
+  });
+
+  it('400 on a missing, unknown or malformed field', async () => {
+    for (const bad of [{}, { onFile: true }, { waiverVersion: 1 }, { onFile: 'yes', waiverVersion: 1 }, { onFile: true, waiverVersion: 0 }, { onFile: true, waiverVersion: 1, signerName: 'Pat' }]) {
+      expect((await putWaiver(u.coach, u.minor, bad)).status).toBe(400);
+    }
+    expect(await waiversOf(u.minor)).toEqual([]);
   });
 });
 
@@ -357,21 +428,20 @@ describe('safety info', () => {
   ])('%s changes nothing about themself, but may about others and others about them', async (_label, role, extra) => {
     const self = await mkUser('selfstaff', extra);
     await join(self.id, orgB, role);
-    const byCoach = await mark(u.coach, self);
-    expect(byCoach.status).toBe(201);
+    expect((await tick(u.coach, self)).status).toBe(200);
     expect((await saveSafety(self, self)).status).toBe(404);
-    expect((await mark(self, self, { signerName: 'Made Up' })).status).toBe(404);
-    expect((await voidWaiver(self, self, byCoach.body.id)).status).toBe(404);
+    expect((await tick(self, self)).status).toBe(404);
+    expect((await untick(self, self)).status).toBe(404);
     expect((await patchStatus(self, self, { paused: true })).status).toBe(404);
     expect((await patchStatus(self, self, { coachSetGroup: 'adult' })).status).toBe(404);
     expect(await view(self, self)).toMatchObject({ coach: { canEdit: false }, safety: { canEdit: false } });
-    expect((await mark(self, u.minor)).status).toBe(201);
+    expect((await tick(self, u.minor)).status).toBe(200);
     expect((await saveSafety(self, u.minor)).status).toBe(200);
     expect(await view(self, u.minor)).toMatchObject({ coach: { canEdit: true }, safety: { canEdit: true } });
     if (extra.birthDate === null) {
       // Someone else sets the group; then they are an adult like any other
       expect((await patchStatus(u.orgadmin, self, { coachSetGroup: 'adult' })).status).toBe(200);
-      expect((await mark(self, self, { signedByGuardian: false })).status).toBe(201);
+      expect((await tick(self, self)).status).toBe(200);
       expect((await saveSafety(self, self)).status).toBe(200);
     }
   });
@@ -386,11 +456,11 @@ describe('safety info', () => {
 
   it('the family never sees pause, waivers or the coach-only part', async () => {
     await patchStatus(u.coach, u.minor, { paused: true });
-    await mark(u.coach, u.minor);
+    await tick(u.coach, u.minor);
     for (const who of [u.minor, u.parent]) {
       const res = await read(who, u.minor);
       expect(res.body.organizations[0].coach).toBeNull();
-      expect(JSON.stringify(res.body)).not.toMatch(/paus|waiver|Pat Parent/i);
+      expect(JSON.stringify(res.body)).not.toMatch(/paus|waiver/i);
       expect(res.headers['cache-control']).toContain('no-store');
     }
   });
@@ -482,7 +552,7 @@ describe('safety info', () => {
 describe('an athlete who is deleted or leaves while a write is under way', () => {
   const writes = {
     status: (a: any) => patchStatus(u.coach, a, { paused: true }),
-    waiver: (a: any) => mark(u.coach, a, { signedByGuardian: false }),
+    waiver: (a: any) => tick(u.coach, a),
     safety: (a: any) => saveSafety(u.coach, a),
   };
   const removals = {
@@ -527,14 +597,14 @@ describe('Sessions settings or the organization change while a request is under 
   const pause = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
 
   it.each([
-    ['everyone must sign a new version', { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 }, 400],
+    ['everyone must sign a new version', { waiverCurrentVersion: 2, waiverOldestAcceptedVersion: 2 }, 409],
     ['Sessions is turned off', { sessionsEnabled: false, timeZone: null }, 404],
-  ])('a waiver mark is checked again: %s', async (_, change, status) => {
+  ])('a waiver tick is checked again: %s', async (_, change, status) => {
     await as(u.coach);
     let response!: Promise<any>;
     await db.transaction(async (tx) => {
       await tx.update(sessionSettings).set(change).where(eq(sessionSettings.organizationId, orgB));
-      response = mark(u.coach, u.minor).then((r) => r);
+      response = tick(u.coach, u.minor).then((r) => r);
       await pause();
     });
     expect((await response).status).toBe(status);

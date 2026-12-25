@@ -397,7 +397,8 @@ export const athleteSafetyInfo = pgTable("athlete_safety_info", {
 
 /**
  * A waiver the coach marked as on file by hand (A3). Separate from waiver_submissions, the Jotform intake. A record is
- * never edited: a mistake is voided and marked again (A8). A voided record does not count as on file.
+ * never edited: a mistake is voided and marked again (A8). A voided record does not count as on file. Since the yes/no
+ * tick, signer_name and copy_location are empty and signed_on is the day of the tick, not the day it was signed.
  */
 export const waiverRecords = pgTable("waiver_records", {
   id: id(),
@@ -407,7 +408,7 @@ export const waiverRecords = pgTable("waiver_records", {
   signedOn: date("signed_on").notNull(),
   waiverVersion: integer("waiver_version").notNull(),
   copyLocation: text("copy_location").notNull(),
-  // A parent or guardian signed. False: the athlete did, which counts only if they were an adult on signed_on
+  // A parent or guardian signed (a tick: the athlete was not known to be an adult that day). False: the athlete did, which counts only if they were an adult on signed_on
   signedByGuardian: boolean("signed_by_guardian").default(false).notNull(),
   markedBy: actor("marked_by"),
   createdAt: createdAt(),

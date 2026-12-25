@@ -14,14 +14,11 @@ const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), patch
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const safety = { emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", updatedAt: "2026-12-01T10:00:00.000Z", canEdit: true };
-const record = {
-  id: "w1", signerName: "Pat Parent", signedOn: "2026-01-10", waiverVersion: 2, copyLocation: "Drive", markedByName: "Coach K", signedByGuardian: true,
-  createdAt: "2026-01-11T10:00:00.000Z", voidedAt: null, voidedByName: null,
-};
 const coach: NonNullable<SessionAthleteView["coach"]> = {
   status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null, canEdit: true,
-  waiver: { required: true, currentVersion: 3, oldestAcceptedVersion: 2, onFile: false, records: [] },
+  waiver: { required: true, currentVersion: 3, onFile: false, signAgain: false, markedByName: null, markedAt: null },
 };
+const onFile = { ...coach.waiver, onFile: true, markedByName: "Coach K", markedAt: "2026-01-11T18:00:00.000Z" };
 const org = (over: Partial<SessionAthleteView> = {}): SessionAthleteView => ({ organizationId: "o1", organizationName: "Big Org", coach, safety, ...over });
 
 const wrap = (node: React.ReactNode) =>
@@ -32,6 +29,8 @@ const renderCard = (...organizations: SessionAthleteView[]) => {
 };
 const click = (name: RegExp | string, scope = screen as Pick<typeof screen, "getByRole">) => fireEvent.click(scope.getByRole("button", { name }));
 const type = (label: RegExp | string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+const waiverBox = () => screen.getByRole("checkbox", { name: "Signed waiver on file (by a parent if under 18)" });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -46,11 +45,12 @@ describe("AthleteSessionCard", () => {
   });
 
   it("offers no change of status, group or waiver when the server does not allow one, and says who can", async () => {
-    renderCard(org({ coach: { ...coach, birthDate: null, canEdit: false, waiver: { ...coach.waiver, records: [record] } } }));
+    renderCard(org({ coach: { ...coach, birthDate: null, canEdit: false, waiver: onFile } }));
     expect(await screen.findByText(/another coach or admin/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /pause|resume|mark waiver|void/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /pause|resume/i })).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText(/signed by Pat Parent/)).toBeInTheDocument();
+    expect(waiverBox()).toBeChecked();
+    expect(waiverBox()).toBeDisabled();
   });
 
   it("shows nothing when the server refuses", async () => {
@@ -112,56 +112,50 @@ describe("AthleteSessionCard", () => {
 });
 
 describe("waiver", () => {
-  it("marks a waiver for a minor only once a parent or guardian is confirmed", async () => {
+  const withWaiver = (waiver: object) => org({ coach: { ...coach, waiver: { ...coach.waiver, ...waiver } } });
+  const URL = "/organizations/o1/athletes/a1/waiver";
+
+  it("one tick marks it on file, with the version the page shows", async () => {
     renderCard(org());
-    expect(await screen.findByText("Missing")).toBeVisible();
-    click("Mark waiver on file");
-    type("Signer's name", "Pat Parent");
-    type(/date signed/i, "2026-01-10");
-    type(/copy/i, "Drive");
-    click("Save waiver");
-    expect(await screen.findByText(/confirm that a parent or guardian signed/i)).toBeVisible();
-    expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("checkbox", { name: /parent or guardian/i }));
-    click("Save waiver");
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/athletes/a1/waivers", {
-      signerName: "Pat Parent", signedOn: "2026-01-10", waiverVersion: 3, copyLocation: "Drive", signedByGuardian: true,
-    }));
+    await screen.findByText("Cleared");
+    expect(waiverBox()).not.toBeChecked();
+    fireEvent.click(waiverBox());
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(URL, { onFile: true, waiverVersion: 3 }));
   });
 
-  it("asks no guardian question for an adult on the date signed", async () => {
-    renderCard(org({ coach: { ...coach, birthDate: "1990-01-01" } }));
-    await screen.findByText("Missing");
-    click("Mark waiver on file");
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    type("Signer's name", "Al Adult");
-    type(/date signed/i, "2026-01-10");
-    type(/copy/i, "Drive");
-    click("Save waiver");
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signedByGuardian: false })));
+  it("says who marked it and when, and unticks only after a confirmation", async () => {
+    renderCard(withWaiver(onFile));
+    expect(await screen.findByText("Marked by Coach K on Jan 11, 2026")).toBeVisible();
+    expect(waiverBox()).toBeChecked();
+    fireEvent.click(waiverBox());
+    const dialog = await screen.findByRole("dialog");
+    expect(api.put).not.toHaveBeenCalled();
+    click("Cancel", within(dialog));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.put).not.toHaveBeenCalled();
+    fireEvent.click(waiverBox());
+    click("Remove waiver", within(await screen.findByRole("dialog")));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(URL, { onFile: false, waiverVersion: 3 }));
   });
 
-  it("lists records with who marked them, and voids after a confirmation", async () => {
-    const voided = { ...record, id: "w0", signerName: "Wrong Name", voidedAt: "2026-02-01T18:00:00.000Z", voidedByName: "Coach V" };
-    renderCard(org({ coach: { ...coach, waiver: { ...coach.waiver, onFile: true, records: [record, voided] } } }));
-    expect(await screen.findByText("On file")).toBeVisible();
-    expect(screen.getAllByText(/marked by Coach K/i)[0]).toBeVisible();
-    expect(screen.getByText(/voided by Coach V/i)).toBeVisible();
-    expect(screen.getAllByRole("button", { name: /void/i })).toHaveLength(1);
-    click(/^void/i);
-    expect(api.post).not.toHaveBeenCalled();
-    click("Void waiver", within(await screen.findByRole("dialog")));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/athletes/a1/waivers/w1/void", {}));
+  it("names a deleted marker a former coach", async () => {
+    renderCard(withWaiver({ ...onFile, markedByName: null }));
+    expect(await screen.findByText(/marked by a former coach/i)).toBeVisible();
   });
 
-  it("says when a record does not count because the athlete signed as a minor", async () => {
-    renderCard(org({ coach: { ...coach, waiver: { ...coach.waiver, records: [{ ...record, signedByGuardian: false }] } } }));
-    expect(await screen.findByText(/a parent or guardian must sign/i)).toBeVisible();
+  it("says when an earlier waiver no longer counts", async () => {
+    renderCard(withWaiver({ signAgain: true }));
+    expect(await screen.findByText(/must be signed again/i)).toBeVisible();
+    expect(waiverBox()).not.toBeChecked();
   });
 
-  it("says when a record is too old to count", async () => {
-    renderCard(org({ coach: { ...coach, waiver: { ...coach.waiver, records: [{ ...record, waiverVersion: 1 }] } } }));
-    expect(await screen.findByText(/no longer accepted/i)).toBeVisible();
+  it("reports a refused tick", async () => {
+    api.put.mockRejectedValue(new Error("There is a new waiver version."));
+    renderCard(org());
+    await screen.findByText("Cleared");
+    fireEvent.click(waiverBox());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive", description: "There is a new waiver version." })));
+    await waitFor(() => expect(waiverBox()).not.toBeChecked());
   });
 });
 

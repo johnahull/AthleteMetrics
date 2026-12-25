@@ -7,6 +7,7 @@ import { AthleteCardDialog } from "@/components/sessions/AthleteCardDialog";
 import { InviteFamilyDialog } from "@/components/sessions/InviteFamilyDialog";
 import { MapLink } from "@/components/sessions/MapLink";
 import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
+import { WaiverTick } from "@/components/sessions/WaiverSection";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,9 @@ function AthleteRow({ athlete: a, roster, mutations, onOpen, onRemove }: {
             {a.checkedInAt && <Badge>Checked in {instantIn(a.checkedInAt, roster.session.timeZone)}</Badge>}
             {a.flags.map((flag) => <Badge key={flag} variant={flag === "no_waiver" && roster.waiverRequired ? "destructive" : "secondary"}>{FLAG[flag]}</Badge>)}
           </div>
+          {a.flags.includes("no_waiver") && !a.flags.includes("not_a_member") && (
+            <WaiverTick organizationId={roster.session.organizationId} athleteId={a.athleteId} version={roster.waiverVersion} onFile={false} name={a.name} />
+          )}
         </div>
         {!a.checkedInAt && (
           <Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={`Remove ${a.name}`} onClick={onRemove}><X className="h-5 w-5" /></Button>

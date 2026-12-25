@@ -4,7 +4,7 @@ import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpe
 /**
  * ROSTER AND CHECK-IN E2E Tests (AM-FEAT-038, acceptance scenarios 8 and 12)
  *
- * On a session that starts in a few minutes a coach adds athletes, opens a card, marks a missing waiver, checks in,
+ * On a session that starts in a few minutes a coach adds athletes, ticks a missing waiver in the row, opens a card, checks in,
  * undoes it, adds a paused walk-up past the limit, removes one, adds a coach who trains, marks attendance done and reads the history. The
  * default E2E user must be a site admin: it creates the coach, athletes and session. Run locally until the E2E suite is
  * green (#490).
@@ -92,19 +92,16 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await expect(row('Ben')).toBeVisible();
     await expect(page.getByText('2 of 2 booked · 0 checked in · 2 missing waivers')).toBeVisible();
 
-    // No waiver, no check-in; it is marked from the card
+    // No waiver, no check-in; one tick in the row
     await expect(row('Ana')).toContainText('No waiver');
     await expect(row('Ana')).toContainText('No emergency contact');
-    await page.getByRole('button', { name: `Waiver needed for ${name('Ana')}` }).click();
+    await expect(page.getByRole('button', { name: `Waiver needed for ${name('Ana')}` })).toBeVisible();
+    await row('Ana').getByRole('checkbox', { name: /Signed waiver on file/ }).click();
+    await expect(page.getByRole('button', { name: `Check in ${name('Ana')}` })).toBeVisible();
+    await page.getByRole('button', { name: `Open card of ${name('Ana')}` }).click();
     const card = page.getByRole('dialog').filter({ hasText: 'Tap a phone number to call.' });
     await expect(card).toContainText('April 1, 1995');
-    await card.getByRole('button', { name: 'Mark waiver on file' }).click();
-    const form = page.getByRole('dialog').filter({ hasText: 'Check the signed copy first.' });
-    await form.getByLabel("Signer's name").fill('Ana Roster');
-    await form.getByLabel('Date signed').fill('2026-01-10');
-    await form.getByLabel('Where the copy is kept').fill('Office binder');
-    await form.getByRole('button', { name: 'Save waiver' }).click();
-    await expect(form).toBeHidden();
+    await expect(card.getByRole('checkbox', { name: /Signed waiver on file/ })).toBeChecked();
     await card.getByRole('button', { name: 'Edit emergency contact' }).click();
     const safety = page.getByRole('dialog').filter({ hasText: "For this organization's coaches to use at sessions." });
     await safety.getByLabel('Emergency contact name').fill('Gran Example');

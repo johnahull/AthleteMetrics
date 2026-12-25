@@ -26,11 +26,11 @@ import { hasOrgRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
 import { organizations } from "@shared/schema";
-import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverMarkSchema, type SessionAthleteView } from "@shared/session-athletes";
+import { isAdultOn, safetyInfoSchema, sessionStatusSchema, todayIn, waiverSchema, type SessionAthleteView } from "@shared/session-athletes";
 import {
-  AthleteGoneError, ConsentRevokedError, DuplicateWaiverError, InvalidChangeError, StaleSafetyInfoError, getCoachView,
-  getSafetyInfo, getSessionAthlete, isConsentRevoked, listClearance, markWaiver,
-  saveSafetyInfo, updateSessionStatus, voidWaiver, type SessionAthlete,
+  AthleteGoneError, ConsentRevokedError, InvalidChangeError, StaleSafetyInfoError, StaleWaiverVersionError, getCoachView,
+  getSafetyInfo, getSessionAthlete, isConsentRevoked, listClearance,
+  saveSafetyInfo, setWaiver, updateSessionStatus, type SessionAthlete,
 } from "../services/session-athlete-service";
 
 const NOT_FOUND = { message: "Not found" };
@@ -75,7 +75,9 @@ function sendError(res: Response, error: unknown, what: string) {
   if (error instanceof ConsentRevokedError) {
     return res.status(403).json({ message: "Parental consent was revoked or denied, so this information cannot be changed" });
   }
-  if (error instanceof DuplicateWaiverError) return res.status(409).json({ code: "duplicate", message: "This waiver is already marked on file" });
+  if (error instanceof StaleWaiverVersionError) {
+    return res.status(409).json({ code: "stale", message: "The waiver has a new version. Check that the signed copy is the new one, then tick again." });
+  }
   if (error instanceof StaleSafetyInfoError) {
     return res.status(409).json({ code: "stale", message: "Someone else changed this information. Close this window to see their changes, then make yours again." });
   }
@@ -137,28 +139,14 @@ export function registerSessionAthleteRoutes(app: Express) {
     }
   });
 
-  app.post(`${base}/waivers`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
+  app.put(`${base}/waiver`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
     try {
       const athlete = await athleteFor(req, res, "writeCoach");
       if (!athlete) return;
-      const id = await markWaiver(athlete, waiverMarkSchema.parse(req.body), req.session.user!.id);
-      res.status(201).json({ id });
-    } catch (error) {
-      sendError(res, error, "marking the waiver");
-    }
-  });
-
-  app.post(`${base}/waivers/:waiverId/void`, requireAuth, sessionsEnabled, async (req: AuthenticatedRequest, res) => {
-    try {
-      const athlete = await athleteFor(req, res, "writeCoach");
-      if (!athlete) return;
-      const waiverId = uuid.safeParse(req.params.waiverId);
-      if (!waiverId.success || !(await voidWaiver(athlete, waiverId.data, req.session.user!.id))) {
-        return res.status(404).json({ message: "This waiver record was not found or is already voided" });
-      }
+      await setWaiver(athlete, waiverSchema.parse(req.body), req.session.user!.id);
       res.json({ success: true });
     } catch (error) {
-      sendError(res, error, "voiding the waiver");
+      sendError(res, error, "saving the waiver");
     }
   });
 

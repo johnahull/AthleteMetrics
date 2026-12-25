@@ -68,6 +68,8 @@ export interface SessionRoster {
   checkInOpensAt: string;
   checkInOpen: boolean;
   waiverRequired: boolean;
+  /** The current version, sent back with a waiver tick */
+  waiverVersion: number;
   attendanceDoneAt: string | null;
   athletes: RosterAthlete[];
 }

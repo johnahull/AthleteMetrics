@@ -33,6 +33,7 @@ export async function getRoster(sessionId: string): Promise<SessionRoster> {
     checkInOpensAt: opensAt.toISOString(),
     checkInOpen: opensAt <= new Date(),
     waiverRequired: needsWaiver(row, settings),
+    waiverVersion: settings.waiverCurrentVersion,
     attendanceDoneAt: row.attendanceDoneAt?.toISOString() ?? null,
     athletes: booked.map((b) => {
       const member = b.isMember && !b.deletedAt;

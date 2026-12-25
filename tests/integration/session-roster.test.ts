@@ -261,8 +261,9 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
     const id = await added(adults, u[tag]);
     expect((await roster(adults)).athletes).toMatchObject([{ athleteId: u[tag].id, flags: ['no_waiver', 'no_emergency_contact'] }]);
     expect((await checkIn(adults, id)).body.code).toBe('no_waiver');
-    const waiver = { signerName: 'Own Name', signedOn: '2026-12-01', waiverVersion: 1, copyLocation: 'Binder', signedByGuardian: false };
-    expect((await send(u.coach, 'post', `/api/organizations/${orgB}/athletes/${u[tag].id}/waivers`, waiver)).status).toBe(201);
+    const { waiverVersion } = await roster(adults);
+    expect((await send(u.coach, 'put', `/api/organizations/${orgB}/athletes/${u[tag].id}/waiver`, { onFile: true, waiverVersion })).status).toBe(200);
+    expect((await roster(adults)).athletes[0].flags).toEqual(['no_emergency_contact']);
     expect((await checkIn(adults, id)).status).toBe(200);
     expect((await attendance(u[tag])).body.entries).toHaveLength(1);
   });
@@ -427,7 +428,9 @@ describe('the roster and the week (R1, R2, R6)', () => {
     await giveWaiver(fine);
     await giveWaiver(paused, { voidedAt: new Date() });
     await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: fine.id, emergencyContactName: 'Gran', emergencyContactPhone: '512-555-0100' });
+    await db.update(sessionSettings).set({ waiverCurrentVersion: 4 }).where(eq(sessionSettings.organizationId, orgB));
     const body = await roster(session);
+    expect(body.waiverVersion).toBe(4);
     expect(body.athletes.map((a: any) => [a.name, a.flags])).toEqual([
       ['Test a_paused', ['no_waiver', 'paused', 'no_emergency_contact']],
       ['Test b_fine', []],

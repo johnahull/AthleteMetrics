@@ -178,6 +178,8 @@ export async function exportAthleteSessionData(athleteId: string) {
     history: await db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athleteId)),
     settings: await db.select().from(sessionAthleteSettings).where(eq(sessionAthleteSettings.athleteId, athleteId)),
     safetyInfo: await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athleteId)),
+    // The family reads this, and signedOn looks like a signing date
+    waiversNote: 'In a record without a signer name, signedOn is the day a coach marked the signed waiver as on file, not the day it was signed.',
     waivers: await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, athleteId)),
     emails,
   };

@@ -4,7 +4,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { SafetyInfoInput, SessionAthleteView, SessionClearance, SessionStatusInput, WaiverMarkInput } from "@shared/session-athletes";
+import type { SafetyInfoInput, SessionAthleteView, SessionClearance, SessionStatusInput, WaiverInput } from "@shared/session-athletes";
 import { apiClient } from "@/lib/api";
 import { SESSIONS } from "@/lib/training-sessions-api";
 
@@ -40,8 +40,7 @@ export function useSessionAthleteMutations(organizationId: string, athleteId: st
   ]);
   return {
     setStatus: useMutation({ mutationFn: (body: SessionStatusInput) => apiClient.patch(`${base}/session-status`, body), onSettled }),
-    markWaiver: useMutation({ mutationFn: (body: WaiverMarkInput) => apiClient.post(`${base}/waivers`, body), onSettled }),
-    voidWaiver: useMutation({ mutationFn: (id: string) => apiClient.post(`${base}/waivers/${id}/void`, {}), onSettled }),
+    setWaiver: useMutation({ mutationFn: (body: WaiverInput) => apiClient.put(`${base}/waiver`, body), onSettled }),
     saveSafetyInfo: useMutation({
       mutationFn: (body: SafetyInfoInput & { updatedAt: string | null }) => apiClient.put(`${base}/safety-info`, body), onSettled,
     }),

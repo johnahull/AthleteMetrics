@@ -1,7 +1,5 @@
 import { z } from "zod";
-import { isRealDate } from "./coach-notes";
 import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "./coppa-utils";
-import { stripControlChars } from "./eval-report-config";
 import { sessionAgeGroupEnum } from "./schema/enums";
 import { SESSION_PHONE_MAX, SESSION_TEXT_MAX, isPhoneNumber, optionalText } from "./session-settings";
 
@@ -58,16 +56,11 @@ export const sessionStatusSchema = z.object({
   coachSetGroup: z.enum(sessionAgeGroupEnum).nullable().optional(),
 }).strict().refine((v) => v.paused !== undefined || v.coachSetGroup !== undefined, "Nothing to update");
 
-const requiredText = (message: string) => z.string().transform(stripControlChars).pipe(z.string().min(1, message).max(SESSION_TEXT_MAX));
-
-export const waiverMarkSchema = z.object({
-  signerName: requiredText("Enter the signer's name"),
-  signedOn: z.string().refine((v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDate(v), "Enter the date signed")
-    .refine((v) => v >= "2000-01-01", "Check the year of the date signed"),
+/** One tick: whoever sets it confirms that the signed copy exists, from a parent or guardian if the athlete is under 18 (A3) */
+export const waiverSchema = z.object({
+  onFile: z.boolean(),
+  /** The version the page shows; a tick for another one than the current is refused */
   waiverVersion: z.number().int().min(1),
-  copyLocation: requiredText("Enter where the copy is kept"),
-  /** The coach confirms a parent or guardian signed; required when the athlete was a minor on the date signed (A3) */
-  signedByGuardian: z.boolean(),
 }).strict();
 
 export const safetyInfoSchema = z.object({
@@ -79,27 +72,14 @@ export const safetyInfoSchema = z.object({
 });
 
 export type SessionStatusInput = z.infer<typeof sessionStatusSchema>;
-export type WaiverMarkInput = z.infer<typeof waiverMarkSchema>;
+export type WaiverInput = z.infer<typeof waiverSchema>;
 export type SafetyInfoInput = z.infer<typeof safetyInfoSchema>;
-
-export interface WaiverRecordView {
-  id: string;
-  signerName: string;
-  signedOn: string;
-  waiverVersion: number;
-  copyLocation: string;
-  signedByGuardian: boolean;
-  markedByName: string | null;
-  createdAt: string;
-  voidedAt: string | null;
-  voidedByName: string | null;
-}
 
 /** One organization's entry in GET /api/athletes/:athleteId/session-info */
 export interface SessionAthleteView {
   organizationId: string;
   organizationName: string;
-  /** Null for the family: they never see the paused label (C4) or the waiver records */
+  /** Null for the family: they never see the paused label (C4) or the waiver mark */
   coach: null | {
     status: SessionClearance;
     pausedAt: string | null;
@@ -109,7 +89,16 @@ export interface SessionAthleteView {
     coachSetGroup: SessionAgeGroup | null;
     /** False for a coach or admin who looks at themself and is not (known to be) an adult */
     canEdit: boolean;
-    waiver: { required: boolean; currentVersion: number; oldestAcceptedVersion: number; onFile: boolean; records: WaiverRecordView[] };
+    waiver: {
+      required: boolean;
+      currentVersion: number;
+      onFile: boolean;
+      /** Marked before, but nothing counts any more: a new version, or the athlete signed and turned out to be a minor */
+      signAgain: boolean;
+      /** Of the newest record that counts. The name is null when that coach was deleted. */
+      markedByName: string | null;
+      markedAt: string | null;
+    };
   };
   /** Null for a site admin who is not a coach or admin of the organization (R3) */
   safety: null | (SafetyInfoInput & {

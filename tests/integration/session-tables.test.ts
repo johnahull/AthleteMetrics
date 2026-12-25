@@ -398,6 +398,7 @@ describe('COPPA export and deletion', () => {
     expect(sessionData.settings).toHaveLength(2);
     expect(sessionData.safetyInfo[0]).toMatchObject({ emergencyContactName: 'Pat', emergencyContactPhone: '555-0100' });
     expect(sessionData.waivers[0]).toMatchObject({ signerName: 'Pat', waiverVersion: 1 });
+    expect(sessionData.waiversNote).toMatch(/not the day it was signed/);
     expect(sessionData.emails).toHaveLength(2);
     expect(sessionData.evaluationRequests.map((r: any) => r.id).sort()).toEqual([a.evaluation.id, b.evaluation.id].sort());
     expect(sessionData.evaluationRequests[0]).toMatchObject({ sessionDate: '2027-01-05', athleteFirstName: 'Test', injuryAnswer: 'yes' });
