@@ -62,7 +62,7 @@ export function configurePassport() {
       clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET!,
       callbackURL: `${process.env.APP_URL}/api/auth/google/callback`,
       scope: ['profile', 'email'],  // Minimal scopes - only what we need
-      // Note: Passport automatically uses session store for OAuth state (CSRF protection)
+      // Passport does not check the OAuth state here; the routes do (auth/oauth-state.ts)
     }, async (accessToken: string, refreshToken: string, profile: any, done: any) => {
       try {
         const result = await oauthService.handleGoogleAuth(profile);
@@ -97,7 +97,7 @@ export function configurePassport() {
       callbackURL: `${process.env.APP_URL}/api/auth/apple/callback`,
       scope: ['name', 'email'],
       passReqToCallback: false,
-      // Note: Passport automatically uses session store for OAuth state (CSRF protection)
+      // Passport does not check the OAuth state here; the routes do (auth/oauth-state.ts)
     }, (accessToken: string, refreshToken: string, idToken: string, appleProfile: any, done: any) => {
       // Note: Apple strategy doesn't support async/await in verify callback
       oauthService.handleAppleAuth(appleProfile)
