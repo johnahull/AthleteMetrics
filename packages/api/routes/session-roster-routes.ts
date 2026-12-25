@@ -23,7 +23,7 @@ function rowId(value: string): string {
 
 export function registerSessionRosterRoutes(app: Express) {
   app.get("/api/sessions/:id/roster", ofSession, handle("loading the roster", async (req, res) => {
-    res.set("Cache-Control", "private, no-store").json(await getRoster(req.params.id));
+    res.set("Cache-Control", "private, no-store").json(await getRoster(req.params.id, req.session.user!.id));
   }));
   app.post("/api/sessions/:id/bookings", ofSession, handle("adding the athlete", async (req, res) => {
     const input = addBookingSchema.parse(req.body);

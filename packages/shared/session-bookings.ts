@@ -60,6 +60,8 @@ export interface RosterAthlete {
   name: string;
   checkedInAt: string | null;
   flags: RosterFlag[];
+  /** False for someone who left, and for a viewer's own row when they are not known to be an adult */
+  canMarkWaiver: boolean;
 }
 
 /** Coaches only. Never send this to a family: it has other athletes' names. */
@@ -68,6 +70,8 @@ export interface SessionRoster {
   checkInOpensAt: string;
   checkInOpen: boolean;
   waiverRequired: boolean;
+  /** The current version, sent back with a waiver tick */
+  waiverVersion: number;
   attendanceDoneAt: string | null;
   athletes: RosterAthlete[];
 }

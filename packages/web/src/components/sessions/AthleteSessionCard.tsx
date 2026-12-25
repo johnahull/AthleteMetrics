@@ -10,7 +10,7 @@ import { useSessionAthleteMutations, useSessionInfo } from "@/lib/session-athlet
 import { AttendanceSection } from "./AttendanceSection";
 import { ClearanceLabel } from "./ClearanceBadge";
 import { SafetyInfoSection } from "./SafetyInfoSection";
-import { WaiverSection } from "./WaiverSection";
+import { ASK_ANOTHER_COACH, WaiverSection } from "./WaiverSection";
 
 const NOT_SET = "none";
 
@@ -41,7 +41,7 @@ function StatusSection({ organizationId, athleteId, coach }: {
           ? "The athlete cannot book. Bookings made before the pause are kept. The family is not told why."
           : "Pausing stops new bookings and keeps existing ones."}
       </p>
-      {!coach.canEdit && <p className="text-sm">Another coach or admin must change your status, age group and waiver.</p>}
+      {!coach.canEdit && <p className="text-sm">{ASK_ANOTHER_COACH}</p>}
       {coach.canEdit && !coach.birthDate && (
         <div className="space-y-1 sm:max-w-xs">
           <Label htmlFor={groupId}>Age group (no date of birth on file)</Label>

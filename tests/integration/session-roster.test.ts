@@ -224,7 +224,7 @@ describe('access', () => {
     const setEnabled = (sessionsEnabled: boolean) => db.update(sessionSettings).set({ sessionsEnabled }).where(eq(sessionSettings.organizationId, orgB));
     await setEnabled(false);
     try {
-      await expect(getRoster(session.id)).rejects.toMatchObject({ status: 404 });
+      await expect(getRoster(session.id, u.coach.id)).rejects.toMatchObject({ status: 404 });
       await expect(setCheckIn(session.id, id, true, u.coach.id)).rejects.toMatchObject({ status: 404 });
       expect((await booking(id)).checkedInAt).toBeNull();
     } finally {
@@ -261,10 +261,30 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
     const id = await added(adults, u[tag]);
     expect((await roster(adults)).athletes).toMatchObject([{ athleteId: u[tag].id, flags: ['no_waiver', 'no_emergency_contact'] }]);
     expect((await checkIn(adults, id)).body.code).toBe('no_waiver');
-    const waiver = { signerName: 'Own Name', signedOn: '2026-12-01', waiverVersion: 1, copyLocation: 'Binder', signedByGuardian: false };
-    expect((await send(u.coach, 'post', `/api/organizations/${orgB}/athletes/${u[tag].id}/waivers`, waiver)).status).toBe(201);
+    const { waiverVersion } = await roster(adults);
+    expect((await send(u.coach, 'put', `/api/organizations/${orgB}/athletes/${u[tag].id}/waiver`, { onFile: true, waiverVersion })).status).toBe(200);
+    expect((await roster(adults)).athletes[0].flags).toEqual(['no_emergency_contact']);
     expect((await checkIn(adults, id)).status).toBe(200);
     expect((await attendance(u[tag])).body.entries).toHaveLength(1);
+  });
+
+  it('says whose waiver the viewer may mark, by the rule of the waiver route', async () => {
+    const adults = await mkSession({ ...RUNNING, ageGroup: 'adult' });
+    const nodob = await mkUser('nodobcoach', { birthDate: null });
+    await join(nodob.id, orgB, 'coach');
+    await db.insert(sessionAthleteSettings).values({ organizationId: orgB, athleteId: nodob.id, coachSetGroup: 'adult' });
+    const left = await mkAthlete('left', { birthDate: '1990-01-01' });
+    for (const who of [u.coach, nodob, left]) await added(adults, who);
+    await db.update(sessionAthleteSettings).set({ coachSetGroup: null }).where(eq(sessionAthleteSettings.athleteId, nodob.id));
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, left.id));
+    const seen = async (who: any) => Object.fromEntries((await roster(adults, who)).athletes.map((a: any) => [a.athleteId, a.canMarkWaiver]));
+    const tickAs = async (who: any, athlete: any) =>
+      (await send(who, 'put', `/api/organizations/${orgB}/athletes/${athlete.id}/waiver`, { onFile: true, waiverVersion: 1 })).status;
+    expect(await seen(nodob)).toEqual({ [u.coach.id]: true, [nodob.id]: false, [left.id]: false });
+    expect(await tickAs(nodob, nodob)).toBe(404);
+    expect(await seen(u.coach)).toEqual({ [u.coach.id]: true, [nodob.id]: true, [left.id]: false });
+    expect(await tickAs(u.coach, nodob)).toBe(200);
+    expect(await tickAs(u.coach, u.coach)).toBe(200);
   });
 
   it('consent and a missing age group block a coach or admin too', async () => {
@@ -427,7 +447,9 @@ describe('the roster and the week (R1, R2, R6)', () => {
     await giveWaiver(fine);
     await giveWaiver(paused, { voidedAt: new Date() });
     await db.insert(athleteSafetyInfo).values({ organizationId: orgB, athleteId: fine.id, emergencyContactName: 'Gran', emergencyContactPhone: '512-555-0100' });
+    await db.update(sessionSettings).set({ waiverCurrentVersion: 4 }).where(eq(sessionSettings.organizationId, orgB));
     const body = await roster(session);
+    expect(body.waiverVersion).toBe(4);
     expect(body.athletes.map((a: any) => [a.name, a.flags])).toEqual([
       ['Test a_paused', ['no_waiver', 'paused', 'no_emergency_contact']],
       ['Test b_fine', []],

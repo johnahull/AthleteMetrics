@@ -1,5 +1,5 @@
 /**
- * Integration tests: session emails and the cancel link (AM-FEAT-038, PR 8; requirements E1-E7, F3, M1, M7, R5).
+ * Integration tests: session emails and the cancel link (AM-FEAT-038, PR 8; requirements E1-E7, E9, F3, M1, M7, R5).
  *
  * The sender is always mocked. Only Date is faked, so the 2027 dates never expire.
  *
@@ -22,13 +22,13 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   athleteSafetyInfo, auditLogs, emailVerificationTokens, invitations, organizations, parentalConsents, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionHistory,
-  sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { emailService } from '../../packages/api/services/email-service';
 import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/services/session-booking-service';
-import { sendNextSessionEmail } from '../../packages/api/services/session-email-service';
+import { queueReminderEmails, sendNextSessionEmail } from '../../packages/api/services/session-email-service';
 import { deleteAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
@@ -730,6 +730,198 @@ describe('coaches (R5)', () => {
       for (let i = 0; i < 2; i++) await familyEnds(session, await add(session, u.teen));
       expect(new Set(toCoaches(await deliver()))).toEqual(new Set(COACHES));
     });
+  });
+});
+
+describe('reminder the day before (E9)', () => {
+  const EVE = '2027-01-03T18:00:00Z'; // Sunday noon in Chicago
+  const TOMORROW = { sessionDate: '2027-01-05' };
+  const remind = async (at = NOW) => {
+    vi.setSystemTime(new Date(at));
+    await queueReminderEmails();
+    return deliver();
+  };
+  /** Booked at `at`, and its "Booked" email is out of the way */
+  const booked = async (over: object = TOMORROW, athlete = u.teen, at = EVE) => {
+    vi.setSystemTime(new Date(at));
+    const session = await mkSession(over);
+    // Not with the API: the coach's login would be over months later
+    await db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
+    await clearQueue();
+    return session;
+  };
+
+  it('goes out once, at 9:00, with session, time, address, map, waiver and a cancel link that works', async () => {
+    await db.update(sessionLocations).set({ mapUrl: 'https://maps.example.com/1' }).where(eq(sessionLocations.id, location));
+    await booked();
+    expect(await remind('2027-01-04T14:59:59Z')).toEqual([]);
+    const mails = await remind();
+    expect(to(mails)).toEqual([PARENT, 'teen@example.com']);
+    const parent = mails.find((m) => m.to === PARENT)!;
+    expect(parent.subject).toBe('Reminder: Acceleration, Jan 5');
+    expect(parent.text).toContain('Your athlete has a session tomorrow:\nAcceleration\nTuesday, January 5, 5:00 PM to 6:00 PM (Central Time)\n1 Track Rd\n[Map]');
+    expect(parent.links.Map).toBe('https://maps.example.com/1');
+    expect(parent.links['Sign the waiver']).toBe('https://waiver.example.com/sign');
+    expect(mails.find((m) => m.to === 'teen@example.com')!.text).toContain('You have a session tomorrow:');
+    expect(await remind('2027-01-04T15:01:00Z')).toEqual([]);
+    expect(await queued()).toHaveLength(2);
+    expect((await useLink(new URL(parent.links['Cancel here']).searchParams.get('token')!)).status).toBe(200);
+    expect((await bookingsOf(u.teen)).at(-1)!.status).toBe('ended');
+  });
+
+  it('two servers at once queue it once', async () => {
+    await booked();
+    vi.setSystemTime(new Date(NOW));
+    await Promise.all([queueReminderEmails(), queueReminderEmails(), queueReminderEmails()]);
+    expect(await deliver()).toHaveLength(2);
+  });
+
+  it('no waiver line when one is on file', async () => {
+    await db.insert(waiverRecords).values({
+      organizationId: org, athleteId: u.teen.id, signerName: 'Pat', signedOn: '2026-12-01', waiverVersion: 1, copyLocation: 'Binder', signedByGuardian: true,
+    });
+    await booked();
+    for (const mail of await remind()) expect(mail.text).not.toMatch(/waiver/i);
+  });
+
+  it.each([
+    ['the zone of the session, not of the organization', { ...TOMORROW, timeZone: 'America/New_York' }, EVE, '2027-01-04T13:59:59Z', '2027-01-04T14:00:00Z'],
+    ['the clocks go forward that night', { sessionDate: '2027-03-14' }, '2027-03-12T18:00:00Z', '2027-03-13T14:59:59Z', '2027-03-13T15:00:00Z'],
+    ['the clocks went forward this morning', { sessionDate: '2027-03-15' }, '2027-03-12T18:00:00Z', '2027-03-14T13:59:59Z', '2027-03-14T14:00:00Z'],
+    ['the clocks went back this morning', { sessionDate: '2027-11-08' }, '2027-11-05T18:00:00Z', '2027-11-07T14:59:59Z', '2027-11-07T15:00:00Z'],
+  ])('9:00 is %s', async (_name, over, bookedAt, before, nine) => {
+    await booked(over, u.teen, bookedAt);
+    expect(await remind(before)).toEqual([]);
+    expect(await remind(nine)).toHaveLength(2);
+  });
+
+  it('when the server was down at 9:00: later that day, but not from 21:00 or on the day itself', async () => {
+    await booked();
+    expect(await remind('2027-01-05T03:00:00Z')).toEqual([]);
+    expect(await remind('2027-01-05T15:00:00Z')).toEqual([]);
+    expect(await remind('2027-01-05T02:59:00Z')).toHaveLength(2);
+  });
+
+  it('two sessions tomorrow: one email each, and none for the day after', async () => {
+    await booked();
+    await booked({ ...TOMORROW, name: 'Speed', startTime: '19:00', endTime: '20:00' });
+    await booked({ sessionDate: '2027-01-06', name: 'Later' });
+    const mails = (await remind()).filter((m) => m.to === PARENT);
+    expect(mails.map((m) => m.subject).sort()).toEqual(['Reminder: Acceleration, Jan 5', 'Reminder: Speed, Jan 5']);
+  });
+
+  it('booked at 9:00 or later: the confirmation is enough', async () => {
+    await booked(TOMORROW, u.teen, NOW);
+    expect(await remind('2027-01-04T16:00:00Z')).toEqual([]);
+  });
+
+  it('published or moved to tomorrow after 9:00: the email about that is enough', async () => {
+    const draft = await booked({ ...TOMORROW, status: 'draft' });
+    const moved = await booked({ sessionDate: '2027-01-07' }, await mkAthlete('mover'));
+    vi.setSystemTime(new Date('2027-01-04T15:30:00Z'));
+    await edit(draft, { publish: true });
+    await edit(moved, TOMORROW);
+    await clearQueue();
+    expect(await remind('2027-01-04T16:00:00Z')).toEqual([]);
+  });
+
+  it('a cancelled session, an ended booking or a draft: none, also when it was queued before', async () => {
+    const [cancelled, removed] = [await booked(), await booked({ ...TOMORROW, name: 'Speed' })];
+    await booked({ ...TOMORROW, status: 'draft' });
+    vi.setSystemTime(new Date(NOW));
+    await queueReminderEmails();
+    expect(await queued()).toHaveLength(4);
+    await cancel(cancelled);
+    const [booking] = await db.select().from(sessionBookings).where(eq(sessionBookings.sessionId, removed.id));
+    expect((await send(u.coach, 'post', `/api/sessions/${removed.id}/bookings/${booking.id}/remove`, {})).status).toBe(200);
+    expect((await deliver()).filter((m) => m.subject.startsWith('Reminder'))).toEqual([]);
+    await clearQueue();
+    expect(await remind()).toEqual([]);
+  });
+
+  it('a moved session: only for the new day, also when the old one was queued or sent', async () => {
+    const session = await booked();
+    vi.setSystemTime(new Date(NOW));
+    await queueReminderEmails();
+    await edit(session, { sessionDate: '2027-01-07' });
+    expect((await deliver()).map((m) => m.subject)).toEqual(['Changed: Acceleration, Jan 7', 'Changed: Acceleration, Jan 7']);
+    expect(await remind('2027-01-05T15:00:00Z')).toEqual([]);
+    expect((await remind('2027-01-06T15:00:00Z')).map((m) => m.subject)).toEqual(['Reminder: Acceleration, Jan 7', 'Reminder: Acceleration, Jan 7']);
+  });
+
+  it('a refused reminder is not sent any more on the day of the session', async () => {
+    await booked();
+    sender.mockResolvedValue(false);
+    expect(await remind()).toHaveLength(2);
+    sender.mockResolvedValue(true);
+    vi.setSystemTime(new Date('2027-01-05T13:00:00Z'));
+    expect(await deliver()).toEqual([]);
+  });
+
+  it('under 13: the parent only; without a verified address: nobody', async () => {
+    await booked(TOMORROW, await mkAthlete('small', { birthDate: '2017-03-01', coppaStatus: 'consented' }));
+    await booked(TOMORROW, await mkAthlete('nomail', { proven: false, parentEmail: 'unproven_parent@example.com' }));
+    expect(to(await remind())).toEqual([PARENT]);
+  });
+
+  it('a paused athlete with an evaluation is reminded, and the waiver line does not speak of training', async () => {
+    vi.setSystemTime(new Date(EVE));
+    const session = await mkSession({ ...TOMORROW, bookingMode: 'request' });
+    await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: u.teen.id, pausedAt: new Date() });
+    await db.insert(sessionBookings).values({ organizationId: org, sessionId: session.id, athleteId: u.teen.id, bookedAt: new Date() });
+    const mails = await remind();
+    expect(mails).toHaveLength(2);
+    for (const mail of mails) {
+      expect(mail.links['Sign the waiver']).toBeTruthy();
+      expect(mail.text).not.toMatch(/training/i);
+    }
+  });
+
+  it('Sessions off or a deactivated organization: nothing is queued', async () => {
+    await booked();
+    await setSettings({ sessionsEnabled: false });
+    expect(await remind()).toEqual([]);
+    await setSettings({ sessionsEnabled: true });
+    await db.update(organizations).set({ isActive: false }).where(eq(organizations.id, org));
+    try {
+      expect(await remind()).toEqual([]);
+    } finally {
+      await db.update(organizations).set({ isActive: true }).where(eq(organizations.id, org));
+    }
+    expect(await queued()).toEqual([]);
+    expect(await remind()).toHaveLength(2);
+  });
+
+  it('a program date is reminded like any other session', async () => {
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+    await booked({ ...TOMORROW, programId: program.id, bookingMode: 'coach_assigned' });
+    const mails = await remind();
+    expect(mails.map((m) => m.subject)).toEqual(['Reminder: Acceleration, Jan 5', 'Reminder: Acceleration, Jan 5']);
+  });
+
+  it('a session that cannot be queued does not stop the later ones, and only the error name is logged', async () => {
+    await booked();
+    // Earlier that day, so it is queued first; its organization has a zone that does not exist
+    const [place] = await db.insert(sessionLocations).values({ organizationId: otherOrg, publicArea: 'Austin', address: '2 Track Rd' }).returning();
+    const [bad] = await db.insert(trainingSessions).values({
+      organizationId: otherOrg, name: 'Broken', ageGroup: 'youth', locationId: place.id, sessionDate: '2027-01-05', startTime: '08:00',
+      endTime: '09:00', timeZone: 'America/Chicago', spots: 9, bookingMode: 'open', status: 'published', updatedAt: new Date(EVE),
+    } as any).returning();
+    await db.insert(sessionBookings).values({ organizationId: otherOrg, sessionId: bad.id, athleteId: u.teen.id, bookedAt: new Date(EVE) });
+    await db.update(sessionSettings).set({ timeZone: 'Not/AZone' }).where(eq(sessionSettings.organizationId, otherOrg));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await remind()).toHaveLength(2);
+    expect(log.mock.calls).toEqual([[`Session reminder for session ${bad.id} failed:`, 'RangeError']]);
+    log.mockRestore();
+  });
+
+  it('other emails that are due go first', async () => {
+    await booked();
+    vi.setSystemTime(new Date(NOW));
+    await queueReminderEmails();
+    vi.setSystemTime(new Date('2027-01-04T15:00:30Z'));
+    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    expect((await deliver()).map((m) => m.subject.split(':')[0])).toEqual(['Booked', 'Reminder', 'Reminder']);
   });
 });
 

@@ -2,7 +2,7 @@
  * Pause, coach-set group, waiver marks and safety info of an athlete in one organization (AM-FEAT-038).
  *
  * The caller has already been authorized (routes/session-athlete-routes.ts). Pause, group and waiver changes write
- * session_history in the same transaction; it never holds a name, a copy location or an emergency contact.
+ * session_history in the same transaction; it never holds a name or an emergency contact.
  */
 
 import { and, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
@@ -11,7 +11,7 @@ import { db } from "../db";
 import { athleteSafetyInfo, auditLogs, parentAthleteLinks, sessionAthleteSettings, sessionHistory, sessionSettings, userOrganizations, users, waiverRecords } from "@shared/schema";
 import {
   isAdultOn, isWaiverOnFile, sessionClearance, todayIn,
-  type AgeFacts, type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverMarkInput,
+  type AgeFacts, type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverInput,
 } from "@shared/session-athletes";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { notFound } from "./session-changes";
@@ -22,12 +22,22 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export class InvalidChangeError extends Error {}
 /** The caller edited values that have changed since; nothing is written */
 export class StaleSafetyInfoError extends Error {}
-/** The same waiver is already on file */
-export class DuplicateWaiverError extends Error {}
+/** A tick from a page that shows another waiver version than the current one */
+export class StaleWaiverVersionError extends Error {
+  constructor(readonly currentVersion: number) { super(); }
+}
 /** The athlete was deleted or left the organization, or Sessions was turned off */
 export class AthleteGoneError extends Error {}
 /** Parental consent was revoked or denied */
 export class ConsentRevokedError extends Error {}
+
+/**
+ * A coach or admin can be a minor too: about themself they write nothing until they are known to be an adult. Without a
+ * date of birth someone else sets their group.
+ * Simplification: today in UTC, not in the organization's time zone, so an 18th birthday can start some hours off
+ */
+export const mayWriteAbout = (athlete: AgeFacts & { id: string }, userId: string): boolean =>
+  userId !== athlete.id || isAdultOn(athlete, todayIn("UTC"));
 
 /** One row per role: a person can hold two in one organization until the role repair */
 const athleteMembers = (executor: typeof db | Tx = db) => executor.select({
@@ -123,24 +133,12 @@ export async function getCoachView(athlete: SessionAthlete, staff: boolean, canE
   const [settings] = await settingsOf(db, athlete.organizationId);
   if (!settings) return undefined;
   const marker = alias(users, "marker");
-  const voider = alias(users, "voider");
-  const records = await db.select({
-    id: waiverRecords.id,
-    signerName: waiverRecords.signerName,
-    signedOn: waiverRecords.signedOn,
-    waiverVersion: waiverRecords.waiverVersion,
-    copyLocation: waiverRecords.copyLocation,
-    signedByGuardian: waiverRecords.signedByGuardian,
-    markedByName: marker.fullName,
-    createdAt: waiverRecords.createdAt,
-    voidedAt: waiverRecords.voidedAt,
-    voidedByName: voider.fullName,
-  })
+  const records = await db.select({ record: waiverRecords, markedByName: marker.fullName })
     .from(waiverRecords)
     .leftJoin(marker, eq(marker.id, waiverRecords.markedBy))
-    .leftJoin(voider, eq(voider.id, waiverRecords.voidedBy))
-    .where(and(eq(waiverRecords.organizationId, athlete.organizationId), eq(waiverRecords.athleteId, athlete.id)))
+    .where(and(eq(waiverRecords.organizationId, athlete.organizationId), eq(waiverRecords.athleteId, athlete.id), isNull(waiverRecords.voidedAt)))
     .orderBy(desc(waiverRecords.createdAt));
+  const counting = records.find(({ record }) => isWaiverOnFile([record], settings.waiverOldestAcceptedVersion, athlete));
   return {
     status: sessionClearance(athlete),
     pausedAt: athlete.pausedAt?.toISOString() ?? null,
@@ -151,9 +149,10 @@ export async function getCoachView(athlete: SessionAthlete, staff: boolean, canE
     waiver: {
       required: settings.waiverRequired,
       currentVersion: settings.waiverCurrentVersion,
-      oldestAcceptedVersion: settings.waiverOldestAcceptedVersion,
-      onFile: isWaiverOnFile(records, settings.waiverOldestAcceptedVersion, athlete),
-      records: records.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(), voidedAt: r.voidedAt?.toISOString() ?? null })),
+      onFile: !!counting,
+      signAgain: !counting && records.length > 0,
+      markedByName: counting?.markedByName ?? null,
+      markedAt: counting?.record.createdAt.toISOString() ?? null,
     },
   };
 }
@@ -190,64 +189,39 @@ export async function updateSessionStatus(member: SessionAthlete, input: Session
   });
 }
 
-export async function markWaiver(member: SessionAthlete, input: WaiverMarkInput, actorId: string): Promise<string> {
-  return db.transaction(async (tx) => {
+/**
+ * Ticks or unticks "signed waiver on file"; setting what is already set writes nothing. A tick stores only who confirmed
+ * it and when: signed_on is the day of the tick, not of the signature. An untick voids every record that is not voided.
+ */
+export async function setWaiver(member: SessionAthlete, { onFile, waiverVersion }: WaiverInput, actorId: string): Promise<void> {
+  await db.transaction(async (tx) => {
     const athlete = await lockAthlete(tx, member);
     // Locked, so the accepted versions cannot change before this commits
     const [settings] = await settingsOf(tx, athlete.organizationId).for("share");
     if (!settings) throw new AthleteGoneError();
-    if (input.waiverVersion < settings.waiverOldestAcceptedVersion || input.waiverVersion > settings.waiverCurrentVersion) {
-      throw new InvalidChangeError("That waiver version is not accepted");
+    // Two ticks, or a tick and an untick, at once: the second sees what the first one wrote
+    const { coachSetGroup } = await lockSettingsRow(tx, athlete);
+    if (!onFile) {
+      const now = new Date();
+      const voided = await tx.update(waiverRecords).set({ voidedAt: now, voidedBy: actorId })
+        .where(and(eq(waiverRecords.organizationId, athlete.organizationId), eq(waiverRecords.athleteId, athlete.id), isNull(waiverRecords.voidedAt)))
+        .returning({ id: waiverRecords.id });
+      for (const { id } of voided) {
+        await coachHistory(tx, athlete, actorId, {
+          entityType: "waiver", entityId: id, action: "voided", earlierValues: { voidedAt: null }, newValues: { voidedAt: now },
+        });
+      }
+      return;
     }
-    // Sessions cannot be on without a time zone (session_settings_enabled_needs_time_zone)
-    if (input.signedOn > todayIn(settings.timeZone!)) throw new InvalidChangeError("The date signed cannot be in the future");
-    if (athlete.birthDate && input.signedOn < athlete.birthDate) throw new InvalidChangeError("The date signed is before the athlete's date of birth");
-    if (isAdultOn(athlete, input.signedOn) === input.signedByGuardian) {
-      throw new InvalidChangeError(input.signedByGuardian
-        ? "The athlete was an adult on the date signed, so the athlete signs"
-        : "The athlete was a minor on the date signed, so a parent or guardian must sign");
-    }
-    await lockSettingsRow(tx, athlete); // a double tap or two coaches at once: the second sees the first one's record
-    const [duplicate] = await tx.select({ id: waiverRecords.id }).from(waiverRecords).where(and(
-      eq(waiverRecords.organizationId, athlete.organizationId),
-      eq(waiverRecords.athleteId, athlete.id),
-      eq(waiverRecords.signerName, input.signerName),
-      eq(waiverRecords.signedOn, input.signedOn),
-      eq(waiverRecords.waiverVersion, input.waiverVersion),
-      eq(waiverRecords.copyLocation, input.copyLocation),
-      eq(waiverRecords.signedByGuardian, input.signedByGuardian),
-      isNull(waiverRecords.voidedAt),
-    )).limit(1);
-    if (duplicate) throw new DuplicateWaiverError();
-    const [{ id }] = await tx.insert(waiverRecords)
-      .values({ ...input, organizationId: athlete.organizationId, athleteId: athlete.id, markedBy: actorId })
-      .returning({ id: waiverRecords.id });
-    await coachHistory(tx, athlete, actorId, {
-      entityType: "waiver", entityId: id, action: "marked",
-      newValues: { waiverVersion: input.waiverVersion, signedOn: input.signedOn, signedBy: input.signedByGuardian ? "guardian" : "athlete" },
-    });
-    return id;
-  });
-}
-
-/** False when this athlete has no such record in this organization, or it was already voided */
-export async function voidWaiver(member: SessionAthlete, waiverId: string, actorId: string): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const athlete = await lockAthlete(tx, member);
-    const now = new Date();
-    const [voided] = await tx.update(waiverRecords).set({ voidedAt: now, voidedBy: actorId })
-      .where(and(
-        eq(waiverRecords.id, waiverId),
-        eq(waiverRecords.organizationId, athlete.organizationId),
-        eq(waiverRecords.athleteId, athlete.id),
-        isNull(waiverRecords.voidedAt),
-      ))
-      .returning({ id: waiverRecords.id });
-    if (!voided) return false;
-    await coachHistory(tx, athlete, actorId, {
-      entityType: "waiver", entityId: waiverId, action: "voided", earlierValues: { voidedAt: null }, newValues: { voidedAt: now },
-    });
-    return true;
+    if (waiverVersion !== settings.waiverCurrentVersion) throw new StaleWaiverVersionError(settings.waiverCurrentVersion);
+    const age = { id: athlete.id, birthDate: athlete.birthDate, coachSetGroup };
+    if ((await waiversOnFile(tx, athlete.organizationId, [age])).has(athlete.id)) return;
+    const today = todayIn(settings.timeZone!); // Sessions cannot be on without a time zone (session_settings_enabled_needs_time_zone)
+    const [{ id }] = await tx.insert(waiverRecords).values({
+      organizationId: athlete.organizationId, athleteId: athlete.id, signerName: "", copyLocation: "", signedOn: today, waiverVersion,
+      signedByGuardian: !isAdultOn(age, today), markedBy: actorId,
+    }).returning({ id: waiverRecords.id });
+    await coachHistory(tx, athlete, actorId, { entityType: "waiver", entityId: id, action: "marked", newValues: { waiverVersion } });
   });
 }
 
