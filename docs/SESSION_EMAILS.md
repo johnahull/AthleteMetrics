@@ -6,8 +6,9 @@ Each athlete with an active booking on a published session tomorrow gets one "Re
 
 - `jobs/session-email-job.ts` runs every minute. It calls `queueReminderEmails()` and then sends what is due.
 - Reminders are queued from **9:00 to 21:00 the day before, in the time zone of the session**. When no server ran at 9:00, they go out later that day.
+- The 21:00 limit covers queueing only. A retry of a refused email can be sent after 21:00. A minor's own copy that is still unsent at 21:00 is held until 7:00, which is the day of the session, and is then dropped. The parent's copy still goes.
 - Not queued for a booking made, or a session published, edited or moved, at 9:00 or later that day.
-- An error while queueing is logged and does not stop the other emails. Reminders are sent after all other emails that are due.
+- An error while queueing one session is logged by name and does not stop the reminders of later sessions or the other emails. Reminders are sent after all other emails that are due.
 
 ## Who
 

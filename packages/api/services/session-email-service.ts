@@ -15,7 +15,7 @@
  */
 
 import crypto from "crypto";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   organizations, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionLocations, sessionSettings, trainingPrograms, trainingSessions,
@@ -158,7 +158,8 @@ export async function queueCoachEmails(tx: Transaction, organizationId: string, 
 
 /**
  * E9: at 9:00 the day before, in the zone of the session, or later that day until 21:00 when no server ran at 9:00. Not
- * for a booking or session that changed since 9:00: the family just got an email about that.
+ * for a booking made or a session changed since 9:00: the email about that is enough. An edit of the spots or the name
+ * sends no email but counts as a change too.
  */
 export async function queueReminderEmails(): Promise<void> {
   const local = sql`(${new Date().toISOString()}::timestamptz AT TIME ZONE ${trainingSessions.timeZone})`;
@@ -174,14 +175,21 @@ export async function queueReminderEmails(): Promise<void> {
       sql`${trainingSessions.sessionDate} = ${local}::date + 1`, sql`${local}::time >= '09:00' AND ${local}::time < '21:00'`,
       sql`${sessionBookings.bookedAt} < ${nine}`, sql`${trainingSessions.updatedAt} < ${nine}`,
       // Only saves work, every minute until 21:00: the dedupe key already stops a second one
-      sql`NOT EXISTS (SELECT 1 FROM session_email_outbox o WHERE o.athlete_id = ${sessionBookings.athleteId}
-        AND starts_with(o.dedupe_key, 'reminder:' || ${sessionBookings.id} || ':' || ${trainingSessions.sessionDate}::text || ':'))`,
+      notExists(db.select({ one: sql`1` }).from(sessionEmailOutbox).where(and(
+        eq(sessionEmailOutbox.athleteId, sessionBookings.athleteId),
+        sql`starts_with(${sessionEmailOutbox.dedupeKey}, 'reminder:' || ${sessionBookings.id} || ':' || ${trainingSessions.sessionDate}::text || ':')`,
+      ))),
     ))
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.id));
   // One session per call: an athlete with two sessions gets an email for each
   for (const sessionId of new Set(due.map((b) => b.sessionId))) {
     const bookings = due.filter((b) => b.sessionId === sessionId);
-    await db.transaction((tx) => queueFamilyEmails(tx, "reminder", bookings[0].organizationId, bookings, { version: bookings[0].sessionDate }));
+    try {
+      await db.transaction((tx) => queueFamilyEmails(tx, "reminder", bookings[0].organizationId, bookings, { version: bookings[0].sessionDate }));
+    } catch (error) {
+      // Not the error itself: it can hold an address
+      console.error(`Session reminder for session ${sessionId} failed:`, error instanceof Error ? error.name : "unknown error");
+    }
   }
 }
 

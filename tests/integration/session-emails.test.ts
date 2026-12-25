@@ -22,7 +22,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   athleteSafetyInfo, auditLogs, emailVerificationTokens, invitations, organizations, parentalConsents, sessionAthleteSettings, sessionBookings, sessionCancelTokens, sessionEmailOutbox, sessionHistory,
-  sessionLocations, sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -890,6 +890,29 @@ describe('reminder the day before (E9)', () => {
     }
     expect(await queued()).toEqual([]);
     expect(await remind()).toHaveLength(2);
+  });
+
+  it('a program date is reminded like any other session', async () => {
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+    await booked({ ...TOMORROW, programId: program.id, bookingMode: 'coach_assigned' });
+    const mails = await remind();
+    expect(mails.map((m) => m.subject)).toEqual(['Reminder: Acceleration, Jan 5', 'Reminder: Acceleration, Jan 5']);
+  });
+
+  it('a session that cannot be queued does not stop the later ones, and only the error name is logged', async () => {
+    await booked();
+    // Earlier that day, so it is queued first; its organization has a zone that does not exist
+    const [place] = await db.insert(sessionLocations).values({ organizationId: otherOrg, publicArea: 'Austin', address: '2 Track Rd' }).returning();
+    const [bad] = await db.insert(trainingSessions).values({
+      organizationId: otherOrg, name: 'Broken', ageGroup: 'youth', locationId: place.id, sessionDate: '2027-01-05', startTime: '08:00',
+      endTime: '09:00', timeZone: 'America/Chicago', spots: 9, bookingMode: 'open', status: 'published', updatedAt: new Date(EVE),
+    } as any).returning();
+    await db.insert(sessionBookings).values({ organizationId: otherOrg, sessionId: bad.id, athleteId: u.teen.id, bookedAt: new Date(EVE) });
+    await db.update(sessionSettings).set({ timeZone: 'Not/AZone' }).where(eq(sessionSettings.organizationId, otherOrg));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await remind()).toHaveLength(2);
+    expect(log.mock.calls).toEqual([[`Session reminder for session ${bad.id} failed:`, 'RangeError']]);
+    log.mockRestore();
   });
 
   it('other emails that are due go first', async () => {
