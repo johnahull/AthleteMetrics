@@ -16,6 +16,7 @@ import { arrayContains, eq } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { users, organizations, userOrganizations, invitations, teams } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { OWN_BIRTH_DATE_LOCKED_MESSAGE } from '@shared/coppa-utils';
 import { adultBirthDate, exactlyAge, minorBirthDate } from '../shared/age-helpers';
 
 vi.mock('../../packages/api/vite.js', () => ({
@@ -191,15 +192,16 @@ describe('PUT /api/athletes/:id', () => {
     expect(await reload(user.id)).toMatchObject({ birthDate: null, birthYear: MINOR_YEAR });
   });
 
-  it.each([
-    ['a birth date', 'a coach', MINOR_DOB, false], ['only a birth year', 'a coach', null, false],
-    ['a birth date', 'another site admin', MINOR_DOB, true], ['only a birth year', 'another site admin', null, true],
-  ])('refuses a minor site admin with %s on file who impersonates %s to change their own', async (_label, _who, birthDate, isSiteAdmin) => {
-    const staff = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB, isSiteAdmin });
+  // Impersonating a coach never gets this far: nobody but a site admin may edit a site admin's record
+  it.each([['a birth date', MINOR_DOB], ['only a birth year', null]])(
+    'refuses a minor site admin with %s on file who impersonates another site admin to change their own', async (_label, birthDate) => {
+    const staff = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB, isSiteAdmin: true });
     const minor = await makeUser([[orgA, 'athlete']], { birthDate, birthYear: MINOR_YEAR, isSiteAdmin: true });
     const agent = await signedIn(minor);
     expect((await agent.post(`/api/admin/impersonate/${staff.id}`)).status).toBe(200);
-    expect((await agent.put(`/api/athletes/${minor.id}`).send({ birthDate: ADULT_DOB })).status).toBe(403);
+    const res = await agent.put(`/api/athletes/${minor.id}`).send({ birthDate: ADULT_DOB });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toBe(OWN_BIRTH_DATE_LOCKED_MESSAGE);
     expect((await reload(minor.id)).birthDate).toBe(birthDate);
   });
 
