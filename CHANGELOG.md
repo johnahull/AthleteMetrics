@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-24
+
+### Added
+- The parental consent email and consent page name the organization the child asked to join. If the pending requests changed since the page loaded, the parent is asked to reload (#957).
+- A join link is kept through Google sign-in and profile completion. Profile completion names the organization and lets an under-13 athlete decline it (#958).
+
 ### Security
 - Google and Apple sign-in are protected against login CSRF: a callback is accepted only in the browser that started the sign-in (#940).
 - A user under 18 can no longer change or clear their own birth date, whatever roles they hold. Staff who manage them, or a site admin, can still correct it; a minor with no birth date on file can set it once, in the birth year on file if there is one (#932).
@@ -17,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When starting parental consent fails during profile completion, the account stays marked as a minor's.
 
 ### Fixed
+- After joining an auto-approve organization, the organization appears in the switcher without a page reload (#967).
+- Join links work for signed-out visitors, and the join request is created at registration, including for under-13 athletes. Staff do not see it until the parent consents (#954, #956).
 - The service worker no longer caches the Google and Apple sign-in redirects, which could send a user to the provider with an old state (#940).
 - Clearing an athlete's birth date also clears the birth year derived from it (#932).
 - When staff enter or confirm an athlete's birth date in the athlete form or an athlete CSV import, the minor flag now follows it. Clearing an under-18 date in the form sets the flag. The parental consent status does not change.
@@ -24,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Public report links open without sign-in now include opted-in form-review videos for minors and athletes with no birth date; the parent media release on each review covers this. Existing links do not change; create a new link.
 - Starting parental consent, or a parent denying or revoking it, now makes the athlete's existing individual-report public links sign-in only.
+
+### Deployment notes
+- No migrations and no new environment variables.
 
 ## [0.48.0] - 2026-12-23
 
