@@ -6,7 +6,8 @@
  * and the same person later signs up with a different email (Profile B).
  *
  * Key design decisions:
- * - All operations use SERIALIZABLE transactions with row locking
+ * - One READ COMMITTED transaction that locks both users and their memberships first and then checks everything again. Not
+ *   SERIALIZABLE: its snapshot is taken before the lock is granted, so it misses what a writer it waited for committed
  * - Historical references (submittedBy, verifiedBy, createdBy) are NOT modified
  * - Source user is soft-deleted after merge (preserving audit trail)
  * - Sessions are invalidated to force re-authentication
@@ -48,7 +49,10 @@ import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
+import { mergeAthleteSessionData } from "./athlete-session-data";
+import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
+import { verifiedAfterEmailChange } from "./verified-address";
 import { restrictPublicLinks } from "./coppa-service";
 
 /**
@@ -118,6 +122,7 @@ export interface MergeResult {
     individualReportsTransferred?: number;
     athleteNotesTransferred?: number;
     formReviewsTransferred?: number;
+    sessionBookingsTransferred?: number;
     emailsMerged: number;
     sessionsInvalidated: number;
   };
@@ -267,15 +272,7 @@ export class ProfileMergeService extends BaseService {
       throw new Error("Cannot merge a user with themselves");
     }
 
-    // Verify both are athletes in the organization
-    await this.validateUsersAreOrgAthletes(orgId, sourceUserId, targetUserId);
-
-    // Check for blocking conflicts
-    const conflicts = await this.detectConflicts(sourceUserId, targetUserId, orgId, sourceUser, targetUser);
-    const blockingConflicts = conflicts.filter(c => c.resolution === "blocked");
-    if (blockingConflicts.length > 0) {
-      throw new Error(`Cannot merge: ${blockingConflicts.map(c => c.description).join("; ")}`);
-    }
+    await this.validateMergeable(orgId, sourceUser, targetUser);
 
     // If dry run, return preview data
     if (options.dryRun) {
@@ -300,22 +297,23 @@ export class ProfileMergeService extends BaseService {
     }
 
     let formReviewImageKeysToDelete: string[] = []; // kinograms of dropped (clashing) form reviews, deleted after the commit
-    // Execute merge in a serializable transaction
     const result = await db.transaction(async (tx) => {
-      // Race condition check: Verify source user hasn't been deleted by another concurrent merge
-      // Use FOR UPDATE to lock the row and prevent concurrent modifications
-      const [sourceUserCheck] = await tx.select({ deletedAt: users.deletedAt })
-        .from(users)
-        .where(eq(users.id, sourceUserId))
-        .for('update');
+      // Wait for other merges, deletions and session bookings of either profile, then work from the rows as they are now
+      const locked = await lockUsersAndMemberships(tx, [sourceUserId, targetUserId]);
+      const sourceUser = locked.find(u => u.id === sourceUserId);
+      const targetUser = locked.find(u => u.id === targetUserId);
 
-      if (!sourceUserCheck || sourceUserCheck.deletedAt) {
+      if (!sourceUser || sourceUser.deletedAt) {
         throw new Error("Source user has already been deleted. Another merge may have completed.");
+      }
+      if (!targetUser || targetUser.deletedAt) {
+        throw new Error("Target user has already been deleted. Another merge may have completed.");
       }
 
       // TOCTOU fix: Re-validate authorization inside transaction
       // This prevents race conditions where actor permissions change between initial check and merge execution
       await this.validateMergeAuthorization(orgId, actorId);
+      await this.validateMergeable(orgId, sourceUser, targetUser);
 
       const summary = {
         measurementsTransferred: 0,
@@ -328,6 +326,7 @@ export class ProfileMergeService extends BaseService {
         individualReportsTransferred: 0,
         athleteNotesTransferred: 0,
         formReviewsTransferred: 0,
+        sessionBookingsTransferred: 0,
         emailsMerged: 0,
         sessionsInvalidated: 0,
       };
@@ -498,7 +497,7 @@ export class ProfileMergeService extends BaseService {
       if (newEmails.length > 0) {
         const mergedEmails = [...(targetUser.emails || []), ...newEmails];
         await tx.update(users)
-          .set({ emails: mergedEmails })
+          .set({ emails: mergedEmails, isEmailVerified: verifiedAfterEmailChange(mergedEmails) })
           .where(eq(users.id, targetUserId));
       }
       summary.emailsMerged = newEmails.length;
@@ -573,6 +572,9 @@ export class ProfileMergeService extends BaseService {
         .returning({ id: athleteFormReviews.id });
       summary.formReviewsTransferred = formReviewsResult.length;
 
+      // 8d3. Session and program data in EVERY organization (AM-FEAT-038), like step 8d
+      summary.sessionBookingsTransferred = await mergeAthleteSessionData(tx, sourceUserId, targetUserId);
+
       // 8e. Re-point wellness request and schedule targets in EVERY organization and status, like step 8d: the
       // source's responses moved in step 5, so targets must name the surviving athlete for completion rates and
       // future scheduled requests. A target already listed keeps its place and the source is dropped (no duplicate).
@@ -586,13 +588,15 @@ export class ProfileMergeService extends BaseService {
           .where(sql`${sourceUserId}::text = ANY(${table.targetAthleteIds})`);
       }
 
-      // 9. Transfer/merge athlete profile
+      // 9. Transfer/merge athlete profile. Locked, so notes that are being saved are not overwritten with the old ones
       const [sourceProfile] = await tx.select()
         .from(athleteProfiles)
-        .where(eq(athleteProfiles.userId, sourceUserId));
+        .where(eq(athleteProfiles.userId, sourceUserId))
+        .for('update');
       const [targetProfile] = await tx.select()
         .from(athleteProfiles)
-        .where(eq(athleteProfiles.userId, targetUserId));
+        .where(eq(athleteProfiles.userId, targetUserId))
+        .for('update');
 
       if (sourceProfile) {
         if (targetProfile) {
@@ -759,8 +763,6 @@ export class ProfileMergeService extends BaseService {
         summary,
         auditLogId: auditLogResult[0]?.id ?? mergeId,
       };
-    }, {
-      isolationLevel: "serializable",
     });
     await deleteObjects(formReviewImageKeysToDelete);
 
@@ -772,6 +774,17 @@ export class ProfileMergeService extends BaseService {
       targetUserId,
       sourceUserSoftDeleted: true,
     };
+  }
+
+  /** Both are athletes in the organization and nothing blocks the merge */
+  private async validateMergeable(orgId: string, sourceUser: User, targetUser: User): Promise<void> {
+    await this.validateUsersAreOrgAthletes(orgId, sourceUser.id, targetUser.id);
+
+    const conflicts = await this.detectConflicts(sourceUser.id, targetUser.id, orgId, sourceUser, targetUser);
+    const blockingConflicts = conflicts.filter(c => c.resolution === "blocked");
+    if (blockingConflicts.length > 0) {
+      throw new Error(`Cannot merge: ${blockingConflicts.map(c => c.description).join("; ")}`);
+    }
   }
 
   /**

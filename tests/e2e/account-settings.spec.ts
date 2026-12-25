@@ -411,20 +411,12 @@ test.describe('Account Settings - Email Verification', () => {
     expect(verifiedCount + notVerifiedCount).toBeGreaterThan(0);
   });
 
-  test('should show send verification email button if email is not verified', async ({ page }) => {
+  test('should always show the send verification email button', async ({ page }) => {
     // Wait for page to load
     await expect(page.locator('text=/Security Settings/i').first()).toBeVisible({ timeout: 10000 });
 
-    // Check if email is not verified
-    const notVerifiedCount = await page.locator('text=/Not Verified/i').count();
-
-    if (notVerifiedCount > 0) {
-      // If not verified, should show "Send Verification Email" button
-      await expect(page.locator('button:has-text("Send Verification Email")')).toBeVisible({ timeout: 5000 });
-    } else {
-      // If verified, button should not be present
-      await expect(page.locator('button:has-text("Send Verification Email")')).not.toBeVisible();
-    }
+    // Also when the account is verified: that can be for an address it had before
+    await expect(page.locator('button:has-text("Send Verification Email")')).toBeVisible({ timeout: 5000 });
   });
 
   // TODO: Test email verification button click and success message

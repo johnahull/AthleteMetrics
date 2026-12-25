@@ -3,6 +3,7 @@ import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
 import type { SiteSettings, Organization, UserOrganization } from "@shared/schema";
 import { useMyPendingInvitations } from "@/lib/events-api";
+import { useFamilySessionAccess } from "@/lib/family-sessions-api";
 import { useUnreadReportCount } from "@/hooks/use-my-reports";
 import {
   BarChart3,
@@ -25,6 +26,7 @@ import {
   Link,
   UserPlus,
   Calendar,
+  CalendarClock,
   Ruler,
   Zap,
   Bot,
@@ -74,6 +76,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: athletesLabel, href: "/athletes", icon: UsersRound, tourId: "athletes" },
     { name: "Data Entry", href: "/data-entry", icon: PlusCircle, tourId: "data-entry" },
     { name: "Events", href: "/events", icon: Calendar, tourId: "events" },
+    { name: "Sessions", href: "/sessions", icon: CalendarClock, tourId: "sessions" },
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
@@ -91,6 +94,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: athletesLabel, href: "/athletes", icon: UsersRound, tourId: "athletes" },
     { name: "Data Entry", href: "/data-entry", icon: PlusCircle, tourId: "data-entry" },
     { name: "Events", href: "/events", icon: Calendar, tourId: "events" },
+    { name: "Sessions", href: "/sessions", icon: CalendarClock, tourId: "sessions" },
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
@@ -181,6 +185,11 @@ const getNavigation = (role: string, isSiteAdmin: boolean, isInOrganizationConte
     }
   }
 
+  // A user of any other role who has a linked child gets the parent links too
+  if (role !== "parent" && user?.hasLinkedChildren) {
+    navigation = [...navigation, ...NAVIGATION_CONFIGS.parent];
+  }
+
   return navigation;
 };
 
@@ -215,7 +224,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Fetch organization to check org-level wellness status
   const organizationId = userOrganizations?.[0]?.organizationId;
-  const { data: organization } = useQuery<Organization>({
+  const { data: organization } = useQuery<Organization & { sessionsEnabled?: boolean }>({
     queryKey: [`/api/organizations/${organizationId}`],
     enabled: !!organizationId && !userData?.isSiteAdmin,
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
@@ -226,6 +235,8 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Fetch unread report count for athletes only
   const { data: unreadReportCount } = useUnreadReportCount();
+
+  const { data: familySessions } = useFamilySessionAccess(!!userData?.id && !userData?.isSiteAdmin);
 
   // Don't render sidebar if no user data (after the hooks above, so their order never changes)
   if (!userData) {
@@ -262,12 +273,26 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
     navigation = navigation.filter(item => item.name !== "Pending AI Entries");
   }
 
+  // The family's own sessions, whatever the role: a coach may be a parent. Before the Events filter, which removes My Events.
+  if (familySessions?.available && !isSiteAdmin) {
+    // Item names must be unique, and a coach already has Sessions
+    const item = { name: userRole === "parent" ? "Sessions" : "My Sessions", href: "/my-sessions", icon: CalendarClock, tourId: "my-sessions" };
+    const events = navigation.findIndex(({ href }) => href === "/my-events");
+    const at = events === -1 ? navigation.length : events + 1;
+    navigation = [...navigation.slice(0, at), item, ...navigation.slice(at)];
+  }
+
   // Filter out Events link if events module is disabled for organization
   const eventsEnabled = organization?.eventsEnabled ?? false;
   if (!eventsEnabled) {
     navigation = navigation.filter(item =>
       item.name !== "Events" && item.name !== "My Events"
     );
+  }
+
+  // Sessions are separate from Events: their own switch
+  if (organization?.sessionsEnabled !== true) {
+    navigation = navigation.filter(item => item.href !== "/sessions");
   }
 
   // Filter out Sprint F-V link if disabled at site or org level

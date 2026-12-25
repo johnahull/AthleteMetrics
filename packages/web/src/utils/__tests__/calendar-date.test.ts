@@ -12,7 +12,7 @@ import {
   isCalendarDateFuture,
   getAllDayCalendarRange,
 } from '../date-utils';
-import { buildEventICS } from '../event-calendar';
+import { buildEventICS, buildSessionICS } from '../event-calendar';
 
 const ZONES = ['America/Chicago', 'UTC', 'Pacific/Auckland'] as const;
 
@@ -164,5 +164,14 @@ describe('buildEventICS RFC 5545 compliance', () => {
     expect(ics).not.toContain('LOCATION');
     expect(ics).not.toContain('DESCRIPTION');
     expect(ics).toContain('SUMMARY:');
+  });
+});
+
+describe('buildSessionICS', () => {
+  it('has the start and end as UTC times, and no all-day dates', () => {
+    const ics = buildSessionICS({ id: 's1', name: 'Speed, block', startsAt: '2027-01-05T23:00:00.000Z', endsAt: '2027-01-06T00:15:00.000Z', location: '1 Track Rd' });
+    expect(ics).toContain('\r\nDTSTART:20270105T230000Z\r\nDTEND:20270106T001500Z\r\n');
+    expect(ics).toContain('\r\nSUMMARY:Speed\\, block\r\n');
+    expect(ics).not.toContain('VALUE=DATE');
   });
 });

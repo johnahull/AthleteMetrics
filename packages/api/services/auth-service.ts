@@ -5,9 +5,6 @@
 import { z } from "zod";
 import { BaseService } from "./base-service";
 import type { User } from "@shared/schema";
-import { db } from "../db";
-import { parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { eq, and } from "drizzle-orm";
 import { AuthSecurity } from "../auth/security";
 import { verifyUserPassword } from "../auth/pending-password";
 
@@ -175,20 +172,9 @@ export class AuthService extends BaseService {
       const organizations = await this.getUserOrganizations(user.id);
 
       if (organizations.length === 0) {
-        // Infer parent role from active parentAthleteLinks.
-        // The users table has no 'role' column — parent identity is determined
-        // by having active parent-athlete links. A parent whose links are all
-        // deactivated (consent denied/revoked) correctly falls through to 'athlete'.
-        const parentLinks = await db
-          .select({ id: parentAthleteLinks.id })
-          .from(parentAthleteLinks)
-          .where(and(
-            eq(parentAthleteLinks.parentUserId, user.id),
-            eq(parentAthleteLinks.isActive, true),
-          ))
-          .limit(1);
-
-        if (parentLinks.length > 0) {
+        // The users table has no 'role' column: a parent is an account with an active link to a child.
+        // A parent whose links are all deactivated (consent denied/revoked) correctly falls through to 'athlete'.
+        if (await this.storage.isParentAccount(user.id)) {
           return {
             role: "parent",
             primaryOrganizationId: undefined,

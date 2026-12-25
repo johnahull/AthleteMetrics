@@ -3,7 +3,8 @@
  *
  * Assembles an athlete-centric export designed for paste-into-LLM program design.
  * V1 scope: demographics, current values, 12-month history, Sprint F-V profile,
- * active goals, recent wellness, medical/coach notes, metric glossary.
+ * active goals, recent wellness, coach notes, metric glossary.
+ * Medical notes are never read here (AM-FEAT-038 R8: not in emails or AI features).
  * V2 will extract percentile/benchmark logic from report-service.ts and include it here.
  */
 
@@ -103,7 +104,7 @@ export interface AthleteExportData {
     submittedAt: string;
     responses: Record<string, unknown>;
   }>;
-  notes: { medicalNotes: string | null; coachNotes: string | null };
+  notes: { coachNotes: string | null };
   metricGlossary: Record<string, MetricGlossaryEntry>;
   warnings: string[];
 }
@@ -357,20 +358,17 @@ function renderWellnessSection(d: AthleteExportData): string {
 }
 
 function renderNotesSection(d: AthleteExportData): string {
-  const lines: string[] = ['## Medical & Coach Notes'];
-  const m = d.notes.medicalNotes;
+  const lines: string[] = ['## Coach Notes'];
   const c = d.notes.coachNotes;
-  if (!m && !c) {
+  if (!c) {
     lines.push('', EMPTY);
     return lines.join('\n');
   }
-  lines.push('');
-  // Notes render as list items, not table cells, so a stray `|` would only be
+  // Notes render as a list item, not a table cell, so a stray `|` would only be
   // a visual artifact — but `*`, `_`, and backticks in free-text notes would
   // smuggle unintended emphasis or code-fence toggles into the export. Apply
   // the inline escape for consistency with the header/H1 fields.
-  lines.push(`- **Medical:** ${m ? escapeMdInline(m) : '_none on file_'}`);
-  lines.push(`- **Coach:** ${c ? escapeMdInline(c) : '_none on file_'}`);
+  lines.push('', `- **Coach:** ${escapeMdInline(c)}`);
   return lines.join('\n');
 }
 
@@ -683,7 +681,7 @@ export async function gatherAthleteExportData(
       'Athlete profile',
       () =>
         db
-          .select()
+          .select({ coachNotes: athleteProfiles.coachNotes })
           .from(athleteProfiles)
           .where(eq(athleteProfiles.userId, athleteId))
           .limit(1)
@@ -812,7 +810,6 @@ export async function gatherAthleteExportData(
     activeGoals,
     recentWellness,
     notes: {
-      medicalNotes: profileRow?.medicalNotes ?? null,
       coachNotes: profileRow?.coachNotes ?? null,
     },
     metricGlossary: glossary,

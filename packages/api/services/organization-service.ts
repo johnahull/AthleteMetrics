@@ -424,7 +424,7 @@ export class OrganizationService extends BaseService {
       // again after the write, for a session saved in between. An admin removal revokes inside its transaction,
       // after the last-admin check, so a refused removal signs nobody out.
       if (!isAdminRemoval) await this.storage.revokeAllUserSessions(userId);
-      await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval);
+      await this.storage.removeUserFromOrganization(userId, organizationId, isAdminRemoval, requestingUserId);
       await revokeAfterWrite(() => this.storage.revokeAllUserSessions(userId));
     } catch (error) {
       console.error("OrganizationService.removeUserFromOrganization:", error);

@@ -89,7 +89,7 @@ export function registerParentLinkRequestRoutes(app: Express) {
         return res.status(401).json({ message: "Authentication required" });
       }
 
-      // Only parent accounts (or site admins) can submit link requests.
+      // Only parents (or site admins) can submit link requests: a parent session, or any account with a linked child.
       // Check the user's role first — standalone parents (registered via /register?role=parent)
       // have role='parent' on the users record and may have no org memberships or links yet.
       if (!isSiteAdmin(sessionUser) && sessionUser.role !== 'parent') {
@@ -101,7 +101,7 @@ export function registerParentLinkRequestRoutes(app: Express) {
             eq(userOrganizations.role, 'parent'),
           ))
           .limit(1);
-        if (!parentMemberships) {
+        if (!parentMemberships && !(await storage.isParentAccount(sessionUser.id))) {
           return res.status(403).json({ message: "Only parent accounts can submit link requests" });
         }
       }

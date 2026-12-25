@@ -107,6 +107,8 @@ async function seedInvitation(params: { email: string; role?: string; playerId?:
     role: params.role ?? 'athlete',
     invitedBy: orgAdmin.id,
     playerId: params.playerId,
+    // Parents: the emailed link proves the address, which an existing account needs. emailSent: false is covered in parent-link-access.test.ts
+    emailSent: params.role === 'parent',
     token: hashToken(raw),
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   });

@@ -22,6 +22,7 @@ import { useResponsiveMode } from "@/hooks/use-mobile";
 import { AthletesCardView } from "@/components/athletes-card-view";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useSports, usePositionsForSports } from "@/lib/sports-api";
+import { ClearanceBadge } from "@/components/sessions/ClearanceBadge";
 import { ProfileMergeWizard } from "@/components/athletes";
 import { downloadDashrXlsx, sanitizeDashrFilename } from "@/utils/dashr-export";
 
@@ -1094,6 +1095,7 @@ function AthletesManagement() {
                 teamName: athlete.team?.name,
                 measurementCount: athlete.measurementCount || 0,
               }))}
+              renderStatus={(athleteId) => <ClearanceBadge organizationId={effectiveOrganizationId} athleteId={athleteId} />}
               onAthleteClick={(athleteId) => {
                 // Could open a measurement modal or navigate
                 setLocation(`/athletes/${athleteId}`);
@@ -1316,6 +1318,7 @@ function AthletesManagement() {
                             Inactive
                           </Badge>
                         )}
+                        <div className="mt-1"><ClearanceBadge organizationId={effectiveOrganizationId} athleteId={athlete.id} /></div>
                       </td>
                       <td className="px-6 py-4">
                         {(() => {

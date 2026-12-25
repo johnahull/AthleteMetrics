@@ -222,6 +222,12 @@ describe('PUT /api/athletes/:id', () => {
     expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: MINOR_DOB })).status).toBe(200);
   });
 
+  it('lets a coach with an adult birth year and a parent email on file enter their birth date', async () => {
+    const adult = await makeUser([[orgA, 'coach']], { birthDate: null, birthYear: Number(ADULT_DOB.slice(0, 4)), parentEmail: PARENT_EMAIL });
+    expect((await (await signedIn(adult)).put(`/api/athletes/${adult.id}`).send({ birthDate: ADULT_DOB })).status).toBe(200);
+    expect((await reload(adult.id)).birthDate).toBe(ADULT_DOB);
+  });
+
   it('does not let a flagged minor enter an adult date after staff cleared theirs', async () => {
     const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
     const minor = await makeUser([[orgA, 'athlete']], { isMinor: true });

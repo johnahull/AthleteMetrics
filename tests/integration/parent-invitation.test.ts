@@ -25,7 +25,7 @@ import { db } from '../../packages/api/db';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
-import { invitations } from '@shared/schema';
+import { emailVerificationTokens, invitations } from '@shared/schema';
 import { eq, like } from 'drizzle-orm';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -54,6 +54,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { emailService } from '../../packages/api/services/email-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 // ============================================================================
@@ -231,11 +232,11 @@ describe('POST /api/invitations/:token/accept — parent role', () => {
     expect(createRes.status).toBe(201);
     createdInvitationIds.push(createRes.body.id);
 
-    // The raw token is only in the emailed link (the DB stores its hash), so
-    // extract it from the invite link in the creation response.
+    // The raw token is only in the emailed link (the DB stores its hash, and the
+    // response leaves the link out because it was emailed).
     const [inv] = await db.select().from(invitations).where(eq(invitations.id, createRes.body.id));
     expect(inv).toBeDefined();
-    const rawToken = new URL(createRes.body.inviteLink).searchParams.get('token')!;
+    const rawToken = new URL(vi.mocked(emailService.sendParentInvitation).mock.lastCall![1].invitationLink).searchParams.get('token')!;
 
     // Accept the invitation
     const newParentUsername = `${TEST_PREFIX}acc_par_${uniqueId()}`;
@@ -264,5 +265,9 @@ describe('POST /api/invitations/:token/accept — parent role', () => {
     // Track created user for cleanup
     const [createdParent] = await db.select().from(users).where(like(users.username, newParentUsername));
     if (createdParent) createdIds.push(createdParent.id);
+
+    // The proof names the address: isEmailVerified alone would survive a change of address
+    const proof = await db.select().from(emailVerificationTokens).where(eq(emailVerificationTokens.userId, link.parentUserId!));
+    expect(proof.filter((t) => t.isUsed)).toEqual([expect.objectContaining({ email: parentEmail, identityProofAt: null })]);
   });
 });

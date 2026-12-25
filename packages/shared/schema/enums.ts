@@ -160,3 +160,25 @@ export const consentStatusEnum = ['pending', 'confirmed', 'revoked', 'expired'] 
  */
 export const waiverSubmissionStatusEnum = ['received', 'processed', 'failed'] as const;
 export type WaiverSubmissionStatus = (typeof waiverSubmissionStatusEnum)[number];
+
+/**
+ * Session schedule and programs (AM-FEAT-038); each list is also a CHECK in the database (migration 0199)
+ */
+export const sessionAgeGroupEnum = ['youth', 'adult'] as const;
+export const sessionBookingModeEnum = ['open', 'coach_assigned', 'request'] as const;
+/** unconfirmed: the family has not opened the emailed link yet. From requested on, the coach answers. */
+export const evaluationRequestStatusEnum = ['unconfirmed', 'invited', 'requested', 'awaiting_payment', 'awaiting_consent', 'booked', 'declined', 'expired'] as const;
+export const evaluationPaymentEnum = ['paid', 'waived'] as const;
+export const injuryAnswerEnum = ['yes', 'no', 'not_sure'] as const;
+export const trainingSessionStatusEnum = ['draft', 'published', 'cancelled'] as const;
+export const trainingProgramStatusEnum = ['draft', 'published', 'retired'] as const;
+export const bookingStatusEnum = ['active', 'ended'] as const;
+export const bookingEndReasonEnum = ['cancelled_by_family', 'session_cancelled', 'removed_by_coach', 'times_changed', 'left_organization', 'consent_revoked'] as const;
+export const enrollmentEndReasonEnum = ['removed_by_coach', 'left_organization', 'consent_revoked'] as const;
+export const bookingOverrideEnum = ['over_capacity', 'paused', 'no_parent_email'] as const;
+export const sessionHistoryEntityEnum = [
+  'location', 'program', 'weekly_time', 'session',
+  // These name an athlete: session_history.athlete_id is required
+  'enrollment', 'standing_spot', 'booking', 'athlete_settings', 'waiver',
+] as const;
+export const sessionActorTypeEnum = ['family', 'coach', 'email_link', 'system'] as const;

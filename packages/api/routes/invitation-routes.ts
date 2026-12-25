@@ -32,6 +32,9 @@ import { deleteUserSessions } from "../lib/session-helpers";
 import { canManageInvitation } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
+import { sendNewEmailVerification } from "./profile-routes";
+import { isPlaceholderEmail } from "@shared/email-utils";
+import { verificationEmailPerAccount, verificationEmailPerAddress } from "../middleware/verification-email-limiters";
 
 // Rate limiting for invitation endpoints
 const invitationLimiter = rateLimit({
@@ -487,7 +490,8 @@ export function registerInvitationRoutes(app: Express) {
         userAgent: req.get('user-agent')
       });
 
-      const withholdLink = await linkIsWithheld(invitation);
+      // An emailed parent invitation proves the address when it is accepted, so its link goes to the mailbox only
+      const withholdLink = (role === 'parent' && emailSent) || await linkIsWithheld(invitation);
       return res.status(201).json({
         id: invitation.id,
         email: invitation.email,
@@ -1094,10 +1098,11 @@ export function registerInvitationRoutes(app: Express) {
         return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
       }
 
-      // Parent email: the form value wins (fresher), falling back to the
-      // coach-provided value stored on the invitation.
+      // Parent email: the one already on the account stays (only an org admin or site admin changes it). Without
+      // one, the form value wins (fresher), falling back to the coach-provided value stored on the invitation.
       const effectiveParentEmail: string | undefined =
-        normalizedParentEmail
+        acceptingUser?.parentEmail?.toLowerCase()
+        ?? normalizedParentEmail
         ?? (invitation.parentEmail ? String(invitation.parentEmail).toLowerCase() : undefined);
 
       if (invitation.role === 'athlete' && !effectiveBirthDate) {
@@ -1160,20 +1165,14 @@ export function registerInvitationRoutes(app: Express) {
       // Note: Audit logs (legal acceptance + invitation accepted) are created inside
       // the acceptInvitation transaction for atomicity. No need to create them here.
 
-      // For parent invitations: create parentAthleteLinks row linking parent to athlete
-      if (invitation.role === 'parent' && invitation.playerId) {
-        try {
-          await db.insert(parentAthleteLinks).values({
-            parentEmail: invitation.email,
-            parentUserId: result.user.id,
-            athleteUserId: invitation.playerId,
-            organizationId: invitation.organizationId,
-          }).onConflictDoNothing();
-
-          console.log(`[InvitationAcceptance] Parent link created: ${result.user.id} -> athlete ${invitation.playerId}`);
-        } catch (linkError) {
-          console.error('[InvitationAcceptance] Failed to create parent athlete link:', linkError);
-          // Non-fatal: user account and org membership already created
+      // A parent whose address the invitation does not prove must verify it before seeing the child's data
+      if (invitation.role === 'parent' && result.user.isEmailVerified !== true) {
+        // Only the first real address verifies the account (parent access needs that), so ask it too
+        const first = result.user.emails?.find((e) => !isPlaceholderEmail(e));
+        const others = first && first.toLowerCase() !== invitation.email.toLowerCase() ? [first] : [];
+        for (const address of [invitation.email, ...others]) {
+          await sendNewEmailVerification(result.user, address)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
         }
       }
 
@@ -1282,13 +1281,14 @@ export function registerInvitationRoutes(app: Express) {
           role: roleContext.role,
           primaryOrganizationId: roleContext.primaryOrganizationId,
           athleteId: roleContext.role === 'athlete' ? result.user.id : undefined,
+          emailVerified: result.user.isEmailVerified === true,
         };
         await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
         return res.json({
           success: true,
           user: req.session.user,
           message: "Invitation accepted.",
-          redirectUrl: userRole === "athlete" ? `/athletes/${result.user.id}` : userRole === "parent" ? "/parent/children" : "/",
+          redirectUrl: userRole === "athlete" ? `/athletes/${result.user.id}` : userRole === "parent" ? "/parent-dashboard" : "/",
         });
       }
 
@@ -1307,7 +1307,8 @@ export function registerInvitationRoutes(app: Express) {
           firstName: result.user.firstName,
           lastName: result.user.lastName,
           role: userRole,
-          isSiteAdmin: result.user.isSiteAdmin === true
+          isSiteAdmin: result.user.isSiteAdmin === true,
+          emailVerified: result.user.isEmailVerified === true,
         };
 
         req.session.save((saveErr) => {
@@ -1321,7 +1322,7 @@ export function registerInvitationRoutes(app: Express) {
           if (userRole === "athlete") {
             redirectUrl = `/athletes/${result.user.id}`;
           } else if (userRole === "parent") {
-            redirectUrl = "/parent/children";
+            redirectUrl = "/parent-dashboard";
           }
 
           res.json({
@@ -1335,7 +1336,18 @@ export function registerInvitationRoutes(app: Express) {
     } catch (error) {
       // Refused for the account (e.g. lost a race with a sign-up): not a failed attempt
       if (error instanceof InvitationAccountError) {
-        return res.status(error.status).json({ code: error.code, message: error.message });
+        // Thrown only for the signed-in owner of the invited address; the invitation stays open
+        const owner = req.session?.user;
+        const invitation = error.code === "EMAIL_NOT_PROVEN" && owner ? await storage.getInvitationByToken(req.params.token) : undefined;
+        const refuse = () => res.status(error.status).json({ code: error.code, message: error.message });
+        if (!invitation || !owner) return refuse();
+        // The same hourly limits as asking for the email on the profile page; over a limit they answer 429 themselves
+        res.locals.verificationEmail = invitation.email;
+        return verificationEmailPerAccount(req, res, () => verificationEmailPerAddress(req, res, async () => {
+          await sendNewEmailVerification(owner, invitation.email)
+            .catch((err: unknown) => console.error('[InvitationAcceptance] verification token failed:', err));
+          refuse();
+        }));
       }
       console.error("Error accepting invitation:", error);
 

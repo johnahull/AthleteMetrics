@@ -1,43 +1,60 @@
 /**
- * Parent Access Middleware
+ * Parent Access
  *
- * Provides requireParentAccess() — an Express middleware factory that checks
- * whether the authenticated user has an active parentAthleteLinks row linking
- * them to the requested athlete.
+ * Parent rights come from an active parentAthleteLinks row that names the user (parentUserId) plus a verified email.
+ * Both are read from the database on every call, so an ended link or a verification takes effect at once. The
+ * session role is never looked at: one account can be a parent and also a coach or athlete.
  *
  * Design notes:
  * - Uses parentUserId FK (not parentEmail) so the session userId is the single
  *   source of truth. Email-only links (parentUserId IS NULL) do NOT grant access
- *   until the parent registers an account via POST /api/auth/register/parent.
- * - Site admins bypass the check (full system access).
+ *   until the parent verifies that address or accepts a parent invitation.
+ * - Site admins bypass requireParentAccess (full system access).
  * - Returns 403 (not 404) when link exists but is inactive to prevent enumeration.
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, isNull } from 'drizzle-orm';
 import { db } from '../db';
+import { users } from '@shared/schema';
 import { parentAthleteLinks } from '@shared/schema/tables/coppa';
 import { isSiteAdmin } from '@shared/auth-utils';
 
+export const EMAIL_VERIFICATION_REQUIRED = {
+  message: 'Email verification required. Please verify your email before accessing child data.',
+  code: 'email_verification_required',
+};
+
 /**
- * The first of athleteIds this user is the parent of, under the same rules as requireParentAccess (parent role,
- * verified email, an active link by parentUserId); undefined otherwise. For handlers that cannot use the middleware
- * because the athlete comes from a row, not a route parameter.
+ * The first of athleteIds this user is the parent of, under the same rules as requireParentAccess; undefined
+ * otherwise. For handlers that cannot use the middleware because the athlete comes from a row, not a route parameter.
  */
 export async function linkedChildAmong(
-  user: { id: string; role?: string; emailVerified?: boolean },
+  user: { id: string },
   athleteIds: string[],
 ): Promise<string | undefined> {
-  if (user.role !== 'parent' || !user.emailVerified || athleteIds.length === 0) return undefined;
+  if (athleteIds.length === 0) return undefined;
   const [link] = await db.select({ athleteUserId: parentAthleteLinks.athleteUserId })
     .from(parentAthleteLinks)
+    .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
     .where(and(
       eq(parentAthleteLinks.parentUserId, user.id),
       inArray(parentAthleteLinks.athleteUserId, athleteIds),
       eq(parentAthleteLinks.isActive, true),
+      eq(users.isEmailVerified, true),
+      isNull(users.deletedAt),
     ))
     .limit(1);
   return link?.athleteUserId;
+}
+
+/** Every child this user is the parent of, under the same rules as linkedChildAmong */
+export async function linkedChildren(user: { id: string }): Promise<string[]> {
+  const links = await db.selectDistinct({ athleteUserId: parentAthleteLinks.athleteUserId })
+    .from(parentAthleteLinks)
+    .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
+    .where(and(eq(parentAthleteLinks.parentUserId, user.id), eq(parentAthleteLinks.isActive, true), eq(users.isEmailVerified, true), isNull(users.deletedAt)));
+  return links.map((link) => link.athleteUserId);
 }
 
 /**
@@ -72,47 +89,33 @@ export function requireParentAccess(athleteIdParam = 'athleteId') {
       return next();
     }
 
-    // Only parent-role users may access parent routes (defense-in-depth:
-    // requireParentAccess is for parents only — if a future bug somehow sets
-    // parentUserId on a non-parent link, this check prevents access).
-    if (user.role !== 'parent') {
-      return res.status(403).json({ message: 'Access denied: parent role required' });
-    }
-
-    // Require email verification before granting data access.
-    // linkParentAccount() runs at registration time (before verification),
-    // so an unverified parent account could otherwise access the child's data.
-    if (!user.emailVerified) {
-      return res.status(403).json({
-        message: 'Email verification required. Please verify your email before accessing child data.',
-        code: 'email_verification_required',
-      });
-    }
-
     const athleteId = req.params[athleteIdParam];
     if (!athleteId) {
       return res.status(400).json({ message: 'Athlete ID is required' });
     }
 
     try {
-      // Check for an active link where this user is the parent
-      const [link] = await db.select({ id: parentAthleteLinks.id, isActive: parentAthleteLinks.isActive })
+      // One child can have several links to this user (one per parent address): any active one counts
+      const links = await db.select({ isActive: parentAthleteLinks.isActive, emailVerified: users.isEmailVerified })
         .from(parentAthleteLinks)
+        .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
         .where(and(
           eq(parentAthleteLinks.parentUserId, user.id),
           eq(parentAthleteLinks.athleteUserId, athleteId),
-        ))
-        .limit(1);
+        ));
 
-      if (!link) {
+      if (links.length === 0) {
         return res.status(403).json({ message: 'Access denied: no parent link found for this athlete' });
       }
 
-      if (!link.isActive) {
-        return res.status(403).json({ message: 'Access denied: parent link is inactive' });
+      // An account can be linked before its email is verified (an invitation that was not emailed)
+      if (links.some((link) => link.isActive && link.emailVerified)) {
+        return next();
       }
 
-      return next();
+      return links.some((link) => link.isActive)
+        ? res.status(403).json(EMAIL_VERIFICATION_REQUIRED)
+        : res.status(403).json({ message: 'Access denied: parent link is inactive' });
     } catch (error) {
       console.error('[COPPA] Parent access middleware error:', error);
       return res.status(500).json({ message: 'Internal server error' });

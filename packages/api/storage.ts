@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import {
-  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews,
+  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox,
   siteMetrics, organizationMetrics,
   siteBenchmarks, customBenchmarks, organizationBenchmarks,
   siteSettings, reports,
@@ -33,8 +33,11 @@ import {
   type SecurityEvent,
 } from "@shared/schema";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
+import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
+import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
+import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -43,10 +46,12 @@ import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
-import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, notExists, ne, SQL } from "drizzle-orm";
+import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
+import { isPlaceholderEmail } from "@shared/email-utils";
+import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
 import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
@@ -169,6 +174,7 @@ export interface IStorage {
   getUserOrganizations(userId: string): Promise<(UserOrganization & { organization: Organization })[]>;
   getUnaffiliatedUsers(): Promise<UnaffiliatedUser[]>;
   isParentAccount(userId: string): Promise<boolean>;
+  markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void>;
   assignUnaffiliatedUser(userId: string, organizationId: string, role: string, auditLog: InsertAuditLog): Promise<UserOrganization | null>;
   getUserTeams(userId: string): Promise<(UserTeam & { team: Team & { organization: Organization } })[]>;
 
@@ -206,7 +212,7 @@ export interface IStorage {
   // User Management
   addUserToOrganization(userId: string, organizationId: string, role: string, executor?: any): Promise<UserOrganization>;
   addUserToTeam(userId: string, teamId: string): Promise<UserTeam>;
-  removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin?: boolean): Promise<void>;
+  removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin?: boolean, actorId?: string): Promise<void>;
   removeUserFromTeam(userId: string, teamId: string): Promise<void>;
 
   // Optimized queries
@@ -335,7 +341,8 @@ export interface IStorage {
   getAthlete(id: string): Promise<User | undefined>;
   createAthlete(athlete: Partial<InsertUser>): Promise<User>;
   updateAthlete(id: string, athlete: Partial<InsertUser>, options?: { teamScopeOrgIds?: string[] }): Promise<User>;
-  deleteAthlete(id: string): Promise<void>;
+  /** mayDelete: checked first, in the same transaction. False when it refused; nothing is deleted then. */
+  deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean>;
 
   // Measurements
   getMeasurements(filters?: {
@@ -815,6 +822,10 @@ export class DatabaseStorage implements IStorage {
       }
     });
 
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
+
     // The placeholder is stored unhashed (no password set), never as a usable hash
     if (user.password && user.password !== INVITATION_PENDING_PASSWORD) {
       updateData.password = await bcrypt.hash(user.password, BCRYPT_SALT_ROUNDS);
@@ -862,9 +873,11 @@ export class DatabaseStorage implements IStorage {
    * - Sessions (security requirement - explicit revocation)
    * - Email verification tokens (no longer needed)
    * - Athlete profiles (personal metadata)
+   * - Emergency contact, and session emails not sent yet (AM-FEAT-038)
    *
    * PRESERVED DATA (nullified foreign keys):
    * - User record (soft deleted with deletedAt timestamp)
+   * - Session bookings and attendance (AM-FEAT-038); active bookings on future sessions end
    * - User-organization relationships (kept to preserve measurement organization context)
    * - Measurements (NEVER TOUCHED - immutable snapshots in time)
    *   - userId, submittedBy, verifiedBy remain as historical references
@@ -878,8 +891,14 @@ export class DatabaseStorage implements IStorage {
   async deleteUser(id: string): Promise<void> {
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
-      // Set SERIALIZABLE isolation level to prevent race conditions
-      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
+      // Lock the user first. A safety save, booking or waiver in progress holds this row (lockAthlete in
+      // session-athlete-service.ts), so it commits before anything here is touched (no deadlock), and later ones find the
+      // user deleted. READ COMMITTED on purpose: every statement below then sees what committed during the wait, where
+      // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
+
+      // They hold an injury answer. First, while the records that prove the address exist.
+      await deleteEvaluationRequests(tx, id);
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
@@ -892,6 +911,10 @@ export class DatabaseStorage implements IStorage {
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
+      // Emergency contact likewise, and emails still queued; future bookings end, past ones and attendance are kept (AM-FEAT-038)
+      await tx.delete(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, id));
+      await endFutureBookings(tx, id, "left_organization");
+      await tx.delete(sessionEmailOutbox).where(and(eq(sessionEmailOutbox.athleteId, id), isNull(sessionEmailOutbox.sentAt))); // also those just queued
 
       // SOFT DELETE user-team relationships instead of hard delete
       // This preserves historical team membership for audit trail
@@ -980,6 +1003,8 @@ export class DatabaseStorage implements IStorage {
 
       const { sessions } = await import('@shared/schema');
 
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
+
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
 
@@ -1042,10 +1067,121 @@ export class DatabaseStorage implements IStorage {
       .orderBy(asc(users.lastName), asc(users.firstName));
   }
 
+  /**
+   * Has an active link to a child, or is unverified and has one waiting for its address. This only decides what the
+   * account is shown (parent pages, "verify your email"); access to a child needs an attached link.
+   */
   async isParentAccount(userId: string): Promise<boolean> {
     const [link] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(eq(parentAthleteLinks.parentUserId, userId), eq(parentAthleteLinks.isActive, true))).limit(1);
-    return !!link;
+    if (link) return true;
+    const [user] = await db.select().from(users).where(eq(users.id, userId));
+    const addresses = (user?.emails ?? []).map((e) => e.toLowerCase());
+    if (!user || user.isEmailVerified || addresses.length === 0) return false;
+    const [waiting] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+      .where(and(
+        isNull(parentAthleteLinks.parentUserId),
+        eq(parentAthleteLinks.isActive, true),
+        inArray(sql`lower(${parentAthleteLinks.parentEmail})`, addresses),
+      )).limit(1);
+    return !!waiting && await this.canHoldParentLinks(user, db);
+  }
+
+  /** A child can share the family address, so proving it does not make every account a parent. Unknown age: no. */
+  private async canHoldParentLinks(user: User, tx: any): Promise<boolean> {
+    if (user.isMinor) return false;
+    if (user.birthDate) {
+      try {
+        if (isMinorAge(user.birthDate)) return false;
+      } catch {
+        return false;
+      }
+    } else {
+      // Parent registration stores no birth date and no membership
+      const [membership] = await tx.select({ id: userOrganizations.id }).from(userOrganizations)
+        .where(eq(userOrganizations.userId, user.id)).limit(1);
+      if (membership) return false;
+    }
+    const [asChild] = await tx.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+      .where(and(eq(parentAthleteLinks.athleteUserId, user.id), eq(parentAthleteLinks.isActive, true))).limit(1);
+    return !asChild;
+  }
+
+  /**
+   * The linked account redeemed an emailed link for the link's address, or signed in with Google or Apple with it,
+   * whatever its own address is now
+   */
+  private linkAddressProven(tx: any) {
+    return or(
+      exists(tx.select({ one: sql`1` }).from(emailVerificationTokens)
+        .where(and(
+          eq(emailVerificationTokens.userId, parentAthleteLinks.parentUserId),
+          eq(emailVerificationTokens.isUsed, true),
+          sql`lower(${emailVerificationTokens.email}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+      exists(tx.select({ one: sql`1` }).from(users)
+        .where(and(
+          eq(users.id, parentAthleteLinks.parentUserId),
+          eq(users.oauthEmailVerified, true),
+          sql`lower(${users.oauthEmail}) = lower(${parentAthleteLinks.parentEmail})`,
+        ))),
+    )!;
+  }
+
+  /** A link nobody proved: no account, or an unverified account that never proved the link's address */
+  private linkIsUnproven(tx: any) {
+    return or(
+      isNull(parentAthleteLinks.parentUserId),
+      and(
+        exists(tx.select({ one: sql`1` }).from(users)
+          .where(and(eq(users.id, parentAthleteLinks.parentUserId), eq(users.isEmailVerified, false)))),
+        not(this.linkAddressProven(tx)),
+      ),
+    );
+  }
+
+  /**
+   * Whether markEmailVerified may follow from this proven address: the primary one (invented addresses skipped), or
+   * any when the account is verified already. Another address is only proven itself; the redeemed token records that.
+   */
+  private verifiesAccount(user: Pick<User, 'emails' | 'isEmailVerified'>, provenAddress: string): boolean {
+    return user.isEmailVerified
+      || user.emails?.find((e) => !isPlaceholderEmail(e))?.toLowerCase() === provenAddress.toLowerCase();
+  }
+
+  /**
+   * The only place that marks an existing account verified, because verification opens the children linked to it.
+   * When an unverified account becomes verified, links for any other address go back to waiting for their address (an
+   * unverified account can have changed its own), except those whose address it proved before. Then the links waiting
+   * for provenAddress are attached. Pass null when the account is verified without proof of an address of its own.
+   */
+  async markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void> {
+    const address = provenAddress?.toLowerCase() ?? null;
+    const [first] = await tx.update(users)
+      .set({ isEmailVerified: true })
+      .where(and(eq(users.id, userId), eq(users.isEmailVerified, false)))
+      .returning({ id: users.id });
+    if (first) {
+      // With no proven address every link never proved goes, because the account now counts as verified
+      await tx.update(parentAthleteLinks)
+        .set({ parentUserId: null })
+        .where(and(
+          eq(parentAthleteLinks.parentUserId, userId),
+          address === null ? undefined : sql`lower(${parentAthleteLinks.parentEmail}) <> ${address}`,
+          not(this.linkAddressProven(tx)),
+        ));
+    }
+    if (address === null) return;
+    const [user] = await tx.select().from(users).where(eq(users.id, userId));
+    if (user && await this.canHoldParentLinks(user, tx)) {
+      await tx.update(parentAthleteLinks)
+        .set({ parentUserId: userId })
+        .where(and(
+          sql`lower(${parentAthleteLinks.parentEmail}) = ${address}`,
+          eq(parentAthleteLinks.isActive, true),
+          this.linkIsUnproven(tx),
+        ));
+    }
   }
 
   // Locks the user row so two concurrent assigns cannot both see "no membership"; null = already a member
@@ -1644,21 +1780,24 @@ export class DatabaseStorage implements IStorage {
       throw new Error(`Invalid organization role: ${role}. Must be org_admin, coach, or athlete`);
     }
 
-    // First remove any existing roles for this user in this organization
-    await executor.delete(userOrganizations)
-      .where(and(
-        eq(userOrganizations.userId, userId),
-        eq(userOrganizations.organizationId, organizationId)
-      ));
+    // One transaction (a savepoint inside the caller's): nobody sees the user without a membership
+    return await executor.transaction(async (tx: any) => {
+      // First remove any existing roles for this user in this organization
+      await tx.delete(userOrganizations)
+        .where(and(
+          eq(userOrganizations.userId, userId),
+          eq(userOrganizations.organizationId, organizationId)
+        ));
 
-    // Then insert the new single role
-    const [userOrg] = await executor.insert(userOrganizations).values({
-      userId,
-      organizationId,
-      role
-    }).returning();
+      // Then insert the new single role
+      const [userOrg] = await tx.insert(userOrganizations).values({
+        userId,
+        organizationId,
+        role
+      }).returning();
 
-    return userOrg;
+      return userOrg;
+    });
   }
 
   async addUserToTeam(userId: string, teamId: string): Promise<UserTeam> {
@@ -1717,24 +1856,29 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin: boolean = false): Promise<void> {
+  /** actorId: who removes them, for the history of the session bookings that end (AM-FEAT-038, B11) */
+  async removeUserFromOrganization(userId: string, organizationId: string, validateLastAdmin: boolean = false, actorId?: string): Promise<void> {
     if (!validateLastAdmin) {
       // Simple deletion without admin validation
-      await db.delete(userOrganizations)
-        .where(and(
-          eq(userOrganizations.userId, userId),
-          eq(userOrganizations.organizationId, organizationId)
-        ));
+      await db.transaction(async (tx) => {
+        await tx.delete(userOrganizations)
+          .where(and(
+            eq(userOrganizations.userId, userId),
+            eq(userOrganizations.organizationId, organizationId)
+          ));
+        await endFutureBookings(tx, userId, "left_organization", { organizationId, actorId });
+      });
       return;
     }
 
     // Transaction with admin count validation to prevent race conditions (TOCTOU protection)
     await db.transaction(async (tx: any) => {
-      // 1. Lock organization row to prevent concurrent admin removals
+      // 1. Lock organization row to prevent concurrent admin removals. Not FOR UPDATE: that also blocks the foreign key
+      // check of a session booking, which holds the membership this waits for (a deadlock)
       await tx.select()
         .from(organizations)
         .where(eq(organizations.id, organizationId))
-        .for('update');
+        .for('no key update');
 
       // 2. Get current admin count atomically within transaction
       const orgUsers = await tx.select()
@@ -1756,6 +1900,7 @@ export class DatabaseStorage implements IStorage {
           eq(userOrganizations.userId, userId),
           eq(userOrganizations.organizationId, organizationId)
         ));
+      await endFutureBookings(tx, userId, "left_organization", { organizationId, actorId });
     });
   }
 
@@ -1958,6 +2103,11 @@ export class DatabaseStorage implements IStorage {
         throw new Error("Invalid or expired invitation");
       }
 
+      // The invitation is what vouches for the parent, so nobody makes themself the parent of an athlete
+      if (invitation.role === 'parent' && userInfo.actingUserId && userInfo.actingUserId === invitation.invitedBy) {
+        throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
+      }
+
       let user;
 
       // Prepare legal acceptance data
@@ -1980,6 +2130,11 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
         if (childLink) throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
       }
+      // The link of an emailed parent invitation goes to that mailbox only, so redeeming it proves the address.
+      // Otherwise an existing account must have proven this very address: being verified and listing it is not enough.
+      const provesAddress = invitation.role === 'parent' && (invitation.emailSent === true
+        || (!!account && !!(await firstVerifiedAddress([invitation.email], { userId: account.user.id }, tx))));
+      if (account && invitation.role === 'parent' && !provesAddress) throw new InvitationAccountError("EMAIL_NOT_PROVEN");
 
       // Check if invitation is linked to an existing athlete (playerId).
       // For PARENT invitations playerId stores the CHILD the parent should be
@@ -2114,19 +2269,29 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
-      // Add user to organization with the invitation role
-      // Note: addUserToOrganization will automatically replace any existing role for this user in this org
-      // Parent role is a user-level role, not an org-level role. Map parent → athlete for org membership.
-      // Parents access child data through parentAthleteLinks, not org roles.
-      const orgRole = invitation.role === 'parent' ? 'athlete' : invitation.role;
-      console.log("[Invitation] Adding user to organization:", {
-        userId: user.id,
-        organizationId: invitation.organizationId,
-        role: orgRole
-      });
-      // A parent invitation leaves an existing membership (and its role) as it is
-      if (!(invitation.role === 'parent' && account?.organizationIds.includes(invitation.organizationId))) {
-        await this.addUserToOrganization(user.id, invitation.organizationId, orgRole, tx);
+      if (invitation.role === 'parent') {
+        if (invitation.emailSent) {
+          // Kept as a redeemed link: isEmailVerified does not say which address was proven
+          await tx.insert(emailVerificationTokens).values({
+            userId: user.id, email: invitation.email, token: hashToken(crypto.randomBytes(32).toString('hex')), isUsed: true, expiresAt: new Date(),
+          });
+        }
+        if (provesAddress && this.verifiesAccount(user, invitation.email)) {
+          await this.markEmailVerified(user.id, invitation.email, tx);
+          user = { ...user, isEmailVerified: true };
+        }
+        // A parent gets a link to the child and never an organization membership; memberships the account
+        // already has stay as they are.
+        await this.linkInvitedParent(user.id, invitation, provesAddress, tx);
+      } else {
+        // Add user to organization with the invitation role
+        // Note: addUserToOrganization will automatically replace any existing role for this user in this org
+        console.log("[Invitation] Adding user to organization:", {
+          userId: user.id,
+          organizationId: invitation.organizationId,
+          role: invitation.role
+        });
+        await this.addUserToOrganization(user.id, invitation.organizationId, invitation.role, tx);
       }
 
       // NOTE: team membership is added AFTER the transaction commits (see below).
@@ -2186,7 +2351,8 @@ export class DatabaseStorage implements IStorage {
     // Best-effort team membership, AFTER the transaction has committed so the
     // user row is visible on a fresh connection and a failure here cannot roll
     // back the accepted invitation (it is intentionally non-critical).
-    if (invitation.teamIds && invitation.teamIds.length > 0) {
+    // A parent never joins a team.
+    if (invitation.role !== 'parent' && invitation.teamIds && invitation.teamIds.length > 0) {
       // Sequential (not Promise.all): addUserToTeam is a non-atomic
       // check-then-insert, so concurrent calls for a duplicated team id would
       // race and create duplicate roster rows. De-duplicate and process one at a
@@ -2207,6 +2373,37 @@ export class DatabaseStorage implements IStorage {
     }
 
     return { user, invitation };
+  }
+
+  /**
+   * Link the accepting parent to the invited child: an email-only link for the invited address becomes theirs,
+   * otherwise a new link is created. A link that was ended (consent revoked, parent unlinked, address cleared) is
+   * not brought back, and one that belongs to another account is not taken over: the acceptance is refused. The
+   * exception is an account that never verified the address, when this acceptance proves it.
+   */
+  private async linkInvitedParent(parentUserId: string, invitation: Invitation, proven: boolean, tx: any): Promise<void> {
+    if (!invitation.playerId) throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE"); // the child was deleted
+    const ofAddress = and(
+      eq(parentAthleteLinks.athleteUserId, invitation.playerId),
+      sql`lower(${parentAthleteLinks.parentEmail}) = lower(${invitation.email})`,
+    );
+    await tx.update(parentAthleteLinks)
+      .set({ parentUserId })
+      .where(and(ofAddress, eq(parentAthleteLinks.isActive, true), proven ? this.linkIsUnproven(tx) : isNull(parentAthleteLinks.parentUserId)));
+    const existing = await tx.select({ parentUserId: parentAthleteLinks.parentUserId, isActive: parentAthleteLinks.isActive })
+      .from(parentAthleteLinks).where(ofAddress);
+    if (existing.length === 0) {
+      const [created] = await tx.insert(parentAthleteLinks).values({
+        parentEmail: invitation.email.toLowerCase(),
+        parentUserId,
+        athleteUserId: invitation.playerId,
+        organizationId: invitation.organizationId,
+      }).onConflictDoNothing().returning({ id: parentAthleteLinks.id });
+      // A consent request wrote the link since the check above: same rules for that one
+      if (!created) await this.linkInvitedParent(parentUserId, invitation, proven, tx);
+    } else if (!existing.some((l: { parentUserId: string | null; isActive: boolean }) => l.isActive && l.parentUserId === parentUserId)) {
+      throw new InvitationAccountError("ACCOUNT_NOT_ELIGIBLE");
+    }
   }
 
   // Email Verification
@@ -2248,9 +2445,10 @@ export class DatabaseStorage implements IStorage {
 
       // The token must be for an address the user still has. A token for an old or other
       // address must not verify the account (verification can now admit the user to an org).
-      const [tokenUser] = await tx.select({ emails: users.emails })
+      const [tokenUser] = await tx.select({ emails: users.emails, isEmailVerified: users.isEmailVerified })
         .from(users)
-        .where(eq(users.id, verificationToken.userId));
+        .where(eq(users.id, verificationToken.userId))
+        .for('update'); // an email change at the same time waits, and then ends the verification
       const tokenEmail = String(verificationToken.email).toLowerCase();
       if (!tokenUser?.emails?.some((e: string) => e.toLowerCase() === tokenEmail)) {
         return { success: false };
@@ -2263,10 +2461,9 @@ export class DatabaseStorage implements IStorage {
         .set({ isUsed: true, ...(identityProof ? { identityProofAt: new Date() } : {}) })
         .where(eq(emailVerificationTokens.token, hashToken(token)));
 
-      // Mark user's email as verified (within same transaction)
-      await tx.update(users)
-        .set({ isEmailVerified: true })
-        .where(eq(users.id, verificationToken.userId));
+      if (this.verifiesAccount(tokenUser, tokenEmail)) {
+        await this.markEmailVerified(verificationToken.userId, tokenEmail, tx);
+      }
 
       return {
         success: true,
@@ -2440,21 +2637,22 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * Approve a user's pending requests to organizations that auto-approve, called once their
-   * email is verified. Organization state is re-read here (not at request time), so an org that
-   * has since gone manual, closed, expired the request or been deactivated leaves it pending for
-   * a coach. Returns how many requests were approved.
+   * Approve a user's pending requests to organizations that auto-approve. Does nothing until the account is
+   * verified (a redeemed link can prove only a second address). Organization state is re-read here (not at
+   * request time), so an org that has since gone manual, closed, expired the request or been deactivated leaves
+   * it pending for a coach. Returns how many requests were approved.
    */
   async approvePendingAutoJoinRequests(userId: string): Promise<number> {
     const [user] = await db.select({
       isActive: users.isActive,
       deletedAt: users.deletedAt,
       coppaStatus: users.coppaStatus,
+      isEmailVerified: users.isEmailVerified,
     }).from(users).where(eq(users.id, userId));
 
     // Never auto-join a deactivated/deleted account, or one the login gate would refuse (consent pending, parent
     // email missing, consent revoked); see coppaStatusAllowsJoining.
-    if (!user || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
+    if (!user || !user.isEmailVerified || !user.isActive || user.deletedAt || !coppaStatusAllowsJoining(user.coppaStatus)) {
       return 0;
     }
 
@@ -2660,6 +2858,8 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     executor: any = db
   ): Promise<void> {
+    await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
+
     // 1. Transfer measurements from existing athlete to requester
     await executor.update(measurements)
       .set({ userId: requesterId })
@@ -2753,6 +2953,9 @@ export class DatabaseStorage implements IStorage {
         eq(userOrganizations.userId, existingAthleteId),
         eq(userOrganizations.organizationId, organizationId)
       ));
+
+    // 6. Bookings, attendance, waivers, pause and safety info of this organization go to the surviving account (AM-FEAT-038)
+    await mergeAthleteSessionData(executor, existingAthleteId, requesterId, organizationId);
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {
@@ -3658,6 +3861,10 @@ export class DatabaseStorage implements IStorage {
       }
     });
 
+    if ('emails' in updateData && !('isEmailVerified' in updateData)) {
+      updateData.isEmailVerified = verifiedAfterEmailChange(updateData.emails);
+    }
+
     // Update full name if first or last name changed
     let finalFirstName: string | undefined;
     let finalLastName: string | undefined;
@@ -3719,13 +3926,17 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async deleteAthlete(id: string): Promise<void> {
+  async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
-    await db.transaction(async (tx: any) => {
+    const deleted = await db.transaction(async (tx: any) => {
+      if (mayDelete && !(await mayDelete(tx))) return false;
+
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
+
+      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -3781,8 +3992,10 @@ export class DatabaseStorage implements IStorage {
 
       // Finally, delete the user record
       await tx.delete(users).where(eq(users.id, id));
+      return true;
     });
     await deleteObjects(imageKeys);
+    return deleted;
   }
 
   async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {

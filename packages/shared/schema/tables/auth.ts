@@ -100,6 +100,7 @@ export const accountLinkingTokens = pgTable("account_linking_tokens", {
   provider: text("provider").notNull().$type<"google" | "apple">(),
   providerId: text("provider_id").notNull(), // googleId or appleId from OAuth provider
   providerEmail: text("provider_email").notNull(),
+  providerEmailVerified: boolean("provider_email_verified").notNull().default(false),
   expiresAt: timestamp("expires_at").notNull(),
   usedAt: timestamp("used_at"),
   failedAttempts: integer("failed_attempts").notNull().default(0),

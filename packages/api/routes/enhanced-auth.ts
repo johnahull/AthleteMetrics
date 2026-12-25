@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { verifyUserPassword } from '../auth/pending-password';
 import { COPPA_LOGIN_BLOCKED_STATUSES } from '@shared/coppa-utils';
 import { storage } from '../storage';
@@ -7,6 +7,7 @@ import { PasswordResetService } from '../auth/password-reset';
 import { RoleManager } from '../auth/role-manager';
 import { requirePermission } from '../permissions/index';
 import { requireAuth } from '../middleware';
+import { verificationEmailPerAccount, verificationEmailPerAddress } from '../middleware/verification-email-limiters';
 import { regenerateSession, saveSession } from '../lib/session-helpers';
 import rateLimit from 'express-rate-limit';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
@@ -156,6 +157,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
     // Get user's organization data first for session setup
     let userRole = 'guest';
     let primaryOrganizationId: string | undefined;
+    const hasLinkedChildren = await storage.isParentAccount(user.id);
 
     if (user.isSiteAdmin === true) {
       userRole = 'site_admin';
@@ -165,6 +167,8 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
       if (userOrgs.length > 0) {
         userRole = userOrgs[0].role;
         primaryOrganizationId = userOrgs[0].organizationId;
+      } else if (hasLinkedChildren) {
+        userRole = 'parent';
       }
     }
 
@@ -193,6 +197,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
     else if (userRole === 'org_admin') redirectUrl = '/organization';
     else if (userRole === 'coach') redirectUrl = '/coaching';
     else if (userRole === 'athlete') redirectUrl = '/my-dashboard';
+    else if (userRole === 'parent') redirectUrl = '/parent-dashboard';
 
     // Persist the regenerated session before responding (avoids a Set-Cookie
     // vs response-body race with the client's next request).
@@ -201,7 +206,7 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
 
     return res.status(200).json({
       success: true,
-      user: { ...req.session.user, missingProfileFields: missing },
+      user: { ...req.session.user, missingProfileFields: missing, hasLinkedChildren },
       redirectUrl,
       message: 'Login successful'
     });
@@ -366,7 +371,7 @@ router.post('/change-password', changePasswordLimiter, requireAuth, async (req: 
 });
 
 // Email verification request
-router.post('/request-email-verification', requireAuth, async (req: Request, res: Response) => {
+router.post('/request-email-verification', requireAuth, verificationEmailPerAccount, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.session?.user;
     if (!user) {
@@ -375,9 +380,6 @@ router.post('/request-email-verification', requireAuth, async (req: Request, res
         message: 'Authentication required'
       });
     }
-
-    const ipAddress = req.ip || req.connection.remoteAddress || '0.0.0.0';
-    const userAgent = req.get('User-Agent');
 
     // Only an address of the signed-in account: the token is for this account and is emailed to the address.
     const account = await storage.getUser(user.id);
@@ -392,12 +394,22 @@ router.post('/request-email-verification', requireAuth, async (req: Request, res
         message: 'Choose an email address of your own account'
       });
     }
-
+    res.locals.verificationEmail = email;
+    return next();
+  } catch (error) {
+    console.error('Email verification request error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+}, verificationEmailPerAddress, async (req: Request, res: Response) => {
+  try {
     const result = await PasswordResetService.requestEmailVerification(
-      user.id,
-      email,
-      ipAddress,
-      userAgent
+      req.session.user!.id,
+      res.locals.verificationEmail,
+      req.ip || req.connection.remoteAddress || '0.0.0.0',
+      req.get('User-Agent')
     );
     
     return res.status(200).json(result);

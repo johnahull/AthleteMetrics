@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useAuth } from '@/lib/auth';
 
 interface NavItem {
   href: string;
@@ -22,7 +23,7 @@ const navItems: NavItem[] = [
     href: '/dashboard',
     icon: Home,
     label: 'Dashboard',
-    activePatterns: ['/dashboard', '/'],
+    activePatterns: ['/dashboard', '/parent-dashboard', '/'],
   },
   {
     href: '/athletes',
@@ -47,6 +48,9 @@ const navItems: NavItem[] = [
 export function MobileBottomNav() {
   const [location, setLocation] = useLocation();
   const isMobile = useIsMobile();
+  // A parent has no organization, so the athlete and team lists and data entry are not theirs
+  const isParent = useAuth().user?.role === 'parent';
+  const items = isParent ? navItems.filter((item) => item.href !== '/athletes' && item.href !== '/teams') : navItems;
   const [showQuickAdd, setShowQuickAdd] = useState(false);
 
   // Only show on mobile
@@ -71,7 +75,7 @@ export function MobileBottomNav() {
         aria-label="Mobile navigation"
       >
         <div className="flex items-center justify-around h-16 px-2">
-          {navItems.slice(0, 2).map((item) => {
+          {items.slice(0, 2).map((item) => {
             const Icon = item.icon;
             const active = isActive(item.activePatterns);
 
@@ -94,17 +98,19 @@ export function MobileBottomNav() {
           })}
 
           {/* Quick Add Button (Center) */}
-          <button
-            onClick={() => setShowQuickAdd(true)}
-            className="flex flex-col items-center justify-center gap-1 px-3 py-2 min-w-[64px] min-h-[48px] rounded-lg transition-colors text-primary-foreground bg-primary hover:bg-primary/90"
-            aria-label="Quick add measurement"
-            data-testid="quick-add-button"
-          >
-            <Plus className="h-6 w-6" />
-            <span className="text-xs font-medium">Add</span>
-          </button>
+          {!isParent && (
+            <button
+              onClick={() => setShowQuickAdd(true)}
+              className="flex flex-col items-center justify-center gap-1 px-3 py-2 min-w-[64px] min-h-[48px] rounded-lg transition-colors text-primary-foreground bg-primary hover:bg-primary/90"
+              aria-label="Quick add measurement"
+              data-testid="quick-add-button"
+            >
+              <Plus className="h-6 w-6" />
+              <span className="text-xs font-medium">Add</span>
+            </button>
+          )}
 
-          {navItems.slice(2).map((item) => {
+          {items.slice(2).map((item) => {
             const Icon = item.icon;
             const active = isActive(item.activePatterns);
 

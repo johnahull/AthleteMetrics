@@ -63,6 +63,7 @@ describe('eval report access hardening', () => {
         lastName: tag,
         fullName: `Acc ${tag}`,
         isMinor: false,
+        isEmailVerified: true,
         ...extra,
       } as any)
       .returning();

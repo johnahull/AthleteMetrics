@@ -30,6 +30,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { apiRequest } from '@/lib/queryClient';
+import { TIMEZONES } from '@/lib/timezones';
 import { useToast } from '@/hooks/use-toast';
 
 interface OrgNotificationSettings {
@@ -52,18 +53,6 @@ interface OrgNotificationSettings {
 interface OrgNotificationSettingsCardProps {
   organizationId: string;
 }
-
-// Common timezones
-const TIMEZONES = [
-  { value: 'America/New_York', label: 'Eastern Time' },
-  { value: 'America/Chicago', label: 'Central Time' },
-  { value: 'America/Denver', label: 'Mountain Time' },
-  { value: 'America/Los_Angeles', label: 'Pacific Time' },
-  { value: 'America/Phoenix', label: 'Arizona Time' },
-  { value: 'Pacific/Honolulu', label: 'Hawaii Time' },
-  { value: 'America/Anchorage', label: 'Alaska Time' },
-  { value: 'UTC', label: 'UTC' },
-];
 
 export function OrgNotificationSettingsCard({ organizationId }: OrgNotificationSettingsCardProps) {
   const queryClient = useQueryClient();

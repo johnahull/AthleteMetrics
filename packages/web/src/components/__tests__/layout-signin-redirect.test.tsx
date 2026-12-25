@@ -78,9 +78,20 @@ describe('Layout signed-out redirect', () => {
     );
   });
 
-  it('does not redirect from a public route', () => {
-    renderSignedOut('/login');
+  it.each(['/login', '/schedule/big-org'])('does not redirect from the public route %s', (path) => {
+    renderSignedOut(path);
     expect(mockSetLocation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/my-sessions/s1', `/complete-profile?redirect=${encodeURIComponent('/my-sessions/s1')}`],
+    ['/athletes', '/complete-profile'],
+  ])('an unfinished profile keeps the way back to a session only: %s', (path, target) => {
+    mockLocation = path;
+    window.history.replaceState(null, '', mockLocation);
+    vi.mocked(authModule.useAuth).mockReturnValue({ user: { id: 'u1', missingProfileFields: ['birthDate'] }, userOrganizations: [], isLoading: false, logout: vi.fn() } as any);
+    render(<Layout><div /></Layout>);
+    expect(mockSetLocation).toHaveBeenCalledWith(target);
   });
 
   it('lets a signed-out visitor see a join link page', () => {

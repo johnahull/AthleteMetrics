@@ -148,6 +148,14 @@ export function isUnderAgeOrUnknownDob(birthDate: string | Date | null | undefin
 }
 
 /**
+ * For someone with no date of birth: true only when the birth year proves they are at least `age` in the worst case
+ * (birthday on 31 December). A missing or implausible year proves nothing.
+ */
+export function birthYearProvesAge(birthYear: number | null | undefined, age: number): boolean {
+  return birthYear != null && birthYear >= 1900 && new Date().getFullYear() - birthYear - 1 >= age;
+}
+
+/**
  * Returns true if the person was under 13 at a specific reference date.
  *
  * Used for retroactive COPPA scans where age-at-collection (e.g. account

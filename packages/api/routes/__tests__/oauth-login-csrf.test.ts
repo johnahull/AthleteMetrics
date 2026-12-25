@@ -55,8 +55,8 @@ function setup(appUrl = 'https://app.example.com') {
   registerOAuthRoutes(app);
 }
 
-async function start(provider: Provider) {
-  const res = await request(app).get(`/api/auth/${provider}`);
+async function start(provider: Provider, query: Record<string, string> = {}) {
+  const res = await request(app).get(`/api/auth/${provider}`).query(query);
   const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.includes('oauth_state')) ?? '';
   return { state: new URL(res.headers.location).searchParams.get('state') ?? '', setCookie, cookie: setCookie.split(';')[0] };
 }
@@ -111,6 +111,17 @@ describe.each<Provider>(['google', 'apple'])('%s sign-in', (provider) => {
     expect(victim.state).not.toBe(attacker.state);
     expectRefused(await callback(provider, { code: 'attacker-code', state: attacker.state }, victim.cookie));
     expectRefused(await callback(provider, { code: 'attacker-code' }, victim.cookie));
+  });
+
+  it('returns to the session page the sign-in started from, only in the browser that started it', async () => {
+    const page = '/my-sessions/3f2b8c1e-5d4a-4e6f-8a9b-0c1d2e3f4a5b';
+    const { state, cookie } = await start(provider, { redirect: page });
+    const victim = await start(provider, { redirect: page });
+    expectRefused(await callback(provider, { code: 'attacker-code', state }, victim.cookie));
+
+    const res = await callback(provider, { code: 'c', state }, cookie);
+    expect(res.headers.location).toBe(page);
+    expect(String(res.headers['set-cookie'])).toContain('connect.sid=');
   });
 
   it('refuses a forged callback before it can start account linking', async () => {

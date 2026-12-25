@@ -31,6 +31,7 @@ import { eventRegistrations } from '@shared/schema/tables/events';
 import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
+import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
 
@@ -160,6 +161,8 @@ export interface ExportBundle {
     createdAt: Date;
     updatedAt: Date;
   }>;
+  /** Session bookings, attendance, programs, pause, emergency contact and waivers, every organization (AM-FEAT-038) */
+  sessionData: AthleteSessionExport;
   /** Requests to join an organization (also those still waiting on parental consent) */
   membershipRequests: Array<{
     id: string;
@@ -393,6 +396,7 @@ export class CoppaExportService extends BaseService {
    * - Event participations
    * - Report snapshots (metadata, not full PDF/data blobs)
    * - Eval reports (full config including the frozen model)
+   * - Session and program data (AM-FEAT-038)
    * - Requests to join an organization
    */
   private async buildExportBundle(athleteUserId: string): Promise<ExportBundle> {
@@ -570,6 +574,7 @@ export class CoppaExportService extends BaseService {
       coachNotes: athleteCoachNotes,
       athleteNotes: athleteNoteRows,
       formReviews: formReviewRows.map((r) => ({ ...r, imageFile: r.hasImage ? `form-review-${r.id}.jpg` : null })),
+      sessionData: await exportAthleteSessionData(athleteUserId),
       membershipRequests: membershipRequestRows,
     };
   }

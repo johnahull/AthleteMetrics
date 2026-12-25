@@ -18,6 +18,8 @@
  * 5b. Eval reports (code STEP 4c; reports.report_type = 'eval' with config.athleteId = athlete; shares/snapshots cascade)
  * 6.  Global athlete links (unlink from cross-org profile)
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
+ * 6f. Session and program data (code STEP 5c): bookings, attendance, history, enrollments, pause settings, safety info,
+ *     waiver records, queued emails; EVERY organization; see athlete-session-data.ts (retention question V5)
  * 7.  Organization memberships + membership requests (code STEP 6a) + team memberships
  * 8.  Parent-athlete links
  * 9.  Parental consent records (marked revoked — NOT deleted; retained for audit)
@@ -62,6 +64,7 @@ import {
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
+import { deleteAthleteSessionData } from './athlete-session-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
@@ -416,6 +419,10 @@ export class CoppaDeletionService extends BaseService {
           deletedCategories.push(`global_athlete_links (${deletedGlobalLinks.length})`);
         }
 
+        // STEP 5c: Delete session and program data, in every organization (AM-FEAT-038). Before the memberships and parent
+        // links, which tell which evaluation requests are the athlete's.
+        deletedCategories.push(...await deleteAthleteSessionData(tx, athleteUserId));
+
         // STEP 6: Delete organization memberships
         const deletedOrgMemberships = await tx.delete(userOrganizations)
           .where(eq(userOrganizations.userId, athleteUserId))
@@ -518,6 +525,7 @@ export class CoppaDeletionService extends BaseService {
             // the users_must_have_auth_method CHECK constraint while preventing login.
             password: '$2b$10$DELETED_COPPA_ACCOUNT_NO_LOGIN_POSSIBLE',
             emails: [],
+            isEmailVerified: false,
             phoneNumbers: null,
             birthDate: null,
             birthYear: null,

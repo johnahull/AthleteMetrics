@@ -60,6 +60,9 @@ describe("Membership auto-join on email verification", () => {
     return user;
   }
 
+  /** The email is verified after the request was made, without the sweep that PasswordResetService runs. */
+  const verify = (userId: string) => db.update(users).set({ isEmailVerified: true }).where(eq(users.id, userId));
+
   async function membershipOf(userId: string, orgId: string) {
     const [row] = await db.select().from(userOrganizations).where(and(
       eq(userOrganizations.userId, userId),
@@ -166,6 +169,7 @@ describe("Membership auto-join on email verification", () => {
       const user = await makeUser("approve");
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+      await verify(user.id);
       const approved = await storage.approvePendingAutoJoinRequests(user.id);
 
       expect(approved).toBe(1);
@@ -180,6 +184,7 @@ describe("Membership auto-join on email verification", () => {
       const user = await makeUser("audit");
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+      await verify(user.id);
       await storage.approvePendingAutoJoinRequests(user.id);
 
       const logs = await db.select().from(auditLogs).where(eq(auditLogs.resourceId, request.id));
@@ -196,6 +201,7 @@ describe("Membership auto-join on email verification", () => {
       const user = await makeUser("manual");
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: manualOrgId, discoveryMethod: "join_code" });
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
       expect(await membershipOf(user.id, manualOrgId)).toBeUndefined();
@@ -206,6 +212,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(organizations).set({ autoApproveRequests: false }).where(eq(organizations.id, autoOrgId));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
     });
@@ -215,6 +222,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(organizations).set({ allowMembershipRequests: false }).where(eq(organizations.id, autoOrgId));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
     });
@@ -224,6 +232,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(organizations).set({ isActive: false }).where(eq(organizations.id, autoOrgId));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
     });
@@ -233,6 +242,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(membershipRequests).set({ expiresAt: new Date(Date.now() - 60_000) }).where(eq(membershipRequests.id, request.id));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
       expect(await membershipOf(user.id, autoOrgId)).toBeUndefined();
@@ -243,6 +253,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await storage.addUserToOrganization(user.id, autoOrgId, "coach");
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(1);
       expect((await requestById(request.id)).status).toBe("approved");
       expect((await membershipOf(user.id, autoOrgId))?.role).toBe("coach");
@@ -253,6 +264,7 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(membershipRequests).set({ status: "rejected" }).where(eq(membershipRequests.id, request.id));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("rejected");
       expect(await membershipOf(user.id, autoOrgId)).toBeUndefined();
@@ -264,6 +276,7 @@ describe("Membership auto-join on email verification", () => {
       await storage.createMembershipRequest({ userId: mine.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       const otherRequest = await storage.createMembershipRequest({ userId: other.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+      await verify(mine.id);
       expect(await storage.approvePendingAutoJoinRequests(mine.id)).toBe(1);
       expect((await requestById(otherRequest.id)).status).toBe("pending");
       expect(await membershipOf(other.id, autoOrgId)).toBeUndefined();
@@ -273,6 +286,7 @@ describe("Membership auto-join on email verification", () => {
       const user = await makeUser("twice");
       await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(1);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
     });
@@ -284,6 +298,7 @@ describe("Membership auto-join on email verification", () => {
         const user = await makeUser(`minor_${coppaStatus}`, { coppaStatus });
         const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+        await verify(user.id);
         expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
         expect((await requestById(request.id)).status).toBe("pending");
         expect(await membershipOf(user.id, autoOrgId)).toBeUndefined();
@@ -294,6 +309,7 @@ describe("Membership auto-join on email verification", () => {
       const user = await makeUser(`ok_${coppaStatus}`, { coppaStatus });
       await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(1);
       expect((await membershipOf(user.id, autoOrgId))?.role).toBe("athlete");
     });
@@ -303,8 +319,18 @@ describe("Membership auto-join on email verification", () => {
       const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
       await db.update(users).set({ isActive: false }).where(eq(users.id, user.id));
 
+      await verify(user.id);
       expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
       expect((await requestById(request.id)).status).toBe("pending");
+    });
+
+    it("leaves the request pending while the account is not verified", async () => {
+      const user = await makeUser("notverified");
+      const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
+
+      expect(await storage.approvePendingAutoJoinRequests(user.id)).toBe(0);
+      expect((await requestById(request.id)).status).toBe("pending");
+      expect(await membershipOf(user.id, autoOrgId)).toBeUndefined();
     });
   });
 
@@ -361,6 +387,16 @@ describe("Membership auto-join on email verification", () => {
       expect(result.success).toBe(true);
       expect((await requestById(request.id)).status).toBe("approved");
       expect((await membershipOf(user.id, autoOrgId))?.role).toBe("athlete");
+    });
+
+    it("leaves the request pending when only a second address is verified", async () => {
+      const user = await makeUser("secondaddress", { emails: [`first${suffix}@example.com`, `second${suffix}@example.com`] });
+      const request = await storage.createMembershipRequest({ userId: user.id, organizationId: autoOrgId, discoveryMethod: "join_code" });
+      const { token } = await storage.createEmailVerificationToken(user.id, user.emails![1]);
+
+      expect((await PasswordResetService.verifyEmail(token, "127.0.0.1")).success).toBe(true);
+      expect((await requestById(request.id)).status).toBe("pending");
+      expect(await membershipOf(user.id, autoOrgId)).toBeUndefined();
     });
 
     it("leaves a manual-org request pending after verification", async () => {

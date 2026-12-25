@@ -45,6 +45,16 @@ import { registerEventResultsRoutes } from "./event-results-routes";
 import { registerEventReportRoutes } from "./event-report-routes";
 import { registerAthleteNoteRoutes } from "./athlete-note-routes";
 import { registerApiTokenRoutes } from "./api-token-routes";
+import { registerSessionSettingsRoutes } from "./session-settings-routes";
+import { registerTrainingSessionRoutes } from "./training-session-routes";
+import { registerTrainingProgramRoutes } from "./training-program-routes";
+import { registerSessionRosterRoutes } from "./session-roster-routes";
+import { registerSessionCancelLinkRoutes } from "./session-cancel-link-routes";
+import { registerFamilySessionRoutes } from "./family-session-routes";
+import { registerPublicScheduleRoutes } from "./public-schedule-routes";
+import { registerEvaluationRequestRoutes } from "./evaluation-request-routes";
+import { registerEvaluationApprovalRoutes } from "./evaluation-approval-routes";
+import { registerSessionAthleteRoutes } from "./session-athlete-routes";
 import { registerMcpRoutes } from "../mcp/server";
 import { registerAthleteFormReviewRoutes } from "./athlete-form-review-routes";
 import { registerEvalTemplateRoutes } from "./eval-template-routes";
@@ -235,6 +245,18 @@ export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimit
   registerApiTokenRoutes(app);
   registerMcpRoutes(app);
   registerAthleteFormReviewRoutes(app, { uploadLimiter });
+
+  // Session schedule: organization settings, coach sessions and locations, programs, roster and check-in, pause / waivers / safety info (AM-FEAT-038)
+  registerSessionSettingsRoutes(app);
+  registerTrainingSessionRoutes(app);
+  registerTrainingProgramRoutes(app);
+  registerSessionRosterRoutes(app);
+  registerSessionCancelLinkRoutes(app);
+  registerFamilySessionRoutes(app);
+  registerPublicScheduleRoutes(app);
+  registerEvaluationRequestRoutes(app);
+  registerEvaluationApprovalRoutes(app);
+  registerSessionAthleteRoutes(app);
 
   // LLM export route (athlete → Markdown/JSON for paste-into-LLM program design)
   registerLlmExportRoutes(app);

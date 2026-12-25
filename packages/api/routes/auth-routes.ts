@@ -141,7 +141,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
       await saveSession(req);
 
       res.json({
-        user: { ...req.session.user, missingProfileFields: missing },
+        user: { ...req.session.user, missingProfileFields: missing, hasLinkedChildren: await storage.isParentAccount(user.id) },
         organizations,
         redirectUrl
       });
@@ -178,7 +178,11 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
         });
       }
       res.json({
-        user: { ...req.session.user, missingProfileFields: decision.missing },
+        user: {
+          ...req.session.user,
+          missingProfileFields: decision.missing,
+          hasLinkedChildren: await storage.isParentAccount(req.session.user.id),
+        },
         impersonating: req.session.isImpersonating ? {
           userId: req.session.user!.id,
           username: req.session.user!.username,
