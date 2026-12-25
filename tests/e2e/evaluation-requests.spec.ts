@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import bcrypt from 'bcrypt';
 import postgres from 'postgres';
 import { loginAsDefaultUser } from './helpers/auth';
+import { createOwnOrganization } from './helpers/organization';
 
 /**
  * EVALUATION REQUESTS E2E Tests (AM-FEAT-038)
@@ -39,10 +40,7 @@ test('a family without an account requests an evaluation, and the coach approves
   await loginAsDefaultUser(page);
   const tag = Date.now().toString(36);
   const slug = `e2e-${tag}`;
-  const created = await page.request.post(`${BASE_URL}/api/organizations`, { data: { name: `Speed Club ${tag}` } });
-  test.skip(created.status() === 403, 'The default E2E user is not a site admin');
-  expect(created.ok(), await created.text()).toBeTruthy();
-  const org = await created.json();
+  const org = await createOwnOrganization(`Speed Club ${tag}`);
 
   try {
     // The admin's settings
@@ -211,10 +209,7 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
   const sql = postgres(DATABASE_URL!, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL!) ? false : 'require' });
   await loginAsDefaultUser(page);
   const tag = Date.now().toString(36);
-  const created = await page.request.post(`${BASE_URL}/api/organizations`, { data: { name: `Invite Club ${tag}` } });
-  test.skip(created.status() === 403, 'The default E2E user is not a site admin');
-  expect(created.ok(), await created.text()).toBeTruthy();
-  const org = await created.json();
+  const org = await createOwnOrganization(`Invite Club ${tag}`);
 
   try {
     const settingsUrl = `${BASE_URL}/api/organizations/${org.id}/session-settings`;

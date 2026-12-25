@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpers/auth';
+import { createOwnOrganization, deactivateOrganization } from './helpers/organization';
 
 /**
  * PROGRAMS E2E Tests (AM-FEAT-038, acceptance scenarios for G1-G5, G8-G10, G14 and M6)
@@ -28,12 +29,9 @@ const shown = (date: string) => `${new Date(`${date}T00:00:00Z`).toLocaleDateStr
 
 async function setup(page: Page) {
   await loginAsDefaultUser(page);
-  const list = await page.request.get(`${BASE_URL}/api/organizations`);
-  test.skip(!list.ok(), 'The default E2E user is not a site admin');
-  const org = (await list.json()).find((o: any) => o.isActive !== false);
-  test.skip(!org, 'No organization available');
 
   const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const org = await createOwnOrganization(`Speed Club ${tag}`);
   const post = async (url: string, data: object) => {
     const res = await page.request.post(`${BASE_URL}${url}`, { data });
     expect(res.ok(), await res.text()).toBeTruthy();
@@ -54,16 +52,7 @@ async function setup(page: Page) {
   const area = `E2E City ${tag}`;
   const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: area, address: '1 Track Rd', mapUrl: null });
 
-  const restore = async () => {
-    await page.context().clearCookies(); // still signed in as the coach
-    await loginAsDefaultUser(page);
-    for (let week = 0; week < WEEKS; week++) {
-      const { sessions } = await (await page.request.get(`${BASE_URL}/api/organizations/${org.id}/sessions?week=${plus(START, 7 * week)}`)).json();
-      for (const s of sessions.filter((s: any) => s.name.includes(tag))) await page.request.post(`${BASE_URL}/api/sessions/${s.id}/cancel`, { data: {} });
-    }
-    await page.request.post(`${BASE_URL}/api/session-locations/${location.id}/retire`, { data: {} });
-    await page.request.put(settingsUrl, { data: { ...original, updatedAt: (await (await page.request.get(settingsUrl)).json()).updatedAt } });
-  };
+  const restore = () => deactivateOrganization(org.id);
   return { username, tag, area, athleteIds, locationId: location.id as string, orgId: org.id as string, restore };
 }
 

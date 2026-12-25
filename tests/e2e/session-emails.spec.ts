@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { test, expect, type Page } from '@playwright/test';
 import postgres from 'postgres';
 import { loginAsDefaultUser } from './helpers/auth';
+import { createOwnOrganization, deactivateOrganization } from './helpers/organization';
 
 /**
  * SESSION EMAILS E2E Tests (AM-FEAT-038 PR 8)
@@ -32,14 +33,11 @@ test.skip(!DATABASE_URL, 'DATABASE_URL is required to insert a cancel link');
 test('the cancel link frees one spot, and a coach cancels a session with a line for the families', async ({ page, browser }) => {
   const sql = postgres(DATABASE_URL!, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL!) ? false : 'require' });
   await loginAsDefaultUser(page);
-  const list = await page.request.get(`${BASE_URL}/api/organizations`);
-  test.skip(!list.ok(), 'The default E2E user is not a site admin');
-  const org = (await list.json()).find((o: any) => o.isActive !== false);
-  test.skip(!org, 'No organization available');
   const me = await (await page.request.get(`${BASE_URL}/api/auth/me`)).json();
   await page.addInitScript((id) => localStorage.setItem(`onboarding_seen_${id}`, 'true'), me?.user?.id ?? me?.id);
 
   const tag = Date.now().toString(36);
+  const org = await createOwnOrganization(`Speed Club ${tag}`);
   const post = async (url: string, data: object) => {
     const res = await page.request.post(`${BASE_URL}${url}`, { data });
     expect(res.ok(), await res.text()).toBeTruthy();
@@ -122,8 +120,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     const [mail] = await sql`SELECT payload->>'note' AS note FROM session_email_outbox WHERE session_id = ${session.id} AND kind = 'cancelled'`;
     expect(mail.note).toBe('The track is closed.');
   } finally {
-    if (locationId) await page.request.post(`${BASE_URL}/api/session-locations/${locationId}/retire`, { data: {} });
-    await saveSettings({});
+    await deactivateOrganization(org.id);
     await sql.end();
   }
 });

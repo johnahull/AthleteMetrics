@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpers/auth';
+import { createOwnOrganization, deactivateOrganization } from './helpers/organization';
 
 /**
  * PAUSE, WAIVER AND SAFETY INFO E2E Tests (AM-FEAT-038)
@@ -16,12 +17,9 @@ const PASSWORD = 'E2eCoachPass1!';
 
 async function setup(page: Page) {
   await loginAsDefaultUser(page);
-  const list = await page.request.get(`${BASE_URL}/api/organizations`);
-  test.skip(!list.ok(), 'The default E2E user is not a site admin');
-  const org = (await list.json()).find((o: any) => o.isActive !== false);
-  test.skip(!org, 'No organization available');
 
   const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const org = await createOwnOrganization(`Speed Club ${tag}`);
   const username = `e2e_coach_${tag}`;
   const coach = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/users`, {
     data: { username, password: PASSWORD, firstName: 'Casey', lastName: 'Coach', emails: [`${username}@example.com`], role: 'coach' },
@@ -36,11 +34,7 @@ async function setup(page: Page) {
   const { waiverCurrentVersion, waiverOldestAcceptedVersion, ...original } = await (await page.request.get(settingsUrl)).json();
   const enabled = await page.request.put(settingsUrl, { data: { ...original, sessionsEnabled: true, timeZone: original.timeZone ?? 'America/Chicago' } });
   expect(enabled.ok(), await enabled.text()).toBeTruthy();
-  const restore = async () => {
-    await page.context().clearCookies(); // still signed in as the coach
-    await loginAsDefaultUser(page);
-    await page.request.put(settingsUrl, { data: { ...original, updatedAt: (await (await page.request.get(settingsUrl)).json()).updatedAt } });
-  };
+  const restore = () => deactivateOrganization(org.id);
   return { username, athleteId: (await athlete.json()).id as string, restore };
 }
 

@@ -2,6 +2,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import bcrypt from 'bcrypt';
 import postgres from 'postgres';
 import { loginAsDefaultUser } from './helpers/auth';
+import { createOwnOrganization, deactivateOrganization } from './helpers/organization';
 
 /**
  * FAMILY SESSIONS E2E Tests (AM-FEAT-038 PR 11)
@@ -34,12 +35,9 @@ test.skip(!DATABASE_URL, 'DATABASE_URL is required to prepare the family account
 test('a parent and an adult athlete book, see and cancel their sessions', async ({ page, browser }) => {
   const sql = postgres(DATABASE_URL!, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL!) ? false : 'require' });
   await loginAsDefaultUser(page);
-  const list = await page.request.get(`${BASE_URL}/api/organizations`);
-  test.skip(!list.ok(), 'The default E2E user is not a site admin');
-  const org = (await list.json()).find((o: any) => o.isActive !== false);
-  test.skip(!org, 'No organization available');
 
   const tag = Date.now().toString(36);
+  const org = await createOwnOrganization(`Speed Club ${tag}`);
   const hash = await bcrypt.hash(PASSWORD, 10);
   const post = async (url: string, data: object) => {
     const res = await page.request.post(`${BASE_URL}${url}`, { data });
@@ -150,8 +148,7 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     await expect(self.getByText('This session was not found.')).toBeVisible();
     await self.context().close();
   } finally {
-    if (locationId) await page.request.post(`${BASE_URL}/api/session-locations/${locationId}/retire`, { data: {} });
-    await saveSettings({});
+    await deactivateOrganization(org.id);
     await sql.end();
   }
 });

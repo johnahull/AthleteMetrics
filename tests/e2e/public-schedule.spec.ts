@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import bcrypt from 'bcrypt';
 import postgres from 'postgres';
 import { loginAsDefaultUser } from './helpers/auth';
+import { createOwnOrganization } from './helpers/organization';
 
 /**
  * PUBLIC SCHEDULE E2E Tests (AM-FEAT-038 PR 12)
@@ -41,10 +42,7 @@ test('a visitor reads the schedule, signs in from a session and books it', async
     expect(res.ok(), await res.text()).toBeTruthy();
     return res.json();
   };
-  const created = await page.request.post(`${BASE_URL}/api/organizations`, { data: { name: `Speed Club ${tag}` } });
-  test.skip(created.status() === 403, 'The default E2E user is not a site admin');
-  expect(created.ok(), await created.text()).toBeTruthy();
-  const org = await created.json(); // its own, so nothing else is on the page
+  const org = await createOwnOrganization(`Speed Club ${tag}`); // its own, so nothing else is on the page
   const settingsUrl = `${BASE_URL}/api/organizations/${org.id}/session-settings`;
   const saveSettings = async (over: object) => {
     const { waiverCurrentVersion, waiverOldestAcceptedVersion, updatedAt, ...original } = await (await page.request.get(settingsUrl)).json();

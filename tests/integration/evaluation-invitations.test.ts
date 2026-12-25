@@ -298,6 +298,7 @@ describe('invite', () => {
     const { r, token } = await invited(slot);
     const again = () => invite(slot, { athleteLastName: r.athleteLastName });
     expect((await accept(token)).body.status).toBe('awaiting_payment');
+    await sent(2); // the coach's email comes later, and would reach the next tests
     expect((await again()).body.code).toBe('has_place');
     later(73 * HOUR); // not paid in time
     expect((await again()).status).toBe(201);
@@ -305,6 +306,7 @@ describe('invite', () => {
     const free = await invited(slot, { athleteFirstName: 'Kim', contactEmail: 'kim@example.com', payment: 'waived' });
     const kim = () => invite(slot, { athleteFirstName: 'Kim', contactEmail: 'kim@example.com', athleteLastName: free.r.athleteLastName, newAthlete: true });
     expect((await accept(free.token)).body.status).toBe('booked');
+    await sent(1);
     expect((await kim()).body.code).toBe('has_place');
     await db.update(sessionBookings).set({ status: 'ended', endedAt: new Date(), endReason: 'removed_by_coach' } as any).where(eq(sessionBookings.sessionId, slot.id));
     expect((await kim()).status).toBe(201);

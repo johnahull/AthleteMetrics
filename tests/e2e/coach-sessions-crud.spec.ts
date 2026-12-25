@@ -1,15 +1,17 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAsDefaultUser } from './helpers/auth';
+import { loginAsDefaultUser, loginWithCredentials, setCsrfHeader } from './helpers/auth';
+import { createOwnOrganization, deactivateOrganization } from './helpers/organization';
 
 /**
  * COACH SESSIONS E2E Tests (AM-FEAT-038)
  *
  * An org admin adds a location, saves a draft, publishes it, makes weekly copies, moves one date, cancels one and
- * deletes the rest. The sessions are next year in July, away from real ones. The default E2E user must be an org admin.
- * Run locally until the E2E suite is green (#490).
+ * deletes the rest. The sessions are next year in July, away from real ones. The default E2E user must be a
+ * site admin, and DATABASE_URL the database the app under test uses. Run locally until the E2E suite is green (#490).
  */
 
 const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
+const PASSWORD = 'E2eAdminPass1!';
 const unique = Date.now().toString(36);
 const NAME = `E2E Speed ${unique}`;
 const AREA = `E2E City ${unique}`;
@@ -28,22 +30,22 @@ const act = async (page: Page, action: string) => {
 
 test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ page }) => {
   await loginAsDefaultUser(page);
-  const me = await (await page.request.get(`${BASE_URL}/api/auth/me`)).json();
-  await page.addInitScript((id) => localStorage.setItem(`onboarding_seen_${id}`, 'true'), me?.user?.id ?? me?.id);
-  const organizations = await (await page.request.get(`${BASE_URL}/api/auth/me/organizations`)).json().catch(() => []);
-  const orgId = organizations[0]?.organizationId;
-  test.skip(!orgId, 'The default E2E user has no organization');
-  const settingsUrl = `${BASE_URL}/api/organizations/${orgId}/session-settings`;
-  const response = await page.request.get(settingsUrl);
-  test.skip(!response.ok(), 'The default E2E user is not an admin of this organization');
-  const { waiverCurrentVersion, waiverOldestAcceptedVersion, ...original } = await response.json();
-  const saveSettings = async (over: object) => {
-    const { updatedAt } = await (await page.request.get(settingsUrl)).json();
-    expect((await page.request.put(settingsUrl, { data: { ...original, ...over, updatedAt } })).ok()).toBe(true);
-  };
+  const org = await createOwnOrganization(`Speed Club ${unique}`);
+  const username = `e2e_admin_${unique}`;
+  const admin = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/users`, {
+    data: { username, password: PASSWORD, firstName: 'Ada', lastName: 'Admin', emails: [`${username}@example.com`], role: 'org_admin' },
+  });
+  expect(admin.ok(), await admin.text()).toBeTruthy();
+  const settingsUrl = `${BASE_URL}/api/organizations/${org.id}/session-settings`;
 
   try {
-    await saveSettings({ sessionsEnabled: true, timeZone: original.timeZone ?? 'America/Chicago' });
+    const { waiverCurrentVersion, waiverOldestAcceptedVersion, ...original } = await (await page.request.get(settingsUrl)).json();
+    const enabled = await page.request.put(settingsUrl, { data: { ...original, sessionsEnabled: true, timeZone: 'America/Chicago' } });
+    expect(enabled.ok(), await enabled.text()).toBeTruthy();
+    await loginWithCredentials(page, username, PASSWORD); // a site admin has no Sessions link
+    await setCsrfHeader(page);
+    // A new account gets the welcome tour, which covers the page
+    await page.request.put(`${BASE_URL}/api/profile/onboarding-status`, { data: { completed: true } });
     await page.goto(`${BASE_URL}/`);
     await page.getByRole('link', { name: 'Sessions', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Sessions', exact: true })).toBeVisible();
@@ -100,12 +102,6 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel session' }).click();
     await expect(sessionsIn(page)).toContainText('Cancelled');
   } finally {
-    for (const days of [0, 7, 14]) {
-      const week = await (await page.request.get(`${BASE_URL}/api/organizations/${orgId}/sessions?week=${day(days)}`)).json().catch(() => null);
-      for (const s of week?.sessions ?? []) if (s.name === NAME) await page.request.delete(`${BASE_URL}/api/sessions/${s.id}`);
-    }
-    const locations = await (await page.request.get(`${BASE_URL}/api/organizations/${orgId}/session-locations`)).json().catch(() => []);
-    for (const l of Array.isArray(locations) ? locations : []) if (l.publicArea === AREA) await page.request.post(`${BASE_URL}/api/session-locations/${l.id}/retire`, { data: {} });
-    await saveSettings({});
+    await deactivateOrganization(org.id);
   }
 });
