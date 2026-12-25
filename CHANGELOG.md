@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When starting parental consent fails during profile completion, the account stays marked as a minor's.
 
 ### Fixed
+- After joining an auto-approve organization, the organization appears in the switcher without a page reload (#967).
 - Join links work for signed-out visitors, and the join request is created at registration, including for under-13 athletes. Staff do not see it until the parent consents (#954, #956).
 - The service worker no longer caches the Google and Apple sign-in redirects, which could send a user to the provider with an old state (#940).
 - Clearing an athlete's birth date also clears the birth year derived from it (#932).
