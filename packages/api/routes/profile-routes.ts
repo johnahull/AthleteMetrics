@@ -450,8 +450,6 @@ export function registerProfileRoutes(app: Express) {
         // A stored birthdate still needs its age rules (consent / parent link) when only the email is missing.
         const dob = needDob ? body.birthDate : user.birthDate;
         if (needDob && !dob) return fail(400, "Birthdate is required.", "birthDate");
-        // No date is stored here, so this only refuses one that contradicts a minor's birth year or other evidence on file
-        if (needDob && dob && isOwnBirthDateLocked(user, dob)) return fail(403, OWN_BIRTH_DATE_LOCKED_MESSAGE, "birthDate");
         if (dob) {
           const [y, m, d] = dob.split("-").map(Number);
           const probe = new Date(Date.UTC(y, m - 1, d));
@@ -467,6 +465,8 @@ export function registerProfileRoutes(app: Express) {
           } catch {
             if (needDob) return fail(400, "Invalid date format or future date.", "birthDate");
           }
+          // No date is stored here, so this only refuses one that contradicts a minor's birth year or other evidence on file
+          if (needDob && isOwnBirthDateLocked(user, dob)) return fail(403, OWN_BIRTH_DATE_LOCKED_MESSAGE, "birthDate");
           const athleteEmail = updates.emails?.[0] ?? user.emails?.find((e) => !isPlaceholderEmail(e));
           parentEmail = body.parentEmail;
           if (under13 && !parentEmail) return fail(400, "Parent or guardian email is required for athletes under 13.", "parentEmail");

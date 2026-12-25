@@ -457,10 +457,24 @@ export function registerAthleteRoutes(app: Express) {
         const stored = target?.birthDate ?? null;
         if (submitted === stored) {
           delete validatedData.birthDate;
+          // Staff confirming the date also repairs a minor flag that does not match it
+          if (submitted && !isOwnRecord && (userIsSiteAdmin || (authority && managesWholeAccount(authority)))) {
+            staffSetMinor = isUnderAgeOrUnknownDob(submitted, MINOR_AGE_THRESHOLD);
+          }
         } else {
           // Before any role check: a minor who is also a coach or site admin is refused too, also while impersonating
           if (isOwnRecord && target && isOwnBirthDateLocked(target, submitted)) {
+            // "Under 0" is true only for a date that is not usable, here one in the future
+            if (submitted && isUnderAgeOrUnknownDob(submitted, 0)) {
+              return res.status(400).json({ message: "Birth date must be a calendar date in the form YYYY-MM-DD" });
+            }
             return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
+          }
+          // With evidence of a minor on file, an adult who removes their date could not enter it again
+          if (isOwnRecord && target && !submitted && isOwnBirthDateLocked({ ...target, birthDate: null, birthYear: null }, stored)) {
+            return res.status(403).json({
+              message: "You cannot remove your birth date. Enter the correct date, or ask your coach, organization admin or support",
+            });
           }
           if (!userIsSiteAdmin && !isSelf && !(authority && managesWholeAccount(authority))) {
             return res.status(403).json({
@@ -469,8 +483,12 @@ export function registerAthleteRoutes(app: Express) {
           }
           // "" clears the date
           (validatedData as { birthDate?: string | null }).birthDate = submitted;
-          // The minor flag follows a date entered by staff. Clearing the date keeps it: it is what locks the next entry.
-          if (!isOwnRecord && submitted) staffSetMinor = isUnderAgeOrUnknownDob(submitted, MINOR_AGE_THRESHOLD);
+          // The minor flag follows a date entered by staff. Clearing an under-18 date sets it, since it is what locks
+          // the next entry; clearing an adult one leaves it.
+          if (!isOwnRecord) {
+            const minor = isUnderAgeOrUnknownDob(submitted ?? stored, MINOR_AGE_THRESHOLD);
+            if (submitted || minor) staffSetMinor = minor;
+          }
         }
       }
 

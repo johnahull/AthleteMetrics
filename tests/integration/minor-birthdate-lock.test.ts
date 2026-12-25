@@ -106,7 +106,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await purgeTestRows({ usernameLike: [`${PREFIX}%`], orgIds: [orgA, orgB].filter(Boolean) });
+  await purgeTestRows({ usernameLike: [`${PREFIX}%`, `${PREFIX.replace('_', '')}created%`], orgIds: [orgA, orgB].filter(Boolean) });
 });
 
 describe('PUT /api/athletes/:id', () => {
@@ -253,6 +253,58 @@ describe('PUT /api/athletes/:id', () => {
     expect((await reload(athlete.id)).isMinor).toBe(true);
   });
 
+  it.each(EVIDENCE)('refuses an adult clearing their own birth date when %s is on file: they could not enter it again', async (_label, evidence) => {
+    const adult = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB, ...evidence });
+    const agent = await signedIn(adult);
+    const res = await agent.put(`/api/athletes/${adult.id}`).send({ birthDate: '', school: 'Changed' });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/cannot remove your birth date/i);
+    expect(await reload(adult.id)).toMatchObject({ birthDate: ADULT_DOB, school: null });
+    expect((await agent.put(`/api/athletes/${adult.id}`).send({ birthDate: '1991-02-03' })).status).toBe(200);
+  });
+
+  it('lets an adult with no evidence of a minor clear their own birth date', async () => {
+    const adult = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    expect((await (await signedIn(adult)).put(`/api/athletes/${adult.id}`).send({ birthDate: '' })).status).toBe(200);
+    expect((await reload(adult.id)).birthDate).toBeNull();
+  });
+
+  it('flags the account when staff clear an under-18 date, so an adult one cannot follow; an adult date leaves no flag', async () => {
+    const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    const minor = await makeUser([[orgA, 'athlete']]); // isMinor never set
+    const adult = await makeUser([[orgA, 'athlete']], { birthDate: ADULT_DOB });
+    const agent = await signedIn(coach);
+    for (const user of [minor, adult]) expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: '' })).status).toBe(200);
+    expect(await reload(minor.id)).toMatchObject({ birthDate: null, isMinor: true });
+    expect(await reload(adult.id)).toMatchObject({ birthDate: null, isMinor: false });
+    expect((await (await signedIn(minor)).post('/api/profile/complete').send({ birthDate: ADULT_DOB })).status).toBe(403);
+  });
+
+  it('repairs a wrong flag when staff resend the unchanged date, but not when the user does', async () => {
+    const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    const minor = await makeUser([[orgA, 'athlete']], { isMinor: false });
+    const adult = await makeUser([[orgA, 'athlete']], { birthDate: ADULT_DOB, isMinor: true });
+    const agent = await signedIn(coach);
+    expect((await (await signedIn(adult)).put(`/api/athletes/${adult.id}`).send({ birthDate: ADULT_DOB })).status).toBe(200);
+    expect((await reload(adult.id)).isMinor).toBe(true);
+    for (const user of [minor, adult]) expect((await agent.put(`/api/athletes/${user.id}`).send({ birthDate: user.birthDate })).status).toBe(200);
+    expect((await reload(minor.id)).isMinor).toBe(true);
+    expect((await reload(adult.id)).isMinor).toBe(false);
+  });
+
+  it('does not touch the flag when the coach manages only one of the organizations', async () => {
+    const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    const adult = await makeUser([[orgA, 'athlete'], [orgB, 'athlete']], { birthDate: ADULT_DOB, isMinor: true });
+    expect((await (await signedIn(coach)).put(`/api/athletes/${adult.id}`).send({ birthDate: ADULT_DOB })).status).toBe(200);
+    expect((await reload(adult.id)).isMinor).toBe(true);
+  });
+
+  it('answers a future date on the own flagged record with 400', async () => {
+    const user = await makeUser([[orgA, 'coach']], { birthDate: null, isMinor: true });
+    expect((await (await signedIn(user)).put(`/api/athletes/${user.id}`).send({ birthDate: '2999-01-01' })).status).toBe(400);
+    expect((await reload(user.id)).birthDate).toBeNull();
+  });
+
   it.each([['signed in as themself', false], ['impersonating another site admin', true]])(
     'refuses a site admin clearing their own parent email while no birth date is on file, %s', async (_label, impersonate) => {
       const other = await makeUser([], { birthDate: ADULT_DOB, isSiteAdmin: true });
@@ -304,7 +356,12 @@ describe('POST /api/profile/complete', () => {
   it.each(EVIDENCE)('refuses an adult first birth date when only %s is on file, then accepts a minor one', async (_label, evidence) => {
     const minor = await makeUser([[orgA, 'athlete']], { birthDate: null, ...evidence });
     const agent = await signedIn(minor);
-    for (const birthDate of [ADULT_DOB, exactlyAge(18), '0090-01-01', '1899-01-01']) {
+    for (const birthDate of ['0090-01-01', '1899-01-01', '2012-02-30', '2999-01-01']) {
+      const res = await agent.post('/api/profile/complete').send({ birthDate });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/invalid date/i);
+    }
+    for (const birthDate of [ADULT_DOB, exactlyAge(18)]) {
       const res = await agent.post('/api/profile/complete').send({ birthDate });
       expect(res.status).toBe(403);
       expect(res.body.message).toMatch(/set up as under 18/i);
@@ -412,7 +469,12 @@ describe('POST /api/invitations/:token/accept with evidence of a minor but no bi
     const agent = request.agent(app);
     const refused = await accept(agent, token, ADULT_DOB, credentials());
     expect(refused.status).toBe(403);
-    expect(refused.body.message).toMatch(/birth date/i);
+    expect(refused.body.message).toBe(OWN_BIRTH_DATE_LOCKED_MESSAGE);
+    for (const unusable of ['0090-01-01', '1899-01-01', '2999-01-01']) {
+      const res = await accept(agent, token, unusable, credentials());
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/invalid date of birth/i);
+    }
     expect(await usersWith(email)).toHaveLength(0);
     expect((await accept(agent, token, exactlyAge(15), credentials())).status).toBeLessThan(300);
     expect(await usersWith(email)).toMatchObject([{ birthDate: exactlyAge(15), isMinor: true }]);
@@ -510,6 +572,35 @@ describe('POST /api/import/athletes', () => {
     expect(res.status).toBe(200);
     expect(JSON.stringify(res.body.warnings)).toMatch(/birth date/i);
     expect(await reload(minor.id)).toMatchObject({ birthDate: null, school: 'Import High' });
+  });
+
+  it.each([
+    ['a minor date', MINOR_DOB, false, true],
+    ['an adult date', ADULT_DOB, true, false],
+    ['an adult date in another format', '1/2/1990', true, false],
+  ])('sets the minor flag from %s in a staff import, on an existing athlete', async (_label, birthDate, before, after) => {
+    const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    const athlete = await makeUser([[orgA, 'athlete']], { birthDate: null, isMinor: before });
+    const res = await importRow(coach, athlete, birthDate);
+    expect(res.status).toBe(200);
+    expect(res.body.errors).toEqual([]);
+    expect((await reload(athlete.id)).isMinor).toBe(after);
+  });
+
+  it('sets the minor flag on athletes the import creates, and leaves it alone for a row with no date', async () => {
+    const coach = await makeUser([[orgA, 'coach']], { birthDate: ADULT_DOB });
+    const lastName = `Created${uid()}`;
+    expect((await importRow(coach, { firstName: PREFIX, lastName }, MINOR_DOB)).status).toBe(200);
+    expect(await db.select().from(users).where(eq(users.lastName, lastName))).toMatchObject([{ birthDate: MINOR_DOB, isMinor: true }]);
+    const flagged = await makeUser([[orgA, 'athlete']], { birthDate: null, isMinor: true });
+    expect((await importRow(coach, flagged, '')).status).toBe(200);
+    expect((await reload(flagged.id)).isMinor).toBe(true);
+  });
+
+  it("does not clear the flag from the importer's own row", async () => {
+    const adult = await makeUser([[orgA, 'athlete']], { birthDate: ADULT_DOB, isMinor: true, isSiteAdmin: true });
+    expect((await importRow(adult, adult, '1991-02-03')).status).toBe(200);
+    expect(await reload(adult.id)).toMatchObject({ birthDate: '1991-02-03', isMinor: true });
   });
 
   it('still lets a coach correct an athlete by import', async () => {

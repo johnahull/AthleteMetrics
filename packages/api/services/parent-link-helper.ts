@@ -34,7 +34,7 @@ export async function refuseOwnParentEmailChange(
   if (body?.parentEmail === undefined || String(body.parentEmail ?? '').trim()) return undefined;
   const user = await storage.getUser(userId);
   if (!user?.parentEmail || user.birthDate) return undefined;
-  return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin to change it.' };
+  return { status: 403, message: 'Your parent or guardian email is already on file. Ask your organization admin or support to change it.' };
 }
 
 export async function handleParentEmailUpdate(

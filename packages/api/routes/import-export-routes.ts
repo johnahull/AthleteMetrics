@@ -14,7 +14,7 @@ import { sanitizeCSVValue } from "../utils/csv-utils";
 import { ocrService } from "../ocr/ocr-service";
 import { findBestAthleteMatch, type MatchingCriteria, type MatchResult } from "../athlete-matching";
 import { isSiteAdmin } from "@shared/auth-utils";
-import { isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
+import { isOwnBirthDateLocked, isUnderAgeOrUnknownDob, MINOR_AGE_THRESHOLD, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { parseImportValue, formatMeasurement } from "@shared/duration-format";
 import { OCR_REQUIRED_CHOICE_MESSAGES, type OcrRequiredChoice } from "@shared/ocr-types";
 import { COMMON_METRICS, type ImportResult } from "@shared/import-types";
@@ -27,7 +27,7 @@ import { importValidationService, type ValidationContext } from "../services/imp
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { and, eq, inArray } from "drizzle-orm";
-import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, type SiteMetric } from "@shared/schema";
+import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, type SiteMetric, type User } from "@shared/schema";
 import { DerivedMetricCalculator } from "../services/derived-metric-calculator";
 import { assertCanEnterMetric, MovementQualityPermissionError } from "../services/measurement-service";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
@@ -1097,11 +1097,13 @@ export function registerImportExportRoutes(app: Express) {
             // Mode-specific athlete handling
             let athlete;
             let action: string;
+            // The row as stored, when staff wrote it (not the importer's own row)
+            let staffWritten: User | undefined;
             const athleteMode = options.athleteMode || 'smart_import';
 
             if (athleteMode === 'create_only') {
               // Always create new athlete, never match
-              athlete = await storage.createUser(athleteData as any);
+              athlete = staffWritten = await storage.createUser(athleteData as any);
               action = 'created';
               createdAthletes.push({
                 id: athlete.id,
@@ -1130,7 +1132,7 @@ export function registerImportExportRoutes(app: Express) {
                         warning: `Birth date not changed. ${OWN_BIRTH_DATE_LOCKED_MESSAGE}`
                       });
                     }
-                    await storage.updateUser(athlete.id, {
+                    const saved = await storage.updateUser(athlete.id, {
                       birthDate: birthDateLocked ? undefined : athleteData.birthDate,
                       birthYear: birthDateLocked ? undefined : athleteData.birthYear,
                       graduationYear: athleteData.graduationYear,
@@ -1140,6 +1142,7 @@ export function registerImportExportRoutes(app: Express) {
                       school: athleteData.school,
                       gender: athleteData.gender
                     } as any);
+                    if (!isOwnRow) staffWritten = saved;
                     action = 'updated';
                   } else {
                     action = 'matched';
@@ -1153,7 +1156,7 @@ export function registerImportExportRoutes(app: Express) {
                 // No existing athlete found
                 if (athleteMode === 'smart_import' || athleteMode === 'create_only') {
                   // Create new athlete for smart_import and create_only modes
-                  athlete = await storage.createUser(athleteData as any);
+                  athlete = staffWritten = await storage.createUser(athleteData as any);
                   action = 'created';
                   createdAthletes.push({
                     id: athlete.id,
@@ -1169,6 +1172,12 @@ export function registerImportExportRoutes(app: Express) {
                   continue;
                 }
               }
+            }
+
+            // The minor flag follows a date entered by staff, read back because the CSV may use another date format
+            if (staffWritten && athleteData.birthDate) {
+              const isMinor = isUnderAgeOrUnknownDob(staffWritten.birthDate, MINOR_AGE_THRESHOLD);
+              if (staffWritten.isMinor !== isMinor) await storage.updateUser(staffWritten.id, { isMinor });
             }
 
             // Add athlete to organization first (if we have one)

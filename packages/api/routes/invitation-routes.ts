@@ -23,7 +23,7 @@ import {
 } from "@shared/legal-acceptance";
 import { db } from "../db";
 import { parentAthleteLinks } from "@shared/schema/tables/coppa";
-import { isUnder13, isMinorAge, isOwnBirthDateLocked, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
+import { isUnder13, isMinorAge, isOwnBirthDateLocked, isUnderAgeOrUnknownDob, OWN_BIRTH_DATE_LOCKED_MESSAGE } from "@shared/coppa-utils";
 import { coppaService } from "../services/coppa-service";
 import { AuthService } from "../services/auth-service";
 import crypto from "crypto";
@@ -1087,6 +1087,10 @@ export function registerInvitationRoutes(app: Express) {
         }, effectiveBirthDate)) {
         // Contradicts a minor's birth year, or other evidence of a minor, on the account or the invitation. A date
         // entered by other staff may correct it, one from an invitation the minor sent to themself may not.
+        // ("Under 0" is true only for a date that is not usable.)
+        if (isUnderAgeOrUnknownDob(effectiveBirthDate, 0)) {
+          return res.status(400).json({ message: "Invalid date of birth." });
+        }
         return res.status(403).json({ message: OWN_BIRTH_DATE_LOCKED_MESSAGE });
       }
 
