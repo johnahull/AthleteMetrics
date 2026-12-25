@@ -293,6 +293,23 @@ describe('invite', () => {
     }
   });
 
+  it('not again while the athlete has a place in the session, again once that place is gone', async () => {
+    const slot = await mkSlot({ ...FAR, spots: 5 });
+    const { r, token } = await invited(slot);
+    const again = () => invite(slot, { athleteLastName: r.athleteLastName });
+    expect((await accept(token)).body.status).toBe('awaiting_payment');
+    expect((await again()).body.code).toBe('has_place');
+    later(73 * HOUR); // not paid in time
+    expect((await again()).status).toBe(201);
+
+    const free = await invited(slot, { athleteFirstName: 'Kim', contactEmail: 'kim@example.com', payment: 'waived' });
+    const kim = () => invite(slot, { athleteFirstName: 'Kim', contactEmail: 'kim@example.com', athleteLastName: free.r.athleteLastName, newAthlete: true });
+    expect((await accept(free.token)).body.status).toBe('booked');
+    expect((await kim()).body.code).toBe('has_place');
+    await db.update(sessionBookings).set({ status: 'ended', endedAt: new Date(), endReason: 'removed_by_coach' } as any).where(eq(sessionBookings.sessionId, slot.id));
+    expect((await kim()).status).toBe(201);
+  });
+
   it('keeps nothing when the email did not go out, and says so', async () => {
     sender.mockResolvedValue(false);
     vi.spyOn(console, 'error').mockImplementationOnce(() => {});

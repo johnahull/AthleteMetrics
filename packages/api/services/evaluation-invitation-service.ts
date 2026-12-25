@@ -11,7 +11,7 @@
 import crypto from "crypto";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
-import { evaluationRequests, organizations, sessionSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
+import { evaluationRequests, organizations, sessionSettings, sessionBookings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { EVALUATION_INVITE_HOURS, EVALUATION_MAX_INVITED, EVALUATION_MAX_LIVE, type EvaluationInvitationInput, type EvaluationInvitationView } from "@shared/evaluation-requests";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
@@ -56,6 +56,14 @@ export async function inviteFamily(sessionId: string, actorId: string, { relatio
     if ((await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(and(open, sameAthleteAndSession({ ...values, id: "" }))).limit(1)).length > 0) {
       throw new SessionRuleError(409, "This athlete is already invited to this session. Withdraw that invitation first to send a new one.", "already_invited");
     }
+    // A second acceptance would take a second place. Not in SQL: now() is not the clock the holds were set with.
+    const holding = await tx.select({ id: evaluationRequests.id }).from(evaluationRequests)
+      .leftJoin(sessionBookings, and(eq(sessionBookings.sessionId, evaluationRequests.sessionId), eq(sessionBookings.athleteId, evaluationRequests.athleteId), eq(sessionBookings.status, "active")))
+      .where(and(
+        sameAthleteAndSession({ ...values, id: "" }),
+        or(gt(evaluationRequests.holdUntil, new Date()), and(eq(evaluationRequests.status, "booked"), isNotNull(sessionBookings.id))),
+      )).limit(1);
+    if (holding.length > 0) throw new SessionRuleError(409, "This athlete already has a place in this session.", "has_place");
     if (ofMailbox >= EVALUATION_MAX_LIVE) throw new SessionRuleError(409, `This address got ${EVALUATION_MAX_LIVE} invitations in the last ${EVALUATION_INVITE_HOURS} hours already.`, "too_many_invitations");
     if (all >= EVALUATION_MAX_INVITED) throw new SessionRuleError(409, "Too many invitations are open. Withdraw some, or wait until families answer.", "too_many_invitations");
 
