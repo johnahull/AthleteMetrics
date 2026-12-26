@@ -293,6 +293,16 @@ describe("edit session", () => {
       expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", sessionDate: "2027-01-06" }));
     });
 
+    it("names the time zone of a date that keeps its time in another one", async () => {
+      repeatOf([{ ...session, ...linked }, { ...later, timeZone: "America/Denver" }]);
+      api.post.mockResolvedValue({ ...plan, stays: [{ ...plan.stays[0], fields: ["time"] }] });
+      await renderForm(linked);
+      await click("Save changes");
+      await userEvent.click(await screen.findByRole("radio", { name: "All upcoming dates" }));
+      await click("Check");
+      expect(await screen.findByText(/day and time stays Tue, Jan 12, .*\(Mountain Time\)/)).toBeInTheDocument();
+    });
+
     it("does not ask when no other date is left", async () => {
       repeatOf([{ ...session, ...linked }, { ...later, status: "cancelled" }]);
       await renderForm(linked);

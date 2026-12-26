@@ -361,6 +361,8 @@ describe('emails', () => {
     const [mail] = await deliver();
     expect(mail.text).toContain('Acceleration, Monday, January 4');
     expect(mail.text).toContain('Testing day, Monday, January 11');
+    // Too late to cancel the one that started
+    expect(mail.links.filter((l) => l.url.includes('/cancel-booking')).map((l) => l.label)).toEqual([expect.stringContaining('January 11')]);
   });
 
   it('one that is held says only what is still true', async () => {
@@ -501,6 +503,6 @@ it(`changes ${REPEAT_DATES_MAX} dates with bookings in one go`, async () => {
   const all = await made(Array.from({ length: REPEAT_DATES_MAX }, (_, i) => date(i % 14, day(i))));
   await db.insert(sessionBookings).values(all.map((s) => ({ organizationId: org, sessionId: s.id, athleteId: u.ana.id, bookedBy: u.coach.id })) as any);
   const started = performance.now();
-  expect((await changed(all[0].id, { scope: 'all', name: 'Speed', bookingMode: 'coach_assigned' })).dates).toHaveLength(REPEAT_DATES_MAX);
+  expect((await changed(all[0].id, { scope: 'all', name: 'Speed', locationId: location2 })).dates).toHaveLength(REPEAT_DATES_MAX);
   console.info(`${REPEAT_DATES_MAX} dates: ${Math.round(performance.now() - started)} ms`);
 }, 30_000);

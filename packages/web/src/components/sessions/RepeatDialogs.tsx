@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
-import { clock, day } from "@/lib/session-format";
+import { clock, day, zoneName } from "@/lib/session-format";
 import { useCancelRepeat, useConfirmedChange, useExtendRepeat, useRepeat, useSessionLocations, useUpdateSession } from "@/lib/training-sessions-api";
 import { CancelNote, ChangeDialog, Confirm, DateChecks, DateSection, longDay, Refusal } from "./change-dialog";
 import { RepeatFields, useRepeatDates } from "./RepeatFields";
@@ -27,8 +27,8 @@ const FIELD: Record<RepeatField, string> = { time: "day and time", location: "lo
 const STAYS: Record<RepeatStayReason, string> = {
   changed: "Keep their own value", requests: "Keep what a family requested", past: "Keep their time: the new one is already over",
 };
-const valueOf = (s: CoachSessionView, field: RepeatField) => ({
-  time: `${longDay(s.sessionDate)}, ${clock(s.startTime)} – ${clock(s.endTime)}`, location: s.location.publicArea, spots: String(s.spots), name: s.name, focus: s.focus ?? "none",
+const valueOf = (s: CoachSessionView, field: RepeatField, timeZone: string) => ({
+  time: `${longDay(s.sessionDate)}, ${clock(s.startTime)} – ${clock(s.endTime)}${s.timeZone === timeZone ? "" : ` (${zoneName(s.timeZone)})`}`, location: s.location.publicArea, spots: String(s.spots), name: s.name, focus: s.focus ?? "none",
   booking: { open: "open", coach_assigned: "coach-assigned", request: "by request" }[s.bookingMode], publish: "",
 })[field];
 
@@ -51,7 +51,7 @@ export function RepeatChangeDialog({ session: s, values, onSaved, onClose }: {
   };
   const stayText = (stay: RepeatChangePlan["stays"][number]) => {
     const own = dates?.find((d) => d.id === stay.sessionId);
-    return `${longDay(stay.sessionDate)}, ${clock(stay.startTime)}: ${stay.fields.map((f) => `${FIELD[f]}${own ? ` stays ${valueOf(own, f)}` : ""}`).join("; ")}`;
+    return `${longDay(stay.sessionDate)}, ${clock(stay.startTime)}: ${stay.fields.map((f) => `${FIELD[f]}${own ? ` stays ${valueOf(own, f, s.timeZone)}` : ""}`).join("; ")}`;
   };
   const list = (fields: RepeatField[]) => fields.map((f) => FIELD[f]).join(", ");
 
@@ -184,7 +184,7 @@ function AddDatesForm({ session, dates: existing, onClose }: { session: CoachSes
     defaultValues: {
       // A retired location must be chosen again
       weeklyTimes: last.map((d) => ({ dayOfWeek: Number(day(d.sessionDate, "i")) % 7, startTime: d.startTime, endTime: d.endTime, locationId: d.location.retired ? "" : d.location.id, spots: d.spots })),
-      startsOn: [addDays(lastDate, 1), todayIn(session.timeZone)].sort()[1], everyWeeks: 1, ends: "count", count: 4 * last.length, until: "",
+      startsOn: [addDays(lastDate, 1), addDays(todayIn(session.timeZone), 1)].sort()[1], everyWeeks: 1, ends: "count", count: 4 * last.length, until: "",
     },
   });
   const repeat = useRepeatDates(form);

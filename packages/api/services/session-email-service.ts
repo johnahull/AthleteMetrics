@@ -238,12 +238,13 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const list = items.flatMap((i) => [i.session.name, when(i.session)]);
   const mapOf = (i: { mapUrl: string | null }) => (i.mapUrl ? [{ label: "Map", url: i.mapUrl }] : []);
   const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
-  /** Every date with its place and its own cancel link */
+  /** Every date with its place, and its own cancel link until it starts */
   const datesWithLinks = async () => {
     const named = !program && items.some((i) => i.session.name !== session.name); // a date of a repeat can have its own name
-    const lines: SessionEmailContent["lines"] = ["Can't make a date? Cancel only that one with its link."];
+    const lines: SessionEmailContent["lines"] = items.some((i) => i.session.startsAt > now) ? ["Can't make a date? Cancel only that one with its link."] : [];
     for (const i of items) {
-      lines.push([named && i.session.name, when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+      lines.push([named && i.session.name, when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i));
+      if (i.session.startsAt > now) lines.push({ label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
     }
     return lines;
   };
