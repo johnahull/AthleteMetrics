@@ -68,7 +68,7 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const mkSession = async (name: string, over: object = {}) => (await post(`/api/organizations/${org.id}/sessions`, {
       name: `${name} ${tag}`, focus: 'First three steps', ageGroup: 'youth', locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,
-      bookingMode: 'open', hidden: false, weeks: 1, publish: true, ...over,
+      bookingMode: 'open', hidden: false, publish: true, ...over,
     }))[0];
     const youth = await mkSession('Acceleration');
     const adult = await mkSession('Top speed', { ageGroup: 'adult', startTime: '18:30', endTime: '19:30' });

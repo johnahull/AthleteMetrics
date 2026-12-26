@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Training sessions can repeat on several weekdays, each with its own time, location and spots, every N weeks, until a date or for a number of sessions. The coach sees every date first and can skip some; dates at the same place and time as another session are marked.
+- The dates of a repeat are linked. A change can count for one date, this and later dates, or all upcoming dates, after a check of what changes. Several dates can be cancelled at once, and more dates can be added. Each family gets one email per change.
+
+### Changed
+- "Number of weeks" on a new session is replaced by "Repeat". Weekly copies made before stay separate sessions.
+
+### Deployment notes
+- Migration `0209_add_session_repeats` adds two columns, three CHECKs and an index to `training_sessions`.
+
 ## [0.49.0] - 2026-12-24
 
 ### Added

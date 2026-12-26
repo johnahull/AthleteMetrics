@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { enrollmentEndReasonEnum, trainingProgramStatusEnum } from "./schema/enums";
 import type { BookingOverride } from "./session-bookings";
-import { addDays, mondayOf, sessionDateSchema, sessionFormSchema, type SessionLocationView } from "./training-sessions";
+import { addDays, mondayOf, sessionDateSchema, sessionFields, type SessionLocationView } from "./training-sessions";
 
 /** Programs: weekly times and enrollments (AM-FEAT-038, requirements G1-G14). The same schemas validate the web form and the API. */
 
 export const PROGRAM_WEEKLY_TIMES_MAX = 14;
+export const PROGRAM_WEEKS_MAX = 52;
 
-const { name, weeks, ageGroup, startTime, endTime, locationId, spots } = sessionFormSchema.shape;
+const { name, ageGroup, startTime, endTime, locationId, spots } = sessionFields;
 
 const place = { startTime, endTime, locationId, spots };
 const endAfterStart = (v: { startTime: string; endTime: string }, ctx: z.RefinementCtx) => {
@@ -21,16 +22,18 @@ export const weeklyTimeSchema = z.object({ dayOfWeek, ...place }).strict().super
 export const timesOverlap = (a: WeeklyTimeSlot, b: WeeklyTimeSlot) => a.dayOfWeek === b.dayOfWeek && a.startTime < b.endTime && b.startTime < a.endTime;
 type WeeklyTimeSlot = { dayOfWeek: number; startTime: string; endTime: string };
 
-const fields = {
-  name, weeks, ageGroup, shownPublicly: z.boolean(),
-  weeklyTimes: z.array(weeklyTimeSchema).min(1, "Add at least one weekly time").max(PROGRAM_WEEKLY_TIMES_MAX).superRefine((times, ctx) => {
-    times.forEach((t, i) => {
-      if (times.slice(0, i).some((o) => timesOverlap(o, t))) {
-        ctx.addIssue({ code: "custom", path: [i, "startTime"], message: "This overlaps another weekly time" });
-      }
-    });
-  }),
-};
+/** Of a program or a repeating session */
+export const weeklyTimesSchema = z.array(weeklyTimeSchema).min(1, "Add at least one weekly time").max(PROGRAM_WEEKLY_TIMES_MAX).superRefine((times, ctx) => {
+  times.forEach((t, i) => {
+    if (times.slice(0, i).some((o) => timesOverlap(o, t))) {
+      ctx.addIssue({ code: "custom", path: [i, "startTime"], message: "This overlaps another weekly time" });
+    }
+  });
+});
+export type WeeklyTimeInput = z.infer<typeof weeklyTimeSchema>;
+
+const weeks = z.number("Enter the number of weeks").int("Enter a whole number").min(1, "At least 1 week").max(PROGRAM_WEEKS_MAX);
+const fields = { name, weeks, ageGroup, shownPublicly: z.boolean(), weeklyTimes: weeklyTimesSchema };
 export const programFormSchema = z.object(fields).strict();
 /** publish: false saves a draft */
 export const programCreateSchema = z.object({ ...fields, publish: z.boolean() }).strict();

@@ -51,7 +51,7 @@ async function setup(page: Page) {
   const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd', mapUrl: null });
   const [session] = await post(`/api/organizations/${org.id}/sessions`, {
     name: `Roster ${tag}`, focus: null, ageGroup: 'adult', locationId: location.id, sessionDate: start.sessionDate, startTime: start.time,
-    endTime: localTime(timeZone, new Date(now.getTime() + 80 * 60_000)).time, spots: 2, bookingMode: 'coach_assigned', hidden: true, weeks: 1, publish: true,
+    endTime: localTime(timeZone, new Date(now.getTime() + 80 * 60_000)).time, spots: 2, bookingMode: 'coach_assigned', hidden: true, publish: true,
   });
   const restore = () => deactivateOrganization(org.id);
   return { username, athletes, session, tag, orgId: org.id as string, restore };

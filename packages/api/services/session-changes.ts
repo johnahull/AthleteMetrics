@@ -1,11 +1,12 @@
 /**
- * What every change to a training session or booking shares (AM-FEAT-038): the session lock, the history entry and the
- * error of a refused change.
+ * What every change to a training session or booking shares (AM-FEAT-038): the session lock, the history entry, the
+ * error of a refused change, and the preview a coach confirms.
  *
  * Lock order: training_sessions row, then the athlete (users, user_organizations), then session_bookings rows. A
  * transaction that changes several sessions locks them in the order of their ids.
  */
 
+import crypto from "crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { sessionHistory, trainingSessions } from "@shared/schema";
@@ -20,6 +21,7 @@ export class SessionRuleError extends Error {
   }
 }
 export const notFound = () => new SessionRuleError(404, "Not found");
+export const dateText = (date: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));
 export const sessionCancelled = () => new SessionRuleError(409, "This session is cancelled.");
 
 type HistoryEntry = Omit<typeof sessionHistory.$inferInsert, "actorType"> & Partial<Pick<typeof sessionHistory.$inferInsert, "actorType">>;
@@ -53,4 +55,27 @@ export async function lockSession(tx: Transaction, id: string): Promise<SessionR
   const [row] = await tx.select().from(trainingSessions).where(eq(trainingSessions.id, id)).for("no key update");
   if (!row) throw notFound();
   return row;
+}
+
+// A change the coach sees before it is saved
+
+export const planIdOf = (content: unknown) => crypto.createHash("sha256").update(JSON.stringify(content)).digest("hex");
+export const planChanged = (plan: object) => new SessionRuleError(409, "Something changed since you saw this list. Nothing was saved. Check the new list.", "plan_changed", { plan });
+
+class NotConfirmed extends Error {}
+
+/** Runs the change and says what it did. It is kept only with the planId of that same answer; without one this is the preview. */
+export async function confirmed<T extends object>(planId: string | undefined, input: unknown, change: (tx: Transaction) => Promise<T>): Promise<T & { planId: string }> {
+  let plan!: T & { planId: string };
+  try {
+    await db.transaction(async (tx) => {
+      const result = await change(tx);
+      plan = { planId: planIdOf([input, result]), ...result };
+      if (plan.planId !== planId) throw new NotConfirmed();
+    });
+  } catch (error) {
+    if (!(error instanceof NotConfirmed)) throw error;
+    if (planId) throw planChanged(plan);
+  }
+  return plan;
 }

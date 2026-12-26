@@ -3,59 +3,81 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import {
-  SESSION_FOCUS_MAX, SESSION_NAME_MAX, SESSION_SPOTS_MAX, SESSION_WEEKS_MAX, sessionFormSchema, type CoachSessionView, type SessionFormInput,
+  SESSION_FOCUS_MAX, SESSION_NAME_MAX, SESSION_SPOTS_MAX, sessionFormSchema, type CoachSessionView, type SessionFormInput, type SessionUpdateInput,
 } from "@shared/training-sessions";
+import { repeatFormSchema } from "@shared/session-repeats";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel } from "@/components/ui/form";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { zoneName } from "@/lib/session-format";
-import { useCreateSessions, useSessionLocations, useSessionWeek, useUpdateSession } from "@/lib/training-sessions-api";
+import { day, zoneName } from "@/lib/session-format";
+import { useCreateRepeat, useCreateSession, useRepeat, useSessionLocations, useSessionWeek, useUpdateSession } from "@/lib/training-sessions-api";
 import { InputField, LocationField, RadioField } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
+import { isUpcoming, RepeatChangeDialog } from "./RepeatDialogs";
+import { RepeatFields, useRepeatDates } from "./RepeatFields";
 
-type FormInput = z.input<typeof sessionFormSchema>;
+type FormInput = z.input<typeof sessionFormSchema> & Partial<z.input<typeof repeatFormSchema>>;
 
-/** Creates sessions, or edits one date (AM-FEAT-038). Give it a key per session: it is filled once. */
+/** Creates one session or a repeat, or edits one date and, when it repeats, others with it (AM-FEAT-038). Give it a key per session: it is filled once. */
 export function SessionForm({ organizationId, session, onSaved }: {
   organizationId: string; session?: CoachSessionView; onSaved: (session: CoachSessionView) => void;
 }) {
   const { toast } = useToast();
   const { data: locations, isError: locationsFailed } = useSessionLocations(organizationId);
   const organizationZone = useSessionWeek(organizationId, undefined).data?.timeZone;
-  const create = useCreateSessions(organizationId);
+  const create = useCreateSession(organizationId);
+  const createRepeat = useCreateRepeat(organizationId);
   const update = useUpdateSession();
   const [error, setError] = useState<string | null>(null);
+  const [repeats, setRepeats] = useState(false);
+  const otherDates = useRepeat(session?.repeatId ? session.id : undefined).data?.filter((d) => d.id !== session!.id && isUpcoming(d));
+  const [asking, setAsking] = useState<SessionUpdateInput | null>(null);
   // What the form was filled from. A refetch can bring a newer session, and saving with its updatedAt would overwrite
   // changes this form never showed.
   const [loadedUpdatedAt] = useState(session?.updatedAt ?? "");
-  const pending = create.isPending || update.isPending;
+  const pending = create.isPending || createRepeat.isPending || update.isPending;
   const form = useForm<FormInput, unknown, SessionFormInput>({
-    resolver: zodResolver(sessionFormSchema),
+    resolver: zodResolver<FormInput, unknown, SessionFormInput>(repeats ? repeatFormSchema as any : sessionFormSchema),
     defaultValues: session
       ? {
           name: session.name, focus: session.focus, ageGroup: session.ageGroup, locationId: session.location.id, sessionDate: session.sessionDate,
-          startTime: session.startTime, endTime: session.endTime, spots: session.spots, bookingMode: session.bookingMode, hidden: session.hidden, weeks: 1,
+          startTime: session.startTime, endTime: session.endTime, spots: session.spots, bookingMode: session.bookingMode, hidden: session.hidden,
         }
       // No default for youth or adult: a wrong one would put children and adults together
-      : { name: "", focus: "", locationId: "", sessionDate: "", startTime: "", endTime: "", bookingMode: "open", hidden: false, weeks: 1 },
+      : { name: "", focus: "", locationId: "", sessionDate: "", startTime: "", endTime: "", bookingMode: "open", hidden: false, everyWeeks: 1, ends: "count", count: 8, until: "" },
   });
   const { control } = form;
-  const [bookingMode, weeks] = form.watch(["bookingMode", "weeks"]);
+  const bookingMode = form.watch("bookingMode");
+  const repeat = useRepeatDates(form);
   const draft = !session || session.status === "draft";
   const groupFixed = !!session && (session.everBooked || !!session.programId);
-  const copies = !session && weeks > 1 ? ` ${weeks} sessions` : "";
+  const many = repeats ? ` ${repeat.chosen.length} ${repeat.chosen.length === 1 ? "session" : "sessions"}` : "";
   // A retired location is not in the list, but stays on its sessions
   const options = [...(session?.location.retired ? [session.location] : []), ...(locations ?? [])];
 
-  const submit = (publish: boolean) => form.handleSubmit(async ({ weeks: count, ...values }) => {
+  // Starts with the day, place and times that are filled in already
+  const switchRepeat = (on: boolean) => {
+    const { sessionDate, startTime, endTime, locationId, spots, startsOn } = form.getValues();
+    if (on && startsOn === undefined) {
+      form.setValue("startsOn", sessionDate);
+      form.setValue("weeklyTimes", [{ dayOfWeek: sessionDate ? Number(day(sessionDate, "i")) % 7 : undefined, startTime, endTime, locationId, spots }] as FormInput["weeklyTimes"]);
+    }
+    form.clearErrors();
+    setRepeats(on);
+  };
+
+  const submit = (publish: boolean) => form.handleSubmit(async (values) => {
     setError(null);
+    if (session?.repeatId && (!otherDates || otherDates.length > 0)) return setAsking({ ...values, updatedAt: loadedUpdatedAt, publish });
+    const { name, focus, ageGroup, bookingMode, hidden } = values;
     try {
       const saved = session
         ? await update.mutateAsync({ ...values, id: session.id, updatedAt: loadedUpdatedAt, publish })
-        : (await create.mutateAsync({ ...values, weeks: count, publish }))[0];
-      toast({ title: publish ? `Published${copies}` : draft ? "Draft saved" : "Session saved" });
+        : (repeats ? await createRepeat.mutateAsync({ name, focus, ageGroup, bookingMode, hidden, dates: repeat.chosen, publish }) : await create.mutateAsync({ ...values, publish }))[0];
+      toast({ title: publish ? `Published${many}` : draft ? "Draft saved" : "Session saved" });
       onSaved(saved);
     } catch (err) {
       setError((err as Error).message);
@@ -74,19 +96,35 @@ export function SessionForm({ organizationId, session, onSaved }: {
             description={groupFixed && (session.programId ? "The program sets this." : "This cannot change, because an athlete was booked.")}
           />
 
-          <div className="space-y-2">
-            <LocationField
-              control={control} name="locationId" options={options} disabled={pending} failed={locationsFailed}
-              description={locations?.length === 0 && !session && "There are no locations yet. Add the first one."}
-            />
-            <LocationsDialog organizationId={organizationId} onAdded={(location) => form.setValue("locationId", location.id, { shouldDirty: true, shouldValidate: true })} />
-          </div>
+          {!session && (
+            <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+              <div className="grid gap-y-0.5">
+                <Label htmlFor="repeats">Repeat</Label>
+                <p id="repeats-help" className="text-sm text-muted-foreground">On one or more days a week. You can skip dates.</p>
+              </div>
+              <Switch id="repeats" aria-describedby="repeats-help" checked={repeats} onCheckedChange={switchRepeat} />
+            </div>
+          )}
+          {repeats ? (
+            <RepeatFields form={form} repeat={repeat} organizationId={organizationId} options={options} disabled={pending} failed={locationsFailed} />
+          ) : (
+            <>
+              <div className="space-y-2">
+                <LocationField
+                  control={control} name="locationId" options={options} disabled={pending} failed={locationsFailed}
+                  description={locations?.length === 0 && !session && "There are no locations yet. Add the first one."}
+                />
+                <LocationsDialog organizationId={organizationId} onAdded={(location) => form.setValue("locationId", location.id, { shouldDirty: true, shouldValidate: true })} />
+              </div>
 
-          <InputField control={control} name="sessionDate" label="Date" type="date" />
-          <div className="grid grid-cols-2 gap-4">
-            <InputField control={control} name="startTime" label="Start time" type="time" />
-            <InputField control={control} name="endTime" label="End time" type="time" />
-          </div>
+              <InputField control={control} name="sessionDate" label="Date" type="date" />
+              <div className="grid grid-cols-2 gap-4">
+                <InputField control={control} name="startTime" label="Start time" type="time" />
+                <InputField control={control} name="endTime" label="End time" type="time" />
+              </div>
+              <InputField control={control} name="spots" label="Spots" type="number" min={1} max={SESSION_SPOTS_MAX} description={session && session.bookedCount > 0 ? `${session.bookedCount} booked. Fewer spots removes no one.` : undefined} />
+            </>
+          )}
           {session && organizationZone && organizationZone !== session.timeZone ? (
             <Alert>
               <AlertDescription>
@@ -97,11 +135,6 @@ export function SessionForm({ organizationId, session, onSaved }: {
           ) : (session?.timeZone ?? organizationZone) && (
             <p className="text-sm text-muted-foreground">Times are in {zoneName(session?.timeZone ?? organizationZone!)}.</p>
           )}
-          <InputField control={control} name="spots" label="Spots" type="number" min={1} max={SESSION_SPOTS_MAX} description={session && session.bookedCount > 0 ? `${session.bookedCount} booked. Fewer spots removes no one.` : undefined} />
-          {!session && (
-            <InputField control={control} name="weeks" label="Number of weeks" type="number" min={1} max={SESSION_WEEKS_MAX} description="Makes one session a week on the same day. Each one is separate: you edit or cancel them one at a time." />
-          )}
-
           <RadioField
             control={control} name="bookingMode" label="Who books"
             options={[
@@ -127,11 +160,12 @@ export function SessionForm({ organizationId, session, onSaved }: {
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
 
           <div className="flex flex-col gap-2 sm:flex-row">
-            {draft && <Button type="button" onClick={submit(true)}>Publish{copies}</Button>}
-            <Button type="submit" variant={draft ? "outline" : "default"}>{draft ? "Save as draft" : "Save changes"}</Button>
+            {draft && <Button type="button" disabled={repeats && repeat.isComplete && repeat.chosen.length === 0} onClick={submit(true)}>Publish{many}</Button>}
+            <Button type="submit" disabled={repeats && repeat.isComplete && repeat.chosen.length === 0} variant={draft ? "outline" : "default"}>{repeats ? "Save as drafts" : draft ? "Save as draft" : "Save changes"}</Button>
           </div>
         </fieldset>
       </form>
+      {asking && <RepeatChangeDialog session={session!} values={asking} onSaved={onSaved} onClose={() => setAsking(null)} />}
     </Form>
   );
 }

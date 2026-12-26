@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CoachSessionView } from "@shared/training-sessions";
+import { coachSession } from "@/components/sessions/__tests__/coach-session";
 import Sessions from "../sessions";
 
 const toast = vi.fn();
@@ -15,12 +16,6 @@ vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ user: { id: "u1" }, organizationContext: auth.organizationId, userOrganizations: [{ organizationId: auth.organizationId, role: auth.role }] }),
 }));
 
-const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
-  id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
-  location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
-  sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
-  status: "published", programId: null, bookedCount: 4, missingWaivers: 0, waitingRequests: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
-});
 const week = (sessions: CoachSessionView[]) => ({ timeZone: "America/Chicago", today: "2027-01-05", weekStart: "2027-01-04", sessions });
 let weekResponse: (date?: string) => Promise<unknown>;
 const renderPage = (sessions: CoachSessionView[]) => {
@@ -45,7 +40,7 @@ beforeEach(() => {
 
 describe("Sessions page", () => {
   it("groups the week by day, with time, place and how many are booked", async () => {
-    renderPage([session(), session({ id: "s2", name: "Speed", sessionDate: "2027-01-07", startTime: "09:00", endTime: "10:00", bookedCount: 0 })]);
+    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07", startTime: "09:00", endTime: "10:00", bookedCount: 0 })]);
     expect(await row("Acceleration")).toHaveTextContent("5:00 PM – 6:15 PM");
     expect(await row("Acceleration")).toHaveTextContent("Austin");
     expect(await row("Acceleration")).toHaveTextContent("4 of 6 booked");
@@ -55,7 +50,7 @@ describe("Sessions page", () => {
   });
 
   it("opens the roster from the name, also after the session, and counts missing waivers", async () => {
-    renderPage([session({ missingWaivers: 1 }), session({ id: "s2", name: "Speed", missingWaivers: 0, ended: true }), session({ id: "s3", name: "Agility", missingWaivers: 2 })]);
+    renderPage([coachSession({ missingWaivers: 1 }), coachSession({ id: "s2", name: "Speed", missingWaivers: 0, ended: true }), coachSession({ id: "s3", name: "Agility", missingWaivers: 2 })]);
     expect(await row("Acceleration")).toHaveTextContent("1 missing waiver");
     expect(await row("Agility")).toHaveTextContent("2 missing waivers");
     expect(await row("Speed")).not.toHaveTextContent("waiver");
@@ -63,7 +58,7 @@ describe("Sessions page", () => {
   });
 
   it("links to the evaluation requests, and shows on a session how many wait", async () => {
-    renderPage([session({ bookingMode: "request", waitingRequests: 2 }), session({ id: "s2", name: "Speed", waitingRequests: 1 }), session({ id: "s3", name: "Agility" })]);
+    renderPage([coachSession({ bookingMode: "request", waitingRequests: 2 }), coachSession({ id: "s2", name: "Speed", waitingRequests: 1 }), coachSession({ id: "s3", name: "Agility" })]);
     expect(within(await row("Acceleration")).getByRole("link", { name: "2 requests" })).toHaveAttribute("href", "/sessions/requests");
     expect(within(await row("Speed")).getByRole("link", { name: "1 request" })).toBeInTheDocument();
     expect(await row("Agility")).not.toHaveTextContent("request");
@@ -71,7 +66,7 @@ describe("Sessions page", () => {
   });
 
   it("before cancelling, says that the families who requested are told by email, and offers the line for it", async () => {
-    renderPage([session({ bookingMode: "request", bookedCount: 0, everBooked: false, waitingRequests: 2 })]);
+    renderPage([coachSession({ bookingMode: "request", bookedCount: 0, everBooked: false, waitingRequests: 2 })]);
     await openMenu("Acceleration");
     await userEvent.click(await screen.findByRole("menuitem", { name: "Cancel session" }));
     expect(await screen.findByText(/2 families requested it.* told by email/)).toBeInTheDocument();
@@ -82,9 +77,9 @@ describe("Sessions page", () => {
 
   it("says in words what is a draft, cancelled, full, hidden or coach-assigned", async () => {
     renderPage([
-      session({ id: "a", name: "A", status: "draft" }),
-      session({ id: "b", name: "B", status: "cancelled", bookedCount: 0 }),
-      session({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, ageGroup: "adult" }),
+      coachSession({ id: "a", name: "A", status: "draft" }),
+      coachSession({ id: "b", name: "B", status: "cancelled", bookedCount: 0 }),
+      coachSession({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, ageGroup: "adult" }),
     ]);
     expect(within(await row("A")).getByText("Draft")).toBeInTheDocument();
     expect(within(await row("B")).getByText("Cancelled")).toBeInTheDocument();
@@ -110,7 +105,7 @@ describe("Sessions page", () => {
   });
 
   it("cancels a booked session after a confirmation; it cannot be deleted", async () => {
-    renderPage([session()]);
+    renderPage([coachSession()]);
     await openMenu("Acceleration");
     expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull();
     await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
@@ -122,7 +117,7 @@ describe("Sessions page", () => {
   });
 
   it("sends the coach's line for the email; a draft and an empty session have no such line", async () => {
-    renderPage([session(), session({ id: "s2", name: "Planned", status: "draft" }), session({ id: "s3", name: "Empty", bookedCount: 0 })]);
+    renderPage([coachSession(), coachSession({ id: "s2", name: "Planned", status: "draft" }), coachSession({ id: "s3", name: "Empty", bookedCount: 0 })]);
     for (const [name, text] of [["Planned", /draft, so no email is sent/i], ["Empty", /stays in the list as cancelled/i]] as const) {
       await openMenu(name);
       await userEvent.click(screen.getByRole("menuitem", { name: "Cancel session" }));
@@ -140,7 +135,7 @@ describe("Sessions page", () => {
   });
 
   it("deletes a session nobody was ever booked on, and shows why when the server refuses", async () => {
-    renderPage([session({ bookedCount: 0, everBooked: false })]);
+    renderPage([coachSession({ bookedCount: 0, everBooked: false })]);
     api.delete.mockRejectedValue(new Error("An athlete was booked on this session"));
     await openMenu("Acceleration");
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete session" }));
@@ -150,14 +145,14 @@ describe("Sessions page", () => {
   });
 
   it("offers no action on an ended session with bookings, and no edit on a cancelled one", async () => {
-    renderPage([session({ id: "a", name: "A", ended: true }), session({ id: "b", name: "B", status: "cancelled", everBooked: false, bookedCount: 0 })]);
+    renderPage([coachSession({ id: "a", name: "A", ended: true }), coachSession({ id: "b", name: "B", status: "cancelled", everBooked: false, bookedCount: 0 })]);
     expect(within(await row("A")).queryByRole("button")).toBeNull();
     await openMenu("B");
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Delete session"]);
   });
 
   it("a program date can be cancelled, never deleted", async () => {
-    renderPage([session({ programId: "p1", everBooked: false, bookedCount: 0 })]);
+    renderPage([coachSession({ programId: "p1", everBooked: false, bookedCount: 0 })]);
     await openMenu("Acceleration");
     expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Edit", "Cancel session"]);
   });
@@ -170,7 +165,7 @@ describe("Sessions page", () => {
   });
 
   it("never shows another organization's sessions while the chosen one loads", async () => {
-    const { rerender } = renderPage([session()]);
+    const { rerender } = renderPage([coachSession()]);
     await row("Acceleration");
     weekResponse = () => new Promise(() => {});
     auth.organizationId = "o2";

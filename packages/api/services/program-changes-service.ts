@@ -10,40 +10,22 @@
 import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, notExists, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { programEnrollments, sessionBookings, sessionSeries, sessionStandingSpots, trainingSessions, userOrganizations, users } from "@shared/schema";
+import { programEnrollments, sessionBookings, sessionSeries, sessionStandingSpots, trainingSessions, users } from "@shared/schema";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { addDays, mondayOf } from "@shared/training-sessions";
 import {
   dateInWeek, timesOverlap, type MakeupInput, type MakeupPlan, type TimesChangeInput, type TimesPlan, type TimesPreviewInput, type WeeklyTimeChangeInput, type WeeklyTimeChangePlan,
 } from "@shared/training-programs";
-import { activeBookings, bookAthlete, closeSpots, endBookings, endEnrollment, lockMember } from "./session-booking-service";
-import { notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { activeBookings, bookAthlete, closeSpots, endBookings, endEnrollment, lockAthletesOf, lockMember } from "./session-booking-service";
+import { confirmed, dateText, notFound, planChanged, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 import {
-  addSpots, bookDates, chosenGroups, dateText, describePlan, lastDay, lockProgram, planChanged, planIdOf, programDates, resolveDates, weeklyTimesOf, withNewPause,
+  addSpots, bookDates, chosenGroups, describePlan, lastDay, lockProgram, programDates, resolveDates, weeklyTimesOf, withNewPause,
 } from "./training-program-service";
-import { cancelLocked, changes, hhmm, organizationTimeZone, refuseBadTimes, requireUsableLocation } from "./training-session-service";
+import { cancelLocked, changes, hhmm, organizationTimeZone, placeOrTimeChanged, refuseBadTimes, requireUsableLocation, savedAt } from "./training-session-service";
 
 type Enrollment = typeof programEnrollments.$inferSelect;
 type BookingRow = typeof sessionBookings.$inferSelect;
-
-class NotConfirmed extends Error {}
-
-/** Runs the change and says what it did. It is kept only with the planId of that same answer; without one this is the preview. */
-async function confirmed<T extends object>(planId: string | undefined, input: unknown, change: (tx: Transaction) => Promise<T>): Promise<T & { planId: string }> {
-  let plan!: T & { planId: string };
-  try {
-    await db.transaction(async (tx) => {
-      const result = await change(tx);
-      plan = { planId: planIdOf([input, result]), ...result };
-      if (plan.planId !== planId) throw new NotConfirmed();
-    });
-  } catch (error) {
-    if (!(error instanceof NotConfirmed)) throw error;
-    if (planId) throw planChanged(plan);
-  }
-  return plan;
-}
 
 /** One email with every date to come in the program (G8, G14), or with what ended when no date is left */
 async function queueNewDates(tx: Transaction, organizationId: string, programId: string, athleteIds: string[], ended: BookingRow[], urgent: Set<string>) {
@@ -276,7 +258,7 @@ export const changeWeeklyTime = (programId: string, weeklyTimeId: string, actorI
       .orderBy(trainingSessions.id).for("no key update");
     const live = sessions.filter((s) => s.status !== "cancelled");
     if (live.some((s) => s.startsAt <= new Date())) throw new SessionRuleError(409, "A date of this weekly time has already started in that week or later. Choose a later week.");
-    await lockAthletesOf(tx, organizationId, ids, live.map((s) => s.id));
+    await lockAthletesOf(tx, organizationId, live.map((s) => s.id), ids);
     const booked = await activeBookings(tx, inArray(sessionBookings.sessionId, live.map((s) => s.id)));
     if (booked.some((b) => b.checkedInAt) || live.some((s) => s.attendanceDoneAt)) throw new SessionRuleError(409, "Attendance was already taken for one of these dates. Choose a later week.");
 
@@ -312,14 +294,14 @@ export const changeWeeklyTime = (programId: string, weeklyTimeId: string, actorI
         spots: s.spots === old.spots ? created.spots : s.spots,
       });
       const [after] = await tx.update(trainingSessions)
-        .set({ ...change.newValues, seriesId: created.id, updatedAt: new Date(Math.max(Date.now(), s.updatedAt.getTime() + 1)) }).where(eq(trainingSessions.id, s.id)).returning();
+        .set({ ...change.newValues, seriesId: created.id, updatedAt: savedAt(s) }).where(eq(trainingSessions.id, s.id)).returning();
       if (s.status === "cancelled") continue;
       if (!usual) { stays.push(s.sessionDate); continue; }
       dates.push({ from: s.sessionDate, to: after.sessionDate });
       if (Object.keys(change.newValues).length === 0) continue;
       refuseBadTimes(after);
       await record(tx, { organizationId, entityType: "session", entityId: s.id, sessionId: s.id, action: "edited", ...change, actorId });
-      if (after.startsAt.getTime() === s.startsAt.getTime() && after.endsAt.getTime() === s.endsAt.getTime() && after.locationId === s.locationId) continue; // only the spots: no email (M7)
+      if (!placeOrTimeChanged(s, after)) continue; // only the spots: no email (M7)
       moved.push(after);
       if (startsWithin12Hours(s.startsAt) || startsWithin12Hours(after.startsAt)) booked.filter((b) => b.sessionId === s.id).forEach((b) => urgent.add(b.id));
     }
@@ -342,15 +324,6 @@ export const changeWeeklyTime = (programId: string, weeklyTimeId: string, actorI
       notMoved: wrong.map(({ name, sessionDate }) => ({ name, sessionDate })).sort((a, b) => `${a.sessionDate} ${a.name}`.localeCompare(`${b.sessionDate} ${b.name}`)),
     };
   });
-
-/** Everyone with a place in these weekly times or a booking on these sessions. Waits for someone who is leaving, whose rows the caller then sees as ended. */
-async function lockAthletesOf(tx: Transaction, organizationId: string, weeklyTimeIds: string[], sessionIds: string[]) {
-  await tx.select({ id: users.id }).from(users).innerJoin(userOrganizations, and(eq(userOrganizations.userId, users.id), eq(userOrganizations.organizationId, organizationId)))
-    .where(or(
-      inArray(users.id, tx.select({ id: sessionStandingSpots.athleteId }).from(sessionStandingSpots).where(inArray(sessionStandingSpots.seriesId, weeklyTimeIds))),
-      inArray(users.id, tx.select({ id: sessionBookings.athleteId }).from(sessionBookings).where(and(inArray(sessionBookings.sessionId, sessionIds), eq(sessionBookings.status, "active")))),
-    )).orderBy(users.id).for("share", { of: [users, userOrganizations] });
-}
 
 /** Places in the old weekly times stop at that week; those of enrollments that go on continue in the new one */
 async function moveSpots(tx: Transaction, weeklyTimeIds: string[], week: string, newId: string | undefined) {
