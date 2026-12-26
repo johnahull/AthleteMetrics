@@ -95,7 +95,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put', url: string, body?
 /** Straight into the table. Default: tomorrow, 17:00 to 18:00 in Chicago (23:00Z) */
 const mkSession = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Acceleration', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
+    organizationId: org, name: 'Acceleration', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
     endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open', status: 'published', ...over,
   } as any).returning())[0];
 const HIDDEN = { bookingMode: 'coach_assigned', hidden: true };
@@ -217,9 +217,9 @@ describe('who may see and book (B3)', () => {
   });
 
   it('a coach who trains books for themself under the same rules (C1)', async () => {
-    const adults = await mkSession({ ageGroup: 'adult' });
+    const adults = await mkSession({ levels: ['adult'] });
     expect((await book(u.coach, adults, u.coach)).status).toBe(201);
-    expect((await book(u.coach, await mkSession(), u.coach)).body.code).toBe('wrong_age_group');
+    expect((await book(u.coach, await mkSession(), u.coach)).body.code).toBe('wrong_level');
   });
 
   it('a child of another organization, and a malformed or unknown id: 404', async () => {
@@ -352,7 +352,7 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     expect(await seen()).toMatchObject({ address: null, mapUrl: null });
   });
 
-  it('V3: no answer holds another athlete, a number booked, the spots, the youth or adult mark, or who is paused', async () => {
+  it('V3: no answer holds another athlete, a number booked, the spots, or who is paused; the levels of the session are shown', async () => {
     const session = await mkSession({ spots: 7 });
     for (const athlete of [u.cleo, u.ana]) await seat(session, athlete);
     await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: u.ben.id, pausedAt: new Date() });
@@ -361,12 +361,13 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
       await detail(u.parent, session), await send(u.parent, 'get', '/api/my/session-schedule'), await send(u.parent, 'get', '/api/my/session-bookings'),
       await book(u.parent, session, u.ben), await cancel(u.parent, (await bookingsOf(u.ana))[0].id),
     ];
+    expect(answers[0].body.sessions[0].levels).toEqual(['middle_school', 'high_school']);
     for (const { body, status } of answers) {
       expect(status).toBeLessThan(500);
       const text = JSON.stringify(body);
       expect(text).not.toContain('cleo');
       expect(text).not.toContain(u.cleo.id);
-      expect(text).not.toMatch(/count|spots|ageGroup|youth|adult|paused|hidden|bookedBy|coachSetGroup/i);
+      expect(text).not.toMatch(/count|spots|youth|paused|graduationYear|hidden|bookedBy|coachSetGroup/i);
     }
   });
 
@@ -382,7 +383,7 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     const contact = 'Contact your coach.';
     for (const [session, athlete, message, code] of [
       [open, paused, contact, 'contact_coach'], [open, noEmail, contact, 'contact_coach'], [open, noConsent, contact, 'contact_coach'], [open, noDob, contact, 'contact_coach'],
-      [await mkSession({ ageGroup: 'adult' }), u.ana, 'This session is for a different age group.', 'wrong_age_group'],
+      [await mkSession({ levels: ['adult'] }), u.ana, 'This session is for a different level.', 'wrong_level'],
       [await mkSession({ bookingMode: 'coach_assigned' }), u.ana, 'Your coach places athletes in this session.', 'coach_assigned'],
     ] as const) {
       expect(await place(parent, session, athlete), code).toMatchObject({ refusal: { message, code } });
@@ -395,13 +396,21 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     expect(await place(u.ana, open, u.ana)).toMatchObject({ refusal: null });
   });
 
-  it('B2: the age group is taken on the session date', async () => {
-    const athlete = await mkAthlete('turning18', { birthDate: '2009-01-05' }); // 18 on the default session date
+  it('B2: the level is taken on the session date', async () => {
+    const athlete = await mkAthlete('turning19', { birthDate: '2008-01-05' }); // 19 on the default session date
     const before = await mkSession(TODAY);
     const after = await mkSession();
     expect((await place(athlete, before, athlete))!.refusal).toBeNull();
-    expect((await place(athlete, after, athlete))!.refusal).toMatchObject({ code: 'wrong_age_group' });
-    expect((await place(athlete, await mkSession({ ageGroup: 'adult' }), athlete))!.refusal).toBeNull();
+    expect((await place(athlete, after, athlete))!.refusal).toMatchObject({ code: 'wrong_level' });
+    expect((await place(athlete, await mkSession({ levels: ['middle_school', 'adult'] }), athlete))!.refusal).toBeNull();
+  });
+
+  it('17 and 18 book the same high school session', async () => {
+    const session = await mkSession({ levels: ['high_school'] });
+    for (const [tag, birthDate] of [['17', '2009-01-06'], ['18', '2009-01-05']]) {
+      const athlete = await mkAthlete(tag, { birthDate });
+      expect((await book(athlete, session, athlete)).status, tag).toBe(201);
+    }
   });
 
   it('asks for the waiver when none is on file, never for the records', async () => {
@@ -541,8 +550,8 @@ describe('My sessions (V4, M5, A5)', () => {
     const { id } = await seat(session, u.ana);
     expect((await send(u.coach, 'post', `/api/sessions/${session.id}/bookings/${id}/remove`, {})).status).toBe(200);
     const { body: loaded } = await send(u.coach, 'get', `/api/sessions/${session.id}`);
-    const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = loaded;
-    const published = await send(u.coach, 'put', `/api/sessions/${session.id}`, { name, focus, ageGroup, locationId: location, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: true });
+    const { name, focus, levels, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = loaded;
+    const published = await send(u.coach, 'put', `/api/sessions/${session.id}`, { name, focus, levels, locationId: location, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: true });
     expect(published.status, JSON.stringify(published.body)).toBe(200);
     vi.setSystemTime(new Date('2027-01-04T17:00:00Z'));
     expect((await mine(u.ana))[0].past).toEqual([]);

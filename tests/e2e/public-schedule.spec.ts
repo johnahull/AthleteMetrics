@@ -59,7 +59,7 @@ test('a visitor reads the schedule, signs in from a session and books it', async
     const locationId = (await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd, Austin, TX', mapUrl: null })).id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const mkSession = async (name: string, over: object = {}) => (await post(`/api/organizations/${org.id}/sessions`, {
-      name: `${name} ${tag}`, focus: 'First three steps', ageGroup: 'adult', locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,
+      name: `${name} ${tag}`, focus: 'First three steps', levels: ['adult'], locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,
       bookingMode: 'open', hidden: false, weeks: 1, publish: true, ...over,
     }))[0];
     const open = await mkSession('Acceleration');
@@ -80,11 +80,12 @@ test('a visitor reads the schedule, signs in from a session and books it', async
     await visitor.addInitScript((id) => localStorage.setItem(`onboarding_seen_${id}`, 'true'), sam.id);
     const answer = visitor.waitForResponse((r) => r.url().includes('/api/public/schedules/'));
     expect((await visitor.goto(`${BASE_URL}/schedule/${slug}`))!.headers()['x-robots-tag']).toBe('noindex, nofollow');
-    expect(await (await answer).text()).not.toMatch(/Track Rd|Max|Secret|adult|spots/);
+    expect(await (await answer).text()).not.toMatch(/Track Rd|Max|Secret|spots/);
     const row = (name: string) => visitor.getByRole('listitem').filter({ hasText: `${name} ${tag}` });
     await expect(visitor.getByRole('heading', { level: 1, name: org.name })).toBeVisible();
     await expect(visitor.getByRole('link', { name: 'Get started' })).toHaveAttribute('href', 'https://example.com/evaluation');
     await expect(row('Acceleration')).toContainText('Open');
+    await expect(row('Acceleration')).toContainText('Adult');
     await expect(row('Top speed')).toContainText('This session is full. Text us about other times.');
     await expect(row('Block')).toContainText('Coach placement');
     await expect(row('Secret')).toHaveCount(0);

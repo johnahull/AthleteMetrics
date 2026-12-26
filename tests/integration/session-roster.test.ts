@@ -91,7 +91,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put' | 'patch' | 'delete
 /** Straight into the table. Default: tomorrow, 17:00 to 18:00 in Chicago (23:00Z) */
 const mkSession = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: orgB, name: 'Acceleration', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
+    organizationId: orgB, name: 'Acceleration', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
     endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open', status: 'published', ...over,
   } as any).returning())[0];
 const RUNNING = { sessionDate: '2027-01-04', startTime: '08:30', endTime: '09:30' };
@@ -113,9 +113,9 @@ const roster = async (session: any, who = u.coach) => (await send(who, 'get', `/
 const attendance = async (athlete: any, who = u.coach, org = orgB) => send(who, 'get', `/api/organizations/${org}/athletes/${athlete.id}/session-attendance`);
 const edit = async (session: any, over: object) => {
   const { id, organizationId, location: l, ...view } = (await send(u.coach, 'get', `/api/sessions/${session.id}`)).body;
-  const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = view;
+  const { name, focus, levels, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = view;
   return send(u.coach, 'put', `/api/sessions/${id}`, {
-    name, focus, ageGroup, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over,
+    name, focus, levels, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over,
   });
 };
 const booking = async (id: string) => (await db.select().from(sessionBookings).where(eq(sessionBookings.id, id)))[0];
@@ -255,9 +255,9 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
   });
 
   it.each(['coach', 'orgadmin'])('a %s who trains is booked, marked and checked in like an athlete', async (tag) => {
-    const adults = await mkSession({ ...RUNNING, ageGroup: 'adult' });
+    const adults = await mkSession({ ...RUNNING, levels: ['adult'] });
     await db.update(sessionSettings).set({ waiverRequired: true }).where(eq(sessionSettings.organizationId, orgB));
-    expect((await add(await mkSession(), u[tag])).body.code).toBe('wrong_age_group');
+    expect((await add(await mkSession(), u[tag])).body.warnings).toEqual(['wrong_level']);
     const id = await added(adults, u[tag]);
     expect((await roster(adults)).athletes).toMatchObject([{ athleteId: u[tag].id, flags: ['no_waiver', 'no_emergency_contact'] }]);
     expect((await checkIn(adults, id)).body.code).toBe('no_waiver');
@@ -269,7 +269,7 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
   });
 
   it('says whose waiver the viewer may mark, by the rule of the waiver route', async () => {
-    const adults = await mkSession({ ...RUNNING, ageGroup: 'adult' });
+    const adults = await mkSession({ ...RUNNING, levels: ['adult'] });
     const nodob = await mkUser('nodobcoach', { birthDate: null });
     await join(nodob.id, orgB, 'coach');
     await db.insert(sessionAthleteSettings).values({ organizationId: orgB, athleteId: nodob.id, coachSetGroup: 'adult' });
@@ -320,29 +320,31 @@ describe('a coach adds and removes an athlete (R4, B12, B13)', () => {
 
   it('an adult needs no parent email; a minor whose parent email is their own does', async () => {
     const adult = await mkAthlete('adult', { birthDate: '1990-01-01', parentEmail: null });
-    await added(await mkSession({ ageGroup: 'adult' }), adult);
+    await added(await mkSession({ levels: ['adult'] }), adult);
     const own = await mkAthlete('own', { emails: ['kid@example.com'], parentEmail: 'Kid@example.com' });
     expect((await add(await mkSession(), own)).body.warnings).toEqual(['no_parent_email']);
   });
 
-  it('never skips the age group on the session date, whatever is accepted', async () => {
-    const accept = ['over_capacity', 'paused', 'no_parent_email'];
-    const athlete = await mkAthlete('turning18', { birthDate: '2009-01-05' }); // 18 on the default session date
-    const res = await add(await mkSession(), athlete, { accept });
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('wrong_age_group');
-    expect((await add(await mkSession({ sessionDate: '2027-01-04', ageGroup: 'adult' }), athlete, { accept })).body.code).toBe('wrong_age_group');
-    await added(await mkSession({ sessionDate: '2027-01-04' }), athlete);
-    await added(await mkSession({ ageGroup: 'adult' }), athlete);
+  it('B2: asks before adding an athlete who fits no level on the session date, and records it', async () => {
+    const athlete = await mkAthlete('turning19', { birthDate: '2008-01-05' }); // 19 on the default session date
+    const session = await mkSession({ levels: ['high_school'] });
+    const res = await add(session, athlete, { accept: ['over_capacity', 'paused', 'no_parent_email'] });
+    expect([res.status, res.body.code, res.body.warnings]).toEqual([409, 'needs_confirmation', ['wrong_level']]);
+    const id = await added(session, athlete, { accept: ['wrong_level'] });
+    expect((await booking(id)).overrides).toEqual(['wrong_level']);
+    expect((await roster(session)).athletes).toMatchObject([{ levels: ['adult'], flags: expect.arrayContaining(['wrong_level']) }]);
+    expect((await edit(session, { sessionDate: '2027-01-06' })).status).toBe(200); // the coach knew
+    await added(await mkSession({ sessionDate: '2027-01-04', levels: ['high_school'] }), athlete);
+    await added(await mkSession({ levels: ['middle_school', 'adult'] }), athlete);
   });
 
   it('B10: without a date of birth, the group the coach set counts', async () => {
     const athlete = await mkAthlete('nodob', { birthDate: null, birthYear: 1990 });
-    const session = await mkSession({ ageGroup: 'adult' });
+    const session = await mkSession({ levels: ['adult'] });
     expect((await add(session, athlete)).body.code).toBe('needs_age_group');
     await db.insert(sessionAthleteSettings).values({ organizationId: orgB, athleteId: athlete.id, coachSetGroup: 'adult' });
     await added(session, athlete);
-    expect((await add(await mkSession(), athlete)).body.code).toBe('wrong_age_group');
+    expect((await add(await mkSession(), athlete)).body.warnings).toEqual(['wrong_level']);
   });
 
   it('B5: under 13 needs confirmed consent, also when paused', async () => {
@@ -391,7 +393,7 @@ describe('the family path of the booking service (B1, B4, B6, B7, B9, B12)', () 
 
   it('refuses in plain words, and never shows a draft or hidden session', async () => {
     expect((await refused(await mkSession({ bookingMode: 'coach_assigned' }), u.athlete)).message).toBe('Your coach places athletes in this session.');
-    expect((await refused(await mkSession({ ageGroup: 'adult' }), u.athlete)).message).toBe('This session is for a different age group.');
+    expect((await refused(await mkSession({ levels: ['adult'] }), u.athlete)).message).toBe('This session is for a different level.');
     expect(await refused(await mkSession(RUNNING), u.athlete)).toMatchObject({ status: 409, code: 'started' });
     for (const over of [{ status: 'draft' }, { bookingMode: 'coach_assigned', hidden: true }]) {
       expect(await refused(await mkSession(over), u.athlete)).toMatchObject({ status: 404 });
@@ -463,7 +465,7 @@ describe('the roster and the week (R1, R2, R6)', () => {
     const athlete = await mkAthlete('changed');
     await added(session, athlete);
     await db.update(users).set({ birthDate: '2005-01-01' }).where(eq(users.id, athlete.id));
-    expect((await roster(session)).athletes[0].flags).toContain('wrong_age_group');
+    expect((await roster(session)).athletes[0].flags).toContain('wrong_level');
     await db.update(users).set({ birthDate: '2017-01-01' }).where(eq(users.id, athlete.id));
     expect((await roster(session)).athletes[0].flags).toContain('needs_consent');
   });
@@ -582,16 +584,17 @@ describe('check-in and attendance (A1, A2, A4, A7, A8, M11)', () => {
 });
 
 describe('moving a booked session', () => {
-  it('B2: refuses a date on or after an 18th birthday for a youth booking, and before it for an adult one', async () => {
-    const athlete = await mkAthlete('birthday', { birthDate: '2009-01-20' });
+  it('B2: refuses a date on which a booked athlete no longer fits: too old for high school, or not an adult yet', async () => {
+    const older = await mkAthlete('birthday', { birthDate: '2008-01-20' });
     const youth = await mkSession();
-    await added(youth, athlete);
+    await added(youth, older);
     const res = await edit(youth, { sessionDate: '2027-01-20' });
     expect(res.status).toBe(409);
     expect(res.body.message).toContain('Test birthday');
     expect((await edit(youth, { sessionDate: '2027-01-19' })).status).toBe(200);
 
-    const adult = await mkSession({ ageGroup: 'adult', sessionDate: '2027-01-20' });
+    const athlete = await mkAthlete('adultsoon', { birthDate: '2009-01-20' });
+    const adult = await mkSession({ levels: ['adult'], sessionDate: '2027-01-20' });
     const id = await added(adult, athlete);
     expect((await edit(adult, { sessionDate: '2027-01-19' })).status).toBe(409);
     await remove(adult, id); // an ended booking does not count

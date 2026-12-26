@@ -19,16 +19,17 @@ import { AthleteList, type ChosenAthlete } from "./AthleteList";
 import { comingTimes, timeText } from "./program-parts";
 
 const SKIPPED: Partial<Record<PlannedDateStatus, string>> = {
-  past: "past", cancelled: "cancelled", moved: "moved to", wrong_age_group: "other age group on that date",
+  past: "past", cancelled: "cancelled", moved: "moved to",
   cancelled_by_family: "cancelled by the family", removed_by_coach: "removed by a coach",
 };
 type ListedDate = Omit<PlannedDate, "status">;
+const OTHER_LEVEL = "other level";
 const when = (d: ListedDate) => `${day(d.sessionDate, "EEE, MMM d")}, ${clock(d.startTime)}`;
 
 type Refusal = Pick<ApiError, "message"> & { code?: string };
 const refusalOf = (error: Error): Refusal => ({ message: error.message, code: (error as ApiError).details?.code });
 
-function DateList<T extends ListedDate>({ title, dates, note }: { title: string; dates: T[]; note?: (d: T) => string | undefined }) {
+function DateList<T extends ListedDate>({ title, dates, note }: { title: string; dates: T[]; note?: (d: T) => string | false | undefined }) {
   if (dates.length === 0) return null;
   return (
     <section>
@@ -120,7 +121,8 @@ function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; 
   }
 
   const full = plan.dates.filter((d) => d.status === "full");
-  const warnings = [...plan.warnings.map((w) => WARNING[w]), ...plan.otherPrograms.map((name) => `The athlete is also in ${name} during these weeks.`)];
+  const otherLevel = plan.dates.some((d) => d.wrongLevel || d.alternatives.some((a) => a.wrongLevel));
+  const warnings = [...(otherLevel ? [`The athlete fits none of the levels of this program on the dates marked "${OTHER_LEVEL}".`] : []), ...plan.warnings.map((w) => WARNING[w]), ...plan.otherPrograms.map((name) => `The athlete is also in ${name} during these weeks.`)];
   return (
     <div className="space-y-4">
       <p><span className="font-medium">{athlete.name}</span>, {day(enrollment && enrollment.startDate > startDate ? enrollment.startDate : startDate, "MMM d")} to {day(addDays(plan.endDate, -1), "MMM d, yyyy")}</p>
@@ -131,11 +133,11 @@ function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; 
           <h3 className="text-sm font-semibold">Full dates ({full.length}): choose what to do with each</h3>
           {full.map((d) => (
             <div key={d.key} className="space-y-2 rounded-lg border p-3">
-              <p id={`full-${d.key}`} className="text-sm font-medium">{when(d)}</p>
+              <p id={`full-${d.key}`} className="text-sm font-medium">{when(d)}{d.wrongLevel && `: ${OTHER_LEVEL}`}</p>
               <RadioGroup value={answers[d.key] ?? ""} onValueChange={(value) => setAnswers((all) => ({ ...all, [d.key]: value }))} aria-labelledby={`full-${d.key}`}>
                 {[
                   { value: "add", label: "Add past the limit" }, { value: "skip", label: "Skip this date" },
-                  ...d.alternatives.map((a) => ({ value: a.weeklyTimeId, label: `Use ${when(a)}` })),
+                  ...d.alternatives.map((a) => ({ value: a.weeklyTimeId, label: `Use ${when(a)}${a.wrongLevel ? `: ${OTHER_LEVEL}` : ""}` })),
                 ].map((option) => (
                   <label key={option.value} className="flex min-h-11 items-center gap-3 text-sm"><RadioGroupItem value={option.value} />{option.label}</label>
                 ))}
@@ -144,7 +146,7 @@ function EnrollSteps({ program, enrollment, onDone }: { program: ProgramDetail; 
           ))}
         </section>
       )}
-      <DateList title={enrollment ? "Dates from then" : "Dates to book"} dates={plan.dates.filter((d) => d.status === "book" || d.status === "already_booked")} note={(d) => (d.status === "already_booked" ? (enrollment ? "stays" : "already booked") : undefined)} />
+      <DateList title={enrollment ? "Dates from then" : "Dates to book"} dates={plan.dates.filter((d) => d.status === "book" || d.status === "already_booked")} note={(d) => (d.status === "already_booked" ? (enrollment ? "stays" : "already booked") : d.wrongLevel && OTHER_LEVEL)} />
       {"removed" in plan && <DateList title="No longer booked" dates={plan.removed} />}
       <DateList title="Skipped, not made up" dates={plan.dates.filter((d) => SKIPPED[d.status])} note={(d) => (d.movedTo ? `${SKIPPED.moved} ${day(d.movedTo, "EEE, MMM d")}` : SKIPPED[d.status])} />
       <p className="text-sm text-muted-foreground">

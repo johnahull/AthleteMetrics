@@ -13,6 +13,7 @@ import {
   isAdultOn, isWaiverOnFile, sessionClearance, todayIn,
   type AgeFacts, type SafetyInfoInput, type SessionAthleteView, type SessionStatusInput, type WaiverInput,
 } from "@shared/session-athletes";
+import { levelsOn } from "@shared/session-bookings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { notFound } from "./session-changes";
 
@@ -145,6 +146,7 @@ export async function getCoachView(athlete: SessionAthlete, staff: boolean, canE
     birthDate: athlete.birthDate,
     parents: staff ? await getParents(athlete.id) : null,
     coachSetGroup: athlete.coachSetGroup,
+    levels: levelsOn(athlete, todayIn(settings.timeZone!)), // set whenever Sessions is on
     canEdit,
     waiver: {
       required: settings.waiverRequired,

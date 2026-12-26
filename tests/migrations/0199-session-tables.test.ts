@@ -77,6 +77,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0199: against a disposable DB (r
       await tx.unsafe(read('0200_add_waiver_void.sql')); // adds columns to waiver_records
       await tx.unsafe(read('0203_add_location_map_link.sql')); // changes session_locations
       await tx.unsafe(read('0204_add_evaluation_requests.sql')); // changes training_sessions
+      await tx.unsafe(read('0208_session_levels.sql')); // replaces age_group, and adds an override
       expect(await catalog(tx)).toEqual(declared);
       await tx.unsafe(read(LATER_DOWN[0]));
       await tx.unsafe(down);

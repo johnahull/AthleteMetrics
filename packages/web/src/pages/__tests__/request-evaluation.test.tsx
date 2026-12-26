@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const ID = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
-const slot = { id: ID, name: "Evaluation", focus: null, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:05", timeZone: "America/Chicago", area: "Austin", availability: "request" };
+const slot = { id: ID, name: "Evaluation", focus: null, levels: ["high_school"], sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:05", timeZone: "America/Chicago", area: "Austin", availability: "request" };
 const open = (session: object = slot, evaluationAsksInjury = true) => {
   api.get.mockResolvedValue({ organization: { name: "Big Org", evaluationAsksInjury, ...SESSION_MESSAGE_DEFAULTS }, sessions: [session] });
   window.history.replaceState(null, "", `/schedule/big-org/request/${ID}`);

@@ -11,6 +11,7 @@ import { AthleteList } from "./AthleteList";
 
 export const WARNING: Record<BookingOverride, string> = {
   over_capacity: "The session is full.",
+  wrong_level: "The athlete fits none of the levels of this session on that date.",
   paused: "The athlete is paused.",
   no_parent_email: "The athlete is a minor with no parent email on file.",
 };

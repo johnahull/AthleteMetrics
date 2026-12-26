@@ -5,7 +5,7 @@ import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useFamilySchedule } from "@/lib/family-sessions-api";
-import { clock, day, zoneNote } from "@/lib/session-format";
+import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
 
 export const AVAILABILITY: Record<SessionAvailability, string> = {
   open: "Open", full: "Full", coach_placement: "Coach placement", request: "By request", unavailable: "Unavailable", started: "Started", cancelled: "Cancelled",
@@ -14,7 +14,7 @@ const FIRST = 30;
 
 /** Reasons that are about the athlete; full and coach placement are on the label already */
 function refusals(session: FamilySession, name: (id: string) => string): string[] {
-  const refused = session.places.filter((p) => p.refusal?.code === "wrong_age_group" || p.refusal?.code === "contact_coach");
+  const refused = session.places.filter((p) => p.refusal?.code === "wrong_level" || p.refusal?.code === "contact_coach");
   const messages = [...new Set(refused.map((p) => p.refusal!.message))];
   if (messages.length === 1 && refused.length === session.places.length) return messages;
   return refused.map((p) => `${name(p.athleteId)}: ${p.refusal!.message}`);
@@ -28,7 +28,7 @@ function SessionRow({ session: s, athletes, organizationName }: { session: Famil
       <p className="text-sm text-muted-foreground">{clock(s.startTime)} – {clock(s.endTime)}{zoneNote(s.timeZone)}</p>
       <p className="break-words font-medium"><Link href={`/my-sessions/${s.id}`} className="underline underline-offset-4">{s.name}</Link></p>
       {s.focus && <p className="break-words text-sm">{s.focus}</p>}
-      <p className="break-words text-sm text-muted-foreground">{organizationName && `${organizationName} · `}{s.area}</p>
+      <p className="break-words text-sm text-muted-foreground">{organizationName && `${organizationName} · `}{levelsText(s.levels)} · {s.area}</p>
       <div className="flex flex-wrap gap-1 pt-1">
         <Badge variant={s.availability === "cancelled" ? "destructive" : s.availability === "full" || s.availability === "unavailable" ? "secondary" : "outline"}>{AVAILABILITY[s.availability]}</Badge>
         {booked.length > 0 && <Badge className="whitespace-normal">Booked: {booked.join(", ")}</Badge>}

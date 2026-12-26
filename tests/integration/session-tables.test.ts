@@ -61,11 +61,11 @@ const mkLocation = async (organizationId: string) =>
   (await db.insert(sessionLocations).values({ organizationId, publicArea: 'Austin', address: '1 Track Rd' }).returning())[0];
 const mkSession = async (organizationId: string, extra: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId, name: 'Acceleration', ageGroup: 'youth', locationId: (await mkLocation(organizationId)).id,
+    organizationId, name: 'Acceleration', levels: ['middle_school', 'high_school'], locationId: (await mkLocation(organizationId)).id,
     sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 6, bookingMode: 'open', ...extra,
   } as any).returning())[0];
 const mkProgram = async (organizationId: string) => {
-  const [program] = await db.insert(trainingPrograms).values({ organizationId, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+  const [program] = await db.insert(trainingPrograms).values({ organizationId, name: '8-Week', weeks: 8, levels: ['middle_school', 'high_school'], status: 'published' }).returning();
   const [series] = await db.insert(sessionSeries).values({
     organizationId, programId: program.id, dayOfWeek: 2, startTime: '17:00', endTime: '18:00', locationId: (await mkLocation(organizationId)).id, spots: 2,
   }).returning();
@@ -155,7 +155,8 @@ describe('training_sessions', () => {
     ['ends when it starts', { endTime: '17:00' }, 'training_sessions_time_order'],
     ['no spots', { spots: 0 }, 'training_sessions_spots_positive'],
     ['hidden but open', { hidden: true }, 'training_sessions_hidden_is_assigned'],
-    ['unknown age group', { ageGroup: 'all' }, 'training_sessions_age_group_valid'],
+    ['an unknown level', { levels: ['adult', 'all'] }, 'training_sessions_levels_valid'],
+    ['no level', { levels: [] }, 'training_sessions_levels_valid'],
     ['hidden but by request', { hidden: true, bookingMode: 'request' }, 'training_sessions_hidden_is_assigned'],
     ['an unknown booking mode', { bookingMode: 'invite' }, 'training_sessions_booking_mode_valid'],
     ['cancelled without a time', { status: 'cancelled' }, 'training_sessions_cancelled_at'],

@@ -12,7 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { zoneName } from "@/lib/session-format";
 import { useCreateSessions, useSessionLocations, useSessionWeek, useUpdateSession } from "@/lib/training-sessions-api";
-import { InputField, LocationField, RadioField } from "./form-fields";
+import { InputField, LevelsField, LocationField, RadioField } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
 
 type FormInput = z.input<typeof sessionFormSchema>;
@@ -35,16 +35,15 @@ export function SessionForm({ organizationId, session, onSaved }: {
     resolver: zodResolver(sessionFormSchema),
     defaultValues: session
       ? {
-          name: session.name, focus: session.focus, ageGroup: session.ageGroup, locationId: session.location.id, sessionDate: session.sessionDate,
+          name: session.name, focus: session.focus, levels: session.levels, locationId: session.location.id, sessionDate: session.sessionDate,
           startTime: session.startTime, endTime: session.endTime, spots: session.spots, bookingMode: session.bookingMode, hidden: session.hidden, weeks: 1,
         }
-      // No default for youth or adult: a wrong one would put children and adults together
+      // No default for the levels, see LevelsField
       : { name: "", focus: "", locationId: "", sessionDate: "", startTime: "", endTime: "", bookingMode: "open", hidden: false, weeks: 1 },
   });
   const { control } = form;
   const [bookingMode, weeks] = form.watch(["bookingMode", "weeks"]);
   const draft = !session || session.status === "draft";
-  const groupFixed = !!session && (session.everBooked || !!session.programId);
   const copies = !session && weeks > 1 ? ` ${weeks} sessions` : "";
   // A retired location is not in the list, but stays on its sessions
   const options = [...(session?.location.retired ? [session.location] : []), ...(locations ?? [])];
@@ -68,11 +67,7 @@ export function SessionForm({ organizationId, session, onSaved }: {
         <fieldset disabled={pending} className="min-w-0 space-y-6">
           <InputField control={control} name="name" label="Name" maxLength={SESSION_NAME_MAX} description="Names and focus lines can be public. Leave out school and team names." />
           <InputField control={control} name="focus" label="Focus and who it suits (optional)" maxLength={SESSION_FOCUS_MAX} />
-          <RadioField
-            control={control} name="ageGroup" label="Youth or adult"
-            options={[{ value: "youth", label: "Youth (under 18)", disabled: groupFixed }, { value: "adult", label: "Adult (18 and over)", disabled: groupFixed }]}
-            description={groupFixed && (session.programId ? "The program sets this." : "This cannot change, because an athlete was booked.")}
-          />
+          <LevelsField control={control} name="levels" disabled={!!session?.programId} description={session?.programId && "The program sets the levels."} />
 
           <div className="space-y-2">
             <LocationField

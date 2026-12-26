@@ -9,7 +9,7 @@
 
 import type { Express } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { evaluationCompleteSchema, evaluationInvitationSchema, type CoachEvaluationRequests } from "@shared/evaluation-requests";
+import { evaluationBookSchema, evaluationCompleteSchema, evaluationInvitationSchema, type CoachEvaluationRequests } from "@shared/evaluation-requests";
 import { hasOrgRole } from "../permissions/measurement-helpers";
 import {
   approveRequest, bookRequest, completeRequest, declineRequest, dismissRefundCheck, holdHours, listRefundChecks, listRequests, refundOrganizationId, requestOrganizationId, resendConsent,
@@ -65,6 +65,6 @@ export function registerEvaluationApprovalRoutes(app: Express) {
     res.json(await resendConsent(req.params.id, clientOf(req)));
   }));
   app.post("/api/evaluation-requests/:id/book", ofRequest, handle("booking the evaluation", async (req, res) => {
-    res.json(await bookRequest(req.params.id, req.session.user!.id));
+    res.json(await bookRequest(req.params.id, req.session.user!.id, evaluationBookSchema.parse(req.body)));
   }));
 }

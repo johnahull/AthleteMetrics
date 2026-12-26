@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
 import { useFamilyBookingMutations, useFamilySession } from "@/lib/family-sessions-api";
 import { useSessionInfo } from "@/lib/session-athletes-api";
-import { clock, day, zoneNote } from "@/lib/session-format";
+import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
 import { buildSessionICS, downloadICS } from "@/utils/event-calendar";
 import { AVAILABILITY } from "./my-sessions-schedule";
 
@@ -108,7 +108,7 @@ export default function MySession() {
       {back}
       <h1 className="break-words text-2xl font-semibold text-gray-900">{session.name}</h1>
       <p className="mt-1">{day(session.sessionDate, "EEEE, MMMM d")}, {clock(session.startTime)} – {clock(session.endTime)}{zoneNote(session.timeZone)}</p>
-      <p className="break-words text-muted-foreground">{organization.name} · {session.area}</p>
+      <p className="break-words text-muted-foreground">{organization.name} · {levelsText(session.levels)} · {session.area}</p>
       {session.focus && <p className="mt-2 break-words">{session.focus}</p>}
       <Badge className="mt-2" variant={session.availability === "cancelled" ? "destructive" : "outline"}>{AVAILABILITY[session.availability]}</Badge>
 

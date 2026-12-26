@@ -14,7 +14,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const location = { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const program: ProgramDetail = {
-  id: "p1", organizationId: "o1", name: "Founding", weeks: 3, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago", enrollments: [], cancelledDates: [],
+  id: "p1", organizationId: "o1", name: "Founding", weeks: 3, levels: ["middle_school", "high_school"], shownPublicly: false, status: "published", timeZone: "America/Chicago", enrollments: [], cancelledDates: [],
   weeklyTimes: [
     { id: "tue", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "tue" }, { id: "thu", dayOfWeek: 4, startTime: "17:00", endTime: "18:00", spots: 2, location, startsOn: null, endsOn: null, groupId: "thu" },
   ],
@@ -54,11 +54,11 @@ beforeEach(() => {
 describe("EnrollDialog", () => {
   it("shows every date, what is skipped and why, and saves only after the confirmation", async () => {
     await openPlan(plan({
-      dates: [date("2027-01-05", "past"), date("2027-01-12", "cancelled"), date("2027-01-19", "book"), date("2027-01-26", "wrong_age_group"), date("2027-02-02", "already_booked"), { ...date("2027-02-09", "moved"), movedTo: "2027-02-20" }], missingWaiver: true,
+      dates: [date("2027-01-05", "past"), date("2027-01-12", "cancelled"), date("2027-01-19", "book"), date("2027-02-02", "already_booked"), { ...date("2027-02-09", "moved"), movedTo: "2027-02-20" }], missingWaiver: true,
     }));
     expect(await screen.findByText("Dates to book (2)")).toBeInTheDocument();
-    expect(screen.getByText("Skipped, not made up (4)")).toBeInTheDocument();
-    for (const text of [/Tue, Jan 5, 5:00 PM.*past/, /Tue, Jan 12, 5:00 PM.*cancelled/, /Tue, Jan 26.*other age group/, /Tue, Feb 2.*already booked/, /Tue, Feb 9, 5:00 PM: moved to Sat, Feb 20/]) {
+    expect(screen.getByText("Skipped, not made up (3)")).toBeInTheDocument();
+    for (const text of [/Tue, Jan 5, 5:00 PM.*past/, /Tue, Jan 12, 5:00 PM.*cancelled/, /Tue, Feb 2.*already booked/, /Tue, Feb 9, 5:00 PM: moved to Sat, Feb 20/]) {
       expect(screen.getAllByRole("listitem").some((li) => text.test(li.textContent!)), String(text)).toBe(true);
     }
     expect(screen.getByText(/no waiver is on file/i)).toBeInTheDocument();
@@ -81,6 +81,15 @@ describe("EnrollDialog", () => {
     await userEvent.click(second.getByRole("radio", { name: "Add past the limit" }));
     await userEvent.click(enroll);
     await waitFor(() => expect(saveCalls()[0][1].fullDates).toEqual({ "tue:2027-01-05": "thu", "tue:2027-01-12": "add" }));
+  });
+
+  it("marks the dates on which the athlete fits no level, and asks to enroll anyway", async () => {
+    const other = { ...date("2027-01-12", "full", [{ ...date("2027-01-14", "book", [], "thu"), wrongLevel: true }]), wrongLevel: true as const };
+    await openPlan(plan({ dates: [date("2027-01-05", "book"), { ...date("2027-01-19", "book"), wrongLevel: true }, other] }));
+    expect(await screen.findByText(/fits none of the levels of this program on the dates marked "other level"/)).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Tue, Jan 5, 5:00 PM", "Tue, Jan 19, 5:00 PM: other level"]);
+    await userEvent.click(screen.getByRole("radio", { name: "Use Thu, Jan 14, 5:00 PM: other level" }));
+    expect(screen.getByRole("button", { name: "Enroll anyway" })).toBeEnabled();
   });
 
   it("names every warning before the coach continues", async () => {

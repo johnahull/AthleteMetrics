@@ -80,7 +80,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: st
   request(app)[method](url).set('Cookie', await as(who)).send(body);
 
 const fields = (over: Record<string, unknown> = {}) => ({
-  name: 'Acceleration', focus: 'First three steps', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05',
+  name: 'Acceleration', focus: 'First three steps', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05',
   startTime: '17:00', endTime: '18:00', spots: 4, bookingMode: 'open', hidden: false, ...over,
 });
 const create = (over: Record<string, unknown> = {}, who = u.coach) =>
@@ -295,7 +295,7 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     const res = await create({ publish: false, focus: ' ' });
     expect(res.status).toBe(201);
     expect(res.body).toEqual([{
-      id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, ageGroup: 'youth',
+      id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, levels: ['middle_school', 'high_school'],
       location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
       sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
       hidden: false, status: 'draft', programId: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
@@ -484,13 +484,23 @@ describe('edit and publish (M1, M2, M3, M7-M11)', () => {
     expect((await edit(session, { spots: 1 })).body).toMatchObject({ spots: 1, bookedCount: 2 });
   });
 
-  it('M9: youth or adult is fixed once an athlete was booked, also after the booking ended', async () => {
+  it('M9: levels can change while everyone booked still fits, and the history has only real changes', async () => {
     const session = await made();
-    const changed = await edit(session, { ageGroup: 'adult' });
-    expect(changed.body.ageGroup).toBe('adult');
-    await book(session.id, u.athlete.id, { status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' });
-    expect((await edit(changed.body, { ageGroup: 'youth' })).status).toBe(409);
-    expect((await edit(changed.body, { ageGroup: 'adult', name: 'Renamed' })).status).toBe(200);
+    const [athlete, added] = [u.athlete.id, u.athlete2.id]; // adults, so both past the level of this session
+    await book(session.id, added, { overrides: ['wrong_level'] });
+    const mixed = await edit(session, { levels: ['adult', 'high_school'] });
+    expect(mixed.body.levels).toEqual(['high_school', 'adult']);
+    await book(session.id, athlete);
+    const refused = await edit(mixed.body, { levels: ['high_school'] });
+    expect([refused.status, refused.body.code]).toEqual([409, 'wrong_level']);
+    expect(refused.body.message).toContain('Test athlete');
+    expect(refused.body.message).not.toContain('athlete2');
+    // The table can hold another order
+    await db.update(trainingSessions).set({ levels: ['adult', 'high_school'] }).where(eq(trainingSessions.id, session.id));
+    expect((await edit(mixed.body, { levels: ['high_school', 'adult'] })).status).toBe(200);
+    const [earlier, last] = (await history(session.id)).slice(-2);
+    expect(earlier.newValues).toEqual({ levels: ['high_school', 'adult'] });
+    expect(last.newValues).not.toHaveProperty('levels');
   });
 
   it('M10: open to coach-assigned keeps the bookings', async () => {
@@ -526,12 +536,12 @@ describe('edit and publish (M1, M2, M3, M7-M11)', () => {
     expect((await edit(now, { publish: true })).status).toBe(409);
   });
 
-  it('G12: a program date stays coach-assigned and in its age group', async () => {
-    const [program] = await db.insert(trainingPrograms).values({ organizationId: orgB, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+  it('G12: a program date stays coach-assigned and keeps its levels', async () => {
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: orgB, name: '8-Week', weeks: 8, levels: ['middle_school', 'high_school'], status: 'published' }).returning();
     const row = await insert({ programId: program.id, bookingMode: 'coach_assigned' });
     const session = { id: row.id, updatedAt: row.updatedAt.toISOString() };
     expect((await edit(session)).status).toBe(409);
-    expect((await edit(session, { bookingMode: 'coach_assigned', ageGroup: 'adult' })).status).toBe(409);
+    expect((await edit(session, { bookingMode: 'coach_assigned', levels: ['adult'] })).status).toBe(409);
     expect((await edit(session, { bookingMode: 'coach_assigned', sessionDate: '2027-01-06' })).status).toBe(200);
     expect((await send(u.coach, 'delete', `/api/sessions/${row.id}`)).status).toBe(409);
     expect((await send(u.coach, 'post', `/api/sessions/${row.id}/cancel`)).status).toBe(200);

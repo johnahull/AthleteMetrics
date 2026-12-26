@@ -14,12 +14,12 @@ import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { clock, day, instantIn, zoneName } from "@/lib/session-format";
+import { clock, day, instantIn, levelsText, zoneName } from "@/lib/session-format";
 import { useRoster, useRosterMutations } from "@/lib/session-roster-api";
 
 const FLAG: Record<RosterFlag, string> = {
   no_waiver: "No waiver", paused: "Paused", no_emergency_contact: "No emergency contact", needs_consent: "Needs parental consent",
-  needs_age_group: "Needs age group", wrong_age_group: "Wrong age group", not_a_member: "Left the organization",
+  needs_age_group: "Needs age group", wrong_level: "Other level", not_a_member: "Left the organization",
 };
 
 function AthleteRow({ athlete: a, roster, mutations, onOpen, onRemove }: {
@@ -40,6 +40,7 @@ function AthleteRow({ athlete: a, roster, mutations, onOpen, onRemove }: {
           <button type="button" onClick={onOpen} aria-label={`Open card of ${a.name}`} className="min-h-11 break-words text-left text-lg font-medium underline underline-offset-4">
             {a.name}
           </button>
+          {a.levels.length > 0 && <p className="pb-1 text-sm text-muted-foreground">{levelsText(a.levels)}</p>}
           <div className="flex flex-wrap gap-1">
             {a.checkedInAt && <Badge>Checked in {instantIn(a.checkedInAt, roster.session.timeZone)}</Badge>}
             {a.flags.map((flag) => <Badge key={flag} variant={flag === "no_waiver" && roster.waiverRequired ? "destructive" : "secondary"}>{FLAG[flag]}</Badge>)}
@@ -99,7 +100,7 @@ function Roster({ roster }: { roster: SessionRoster }) {
           <div className="flex flex-wrap gap-1 pt-1">
             {s.status === "draft" && <Badge variant="secondary">Draft</Badge>}
             {cancelled && <Badge variant="destructive">Cancelled</Badge>}
-            <Badge variant="outline">{s.ageGroup === "youth" ? "Youth" : "Adult"}</Badge>
+            <Badge variant="outline">{levelsText(s.levels)}</Badge>
           </div>
         </div>
         <SessionActionsMenu session={s} onDeleted={() => navigate(`/sessions?week=${s.sessionDate}`)} />

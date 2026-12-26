@@ -53,7 +53,7 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     // Draft, with a new location
     await page.getByRole('link', { name: 'New session' }).click();
     await page.getByLabel('Name').fill(NAME);
-    await page.getByRole('radio', { name: 'Youth' }).click();
+    await page.getByRole('checkbox', { name: /^High school/ }).click();
     await page.getByRole('button', { name: 'Manage locations' }).click();
     await page.getByLabel('Public area').fill(AREA);
     await page.getByLabel('Map link').fill('https://maps.app.goo.gl/AbC123'); // instead of an address
@@ -69,8 +69,10 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
 
     // Publish it
     await act(page, 'Edit');
+    await page.getByRole('checkbox', { name: /^Adult/ }).click();
     await page.getByRole('button', { name: 'Publish' }).click();
     await expect(sessionsIn(page)).toContainText('0 of 6 booked');
+    await expect(sessionsIn(page)).toContainText('High school, Adult');
     await expect(sessionsIn(page)).not.toContainText('Draft');
     await act(page, 'Delete session');
     await page.getByRole('dialog').getByRole('button', { name: 'Delete session' }).click();
@@ -79,7 +81,7 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     // Weekly copies, then move one of them
     await page.getByRole('link', { name: 'New session' }).click();
     await page.getByLabel('Name').fill(NAME);
-    await page.getByRole('radio', { name: 'Adult' }).click();
+    await page.getByRole('checkbox', { name: /^Adult/ }).click();
     await page.getByRole('combobox', { name: 'Location' }).click();
     await page.getByRole('option', { name: AREA }).click();
     await page.getByLabel('Date').fill(day());

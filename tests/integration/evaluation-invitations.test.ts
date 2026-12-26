@@ -106,7 +106,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: st
 /** Default: tomorrow, 17:00 to 18:05 in Chicago (starts 32 hours from now) */
 const mkSlot = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Evaluation', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
+    organizationId: org, name: 'Evaluation', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
     timeZone: 'America/Chicago', spots: 1, bookingMode: 'request', status: 'published', ...over,
   } as any).returning())[0];
 const FAR = { sessionDate: '2027-01-20' };
@@ -244,7 +244,7 @@ describe('invite', () => {
   });
 
   it('answers the same for an address with an account and one without', async () => {
-    const slot = await mkSlot({ ageGroup: 'adult' });
+    const slot = await mkSlot({ levels: ['adult'] });
     const known = await invite(slot, { ...SELF, contactEmail: u.otherCoach.emails[0] });
     const unknown = await invite(slot, { ...SELF, contactEmail: 'nobody@example.com' });
     expect([known.status, known.body]).toEqual([unknown.status, unknown.body]);
@@ -255,7 +255,6 @@ describe('invite', () => {
     const slot = await mkSlot();
     expect((await invite(slot, { birthDate: '1995-03-01' })).body.code).toBe('not_a_minor');
     expect((await invite(slot, { ...SELF, birthDate: '2011-03-01' })).body.code).toBe('needs_parent');
-    expect((await invite(slot, SELF)).body.code).toBe('wrong_age_group');
     for (const over of [{ bookingMode: 'open' }, { status: 'draft' }, { status: 'cancelled', cancelledAt: new Date() }]) expect((await invite(await mkSlot(over))).body.code).toBe('unavailable');
     for (const over of [{ parentFirstName: '' }, { contactEmail: 'x' }, { payment: 'paid' }, { injuryAnswer: 'yes' }]) expect((await invite(slot, over)).status).toBe(400);
     await db.insert(sessionBookings).values({ organizationId: org, sessionId: slot.id, athleteId: u.coach.id });
@@ -333,6 +332,27 @@ describe('invite', () => {
     }
     expect(sender).not.toHaveBeenCalled();
     expect((await invite(slot, family)).status).toBe(201);
+  });
+
+  it('an athlete of another level: the coach confirms, and the family can accept', async () => {
+    const slot = await mkSlot({ levels: ['middle_school'] });
+    const lev = { athleteFirstName: 'Lev', contactEmail: 'lev@example.com', birthDate: '2011-03-02' }; // made a member here; later tests look for Sam
+    const refused = await invite(slot, lev);
+    expect([refused.status, refused.body.code]).toEqual([409, 'wrong_level']);
+    expect(sender).not.toHaveBeenCalled();
+    expect((await invite(slot, { ...SELF, wrongLevel: true, birthDate: '2011-03-01' })).body.code).toBe('needs_parent');
+    const { r, token } = await invited(slot, { ...lev, payment: 'waived', wrongLevel: true });
+    expect(await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, slot.id))).toMatchObject([{ newValues: { requestId: r.id, wrongLevel: true } }]);
+    // Those emails go out after the answer: waited for, or they reach the next tests
+    const coachTold = () => vi.waitFor(() => expect(mails().map((m) => m.to)).toContain(u.coach.emails[0]), { timeout: 5000 });
+    expect((await accept(token)).status).toBe(200);
+    expect(await bookings(slot)).toMatchObject([{ status: 'active', overrides: expect.arrayContaining(['wrong_level']) }]);
+    await coachTold();
+
+    const paid = await invited(await mkSlot({ levels: ['adult'] }), { ...lev, wrongLevel: true });
+    expect((await accept(paid.token)).body.status).toBe('awaiting_payment');
+    await coachTold();
+    expect((await act(paid.r, 'complete', { payment: 'paid', athleteId: null })).body.status).toBe('booked');
   });
 
   it('with nothing to pay, asks first when a member may be the same athlete: accepting makes a new one', async () => {
@@ -509,7 +529,7 @@ describe('accept, with nothing to pay', () => {
   });
 
   it('an adult accepts for themself', async () => {
-    const { r, token } = await invited(await mkSlot({ ageGroup: 'adult' }), { ...SELF, payment: 'waived', contactEmail: 'me@example.com' });
+    const { r, token } = await invited(await mkSlot({ levels: ['adult'] }), { ...SELF, payment: 'waived', contactEmail: 'me@example.com' });
     expect((await accept(token)).body.status).toBe('booked');
     expect((await athleteOf(r))[0]).toMatchObject({ emails: ['me@example.com'], parentEmail: null });
     await vi.waitFor(() => expect(athleteInvite).toHaveBeenCalledTimes(1));
@@ -745,8 +765,8 @@ describe('the coach changes the session', () => {
     const slot = await mkSlot(FAR);
     const { r, token } = await invited(slot);
     const { location: l, ...s } = (await send(u.coach, 'get', `/api/sessions/${slot.id}`)).body;
-    const { name, focus, ageGroup, sessionDate, endTime, spots, bookingMode, hidden, updatedAt } = s;
-    const move = () => send(u.coach, 'put', `/api/sessions/${slot.id}`, { name, focus, ageGroup, locationId: l.id, sessionDate, startTime: '16:00', endTime, spots, bookingMode, hidden, updatedAt, publish: false });
+    const { name, focus, levels, sessionDate, endTime, spots, bookingMode, hidden, updatedAt } = s;
+    const move = () => send(u.coach, 'put', `/api/sessions/${slot.id}`, { name, focus, levels, locationId: l.id, sessionDate, startTime: '16:00', endTime, spots, bookingMode, hidden, updatedAt, publish: false });
     for (const res of [await move(), await send(u.coach, 'delete', `/api/sessions/${slot.id}`)]) expect([res.status, res.body.code]).toEqual([409, 'has_requests']);
     expect(s.waitingRequests).toBe(0); // nothing for the coach to answer
     expect((await send(u.coach, 'post', `/api/sessions/${slot.id}/cancel`, {})).status).toBe(200);

@@ -47,7 +47,7 @@ const mkAthlete = async (firstName: string) => {
 /** Default: tomorrow, 17:00 to 18:00 in Chicago */
 const mkSession = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Acceleration', focus: 'First steps', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
+    organizationId: org, name: 'Acceleration', focus: 'First steps', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00',
     endTime: '18:00', timeZone: 'America/Chicago', spots: 2, bookingMode: 'open', status: 'published', ...over,
   } as any).returning())[0];
 const seat = (session: any, athleteId: string, over: object = {}) =>
@@ -102,11 +102,11 @@ describe('what a visitor receives (P1-P4)', () => {
         contactNumber: '512-555-0100', evaluationUrl: 'https://example.com/start', evaluationAsksInjury: true, ...SESSION_MESSAGE_DEFAULTS,
       },
       sessions: [{
-        id: session.id, name: 'Acceleration', focus: 'First steps', sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago',
+        id: session.id, name: 'Acceleration', focus: 'First steps', levels: ['middle_school', 'high_school'], sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago',
         area: 'Austin', availability: 'open',
       }],
     });
-    expect(res.text).not.toMatch(/Secret|youth|spots/i);
+    expect(res.text).not.toMatch(/Secret|spots/i);
     expect(res.headers['set-cookie']).toBeUndefined();
   });
 

@@ -16,7 +16,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 const session = (over: Partial<CoachSessionView> = {}): CoachSessionView => ({
-  id: "s1", organizationId: "o1", name: "Acceleration", focus: null, ageGroup: "youth",
+  id: "s1", organizationId: "o1", name: "Acceleration", focus: null, levels: ["middle_school", "high_school"],
   location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
   sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
   status: "published", programId: null, bookedCount: 4, missingWaivers: 0, waitingRequests: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...over,
@@ -84,7 +84,7 @@ describe("Sessions page", () => {
     renderPage([
       session({ id: "a", name: "A", status: "draft" }),
       session({ id: "b", name: "B", status: "cancelled", bookedCount: 0 }),
-      session({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, ageGroup: "adult" }),
+      session({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, levels: ["adult"] }),
     ]);
     expect(within(await row("A")).getByText("Draft")).toBeInTheDocument();
     expect(within(await row("B")).getByText("Cancelled")).toBeInTheDocument();

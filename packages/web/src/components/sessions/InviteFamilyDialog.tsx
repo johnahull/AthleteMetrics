@@ -16,30 +16,39 @@ import { InputField, RadioField } from "./form-fields";
 function InviteForm({ session, onDone }: { session: CoachSessionView; onDone: () => void }) {
   const { toast } = useToast();
   const invite = useInviteFamily(session.id);
-  // A youth session takes athletes under 18, whose parent accepts; an adult one takes the athlete's own answer
-  const parent = session.ageGroup === "youth";
+  // Under 18 a parent accepts, from 18 the athlete does. In high school both are possible.
+  const relationByLevel = session.levels.includes("high_school") || session.levels.length > 1 ? undefined : session.levels[0] === "adult" ? "self" : "parent";
   const form = useForm<z.input<typeof evaluationInvitationSchema>, unknown, EvaluationInvitationInput>({
     resolver: zodResolver(evaluationInvitationSchema),
-    defaultValues: { relation: parent ? "parent" : "self", parentFirstName: "", parentLastName: "", contactEmail: "", athleteFirstName: "", athleteLastName: "", birthDate: "" },
+    defaultValues: { relation: relationByLevel, parentFirstName: "", parentLastName: "", contactEmail: "", athleteFirstName: "", athleteLastName: "", birthDate: "" },
   });
   const { control } = form;
-  const matches: string[] | undefined = (invite.error as ApiError | null)?.details?.matches;
-  const send = (extra: { newAthlete?: true } = {}) => form.handleSubmit((values) => invite.mutate({ ...values, ...extra }, {
+  const relation = form.watch("relation");
+  const refusal = (invite.error as ApiError | null)?.details;
+  const matches: string[] | undefined = refusal?.matches;
+  const wrongLevel = refusal?.code === "wrong_level";
+  const { wrongLevel: levelConfirmed } = invite.variables ?? {}; // the question about a member comes after the one about the level
+  const send = (extra: Pick<EvaluationInvitationInput, "newAthlete" | "wrongLevel"> = {}) => form.handleSubmit((values) => invite.mutate({ ...values, ...extra }, {
     onSuccess: () => { toast({ title: "Invitation sent", description: "Nothing is booked until the family accepts. You can see and withdraw it under Requests." }); onDone(); },
   }));
 
   return (
     <Form {...form}>
-      {/* A change after the question about a member asks again */}
+      {/* A change after a question asks it again */}
       <form onSubmit={send()} onChange={() => { if (invite.isError) invite.reset(); }} noValidate>
         <fieldset disabled={invite.isPending} className="min-w-0 space-y-4">
-          {parent && (
+          <RadioField
+            control={control} name="relation" label="Who gets the invitation?"
+            options={[{ value: "parent", label: "A parent or guardian (athlete under 18)" }, { value: "self", label: "The athlete (18 or over)" }]}
+            onChange={() => invite.reset()}
+          />
+          {relation === "parent" && (
             <div className="grid gap-4 sm:grid-cols-2">
               <InputField control={control} name="parentFirstName" label="Parent's first name" maxLength={EVALUATION_NAME_MAX} autoComplete="off" />
               <InputField control={control} name="parentLastName" label="Parent's last name" maxLength={EVALUATION_NAME_MAX} autoComplete="off" />
             </div>
           )}
-          <InputField control={control} name="contactEmail" label={parent ? "Parent's email" : "Athlete's email"} type="email" maxLength={EVALUATION_EMAIL_MAX} autoComplete="off" />
+          <InputField control={control} name="contactEmail" label={relation === "parent" ? "Parent's email" : relation === "self" ? "Athlete's email" : "Email"} type="email" maxLength={EVALUATION_EMAIL_MAX} autoComplete="off" />
           <div className="grid gap-4 sm:grid-cols-2">
             <InputField control={control} name="athleteFirstName" label="Athlete's first name" maxLength={EVALUATION_NAME_MAX} autoComplete="off" />
             <InputField control={control} name="athleteLastName" label="Athlete's last name" maxLength={EVALUATION_NAME_MAX} autoComplete="off" />
@@ -50,7 +59,7 @@ function InviteForm({ session, onDone }: { session: CoachSessionView; onDone: ()
             options={[{ value: "link", label: "Send the payment link after they accept" }, { value: "waived", label: "Nothing, the payment is waived" }]}
           />
           {invite.isError && (
-            <Alert variant={matches ? "default" : "destructive"}>
+            <Alert variant={matches || wrongLevel ? "default" : "destructive"}>
               <AlertDescription>
                 {matches ? <>
                   <p>These members may be the same athlete: {matches.join(", ")}.</p>
@@ -61,7 +70,8 @@ function InviteForm({ session, onDone }: { session: CoachSessionView; onDone: ()
           )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" className="h-11" onClick={onDone}>Close</Button>
-            {matches ? <Button type="button" className="h-11" onClick={send({ newAthlete: true })}>Invite as a new athlete</Button>
+            {matches ? <Button type="button" className="h-11" onClick={send({ newAthlete: true, wrongLevel: levelConfirmed })}>Invite as a new athlete</Button>
+              : wrongLevel ? <Button type="button" className="h-11" onClick={send({ wrongLevel: true })}>Invite anyway</Button>
               : <Button type="submit" className="h-11">Send invitation</Button>}
           </DialogFooter>
         </fieldset>

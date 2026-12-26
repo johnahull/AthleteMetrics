@@ -68,10 +68,12 @@ export const evaluationRequestSchema = family.extend({
 
 export type EvaluationRequestInput = z.infer<typeof evaluationRequestSchema>;
 
-/** A coach invites a family to a slot (Q10). newAthlete: the coach saw that a member may be the same athlete. */
+/** A coach invites a family to a slot (Q10). newAthlete: the coach saw that a member may be the same athlete. wrongLevel: that the athlete fits none of the session's levels. */
 export const evaluationInvitationSchema = family.extend({
+  relation: z.enum(["parent", "self"], "Choose who gets the invitation"),
   payment: z.enum(["link", "waived"], "Choose what the family pays"),
   newAthlete: z.boolean().optional(),
+  wrongLevel: z.boolean().optional(),
 }).strict()
   .refine(...parentNamed("parentFirstName", "Enter the parent's first name"))
   .refine(...parentNamed("parentLastName", "Enter the parent's last name"))
@@ -111,6 +113,10 @@ export const evaluationCompleteSchema = z.object({
   accept: z.array(z.enum(bookingOverrideEnum)).optional(),
 }).strict();
 export type EvaluationCompleteInput = z.infer<typeof evaluationCompleteSchema>;
+
+/** The coach books after parental consent */
+export const evaluationBookSchema = evaluationCompleteSchema.pick({ accept: true });
+export type EvaluationBookInput = z.infer<typeof evaluationBookSchema>;
 
 /** One request, for the coaches and admins of its organization only */
 export interface CoachEvaluationRequest {

@@ -67,12 +67,12 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     locationId = location.id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const mkSession = async (name: string, over: object = {}) => (await post(`/api/organizations/${org.id}/sessions`, {
-      name: `${name} ${tag}`, focus: 'First three steps', ageGroup: 'youth', locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,
+      name: `${name} ${tag}`, focus: 'First three steps', levels: ['middle_school', 'high_school'], locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 1,
       bookingMode: 'open', hidden: false, weeks: 1, publish: true, ...over,
     }))[0];
     const youth = await mkSession('Acceleration');
-    const adult = await mkSession('Top speed', { ageGroup: 'adult', startTime: '18:30', endTime: '19:30' });
-    const placed = await mkSession('Block', { ageGroup: 'adult', bookingMode: 'coach_assigned', hidden: true, startTime: '19:30', endTime: '20:30' });
+    const adult = await mkSession('Top speed', { levels: ['adult'], startTime: '18:30', endTime: '19:30' });
+    const placed = await mkSession('Block', { levels: ['adult'], bookingMode: 'coach_assigned', hidden: true, startTime: '19:30', endTime: '20:30' });
 
     const mkAthlete = (firstName: string, birthDate: string) => post('/api/athletes', {
       firstName, lastName: `Fam${tag}`, birthDate, emails: [`${firstName.toLowerCase()}_${tag}@example.com`], status: 'active', organizationId: org.id,
@@ -95,8 +95,9 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     await pat.getByRole('link', { name: 'Book a session' }).click();
     const row = pat.getByRole('listitem').filter({ hasText: `Acceleration ${tag}` });
     await expect(row).toContainText('Open');
+    await expect(row).toContainText('Middle school, High school');
     await expect(row).not.toContainText('Track Rd');
-    await expect(pat.getByRole('listitem').filter({ hasText: `Top speed ${tag}` })).toContainText('This session is for a different age group.');
+    await expect(pat.getByRole('listitem').filter({ hasText: `Top speed ${tag}` })).toContainText('This session is for a different level.');
     await expect(pat.getByText(`Block ${tag}`)).toHaveCount(0);
     await shoot(pat, 'schedule');
     await row.getByRole('link', { name: `Acceleration ${tag}` }).click();

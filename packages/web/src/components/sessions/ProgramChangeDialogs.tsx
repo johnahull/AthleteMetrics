@@ -183,7 +183,7 @@ export function WeeklyTimeDialog({ program, time: t, ends, onClose }: { program:
               <ul className="space-y-1 text-sm">{plan.stays.map((d) => <li key={d}>{long(d)}</li>)}</ul>
             </section>
           )}
-          <NameList title="No longer booked: other age group on the new date" rows={plan.notMoved.map((a) => ({ name: a.name, note: long(a.sessionDate) }))} />
+          <NameList title="No longer booked: other level on the new date" rows={plan.notMoved.map((a) => ({ name: a.name, note: long(a.sessionDate) }))} />
           <p className="text-sm text-muted-foreground">{plan.athletes} {plan.athletes === 1 ? "athlete is" : "athletes are"} booked on these dates.{plan.athletes > 0 && ` ${EMAIL}`} This cannot be undone.</p>
           <Confirm change={change} label={ends ? "End weekly time" : "Change weekly time"} destructive={ends} onSaved={() => { toast({ title: ends ? "Weekly time ended" : "Weekly time changed" }); onClose(); }} />
         </div>

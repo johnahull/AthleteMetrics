@@ -39,6 +39,9 @@ async function setup(page: Page) {
     athletes[firstName] = (await post('/api/athletes', { firstName, lastName: `Roster${tag}`, birthDate: '1995-04-01', status: 'active', organizationId: org.id })).id;
   }
 
+  // In middle school, so not for this adult session
+  await post('/api/athletes', { firstName: 'Dee', lastName: `Roster${tag}`, birthDate: `${new Date().getFullYear() - 13}-01-01`, status: 'active', organizationId: org.id });
+
   // A zone where it is daytime, so the session does not cross midnight
   const now = new Date();
   const timeZone = ['America/Chicago', 'Asia/Tokyo', 'Europe/London'].find((zone) => { const { hour } = localTime(zone, now); return hour >= 2 && hour < 21; })!;
@@ -50,7 +53,7 @@ async function setup(page: Page) {
   const start = localTime(timeZone, new Date(now.getTime() + 20 * 60_000));
   const location = await post(`/api/organizations/${org.id}/session-locations`, { publicArea: `E2E City ${tag}`, address: '1 Track Rd', mapUrl: null });
   const [session] = await post(`/api/organizations/${org.id}/sessions`, {
-    name: `Roster ${tag}`, focus: null, ageGroup: 'adult', locationId: location.id, sessionDate: start.sessionDate, startTime: start.time,
+    name: `Roster ${tag}`, focus: null, levels: ['adult'], locationId: location.id, sessionDate: start.sessionDate, startTime: start.time,
     endTime: localTime(timeZone, new Date(now.getTime() + 80 * 60_000)).time, spots: 2, bookingMode: 'coach_assigned', hidden: true, weeks: 1, publish: true,
   });
   const restore = () => deactivateOrganization(org.id);
@@ -124,6 +127,16 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await page.getByRole('button', { name: `Remove ${name('Cleo')}` }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Remove athlete' }).click();
     await expect(row('Cleo')).toHaveCount(0);
+
+    // A child fits none of the levels: the coach confirms, and the roster shows it
+    await add('Dee');
+    await expect(page.getByRole('alert')).toContainText('The athlete fits none of the levels of this session on that date.');
+    await page.getByRole('button', { name: 'Add anyway' }).click();
+    await expect(row('Dee')).toContainText('Other level');
+    await expect(row('Dee')).toContainText('Middle school');
+    await page.getByRole('button', { name: `Remove ${name('Dee')}` }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove athlete' }).click();
+    await expect(row('Dee')).toHaveCount(0);
 
     // Another coach trains too. Without a date of birth the group is set on the profile first, by someone else
     const coach = page.getByRole('dialog').getByRole('button', { name: new RegExp(`Tess Trains${tag}`) });

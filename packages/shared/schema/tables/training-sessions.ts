@@ -19,7 +19,7 @@ import { sql, type AnyColumn } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, foreignKey } from "drizzle-orm/pg-core";
 import {
   bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
-  sessionBookingModeEnum, sessionHistoryEntityEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
+  sessionBookingModeEnum, sessionHistoryEntityEnum, sessionLevelEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
 } from "../enums";
 import { organizations, users } from "./core";
 
@@ -34,6 +34,7 @@ const updatedAt = () => instant("updated_at").defaultNow().notNull();
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 const oneOf = (column: AnyColumn, values: readonly string[]) => sql`${column} IN (${list(values)})`;
 const overridesValid = (column: AnyColumn) => sql`${column} <@ ARRAY[${list(bookingOverrideEnum)}]::text[]`;
+const levelsValid = (column: AnyColumn) => sql`cardinality(${column}) > 0 AND ${column} <@ ARRAY[${list(sessionLevelEnum)}]::text[]`;
 
 export const sessionLocations = pgTable("session_locations", {
   id: id(),
@@ -57,7 +58,8 @@ export const trainingPrograms = pgTable("training_programs", {
   organizationId: organizationId(),
   name: text("name").notNull(),
   weeks: integer("weeks").notNull(),
-  ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
+  // It takes whoever fits one of them (fitsLevels in packages/shared/session-bookings.ts)
+  levels: text("levels", { enum: sessionLevelEnum }).array().notNull(),
   shownPublicly: boolean("shown_publicly").default(false).notNull(),
   status: text("status", { enum: trainingProgramStatusEnum }).default("draft").notNull(),
   createdBy: actor("created_by"),
@@ -67,7 +69,7 @@ export const trainingPrograms = pgTable("training_programs", {
   idOrgUnique: unique("training_programs_id_org_unique").on(table.id, table.organizationId),
   orgIdx: index("training_programs_org_idx").on(table.organizationId),
   weeksPositive: check("training_programs_weeks_positive", sql`${table.weeks} > 0`),
-  ageGroupValid: check("training_programs_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
+  levelsValid: check("training_programs_levels_valid", levelsValid(table.levels)),
   statusValid: check("training_programs_status_valid", oneOf(table.status, trainingProgramStatusEnum)),
 }));
 
@@ -164,7 +166,8 @@ export const trainingSessions = pgTable("training_sessions", {
   organizationId: organizationId(),
   name: text("name").notNull(),
   focus: text("focus"),
-  ageGroup: text("age_group", { enum: sessionAgeGroupEnum }).notNull(),
+  // It takes whoever fits one of them (fitsLevels in packages/shared/session-bookings.ts)
+  levels: text("levels", { enum: sessionLevelEnum }).array().notNull(),
   locationId: varchar("location_id", { length: 36 }).notNull(),
   // Local date and times; Postgres derives the instants. The zone is copied from session_settings when the session is
   // created or its date or time is edited, so past sessions keep the zone they ran in.
@@ -204,7 +207,7 @@ export const trainingSessions = pgTable("training_sessions", {
   makeupUnique: uniqueIndex("training_sessions_makeup_uniq").on(table.makeupForSessionId),
   timeOrder: check("training_sessions_time_order", sql`${table.endTime} > ${table.startTime}`),
   spotsPositive: check("training_sessions_spots_positive", sql`${table.spots} > 0`),
-  ageGroupValid: check("training_sessions_age_group_valid", oneOf(table.ageGroup, sessionAgeGroupEnum)),
+  levelsValid: check("training_sessions_levels_valid", levelsValid(table.levels)),
   bookingModeValid: check("training_sessions_booking_mode_valid", oneOf(table.bookingMode, sessionBookingModeEnum)),
   statusValid: check("training_sessions_status_valid", oneOf(table.status, trainingSessionStatusEnum)),
   cancelledAtSet: check("training_sessions_cancelled_at", sql`(${table.status} = 'cancelled') = (${table.cancelledAt} IS NOT NULL)`),

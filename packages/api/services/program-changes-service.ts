@@ -11,12 +11,12 @@ import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, notExists, or, sql } f
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { programEnrollments, sessionBookings, sessionSeries, sessionStandingSpots, trainingSessions, userOrganizations, users } from "@shared/schema";
-import { isAdultOn, todayIn } from "@shared/session-athletes";
+import { todayIn } from "@shared/session-athletes";
 import { addDays, mondayOf } from "@shared/training-sessions";
 import {
   dateInWeek, timesOverlap, type MakeupInput, type MakeupPlan, type TimesChangeInput, type TimesPlan, type TimesPreviewInput, type WeeklyTimeChangeInput, type WeeklyTimeChangePlan,
 } from "@shared/training-programs";
-import { activeBookings, bookAthlete, closeSpots, endBookings, endEnrollment, lockMember } from "./session-booking-service";
+import { activeBookings, bookAthlete, closeSpots, endBookings, endEnrollment, lockMember, losesLevel } from "./session-booking-service";
 import { notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 import {
@@ -137,7 +137,7 @@ async function planTimes(tx: Transaction, programId: string, enrollmentId: strin
   };
   const all = dates.all.map((d) => {
     const last = own.filter((b) => b.sessionId === dates.sessionIds.get(d.key)).pop();
-    return (d.status === "book" || d.status === "full") && (last?.endReason === "cancelled_by_family" || last?.endReason === "removed_by_coach") ? { ...d, status: last.endReason } : d;
+    return (d.status === "book" || d.status === "full") && (last?.endReason === "cancelled_by_family" || last?.endReason === "removed_by_coach") ? { ...d, status: last.endReason, wrongLevel: undefined } : d;
   });
   const chosen = all.filter((d) => isChosen(d.weeklyTimeId));
   const keptWeeks = new Set([
@@ -202,7 +202,7 @@ export const addMakeup = (programId: string, actorId: string, { planId, ...input
 
   const values = { ...place, name: source.name, focus: source.focus, timeZone: await organizationTimeZone(tx, organizationId), programId, makeupForSessionId: sessionId, status: "published" as const };
   const [session] = await tx.insert(trainingSessions).values({
-    ...values, organizationId, ageGroup: program.ageGroup, bookingMode: "coach_assigned", hidden: !program.shownPublicly, createdBy: actorId,
+    ...values, organizationId, levels: program.levels, bookingMode: "coach_assigned", hidden: !program.shownPublicly, createdBy: actorId,
   }).returning();
   refuseBadTimes(session);
   if (session.startsAt <= new Date()) throw new SessionRuleError(400, "That time has already started. Choose a later date or time.");
@@ -224,7 +224,7 @@ export const addMakeup = (programId: string, actorId: string, { planId, ...input
       const enrollment = running.find((e) => e.id === enrollmentId) ?? covering(source.sessionDate) ?? covering(session.sessionDate);
       if (!enrollment) throw new SessionRuleError(409, "Not enrolled in the program on that date.");
       const booking = await bookAthlete(tx, {
-        sessionId: session.id, athleteId, actor: { type: "coach", id: actorId }, enrollmentId: enrollment.id, accept: ["over_capacity", "paused", "no_parent_email"],
+        sessionId: session.id, athleteId, actor: { type: "coach", id: actorId }, enrollmentId: enrollment.id, accept: ["over_capacity", "wrong_level", "paused", "no_parent_email"], // the plan names them
       });
       bookings.push(booking);
       placed.push({ name, warnings: booking.overrides });
@@ -245,7 +245,7 @@ export const addMakeup = (programId: string, actorId: string, { planId, ...input
  */
 export const changeWeeklyTime = (programId: string, weeklyTimeId: string, actorId: string, { planId, fromWeek, weeklyTime }: WeeklyTimeChangeInput): Promise<WeeklyTimeChangePlan> =>
   confirmed(planId, [programId, weeklyTimeId, fromWeek, weeklyTime], async (tx) => {
-    const { organizationId, ageGroup } = await lockProgram(tx, programId);
+    const { organizationId, levels } = await lockProgram(tx, programId);
     const times = await weeklyTimesOf(tx, [programId]);
     const picked = times.find((t) => t.id === weeklyTimeId);
     if (!picked) throw notFound();
@@ -324,11 +324,11 @@ export const changeWeeklyTime = (programId: string, weeklyTimeId: string, actorI
       if (startsWithin12Hours(s.startsAt) || startsWithin12Hours(after.startsAt)) booked.filter((b) => b.sessionId === s.id).forEach((b) => urgent.add(b.id));
     }
 
-    // B2: a new date can be on the other side of an 18th birthday.
-    // shortcut: a date that was skipped for that reason is not added when it would now fit; the coach can add the athlete on its roster
+    // B2: a new date can be on the other side of a birthday
     const wrong = booked.flatMap((b) => {
+      const from = sessions.find((s) => s.id === b.sessionId)!;
       const to = moved.find((s) => s.id === b.sessionId);
-      return to && isAdultOn(b, to.sessionDate) !== (ageGroup === "adult") ? [{ bookingId: b.bookingId, name: b.name, sessionDate: to.sessionDate }] : [];
+      return to && losesLevel(b, { sessionDate: from.sessionDate, levels }, { sessionDate: to.sessionDate, levels }) ? [{ bookingId: b.bookingId, name: b.name, sessionDate: to.sessionDate }] : [];
     });
     if (wrong.length > 0) ended.push(...await endBookings(tx, inArray(sessionBookings.id, wrong.map((w) => w.bookingId)), "times_changed", { type: "coach", id: actorId }));
 

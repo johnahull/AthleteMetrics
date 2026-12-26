@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { zoneName } from "@/lib/session-format";
 import { useCreateProgram, useUpdateProgram } from "@/lib/training-programs-api";
 import { useSessionLocations, useSessionWeek } from "@/lib/training-sessions-api";
-import { DayField, InputField, PlaceFields, RadioField } from "./form-fields";
+import { DayField, InputField, LevelsField, PlaceFields } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
 
 type FormInput = z.input<typeof programFormSchema>;
@@ -35,10 +35,10 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
     resolver: zodResolver(fixed ? programFormSchema.extend({ weeklyTimes: z.any() }) : programFormSchema),
     defaultValues: program
       ? {
-          name: program.name, weeks: program.weeks, ageGroup: program.ageGroup, shownPublicly: program.shownPublicly,
+          name: program.name, weeks: program.weeks, levels: program.levels, shownPublicly: program.shownPublicly,
           weeklyTimes: program.weeklyTimes.map(({ dayOfWeek, startTime, endTime, spots, location }) => ({ dayOfWeek, startTime, endTime, spots, locationId: location.id })),
         }
-      // No default for youth or adult: a wrong one would put children and adults together
+      // No default for the levels, see LevelsField
       : { name: "", shownPublicly: false, weeklyTimes: [{ startTime: "", endTime: "", locationId: "" }] },
   });
   const { control } = form;
@@ -68,12 +68,9 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
       <form onSubmit={submit(false)} noValidate>
         <fieldset disabled={pending} className="min-w-0 space-y-6">
           <InputField control={control} name="name" label="Name" maxLength={SESSION_NAME_MAX} description="Every date gets this name. It can be public: leave out school and team names." />
-          {fixed && <Alert><AlertDescription>An athlete was enrolled, so the length and youth or adult cannot change. Change a weekly time on the program page.</AlertDescription></Alert>}
+          {fixed && <Alert><AlertDescription>An athlete was enrolled, so the length and the levels cannot change. Change a weekly time on the program page.</AlertDescription></Alert>}
           <InputField control={control} name="weeks" label="Length in weeks" type="number" min={1} max={SESSION_WEEKS_MAX} disabled={fixed} description="Each athlete gets the full length from their own start date." />
-          <RadioField
-            control={control} name="ageGroup" label="Youth or adult"
-            options={[{ value: "youth", label: "Youth (under 18)", disabled: fixed }, { value: "adult", label: "Adult (18 and over)", disabled: fixed }]}
-          />
+          <LevelsField control={control} name="levels" disabled={fixed} />
 
           {!fixed && <section aria-labelledby="weekly-times" className="space-y-4">
             <h2 id="weekly-times" className="text-base font-semibold">Weekly times</h2>

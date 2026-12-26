@@ -58,7 +58,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     locationId = location.id;
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const [session] = await post(`/api/organizations/${org.id}/sessions`, {
-      name: `Speed ${tag}`, focus: null, ageGroup: 'adult', locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 4,
+      name: `Speed ${tag}`, focus: null, levels: ['adult'], locationId, sessionDate, startTime: '17:00', endTime: '18:15', spots: 4,
       bookingMode: 'coach_assigned', hidden: true, weeks: 1, publish: true,
     });
     const names = ['Ana', 'Ben'];

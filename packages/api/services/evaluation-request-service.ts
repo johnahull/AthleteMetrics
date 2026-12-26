@@ -12,6 +12,7 @@ import { db } from "../db";
 import { evaluationRefundChecks, evaluationRequests, organizations, parentalConsents, sessionSettings, trainingSessions, users } from "@shared/schema";
 import { EVALUATION_CONFIRM_HOURS, EVALUATION_INVITE_HOURS, EVALUATION_MAX_LIVE, EVALUATION_MAX_UNCONFIRMED, EVALUATION_REFUND_DAYS, type EvaluationRequestInput, type EvaluationRequestLinkView } from "@shared/evaluation-requests";
 import { isAdultOn } from "@shared/session-athletes";
+import { fitsLevels } from "@shared/session-bookings";
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { emailService, type SessionEmailContent } from "./email-service";
@@ -106,6 +107,8 @@ const canBeRequested = async (tx: Transaction | typeof db, session: SessionRow, 
 
 export const isAdult = (birthDate: string, session: SessionRow) => isAdultOn({ birthDate, coachSetGroup: null }, session.sessionDate);
 
+export const fitsByAge = (birthDate: string, session: SessionRow) => fitsLevels({ birthDate, coachSetGroup: null }, session);
+
 /** pat+1@ and pat+2@ reach one mailbox, so they share the limit */
 export const mailbox = (address: string | typeof evaluationRequests.contactEmail) => sql`regexp_replace(${address}, '[+][^@]*@', '@')`;
 
@@ -130,7 +133,7 @@ export async function submitRequest({ relation, ...input }: EvaluationRequestInp
     const adult = isAdult(input.birthDate, session);
     if (relation === "self" && !adult) throw new SessionRuleError(400, "An athlete under 18 needs a parent or guardian to send the request.", "needs_parent");
     if (relation === "parent" && adult) throw new SessionRuleError(400, "An athlete who is 18 or over sends their own request.", "not_a_minor");
-    if (adult !== (session.ageGroup === "adult")) throw new SessionRuleError(400, "This session is for a different age group.", "wrong_age_group");
+    if (!fitsByAge(input.birthDate, session)) throw new SessionRuleError(400, "This session is for a different level.", "wrong_level");
 
     if (slot.asksInjury && !input.injuryAnswer) throw new SessionRuleError(400, "Answer the question about injuries. If you do not see it, reload the page.", "needs_injury_answer");
     const injuryAnswer = slot.asksInjury ? input.injuryAnswer : null;
@@ -190,7 +193,7 @@ type LinkedRequest = Awaited<ReturnType<typeof requestOf>>;
 
 /** The coach may have booked someone or changed the session since the request */
 async function requireAvailable(tx: Transaction | typeof db, { request, session, publicPageEnabled }: LinkedRequest) {
-  if (!(await canBeRequested(tx, session, publicPageEnabled)) || isAdult(request.birthDate, session) !== (session.ageGroup === "adult")) throw unavailable();
+  if (!(await canBeRequested(tx, session, publicPageEnabled)) || !fitsByAge(request.birthDate, session)) throw unavailable();
 }
 
 const linkView = ({ session, organization, message, url }: LinkedRequest, confirmed: boolean): EvaluationRequestLinkView =>

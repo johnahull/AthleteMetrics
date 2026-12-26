@@ -16,7 +16,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiClient, type ApiError } from "@/lib/api";
 import { usePublicSchedule } from "@/lib/public-schedule-api";
-import { clock, day, zoneNote } from "@/lib/session-format";
+import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
 
 type FormInput = z.input<typeof evaluationRequestSchema>;
 
@@ -97,7 +97,7 @@ const Slot = ({ session: s }: { session: PublicScheduleSession }) => (
   <div>
     <p className="break-words font-medium">{s.name}</p>
     <p>{day(s.sessionDate, "EEEE, MMMM d")}, {clock(s.startTime)} – {clock(s.endTime)}{zoneNote(s.timeZone)}</p>
-    <p className="break-words text-sm text-muted-foreground">{s.area}</p>
+    <p className="break-words text-sm text-muted-foreground">{levelsText(s.levels)} · {s.area}</p>
   </div>
 );
 

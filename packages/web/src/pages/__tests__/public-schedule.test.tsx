@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const session = (over: Partial<PublicScheduleSession> = {}): PublicScheduleSession => ({
-  id: "s1", name: "Acceleration", focus: "First steps", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", area: "Austin", availability: "open", ...over,
+  id: "s1", name: "Acceleration", focus: "First steps", levels: ["high_school", "adult"], sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", area: "Austin", availability: "open", ...over,
 });
 const ORG = {
   name: "Big Org", logoUrl: "https://example.com/logo.png", introSentence: "Speed for field athletes.", websiteUrl: "https://example.com", contactNumber: "512-555-0100",

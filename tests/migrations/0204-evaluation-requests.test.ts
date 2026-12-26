@@ -43,8 +43,8 @@ describe.skipIf(!isDisposableTestDb)('Migration 0204: against a disposable DB (r
       const org = crypto.randomUUID();
       await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0204 ${org}`})`;
       const [place] = await tx`INSERT INTO session_locations (organization_id, public_area, address) VALUES (${org}, 'Austin', 'x') RETURNING id`;
-      await tx`INSERT INTO training_sessions (organization_id, name, age_group, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode)
-        VALUES (${org}, 'Evaluation', 'youth', ${place.id}, '2027-01-05', '17:00', '18:05', 'America/Chicago', 1, 'request')`;
+      await tx`INSERT INTO training_sessions (organization_id, name, levels, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode)
+        VALUES (${org}, 'Evaluation', ARRAY['high_school'], ${place.id}, '2027-01-05', '17:00', '18:05', 'America/Chicago', 1, 'request')`;
 
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
