@@ -21,6 +21,7 @@ export class SessionRuleError extends Error {
   }
 }
 export const notFound = () => new SessionRuleError(404, "Not found");
+export const dateText = (date: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));
 export const sessionCancelled = () => new SessionRuleError(409, "This session is cancelled.");
 
 type HistoryEntry = Omit<typeof sessionHistory.$inferInsert, "actorType"> & Partial<Pick<typeof sessionHistory.$inferInsert, "actorType">>;

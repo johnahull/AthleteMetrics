@@ -16,7 +16,7 @@ import { EVALUATION_INVITE_HOURS, EVALUATION_MAX_INVITED, EVALUATION_MAX_LIVE, t
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { complete, findMatches, invitationEnds, recordAnswer, sendApprovedEmail, takePlace, tellNewAthlete, type Client, type RequestRow } from "./evaluation-approval-service";
-import { footer, isAdult, lockLimits, mailbox, openInvitation, sameAthlete, sameAthleteAndSession, send, sendDeclinedEmails, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
+import { footer, isAdult, lockLimits, mailbox, openInvitation, sameAthlete, sameAthleteAndSession, send, sendDeclinedEmails, type DeclinedRequests, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
 import { isSessionFull, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
 
@@ -206,10 +206,10 @@ async function tellFamily(completed: Awaited<ReturnType<typeof complete>>, actor
 
 /** After the commit. Never throws: the change is saved, and the coach sees it in the list. */
 async function tellOthers(row: Invitation, { held, declined, completed }: {
-  held: RequestRow & { holdUntil: Date }; declined: Parameters<typeof sendDeclinedEmails>[1]; completed: object | null;
+  held: RequestRow & { holdUntil: Date }; declined: DeclinedRequests["declined"]; completed: object | null;
 }, emailed: boolean | undefined): Promise<void> {
   if (!completed) await sendApprovedEmail(held, row.session);
-  await sendDeclinedEmails(row.session.id, declined);
+  await sendDeclinedEmails([{ sessionId: row.session.id, declined }]);
   const { status, payment } = row.request;
   const next = status === "booked" ? `The evaluation is booked.${emailed ? "" : " The email to set up the account could not be sent, so contact the family. An organization admin can send it again on the organization page after 7 days."}`
     : status === "awaiting_consent" ? (emailed ? "Book the evaluation once the parent has given consent." : "The email that asks for parental consent could not be sent. Send it again from the request.")

@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { programFormSchema, type ProgramFormInput, type ProgramView } from "@shared/training-programs";
-import { SESSION_NAME_MAX, SESSION_WEEKS_MAX } from "@shared/training-sessions";
+import { PROGRAM_WEEKS_MAX, programFormSchema, type ProgramFormInput, type ProgramView } from "@shared/training-programs";
+import { SESSION_NAME_MAX } from "@shared/training-sessions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -62,7 +62,7 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
         <fieldset disabled={pending} className="min-w-0 space-y-6">
           <InputField control={control} name="name" label="Name" maxLength={SESSION_NAME_MAX} description="Every date gets this name. It can be public: leave out school and team names." />
           {fixed && <Alert><AlertDescription>An athlete was enrolled, so the length and youth or adult cannot change. Change a weekly time on the program page.</AlertDescription></Alert>}
-          <InputField control={control} name="weeks" label="Length in weeks" type="number" min={1} max={SESSION_WEEKS_MAX} disabled={fixed} description="Each athlete gets the full length from their own start date." />
+          <InputField control={control} name="weeks" label="Length in weeks" type="number" min={1} max={PROGRAM_WEEKS_MAX} disabled={fixed} description="Each athlete gets the full length from their own start date." />
           <RadioField
             control={control} name="ageGroup" label="Youth or adult"
             options={[{ value: "youth", label: "Youth (under 18)", disabled: fixed }, { value: "adult", label: "Adult (18 and over)", disabled: fixed }]}

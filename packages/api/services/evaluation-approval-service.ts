@@ -151,7 +151,7 @@ export async function approveRequest(id: string, actorId: string): Promise<void>
     const { session, request } = await lockRequest(tx, id, "requested");
     return { session, ...(await takePlace(tx, session, request, actorId)) };
   });
-  void sendApprovedEmail(request, session).then(() => sendDeclinedEmails(session.id, declined));
+  void sendApprovedEmail(request, session).then(() => sendDeclinedEmails([{ sessionId: session.id, declined }]));
 }
 
 /** The caller holds the session and the request. An invitation is confirmed here too: the family accepted it. */
@@ -204,7 +204,7 @@ export async function declineRequest(id: string, actorId: string): Promise<void>
     await recordAnswer(tx, session, id, "request_declined", actorId);
     return { sessionId: session.id, declined: await decline(tx, eq(evaluationRequests.id, id)) };
   });
-  void sendDeclinedEmails(sessionId, declined);
+  void sendDeclinedEmails([{ sessionId, declined }]);
 }
 
 // Mark paid, and book after consent

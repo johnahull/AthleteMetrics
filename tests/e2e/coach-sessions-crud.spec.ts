@@ -5,8 +5,8 @@ import { createOwnOrganization, deactivateOrganization } from './helpers/organiz
 /**
  * COACH SESSIONS E2E Tests (AM-FEAT-038)
  *
- * An org admin adds a location, saves a draft, publishes it, makes weekly copies, moves one date, cancels one and
- * deletes the rest. The sessions are next year in July, away from real ones. The default E2E user must be a
+ * An org admin adds a location, saves a draft, publishes and deletes it, then makes a repeat on two weekdays without
+ * one date, moves this and later dates, cancels several and adds some. The sessions are next year in July, away from real ones. The default E2E user must be a
  * site admin, and DATABASE_URL the database the app under test uses. Run locally until the E2E suite is green (#490).
  */
 
@@ -24,7 +24,7 @@ const day = (days = 0) => {
 };
 const sessionsIn = (page: Page) => page.getByRole('listitem').filter({ hasText: NAME });
 const act = async (page: Page, action: string) => {
-  await sessionsIn(page).getByRole('button', { name: `Actions for ${NAME}` }).click();
+  await sessionsIn(page).first().getByRole('button', { name: `Actions for ${NAME}` }).click();
   await page.getByRole('menuitem', { name: action }).click();
 };
 
@@ -76,7 +76,7 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByRole('dialog').getByRole('button', { name: 'Delete session' }).click();
     await expect(sessionsIn(page)).toHaveCount(0);
 
-    // Weekly copies, then move one of them
+    // A repeat on Tuesday and Saturday, without the second Tuesday
     await page.getByRole('link', { name: 'New session' }).click();
     await page.getByLabel('Name').fill(NAME);
     await page.getByRole('radio', { name: 'Adult' }).click();
@@ -86,21 +86,45 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByLabel('Start time').fill('06:00');
     await page.getByLabel('End time').fill('07:00');
     await page.getByLabel('Spots').fill('4');
-    await page.getByLabel('Number of weeks').fill('3');
-    await page.getByRole('button', { name: 'Publish 3 sessions' }).click();
-    await expect(sessionsIn(page)).toHaveCount(1);
-    await page.getByRole('button', { name: 'Next week' }).click();
-    await expect(page).toHaveURL(new RegExp(`week=${day(6)}`));
-    await expect(sessionsIn(page)).toHaveCount(1);
+    await page.getByRole('switch', { name: /^Repeat/ }).click();
+    await page.getByRole('button', { name: 'Add weekly time' }).click();
+    const saturday = page.getByRole('group', { name: 'Weekly time 2' });
+    await saturday.getByRole('combobox', { name: 'Day' }).click();
+    await page.getByRole('option', { name: 'Saturday' }).click();
+    await saturday.getByLabel('Start time').fill('09:00');
+    await saturday.getByLabel('End time').fill('10:00');
+    await page.getByLabel('Number of sessions', { exact: true }).fill('6');
+    await page.getByRole('checkbox').nth(2).click();
+    await page.getByRole('button', { name: 'Publish 5 sessions' }).click();
+    await expect(sessionsIn(page)).toHaveCount(2);
+    await expect(sessionsIn(page).first()).toContainText('Repeats');
+
+    // This and later Tuesdays move to Wednesday; Saturday stays
     await act(page, 'Edit');
-    await page.getByLabel('Date').fill(day(8));
+    await page.getByLabel('Date').fill(day(1));
     await page.getByRole('button', { name: 'Save changes' }).click();
+    await page.getByRole('radio', { name: 'This and later dates' }).click();
+    await page.getByRole('button', { name: 'Check' }).click();
+    await expect(page.getByRole('heading', { name: 'Dates that change (2)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Change 2 sessions' }).click();
+    await expect(page.getByRole('heading', { level: 2, name: /^Wednesday/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: /^Saturday/ })).toBeVisible();
+
+    // The second week had only its Saturday; the third has both
+    await page.goto(`${BASE_URL}/sessions?week=${day(14)}`);
     await expect(page.getByRole('heading', { level: 2, name: /^Wednesday/ })).toBeVisible();
 
-    // Cancelled stays in the list
-    await act(page, 'Cancel session');
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel session' }).click();
-    await expect(sessionsIn(page)).toContainText('Cancelled');
+    // Cancelled dates stay in the list
+    await act(page, 'Cancel several dates');
+    await page.getByRole('button', { name: 'This and later dates' }).click();
+    await page.getByRole('button', { name: 'Cancel 2 sessions' }).click();
+    await expect(sessionsIn(page).filter({ hasText: 'Cancelled' })).toHaveCount(2);
+
+    // Four more weeks
+    await act(page, 'Add more dates');
+    await page.getByRole('button', { name: 'Publish 8 sessions' }).click();
+    await page.goto(`${BASE_URL}/sessions?week=${day(21)}`);
+    await expect(sessionsIn(page)).toHaveCount(2);
   } finally {
     await deactivateOrganization(org.id);
   }

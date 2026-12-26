@@ -17,10 +17,10 @@ import {
   dateInWeek, timesOverlap, type MakeupInput, type MakeupPlan, type TimesChangeInput, type TimesPlan, type TimesPreviewInput, type WeeklyTimeChangeInput, type WeeklyTimeChangePlan,
 } from "@shared/training-programs";
 import { activeBookings, bookAthlete, closeSpots, endBookings, endEnrollment, lockAthletesOf, lockMember } from "./session-booking-service";
-import { confirmed, notFound, planChanged, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { confirmed, dateText, notFound, planChanged, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 import {
-  addSpots, bookDates, chosenGroups, dateText, describePlan, lastDay, lockProgram, programDates, resolveDates, weeklyTimesOf, withNewPause,
+  addSpots, bookDates, chosenGroups, describePlan, lastDay, lockProgram, programDates, resolveDates, weeklyTimesOf, withNewPause,
 } from "./training-program-service";
 import { cancelLocked, changes, hhmm, organizationTimeZone, placeOrTimeChanged, refuseBadTimes, requireUsableLocation, savedAt } from "./training-session-service";
 

@@ -23,7 +23,7 @@ import {
 } from "@shared/training-programs";
 import { waiversOnFile } from "./session-athlete-service";
 import { adoptBookings, bookAthlete, COACH_BLOCKED, lockMember } from "./session-booking-service";
-import { notFound, planChanged, planIdOf, record, SessionRuleError, type Transaction } from "./session-changes";
+import { dateText, notFound, planChanged, planIdOf, record, SessionRuleError, type Transaction } from "./session-changes";
 import { queueFamilyEmails } from "./session-email-service";
 import { changes, hhmm, locationView, organizationTimeZone, refuseBadTimes, requireUsableLocation, saveSession } from "./training-session-service";
 
@@ -228,7 +228,6 @@ export async function deleteProgram(id: string, actorId: string): Promise<void> 
 // Enrollment
 
 const dateKey = (weeklyTimeId: string, week: string) => `${weeklyTimeId}:${week}`;
-export const dateText = (date: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));
 const overlaps = (startDate: string, endDate: string) =>
   sql`daterange(${programEnrollments.startDate}, ${lastDay}) && daterange(${startDate}::date, ${endDate}::date)`;
 

@@ -3,7 +3,7 @@ import { addDays, sessionCreateSchema, sessionLocationSchema, sessionUpdateSchem
 
 const valid = {
   name: " Acceleration ", focus: "", ageGroup: "youth", locationId: "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e", sessionDate: "2027-03-14",
-  startTime: "17:00", endTime: "18:00", spots: 6, bookingMode: "open", hidden: false, publish: true, weeks: 8,
+  startTime: "17:00", endTime: "18:00", spots: 6, bookingMode: "open", hidden: false, publish: true,
 };
 const problems = (over: Record<string, unknown>) => {
   const result = sessionCreateSchema.safeParse({ ...valid, ...over });
@@ -30,8 +30,7 @@ describe("session input", () => {
     [{ spots: 1.5 }, "spots"],
     [{ spots: 501 }, "spots"],
     [{ hidden: true }, "hidden"],
-    [{ weeks: 0 }, "weeks"],
-    [{ weeks: 53 }, "weeks"],
+    [{ weeks: 8 }, ""],
     [{ status: "cancelled" }, ""],
   ])("refuses %o", (over, path) => {
     expect(problems(over)).toContain(path);
@@ -46,11 +45,9 @@ describe("session input", () => {
     expect(problems({ hidden: true, bookingMode: "request" })).toContain("hidden");
   });
 
-  it("an edit takes no weekly copies and needs the time of the last save", () => {
-    const { weeks, ...edit } = valid;
-    expect(sessionUpdateSchema.safeParse({ ...edit, updatedAt: "2027-01-01T00:00:00.000Z" }).success).toBe(true);
-    expect(sessionUpdateSchema.safeParse(edit).success).toBe(false);
-    expect(sessionUpdateSchema.safeParse({ ...valid, updatedAt: "2027-01-01T00:00:00.000Z" }).success).toBe(false);
+  it("an edit needs the time of the last save", () => {
+    expect(sessionUpdateSchema.safeParse({ ...valid, updatedAt: "2027-01-01T00:00:00.000Z" }).success).toBe(true);
+    expect(sessionUpdateSchema.safeParse(valid).success).toBe(false);
   });
 
   it("a location needs an area and an address", () => {

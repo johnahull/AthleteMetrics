@@ -1,28 +1,30 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import { MoreVertical } from "lucide-react";
-import { SESSION_CANCEL_NOTE_MAX, type CoachSessionView } from "@shared/training-sessions";
+import type { CoachSessionView } from "@shared/training-sessions";
 import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { day } from "@/lib/session-format";
 import { useCancelSession, useDeleteSession } from "@/lib/training-sessions-api";
+import { CancelNote } from "./change-dialog";
+import { AddDatesDialog, CancelDatesDialog } from "./RepeatDialogs";
 
-/** Edit, cancel or delete one session (M5, M6). Shows nothing when none is possible. */
+/** Edit, cancel or delete one session (M5, M6), cancel several dates of its repeat or add some. Shows nothing when none is possible. */
 export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSessionView; onDeleted?: () => void }) {
   const { toast } = useToast();
   const cancel = useCancelSession();
   const remove = useDeleteSession();
   const { confirm, ConfirmationComponent } = useConfirmation();
   const [cancelling, setCancelling] = useState(false);
+  const [open, setOpen] = useState<"cancel" | "add" | null>(null);
   const [note, setNote] = useState("");
   const canChange = s.status !== "cancelled" && !s.ended;
   const canDelete = !s.everBooked && !s.programId;
-  if (!canChange && !canDelete) return null;
+  const canAdd = !s.programId && (canChange || !!s.repeatId);
+  if (!canChange && !canDelete && !canAdd) return null;
 
   const run = (action: Promise<unknown>, done: string, failed: string) =>
     action.then(() => { toast({ title: done }); return true; }, (err: Error) => { toast({ title: failed, description: err.message, variant: "destructive" }); return false; });
@@ -51,23 +53,21 @@ export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSe
         <DropdownMenuContent align="end">
           {canChange && <DropdownMenuItem asChild><Link href={`/sessions/${s.id}/edit`}>Edit</Link></DropdownMenuItem>}
           {canChange && <DropdownMenuItem onSelect={() => { setNote(""); setCancelling(true); }}>Cancel session</DropdownMenuItem>}
+          {canChange && s.repeatId && <DropdownMenuItem onSelect={() => setOpen("cancel")}>Cancel several dates</DropdownMenuItem>}
+          {canAdd && <DropdownMenuItem onSelect={() => setOpen("add")}>Add more dates</DropdownMenuItem>}
           {canDelete && <DropdownMenuItem onSelect={askDelete}>Delete session</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
       {ConfirmationComponent}
+      {open === "cancel" && <CancelDatesDialog session={s} onClose={() => setOpen(null)} />}
+      {open === "add" && <AddDatesDialog session={s} onClose={() => setOpen(null)} />}
       <Dialog open={cancelling} onOpenChange={setCancelling}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Cancel {s.name} on {day(s.sessionDate, "EEEE, MMMM d")}?</DialogTitle>
             <DialogDescription>{booked}{requested}The session stays in the list as cancelled. This cannot be undone.</DialogDescription>
           </DialogHeader>
-          {emailed && (
-            <div className="space-y-2">
-              <Label htmlFor="cancel-note">Line for the email (optional)</Label>
-              <Input id="cancel-note" value={note} maxLength={SESSION_CANCEL_NOTE_MAX} onChange={(e) => setNote(e.target.value)} aria-describedby="cancel-note-help" autoComplete="off" />
-              <p id="cancel-note-help" className="text-sm text-muted-foreground">Logistics only, such as the reason. Every family reads it: no names and nothing about health.</p>
-            </div>
-          )}
+          {emailed && <CancelNote note={note} onChange={setNote} />}
           <DialogFooter>
             <Button variant="outline" onClick={() => setCancelling(false)}>Keep session</Button>
             <Button variant="destructive" onClick={confirmCancel}>Cancel session</Button>

@@ -31,7 +31,7 @@ import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
 import { firstVerifiedAddress } from "./verified-address";
 
-type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "cancelled" | "removed" | "cancelled_by_link" | "reminder";
+type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "repeat_changed" | "cancelled" | "removed" | "cancelled_by_link" | "reminder";
 type Recipient = "parent" | "athlete" | "coach";
 /** What a change replaced; the instants are left out when only the address or map link of a location changed */
 interface Earlier { startsAt?: string; endsAt?: string; address: string | null; mapUrl: string | null }
@@ -221,7 +221,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
   const items = bookings.filter(({ status, session: s, address, mapUrl }) => {
     const booked = status === "active" && s.status === "published";
-    if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
+    if (["booked", "enrolled", "times_changed", "repeat_changed"].includes(mail.kind)) return booked && s.startsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address || earlier.mapUrl !== mapUrl);
     if (mail.kind === "reminder") return booked && s.sessionDate === addDays(localParts(now, s.timeZone).date, 1);
     return !bookedAgain.has(s.id);
@@ -255,7 +255,18 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const otherSessions = sessionsEnabled ? [{ label: "See other sessions", url: `${appUrl()}/my-sessions/schedule` }] : [];
 
   switch (mail.kind) {
+    case "repeat_changed": // M3: the dates of a repeat that moved or were published
+      return {
+        subject: subject("Changed"),
+        lines: [
+          `${parent ? "Your athlete's" : "Your"} dates of ${session.name} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below, at the times and places shown.`,
+          ...(await waiverLines()), ...(await datesWithLinks()), footer,
+        ],
+      };
     case "booked":
+      if (items.length > 1) {
+        return { subject: subject("Booked"), lines: [`${parent ? "Your athlete is" : "You are"} booked for ${session.name}:`, ...(await waiverLines()), ...(await datesWithLinks()), footer] };
+      }
       return {
         subject: subject("Booked"),
         lines: [
