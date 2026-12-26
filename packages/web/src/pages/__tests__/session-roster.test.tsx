@@ -13,7 +13,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, flags: [], canMarkWaiver: true, ...over });
+const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, levels: ["high_school"], flags: [], canMarkWaiver: true, ...over });
 const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
   session: coachSession({ bookedCount: 1, ...session }),
   checkInOpensAt: "2027-01-05T22:00:00.000Z", checkInOpen: true, waiverRequired: true, waiverVersion: 2, attendanceDoneAt: null, athletes: [athlete()], ...over,
@@ -71,11 +71,11 @@ describe("Session roster", () => {
   it("shows when and where, the counts, and every flag as words", async () => {
     renderPage(roster({
       athletes: [
-        athlete({ flags: ["no_waiver", "paused", "no_emergency_contact", "wrong_age_group"] }),
+        athlete({ flags: ["no_waiver", "paused", "no_emergency_contact", "wrong_level"] }),
         athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", checkedInAt: "2027-01-05T22:50:00.000Z" }),
       ],
     }, { bookedCount: 2, missingWaivers: 1 }));
-    for (const label of ["No waiver", "Paused", "No emergency contact", "Wrong age group"]) expect(within(await row("Ana Lee")).getByText(label)).toBeInTheDocument();
+    for (const label of ["No waiver", "Paused", "No emergency contact", "Other level"]) expect(within(await row("Ana Lee")).getByText(label)).toBeInTheDocument();
     expect(await row("Ben Ray")).toHaveTextContent("Checked in 4:50 PM"); // in the session's time zone
     const page = document.body;
     expect(page).toHaveTextContent("Tuesday, January 5");
@@ -286,6 +286,7 @@ describe("Session roster", () => {
     const fill = async () => {
       await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
       const dialog = within(screen.getByRole("dialog"));
+      await userEvent.click(dialog.getByRole("radio", { name: /parent or guardian/ }));
       for (const [label, value] of [["Parent's first name", "Pat"], ["Parent's last name", "Lee"], ["Parent's email", "pat@example.com"], ["Athlete's first name", "Sam"], ["Athlete's last name", "Lee"]]) {
         await userEvent.type(dialog.getByLabelText(label), value);
       }
@@ -310,7 +311,7 @@ describe("Session roster", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
       for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
       await userEvent.click(screen.getByRole("button", { name: "Send invitation" }));
-      expect(await screen.findByText("Enter the parent's first name")).toBeInTheDocument();
+      expect(await screen.findByText("Choose who gets the invitation")).toBeInTheDocument();
       expect(screen.getByText("Choose what the family pays")).toBeInTheDocument();
       expect(api.post).not.toHaveBeenCalled();
     });
@@ -332,8 +333,21 @@ describe("Session roster", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("asks who gets it when both are possible, and before it invites an athlete of another level", async () => {
+      api.post.mockRejectedValueOnce(Object.assign(new Error("The athlete fits none of the levels."), { details: { code: "wrong_level" } }))
+        .mockRejectedValueOnce(Object.assign(new Error("A member may be the same athlete."), { details: { code: "maybe_member", matches: ["Samuel Lee"] } }));
+      renderPage(slot());
+      const dialog = await fill();
+      await userEvent.click(dialog.getByRole("radio", { name: /Nothing/ }));
+      await userEvent.click(dialog.getByRole("button", { name: "Send invitation" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("The athlete fits none of the levels.");
+      await userEvent.click(dialog.getByRole("button", { name: "Invite anyway" }));
+      await userEvent.click(await dialog.findByRole("button", { name: "Invite as a new athlete" }));
+      await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/evaluation-invitations", expect.objectContaining({ wrongLevel: true, newAthlete: true })));
+    });
+
     it("an adult session invites the athlete, without a parent", async () => {
-      renderPage(slot({ ageGroup: "adult" }));
+      renderPage(slot({ levels: ["adult"] }));
       await userEvent.click(await screen.findByRole("button", { name: "Invite a family" }));
       expect(screen.queryByLabelText("Parent's first name")).toBeNull();
       expect(screen.getByLabelText("Athlete's email")).toBeInTheDocument();

@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import type { Control, FieldPath, FieldValues } from "react-hook-form";
+import { sessionLevelEnum } from "@shared/schema/enums";
 import { SESSION_SPOTS_MAX, type SessionLocationView } from "@shared/training-sessions";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { locationName, weekday } from "@/lib/session-format";
+import { LEVEL, locationName, weekday } from "@/lib/session-format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** Fields of the session form and the program form (AM-FEAT-038) */
@@ -53,6 +55,37 @@ export function RadioField<T extends FieldValues>({ control, name, label, descri
         <FormMessage />
       </FormItem>
     )} />
+  );
+}
+
+const LEVEL_HINT = { middle_school: "14 and under", high_school: "14 to 18", adult: "18 and over" };
+
+/** Who it is for: one or more levels. The forms give no default, because a wrong one would put children and adults together. */
+export function LevelsField<T extends FieldValues>({ control, name, disabled, description }: FieldProps<T> & { disabled: boolean; description?: ReactNode }) {
+  return (
+    <FormField control={control as Control<T>} name={name} render={({ field }) => {
+      const chosen: string[] = field.value ?? [];
+      return (
+        <FormItem>
+          <FormLabel>Levels</FormLabel>
+          <FormControl>
+            <div role="group" aria-label="Levels" className="grid gap-2">
+              {sessionLevelEnum.map((level, i) => (
+                <label key={level} className="flex min-h-11 items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+                  <Checkbox
+                    ref={i === 0 ? field.ref : undefined} checked={chosen.includes(level)} disabled={disabled}
+                    onCheckedChange={(on) => field.onChange(on ? [...chosen, level] : chosen.filter((other) => other !== level))}
+                  />
+                  {LEVEL[level]} ({LEVEL_HINT[level]})
+                </label>
+              ))}
+            </div>
+          </FormControl>
+          <FormDescription>{description || "Choose one or more. Families can book only for an athlete who fits one of them."}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      );
+    }} />
   );
 }
 

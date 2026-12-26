@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "./coppa-utils";
-import { sessionAgeGroupEnum } from "./schema/enums";
+import { sessionAgeGroupEnum, sessionLevelEnum } from "./schema/enums";
 import { SESSION_PHONE_MAX, SESSION_TEXT_MAX, isPhoneNumber, optionalText } from "./session-settings";
 
 /** One athlete in one organization's session schedule (AM-FEAT-038): pause, waiver marks and safety info. */
 
 export type SessionAgeGroup = (typeof sessionAgeGroupEnum)[number];
+export type SessionLevel = (typeof sessionLevelEnum)[number];
 export type SessionClearance = "cleared" | "paused" | "needs_consent" | "needs_age_group";
 /** What decides whether an athlete was an adult on a date */
 export interface AgeFacts { birthDate: string | null; coachSetGroup: SessionAgeGroup | null }
@@ -17,11 +18,14 @@ export const todayIn = (timeZone: string): string => new Intl.DateTimeFormat("en
  * 18 or over on that date (B2); dates are YYYY-MM-DD. The group the coach set counts only without a date of birth
  * (B10). An unknown age is not adult.
  */
-export function isAdultOn(athlete: AgeFacts, date: string): boolean {
-  if (!athlete.birthDate) return athlete.coachSetGroup === "adult";
+export const isAdultOn = (athlete: AgeFacts, date: string): boolean =>
+  athlete.birthDate ? isAgeOn(athlete.birthDate, 18, date) : athlete.coachSetGroup === "adult";
+
+/** That old or older on the date */
+export function isAgeOn(birthDate: string, age: number, date: string): boolean {
   // Compared as text, so a leap-day birthday needs no real date: "2026-02-29" is after 28 February and before 1 March
-  const [year, ...monthDay] = athlete.birthDate.split("-");
-  return [Number(year) + 18, ...monthDay].join("-") <= date;
+  const [year, ...monthDay] = birthDate.split("-");
+  return [Number(year) + age, ...monthDay].join("-") <= date;
 }
 
 /**
@@ -87,6 +91,8 @@ export interface SessionAthleteView {
     /** Linked parents and their phone numbers. Null for a site admin who is not a coach or admin of the organization (R3). */
     parents: null | Array<{ name: string; phones: string[] }>;
     coachSetGroup: SessionAgeGroup | null;
+    /** The levels the athlete fits today; none while the age is unknown */
+    levels: SessionLevel[];
     /** False for a coach or admin who looks at themself and is not (known to be) an adult */
     canEdit: boolean;
     waiver: {

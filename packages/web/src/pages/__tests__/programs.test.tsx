@@ -20,7 +20,7 @@ const enrollment = (over: Partial<EnrollmentView> = {}): EnrollmentView => ({
   id: "e1", athleteId: "a1", name: "Ana Ace", weeklyTimes: [{ id: "t1", from: null, until: null }], startDate: "2027-01-04", endDate: "2027-03-01", endedOn: null, endReason: null, current: true, ...over,
 });
 const program = (over: Partial<ProgramDetail> = {}): ProgramDetail => ({
-  id: "p1", organizationId: "o1", name: "Founding", weeks: 8, ageGroup: "youth", shownPublicly: false, status: "published", timeZone: "America/Chicago",
+  id: "p1", organizationId: "o1", name: "Founding", weeks: 8, levels: ["middle_school", "high_school"], shownPublicly: false, status: "published", timeZone: "America/Chicago",
   weeklyTimes: [{ id: "t1", dayOfWeek: 2, startTime: "17:00", endTime: "18:00", spots: 1, location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false }, startsOn: null, endsOn: null, groupId: "t1" }], cancelledDates: [],
   enrolledCount: 1, everEnrolled: true, updatedAt: "2027-01-01T00:00:00.000Z", enrollments: [enrollment()], ...over,
 });

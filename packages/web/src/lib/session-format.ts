@@ -1,4 +1,5 @@
 import { format } from "date-fns";
+import type { SessionLevel } from "@shared/session-athletes";
 import type { SessionLocationView } from "@shared/training-sessions";
 import { TIMEZONES } from "@/lib/timezones";
 import { toCalendarDate } from "@/utils/date-utils";
@@ -14,6 +15,9 @@ export const zoneName = (zone: string) => TIMEZONES.find((tz) => tz.value === zo
 /** " (Central Time)" when the viewer's device is in another zone, else nothing */
 export const zoneNote = (zone: string) => (Intl.DateTimeFormat().resolvedOptions().timeZone === zone ? "" : ` (${zoneName(zone)})`);
 
+export const LEVEL: Record<SessionLevel, string> = { middle_school: "Middle school", high_school: "High school", adult: "Adult" };
+/** "High school, Adult" */
+export const levelsText = (levels: SessionLevel[]) => levels.map((level) => LEVEL[level]).join(", ");
 const shortLink = (url: string) => { const link = url.replace(/^https?:\/\/(www\.)?/, ""); return link.length > 40 ? `${link.slice(0, 40)}…` : link; };
 /** A saved location in one line, for coaches. Without an address, its link tells it from another one in the same city. */
 export const locationName = (l: SessionLocationView) => `${l.publicArea}, ${l.address ?? shortLink(l.mapUrl!)}`;

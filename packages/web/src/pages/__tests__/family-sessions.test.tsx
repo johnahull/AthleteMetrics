@@ -24,7 +24,7 @@ const self: FamilyAthlete = { id: "me", name: "Sam Self", isSelf: true };
 const place = (athleteId: string, over: Partial<FamilyPlace> = {}): FamilyPlace => ({ athleteId, bookingId: null, canCancel: false, refusal: null, needsWaiver: false, ...over });
 const booked = (athleteId: string, over: Partial<FamilyPlace> = {}) => place(athleteId, { bookingId: `b-${athleteId}`, canCancel: true, ...over });
 const session = (over: Partial<FamilySession> = {}): FamilySession => ({
-  id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago",
+  id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", levels: ["middle_school", "high_school"], sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago",
   startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", area: "Austin", address: null, mapUrl: null, availability: "open", places: [place("a1")], ...over,
 });
 const ORG = { id: "o1", name: "Big Org", contactNumber: "512-555-0100", messageFull: "This session is full. Text us about other times.", waiverUrl: "https://example.com/waiver" };
@@ -83,10 +83,10 @@ describe("Schedule", () => {
   it("names who is booked, and says why a session cannot be booked (V2)", async () => {
     const rows = await show1(schedule([
       session({ places: [booked("a1"), place("a2")] }),
-      session({ id: "s2", places: [place("a1", { refusal: { code: "wrong_age_group", message: "This session is for a different age group." } }), place("a2", { refusal: { code: "wrong_age_group", message: "This session is for a different age group." } })] }),
+      session({ id: "s2", places: [place("a1", { refusal: { code: "wrong_level", message: "This session is for a different level." } }), place("a2", { refusal: { code: "wrong_level", message: "This session is for a different level." } })] }),
     ], [ana, ben]));
     expect(rows[0]).toHaveTextContent("Booked: Ana Lee");
-    expect(within(rows[1]).getAllByText("This session is for a different age group.")).toHaveLength(1);
+    expect(within(rows[1]).getAllByText("This session is for a different level.")).toHaveLength(1);
   });
 
   it("shows 30 at first and the rest on request", async () => {

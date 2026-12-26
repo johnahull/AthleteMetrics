@@ -3,7 +3,7 @@ import { enrollmentCreateSchema, programCreateSchema, programFormSchema, weeklyD
 
 const ID = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
 const time = { dayOfWeek: 2, startTime: "17:00", endTime: "18:00", locationId: ID, spots: 1 };
-const program = { name: "Founding 8-Week", weeks: 8, ageGroup: "youth", shownPublicly: false, weeklyTimes: [time] };
+const program = { name: "Founding 8-Week", weeks: 8, levels: ["middle_school", "high_school"], shownPublicly: false, weeklyTimes: [time] };
 
 describe("weeklyDates (G3)", () => {
   it("starts on the start date itself or the first such day after it, with the Monday as week", () => {
@@ -30,7 +30,7 @@ describe("schemas", () => {
   it("a weekly time can have one spot; name, length, group and times are checked", () => {
     expect(programFormSchema.safeParse(program).success).toBe(true);
     for (const bad of [
-      { name: " " }, { weeks: 0 }, { weeks: 53 }, { ageGroup: undefined }, { weeklyTimes: [] }, { weeklyTimes: [{ ...time, spots: 0 }] },
+      { name: " " }, { weeks: 0 }, { weeks: 53 }, { levels: undefined }, { levels: [] }, { levels: ["youth"] }, { weeklyTimes: [] }, { weeklyTimes: [{ ...time, spots: 0 }] },
       { weeklyTimes: [{ ...time, dayOfWeek: 7 }] }, { weeklyTimes: [{ ...time, endTime: "17:00" }] }, { weeklyTimes: Array(15).fill(time) }, { status: "retired" },
     ]) expect(programFormSchema.safeParse({ ...program, ...bad }).success, JSON.stringify(bad)).toBe(false);
     expect(programCreateSchema.safeParse(program).success).toBe(false);

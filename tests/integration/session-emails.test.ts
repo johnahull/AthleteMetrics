@@ -93,7 +93,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put', url: string, body?
 /** Default: Thursday January 7, 17:00 to 18:00 in Chicago (23:00Z), so never within 12 hours of NOW or NIGHT */
 const mkSession = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Acceleration', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-07', startTime: '17:00',
+    organizationId: org, name: 'Acceleration', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-07', startTime: '17:00',
     endTime: '18:00', timeZone: 'America/Chicago', spots: 9, bookingMode: 'open', status: 'published', ...over,
   } as any).returning())[0];
 const add = async (session: any, athlete: any, over: object = {}) => {
@@ -103,10 +103,10 @@ const add = async (session: any, athlete: any, over: object = {}) => {
 };
 const cancel = (session: any, body: object = {}) => send(u.coach, 'post', `/api/sessions/${session.id}/cancel`, body);
 const edit = async (session: any, over: object) => {
-  const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, location: l } =
+  const { name, focus, levels, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, location: l } =
     (await send(u.coach, 'get', `/api/sessions/${session.id}`)).body;
   const res = await send(u.coach, 'put', `/api/sessions/${session.id}`, {
-    name, focus, ageGroup, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over,
+    name, focus, levels, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 };
@@ -227,8 +227,9 @@ describe('confirmation (E1, E3)', () => {
   });
 });
 
+const LEVELS = { youth: ['middle_school', 'high_school'], adult: ['adult'] };
 describe('who gets it (E2, E5)', () => {
-  it.each([
+  it.each<[string, object, keyof typeof LEVELS, string[]]>([
     ['an adult: never the parent', { birthDate: '1995-01-01' }, 'adult', ['who@example.com']],
     ['under 13: the parent only', { birthDate: '2017-03-01', coppaStatus: 'consented' }, 'youth', [PARENT]],
     ["a minor whose parent email is the athlete's own: one copy, to the parent", { parentEmail: 'WHO@example.com' }, 'youth', ['WHO@example.com']],
@@ -237,8 +238,8 @@ describe('who gets it (E2, E5)', () => {
     ['invented addresses are skipped', { emails: ['who@temp.local', 'real@example.com'], parentEmail: 'p@placeholder.com' }, 'youth', ['real@example.com']],
     ['only invented addresses: nobody', { emails: ['who@temp.local'], parentEmail: 'p@ocr-import.local' }, 'youth', []],
     ['a minor without an own address', { emails: [] }, 'youth', [PARENT]],
-  ])('%s', async (_name, extra, ageGroup, expected) => {
-    await add(await mkSession({ ageGroup }), await mkAthlete('who', extra), { accept: ['no_parent_email'] });
+  ])('%s', async (_name, extra, group, expected) => {
+    await add(await mkSession({ levels: LEVELS[group] }), await mkAthlete('who', extra), { accept: ['no_parent_email'] });
     expect(to(await deliver())).toEqual(expected);
   });
 
@@ -248,7 +249,7 @@ describe('who gets it (E2, E5)', () => {
     const grown = await mkAthlete('grown', { birthDate: null, birthYear: null });
     for (const [athlete, coachSetGroup] of [[teen, 'youth'], [child, 'youth'], [grown, 'adult']] as const) {
       await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: athlete.id, coachSetGroup });
-      await add(await mkSession({ ageGroup: coachSetGroup }), athlete);
+      await add(await mkSession({ levels: LEVELS[coachSetGroup] }), athlete);
     }
     expect(to(await deliver())).toEqual(['byyear@example.com', 'grown@example.com', PARENT, PARENT]);
   });
@@ -256,8 +257,8 @@ describe('who gets it (E2, E5)', () => {
 
 describe('only verified addresses', () => {
   /** Books, then cancels the session; the addresses of the emails that went out */
-  const mailedTo = async (athlete: any, ageGroup = 'youth') => {
-    const session = await mkSession({ ageGroup });
+  const mailedTo = async (athlete: any, group: keyof typeof LEVELS = 'youth') => {
+    const session = await mkSession({ levels: LEVELS[group] });
     await add(session, athlete, { accept: ['no_parent_email'] });
     const booked = to(await deliver());
     await cancel(session);
@@ -296,7 +297,7 @@ describe('only verified addresses', () => {
 
   it('is checked when the email is sent, not when it is queued', async () => {
     const athlete = await mkAthlete('later', { ...adult, proven: false });
-    await add(await mkSession({ ageGroup: 'adult' }), athlete);
+    await add(await mkSession({ levels: ['adult'] }), athlete);
     await prove(athlete.id, 'Later@Example.com');
     expect(to(await deliver())).toEqual(['later@example.com']);
   });
@@ -391,7 +392,7 @@ describe('asking for a verification email', () => {
 describe('coaches who train', () => {
   it('a role change keeps the booking and sends nothing; the next email about it still goes out', async () => {
     const athlete = await mkAthlete('promoted', { birthDate: '1995-01-01' });
-    const session = await mkSession({ ageGroup: 'adult' });
+    const session = await mkSession({ levels: ['adult'] });
     const bookingId = await add(session, athlete);
     await deliver();
     await storage.updateUserRole(athlete.id, org, 'coach');
@@ -425,7 +426,7 @@ describe('night (E7)', () => {
   it("holds only the athlete's copy until 7:00 in the organization's zone", async () => {
     vi.setSystemTime(new Date(NIGHT));
     await add(await mkSession(), u.teen);
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     expect(to(await deliver())).toEqual(['adult@example.com', PARENT]);
     expect((await queued()).find((m) => m.recipientEmail === 'teen@example.com')!.sendAt.toISOString()).toBe(SEVEN);
     vi.setSystemTime(new Date(Date.parse(SEVEN) - 1000));
@@ -893,7 +894,7 @@ describe('reminder the day before (E9)', () => {
   });
 
   it('a program date is reminded like any other session', async () => {
-    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: '8-Week', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: '8-Week', weeks: 8, levels: ['middle_school', 'high_school'], status: 'published' }).returning();
     await booked({ ...TOMORROW, programId: program.id, bookingMode: 'coach_assigned' });
     const mails = await remind();
     expect(mails.map((m) => m.subject)).toEqual(['Reminder: Acceleration, Jan 5', 'Reminder: Acceleration, Jan 5']);
@@ -904,7 +905,7 @@ describe('reminder the day before (E9)', () => {
     // Earlier that day, so it is queued first; its organization has a zone that does not exist
     const [place] = await db.insert(sessionLocations).values({ organizationId: otherOrg, publicArea: 'Austin', address: '2 Track Rd' }).returning();
     const [bad] = await db.insert(trainingSessions).values({
-      organizationId: otherOrg, name: 'Broken', ageGroup: 'youth', locationId: place.id, sessionDate: '2027-01-05', startTime: '08:00',
+      organizationId: otherOrg, name: 'Broken', levels: ['middle_school', 'high_school'], locationId: place.id, sessionDate: '2027-01-05', startTime: '08:00',
       endTime: '09:00', timeZone: 'America/Chicago', spots: 9, bookingMode: 'open', status: 'published', updatedAt: new Date(EVE),
     } as any).returning();
     await db.insert(sessionBookings).values({ organizationId: otherOrg, sessionId: bad.id, athleteId: u.teen.id, bookedAt: new Date(EVE) });
@@ -920,7 +921,7 @@ describe('reminder the day before (E9)', () => {
     vi.setSystemTime(new Date(NOW));
     await queueReminderEmails();
     vi.setSystemTime(new Date('2027-01-04T15:00:30Z'));
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     expect((await deliver()).map((m) => m.subject.split(':')[0])).toEqual(['Booked', 'Reminder', 'Reminder']);
   });
 });
@@ -939,7 +940,7 @@ describe('sending', () => {
 
   /** One email whose server stopped while sending; returns the key it used */
   const interrupted = async () => {
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     let claimed: Partial<typeof sessionEmailOutbox.$inferSelect>;
     let during: boolean | undefined;
     sender.mockImplementationOnce(async () => {
@@ -983,7 +984,7 @@ describe('sending', () => {
   });
 
   it('a server that was slow does not overwrite the result of the one that took over', async () => {
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     sender.mockImplementationOnce(async () => {
       after(11);
       expect(await sendNextSessionEmail()).toBe(true);
@@ -994,7 +995,7 @@ describe('sending', () => {
   });
 
   it('a refused email is tried again later with the same key, and given up in the end', async () => {
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     sender.mockResolvedValueOnce(false);
     const [first] = await deliver();
     expect(await deliver()).toEqual([]);
@@ -1003,7 +1004,7 @@ describe('sending', () => {
     expect(second.key).toBe(first.key);
     expect((await queued())[0]).toMatchObject({ attempts: 2, gaveUpAt: null, lastError: null });
 
-    await add(await mkSession({ ageGroup: 'adult' }), u.adult);
+    await add(await mkSession({ levels: ['adult'] }), u.adult);
     sender.mockResolvedValue(false);
     let tries = 0;
     for (let hour = 1; hour <= 24; hour++) {
@@ -1027,7 +1028,7 @@ describe('sending', () => {
   });
 
   it('an error while an email is made does not stop the others, and stores no personal data', async () => {
-    const session = await mkSession({ ageGroup: 'adult' });
+    const session = await mkSession({ levels: ['adult'] });
     await add(session, u.adult);
     await add(session, await mkAthlete('adult2', { birthDate: '1995-01-01' }));
     vi.spyOn(console, 'error').mockImplementation(() => {});

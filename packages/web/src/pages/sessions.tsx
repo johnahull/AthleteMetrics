@@ -10,7 +10,7 @@ import { useTemplateOrganizationId } from "@/hooks/use-template-organization";
 import type { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canManageEvent } from "@/lib/event-permissions";
-import { clock, day, zoneName } from "@/lib/session-format";
+import { clock, day, levelsText, zoneName } from "@/lib/session-format";
 import { useSessionWeek } from "@/lib/training-sessions-api";
 
 function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZone: string }) {
@@ -19,7 +19,7 @@ function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZ
     s.status === "draft" && "Draft",
     cancelled && "Cancelled",
     !cancelled && s.bookedCount >= s.spots && "Full",
-    s.ageGroup === "youth" ? "Youth" : "Adult",
+    levelsText(s.levels),
     s.bookingMode === "coach_assigned" && "Coach-assigned",
     s.bookingMode === "request" && "By request",
     s.hidden && "Hidden",

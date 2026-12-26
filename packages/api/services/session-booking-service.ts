@@ -13,8 +13,8 @@ import { db } from "../db";
 import {
   programEnrollments, sessionAthleteSettings, sessionBookings, sessionSettings, sessionStandingSpots, trainingSessions, userOrganizations, users,
 } from "@shared/schema";
-import { bookingBlock, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
-import { isAdultOn, todayIn } from "@shared/session-athletes";
+import { bookingBlock, fitsLevels, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
+import { isAdultOn, todayIn, type AgeFacts } from "@shared/session-athletes";
 import { AthleteGoneError, lockAthlete, type SessionAthlete } from "./session-athlete-service";
 import { isSessionFull, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueCoachEmails, queueFamilyEmails } from "./session-email-service";
@@ -26,7 +26,6 @@ type BookingRow = typeof sessionBookings.$inferSelect;
 export const COACH_BLOCKED: Record<BookingBlock, string> = {
   needs_consent: "Parental consent is not confirmed for this athlete, so they cannot be booked.",
   needs_age_group: "This athlete has no date of birth. Set youth or adult on their profile first.",
-  wrong_age_group: "This session is for a different age group than the athlete is in on that date.",
 };
 
 const contactCoach = () => new SessionRuleError(409, "Contact your coach.", "contact_coach"); // C4: no reason
@@ -37,10 +36,11 @@ export const lockMember = (tx: Transaction, organizationId: string, id: string) 
   throw error instanceof AthleteGoneError ? new SessionRuleError(404, "This person is not a member of this organization.") : error;
 });
 
-/** What a coach must accept, and a family cannot, before this athlete is booked (B4, B13, C1) */
+/** What a coach must accept, and a family cannot, before this athlete is booked (B2, B4, B13, C1) */
 function warningsFor(session: SessionRow, athlete: SessionAthlete, full: boolean): BookingOverride[] {
   const warnings: BookingOverride[] = [];
   if (full) warnings.push("over_capacity");
+  if (!fitsLevels(athlete, session)) warnings.push("wrong_level");
   if (athlete.pausedAt) warnings.push("paused");
   if (!isAdultOn(athlete, todayIn(session.timeZone)) && !hasParentEmail(athlete)) warnings.push("no_parent_email");
   return warnings;
@@ -51,8 +51,8 @@ export function familyRefusal(session: SessionRow, athlete: SessionAthlete, full
   if (session.startsAt <= new Date()) return started();
   if (session.bookingMode === "request") return new SessionRuleError(409, "Request this time on the public schedule.", "by_request");
   if (session.bookingMode !== "open") return new SessionRuleError(409, "Your coach places athletes in this session.", "coach_assigned");
-  const block = bookingBlock(athlete, session);
-  if (block) return block === "wrong_age_group" ? new SessionRuleError(409, "This session is for a different age group.", block) : contactCoach();
+  if (bookingBlock(athlete)) return contactCoach();
+  if (!fitsLevels(athlete, session)) return new SessionRuleError(409, "This session is for a different level.", "wrong_level");
   const warnings = warningsFor(session, athlete, full);
   if (warnings.length === 0) return null;
   return warnings.some((w) => w !== "over_capacity") ? contactCoach() : new SessionRuleError(409, "This session is full.", "full");
@@ -80,7 +80,7 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   const full = await isSessionFull(tx, sessionId);
   const refusal = family ? familyRefusal(session, athlete, full) : null;
   if (refusal) throw refusal;
-  const block = bookingBlock(athlete, session);
+  const block = bookingBlock(athlete);
   if (block) throw new SessionRuleError(409, COACH_BLOCKED[block], block);
 
   const warnings = warningsFor(session, athlete, full);
@@ -228,13 +228,14 @@ export async function lockAthletesOf(tx: Transaction, organizationId: string, se
     )).orderBy(users.id).for("share", { of: [users, userOrganizations] });
 }
 
-/** Active bookings with what decides the age group, clearance and waiver, also of athletes who have left since */
+/** Active bookings with what decides the level, clearance and waiver, also of athletes who have left since */
 export function activeBookings(executor: Transaction | typeof db, which: SQL | undefined) {
   return executor.select({
     bookingId: sessionBookings.id,
     sessionId: sessionBookings.sessionId,
     checkedInAt: sessionBookings.checkedInAt,
     checkedInBy: sessionBookings.checkedInBy,
+    overrides: sessionBookings.overrides,
     id: users.id,
     name: users.fullName,
     birthDate: users.birthDate,
@@ -253,3 +254,8 @@ export function activeBookings(executor: Transaction | typeof db, which: SQL | u
     .where(and(which, eq(sessionBookings.status, "active")))
     .orderBy(users.fullName, sessionBookings.id);
 }
+
+type LevelRule = Parameters<typeof fitsLevels>[1];
+/** The booked athlete fitted before the change and does not after it. Never someone a coach added past the level. */
+export const losesLevel = (booked: AgeFacts & { overrides: BookingOverride[] }, before: LevelRule, after: LevelRule): boolean =>
+  !booked.overrides.includes("wrong_level") && fitsLevels(booked, before) && !fitsLevels(booked, after);

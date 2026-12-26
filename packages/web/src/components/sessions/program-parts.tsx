@@ -3,7 +3,7 @@ import type { ProgramView, WeeklyTimeView } from "@shared/training-programs";
 import { todayIn } from "@shared/session-athletes";
 import { addDays } from "@shared/training-sessions";
 import { Badge } from "@/components/ui/badge";
-import { clock, day, weekday } from "@/lib/session-format";
+import { clock, day, levelsText, weekday } from "@/lib/session-format";
 
 /** Pieces of the program list and the program page (AM-FEAT-038) */
 
@@ -37,7 +37,7 @@ export function ProgramBadges({ program: p }: { program: ProgramView }) {
   return (
     <div className="flex flex-wrap gap-1">
       {p.status !== "published" && <Badge variant="secondary">{p.status === "draft" ? "Draft" : "Retired"}</Badge>}
-      <Badge variant="outline">{p.ageGroup === "youth" ? "Youth" : "Adult"}</Badge>
+      <Badge variant="outline">{levelsText(p.levels)}</Badge>
       <Badge variant="outline">{p.shownPublicly ? "On the public page" : "Hidden"}</Badge>
     </div>
   );

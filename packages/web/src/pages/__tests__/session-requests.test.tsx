@@ -130,7 +130,32 @@ describe("Evaluation requests page", () => {
     await press("Send consent email again", await card());
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r1/send-consent", {}));
     await press("Book", await card("Ana Doe"));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r2/book", {}));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/evaluation-requests/r2/book", { accept: [] }));
+  });
+
+  it("a new athlete who no longer fits the level: shows the warning, and books after the coach accepts it", async () => {
+    api.post.mockRejectedValueOnce(Object.assign(new Error("Confirm"), { details: { code: "needs_confirmation", warnings: ["wrong_level"] } })).mockResolvedValue({ status: "booked", emailed: true });
+    renderPage([request(PAYING)]);
+    await press("Mark paid or waived", await card());
+    await userEvent.click(screen.getByRole("radio", { name: "Paid" }));
+    await userEvent.click(screen.getByRole("radio", { name: /New athlete/ }));
+    await press("Book the evaluation");
+    expect(await screen.findByText(/fits none of the levels/)).toBeInTheDocument();
+    await press("Book anyway");
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/evaluation-requests/r1/complete", { payment: "paid", athleteId: null, accept: ["wrong_level"] }));
+  });
+
+  it("booking after consent asks about the warnings, and sends them back only when the coach accepts", async () => {
+    api.post.mockRejectedValueOnce(Object.assign(new Error("Confirm"), { details: { code: "needs_confirmation", warnings: ["wrong_level", "paused"] } })).mockResolvedValue({ status: "booked", emailed: true });
+    renderPage([request({ ...PAYING, status: "awaiting_consent", payment: "paid", athleteId: "a1", consent: "confirmed" })]);
+    await press("Book", await card());
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("The athlete fits none of the levels of this session on that date. The athlete is paused.");
+    expect(toast).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await press("Book anyway", dialog);
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/evaluation-requests/r1/book", { accept: ["wrong_level", "paused"] }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Evaluation booked", description: "The invitation was sent." }));
   });
 
   it("shows an open invitation, which the coach can only withdraw", async () => {

@@ -15,7 +15,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const safety = { emergencyContactName: "Gran Example", emergencyContactPhone: "(512) 555-0100", updatedAt: "2026-12-01T10:00:00.000Z", canEdit: true };
 const coach: NonNullable<SessionAthleteView["coach"]> = {
-  status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null, canEdit: true,
+  status: "cleared", pausedAt: null, birthDate: "2012-01-01", parents: [], coachSetGroup: null, levels: ["high_school"], canEdit: true,
   waiver: { required: true, currentVersion: 3, onFile: false, signAgain: false, markedByName: null, markedAt: null },
 };
 const onFile = { ...coach.waiver, onFile: true, markedByName: "Coach K", markedAt: "2026-01-11T18:00:00.000Z" };

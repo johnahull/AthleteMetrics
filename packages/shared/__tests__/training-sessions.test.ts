@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { addDays, sessionCreateSchema, sessionLocationSchema, sessionUpdateSchema } from "../training-sessions";
 
 const valid = {
-  name: " Acceleration ", focus: "", ageGroup: "youth", locationId: "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e", sessionDate: "2027-03-14",
+  name: " Acceleration ", focus: "", levels: ["middle_school", "high_school"], locationId: "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e", sessionDate: "2027-03-14",
   startTime: "17:00", endTime: "18:00", spots: 6, bookingMode: "open", hidden: false, publish: true,
 };
 const problems = (over: Record<string, unknown>) => {
@@ -19,7 +19,9 @@ describe("session input", () => {
     [{ name: "  " }, "name"],
     [{ name: "x".repeat(101) }, "name"],
     [{ focus: "x".repeat(201) }, "focus"],
-    [{ ageGroup: undefined }, "ageGroup"],
+    [{ levels: undefined }, "levels"],
+    [{ levels: [] }, "levels"],
+    [{ levels: ["youth"] }, "levels.0"],
     [{ locationId: "" }, "locationId"],
     [{ sessionDate: "2027-02-30" }, "sessionDate"],
     [{ sessionDate: "0027-03-01" }, "sessionDate"],
@@ -34,6 +36,10 @@ describe("session input", () => {
     [{ status: "cancelled" }, ""],
   ])("refuses %o", (over, path) => {
     expect(problems(over)).toContain(path);
+  });
+
+  it("levels are saved once each, in one order", () => {
+    expect(sessionCreateSchema.parse({ ...valid, levels: ["adult", "middle_school", "adult"] }).levels).toEqual(["middle_school", "adult"]);
   });
 
   it("a hidden session is allowed when the coach assigns the athletes", () => {

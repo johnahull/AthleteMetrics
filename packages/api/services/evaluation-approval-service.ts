@@ -14,12 +14,12 @@ import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { evaluationRefundChecks, evaluationRequests, INVITATION_PENDING_PASSWORD, parentAthleteLinks, sessionAthleteSettings, sessionSettings, trainingSessions, userOrganizations, users } from "@shared/schema";
 import { isMinorAge, isUnder13 } from "@shared/coppa-utils";
-import { EVALUATION_CONSENT_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationRequest, type EvaluationCompleteInput, type EvaluationOutcome, type EvaluationRefundCheck } from "@shared/evaluation-requests";
+import { EVALUATION_CONSENT_HOURS, EVALUATION_INVITE_HOURS, type CoachEvaluationRequest, type EvaluationBookInput, type EvaluationCompleteInput, type EvaluationOutcome, type EvaluationRefundCheck } from "@shared/evaluation-requests";
 import { storage } from "../storage";
 import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
 import { EVALUATION_ACCOUNT_PREFIX } from "./evaluation-account-cleanup";
-import { decline, footer, lockLimits, sendAll, sendDeclinedEmails, slotOf, whenText, withdrawInvitations } from "./evaluation-request-service";
+import { decline, fitsByAge, footer, lockLimits, sendAll, sendDeclinedEmails, slotOf, whenText, withdrawInvitations } from "./evaluation-request-service";
 import { bookAthlete } from "./session-booking-service";
 import { isSessionFull, lockSession, notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
@@ -212,6 +212,12 @@ export async function declineRequest(id: string, actorId: string): Promise<void>
 /** The coach approved the athlete, who is new and therefore paused */
 const NEW_ATHLETE_ACCEPTS = ["over_capacity", "paused", "no_parent_email"] as const;
 
+/**
+ * The coach already confirmed that the birth date of the request fits none of the levels. While the place is held the
+ * session keeps its date and levels, so the answer still counts; after that they may have changed, and the coach is asked.
+ */
+const levelConfirmed = (session: SessionRow, { holdUntil, birthDate }: RequestRow) => holdUntil! > new Date() && !fitsByAge(birthDate, session);
+
 /** The request is booked first, so its own hold no longer counts as a place that is taken */
 async function book(tx: Transaction, { id, sessionId }: RequestRow, athleteId: string, actorId: string, accept: EvaluationCompleteInput["accept"]) {
   await tx.update(evaluationRequests).set({ status: "booked", athleteId, holdUntil: null, updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
@@ -236,13 +242,17 @@ export async function complete(tx: Transaction, session: SessionRow, request: Re
     await book(tx, request, athleteId, actorId, [...accept, "over_capacity"]);
     return { request, newAthleteId: null, needsConsent: false };
   }
+  // Before the account and the consent email. The new hold then stands for this answer (levelConfirmed).
+  if (!fitsByAge(request.birthDate, session) && !levelConfirmed(session, request) && !accept.includes("wrong_level")) {
+    throw new SessionRuleError(409, "Confirm that you want to add this athlete.", "needs_confirmation", { warnings: ["wrong_level"] });
+  }
   await lockLimits(tx, request.organizationId); // an invitation accepted now sees this account (hasNewMatch)
   const newAthleteId = await createPausedAthlete(tx, { ...request, payment }, actorId);
   const needsConsent = isUnder13(request.birthDate);
   if (needsConsent) {
     await tx.update(evaluationRequests).set({ status: "awaiting_consent", athleteId: newAthleteId, holdUntil: holdFrom(session, EVALUATION_CONSENT_HOURS), updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
   } else {
-    await book(tx, request, newAthleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
+    await book(tx, request, newAthleteId, actorId, [...NEW_ATHLETE_ACCEPTS, "wrong_level"]);
   }
   return { request, newAthleteId, needsConsent };
 }
@@ -281,13 +291,13 @@ export async function resendConsent(id: string, client: Client): Promise<Evaluat
   return { status: "awaiting_consent", emailed: await askConsent(request, request.athleteId!, client) };
 }
 
-/** bookAthlete refuses while the consent is not confirmed (code needs_consent), and then nothing changes */
-export async function bookRequest(id: string, actorId: string): Promise<EvaluationOutcome> {
+/** bookAthlete refuses while the consent is not confirmed (code needs_consent), or asks about another level, and then nothing changes */
+export async function bookRequest(id: string, actorId: string, { accept = [] }: EvaluationBookInput): Promise<EvaluationOutcome> {
   const { request, athleteId } = await db.transaction(async (tx) => {
-    const { request } = await lockRequest(tx, id, "awaiting_consent");
+    const { session, request } = await lockRequest(tx, id, "awaiting_consent");
     if (!request.athleteId) throw notFound();
     await requirePlace(tx, request);
-    await book(tx, request, request.athleteId, actorId, [...NEW_ATHLETE_ACCEPTS]);
+    await book(tx, request, request.athleteId, actorId, [...accept, ...NEW_ATHLETE_ACCEPTS, ...(levelConfirmed(session, request) ? ["wrong_level" as const] : [])]);
     return { request, athleteId: request.athleteId };
   });
   return { status: "booked", emailed: await invite(request, athleteId, actorId) };

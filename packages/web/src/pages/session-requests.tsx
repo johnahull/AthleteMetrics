@@ -3,6 +3,8 @@ import { Link, Redirect } from "wouter";
 import { format } from "date-fns";
 import { ArrowLeft, Phone } from "lucide-react";
 import { EVALUATION_REFUND_DAYS, type CoachEvaluationRequest, type CoachEvaluationRequests, type EvaluationOutcome, type EvaluationRefundCheck } from "@shared/evaluation-requests";
+import type { BookingOverride } from "@shared/session-bookings";
+import { WARNING } from "@/components/sessions/AddAthleteDialog";
 import { CompleteRequestDialog } from "@/components/sessions/CompleteRequestDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -148,12 +150,26 @@ function Requests({ requests, refunds, holdHours, organizationId }: CoachEvaluat
     });
   };
 
+  const bookAfterConsent = (r: CoachEvaluationRequest, accept: BookingOverride[] = []) => book.mutate({ id: r.id, accept }, {
+    onSuccess: tell,
+    onError: (error) => {
+      const warnings: BookingOverride[] | undefined = (error as ApiError).details?.warnings;
+      if (!warnings) return failed("Evaluation not booked")(error);
+      confirm({
+        title: `Book ${r.athleteName}?`,
+        description: warnings.map((w) => WARNING[w]).join(" "),
+        confirmText: "Book anyway", cancelText: "Not now", variant: "default",
+        onConfirm: () => bookAfterConsent(r, warnings),
+      });
+    },
+  });
+
   const list = (items: CoachEvaluationRequest[]) => (
     <ul className="space-y-3">
       {items.map((r) => (
         <RequestCard key={r.id} request={r} busy={busy} onApprove={() => askApprove(r)} onDecline={() => askDecline(r)} onComplete={() => setCompleting(r)}
           onSendConsent={() => sendConsent.mutate(r.id, { onSuccess: tell, onError: failed("Consent email not sent") })}
-          onBook={() => book.mutate(r.id, { onSuccess: tell, onError: failed("Evaluation not booked") })} />
+          onBook={() => bookAfterConsent(r)} />
       ))}
     </ul>
   );

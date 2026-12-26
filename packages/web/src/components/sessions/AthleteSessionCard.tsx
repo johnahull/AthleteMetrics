@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
 import { useSessionAthleteMutations, useSessionInfo } from "@/lib/session-athletes-api";
+import { levelsText } from "@/lib/session-format";
 import { AttendanceSection } from "./AttendanceSection";
 import { ClearanceLabel } from "./ClearanceBadge";
 import { SafetyInfoSection } from "./SafetyInfoSection";
@@ -36,6 +37,7 @@ function StatusSection({ organizationId, athleteId, coach }: {
           </Button>
         )}
       </div>
+      {coach.levels.length > 0 && <p className="text-sm">Level today: {levelsText(coach.levels)}</p>}
       <p className="text-sm text-muted-foreground">
         {paused
           ? "The athlete cannot book. Bookings made before the pause are kept. The family is not told why."

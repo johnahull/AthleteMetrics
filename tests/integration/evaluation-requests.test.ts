@@ -57,7 +57,7 @@ const mkUser = async (tag: string, extra: object = {}) => {
 /** Default: tomorrow, 17:00 to 18:05 in Chicago */
 const mkSlot = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Evaluation', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
+    organizationId: org, name: 'Evaluation', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
     timeZone: 'America/Chicago', spots: 1, bookingMode: 'request', status: 'published', ...over,
   } as any).returning())[0];
 const seat = (session: any) => db.insert(sessionBookings).values({ organizationId: org, sessionId: session.id, athleteId: member.id } as any);
@@ -238,14 +238,18 @@ describe('submit', () => {
   });
 
   it('the age is checked on the day of the session: under 18 needs a parent, 18 or over asks for themself', async () => {
-    const adults = await mkSlot({ ageGroup: 'adult' });
+    const adults = await mkSlot({ levels: ['adult'] });
     const minor = await submit(adults, { relation: 'self', birthDate: '2009-01-06' }); // 18 the day after
     expect([minor.status, minor.body.code]).toEqual([400, 'needs_parent']);
     expect((await submit(adults, { relation: 'self', birthDate: '2009-01-05' })).status).toBe(202);
     expect((await submit(adults, { birthDate: '2009-01-05' })).body.code).toBe('not_a_minor');
-    expect((await submit(adults)).body.code).toBe('wrong_age_group');
-    expect((await submit(await mkSlot(), { relation: 'self', birthDate: '1990-01-01' })).body.code).toBe('wrong_age_group');
+    expect((await submit(adults)).body.code).toBe('wrong_level');
+    expect((await submit(await mkSlot(), { relation: 'self', birthDate: '1990-01-01' })).body.code).toBe('wrong_level');
     expect(await rows()).toMatchObject([{ parentFirstName: null, parentLastName: null }]);
+    const middle = await mkSlot({ levels: ['middle_school'] });
+    expect((await submit(middle, { birthDate: '2012-01-05' })).body.code).toBe('wrong_level'); // 15 that day
+    expect((await submit(middle, { birthDate: '2012-01-06' })).status).toBe(202);
+    expect((await submit(await mkSlot(), { relation: 'self', birthDate: '2008-01-06' })).status).toBe(202); // 18, in high school
   });
 
   it('the same 409 for every slot that cannot be requested', async () => {
@@ -351,12 +355,12 @@ describe('confirm', () => {
     expect((await rows())[0].status).toBe('unconfirmed');
   });
 
-  it('409 when the slot was taken, moved to another booking mode or age group, or started since', async () => {
+  it('409 when the slot was taken, moved to another booking mode or level, or started since', async () => {
     const taken = await mkSlot();
     const [a, b, c] = [await asked(taken), await asked(await mkSlot({ name: 'mode' })), await asked(await mkSlot({ name: 'age' }))];
     await seat(taken);
     await db.update(trainingSessions).set({ bookingMode: 'open' }).where(eq(trainingSessions.name, 'mode'));
-    await db.update(trainingSessions).set({ ageGroup: 'adult' }).where(eq(trainingSessions.name, 'age'));
+    await db.update(trainingSessions).set({ levels: ['adult'] }).where(eq(trainingSessions.name, 'age'));
     const refused = async (token: string) => {
       for (const res of [await lookup(token), await confirm(token)]) expect([res.status, res.body.code]).toEqual([409, 'unavailable']);
     };
@@ -403,21 +407,21 @@ describe('confirm', () => {
 
 describe('the coach changes a session that families requested', () => {
   const edit = async (session: any, over: object = {}) => {
-    const { name, focus, ageGroup, locationId, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = session;
+    const { name, focus, levels, locationId, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = session;
     return updateSession(session.id, coach, {
-      name, focus, ageGroup, locationId, sessionDate, startTime: startTime.slice(0, 5), endTime: endTime.slice(0, 5), spots, bookingMode, hidden, updatedAt: updatedAt.toISOString(), publish: false, ...over,
+      name, focus, levels, locationId, sessionDate, startTime: startTime.slice(0, 5), endTime: endTime.slice(0, 5), spots, bookingMode, hidden, updatedAt: updatedAt.toISOString(), publish: false, ...over,
     });
   };
 
-  it('no move, other booking mode, other age group or deletion while a request waits; other edits are fine', async () => {
+  it('no move, other booking mode, no level less and no deletion while a request waits; other edits are fine', async () => {
     const slot = await mkSlot();
     await confirmed(slot);
     const [elsewhere] = await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Dallas', address: 'x' }).returning();
-    for (const over of [{ sessionDate: '2027-01-06' }, { startTime: '16:00' }, { endTime: '18:30' }, { locationId: elsewhere.id }, { bookingMode: 'open' as const }, { ageGroup: 'adult' as const }]) {
+    for (const over of [{ sessionDate: '2027-01-06' }, { startTime: '16:00' }, { endTime: '18:30' }, { locationId: elsewhere.id }, { bookingMode: 'open' as const }, { levels: ['middle_school' as const] }]) {
       await expect(edit(slot, over), JSON.stringify(over)).rejects.toMatchObject({ status: 409, code: 'has_requests' });
     }
     await expect(deleteSession(slot.id, coach)).rejects.toMatchObject({ status: 409, code: 'has_requests' });
-    expect(await edit(slot, { name: 'Speed evaluation' })).toMatchObject({ name: 'Speed evaluation' });
+    expect(await edit(slot, { name: 'Speed evaluation', levels: ['adult', 'high_school', 'middle_school'] })).toMatchObject({ name: 'Speed evaluation' });
   });
 
   it('a request nobody confirmed stops nothing, and goes with the session', async () => {

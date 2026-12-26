@@ -79,7 +79,7 @@ describe("Sessions page", () => {
     renderPage([
       coachSession({ id: "a", name: "A", status: "draft" }),
       coachSession({ id: "b", name: "B", status: "cancelled", bookedCount: 0 }),
-      coachSession({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, ageGroup: "adult" }),
+      coachSession({ id: "c", name: "C", spots: 3, bookingMode: "coach_assigned", hidden: true, levels: ["adult"] }),
     ]);
     expect(within(await row("A")).getByText("Draft")).toBeInTheDocument();
     expect(within(await row("B")).getByText("Cancelled")).toBeInTheDocument();

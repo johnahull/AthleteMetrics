@@ -53,7 +53,7 @@ describe("input", () => {
   });
 
   const date = { slot: 0, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00", locationId: LOCATION, spots: 6 };
-  const create = (dates: object[], over = {}) => repeatCreateSchema.safeParse({ name: "Speed", focus: null, ageGroup: "youth", bookingMode: "open", hidden: false, publish: true, dates, ...over }).success;
+  const create = (dates: object[], over = {}) => repeatCreateSchema.safeParse({ name: "Speed", focus: null, levels: ["middle_school", "high_school"], bookingMode: "open", hidden: false, publish: true, dates, ...over }).success;
   it("refuses no dates, too many, overlapping ones, and a bad time or slot", () => {
     expect(create([date, { ...date, startTime: "18:00", endTime: "19:00" }])).toBe(true);
     expect(create([])).toBe(false);
@@ -67,7 +67,7 @@ describe("input", () => {
 
   it("a change keeps the rules of an edit", () => {
     const { slot, ...one } = date;
-    const change = { ...one, name: "Speed", focus: null, ageGroup: "youth", bookingMode: "open", hidden: false, publish: false, updatedAt: "2027-01-01T00:00:00.000Z", scope: "later", includeChanged: false };
+    const change = { ...one, name: "Speed", focus: null, levels: ["middle_school", "high_school"], bookingMode: "open", hidden: false, publish: false, updatedAt: "2027-01-01T00:00:00.000Z", scope: "later", includeChanged: false };
     expect(repeatChangeSchema.safeParse(change).success).toBe(true);
     for (const over of [{ hidden: true }, { endTime: "16:00" }, { scope: "one" }, { extra: 1 }]) expect(repeatChangeSchema.safeParse({ ...change, ...over }).success, JSON.stringify(over)).toBe(false);
   });

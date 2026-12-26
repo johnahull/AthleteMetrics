@@ -7,7 +7,7 @@ import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { athleteSafetyInfo, sessionBookings, sessionLocations, trainingSessions, users } from "@shared/schema";
-import { attendanceOutcome, bookingBlock, checkInOpensAt, type AttendanceEntry, type RosterFlag, type SessionRoster } from "@shared/session-bookings";
+import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, levelsOn, type AttendanceEntry, type RosterFlag, type SessionRoster } from "@shared/session-bookings";
 import { getSessionAthlete, mayWriteAbout, settingsOf, waiversOnFile } from "./session-athlete-service";
 import { activeBookings } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
@@ -37,12 +37,13 @@ export async function getRoster(sessionId: string, viewerId: string): Promise<Se
     attendanceDoneAt: row.attendanceDoneAt?.toISOString() ?? null,
     athletes: booked.map((b) => {
       const member = b.isMember && !b.deletedAt;
-      const block = member ? bookingBlock(b, session) : null;
+      const block = member ? bookingBlock(b) : null;
       const flags: Array<RosterFlag | false | null> = [
-        !onFile.has(b.id) && "no_waiver", !!b.pausedAt && "paused", !hasContact.has(b.id) && "no_emergency_contact", block, !member && "not_a_member",
+        !onFile.has(b.id) && "no_waiver", !!b.pausedAt && "paused", !hasContact.has(b.id) && "no_emergency_contact", block,
+        member && block !== "needs_age_group" && !fitsLevels(b, session) && "wrong_level", !member && "not_a_member",
       ];
       return {
-        bookingId: b.bookingId, athleteId: b.id, name: b.name, checkedInAt: b.checkedInAt?.toISOString() ?? null,
+        bookingId: b.bookingId, athleteId: b.id, name: b.name, checkedInAt: b.checkedInAt?.toISOString() ?? null, levels: levelsOn(b, session.sessionDate),
         flags: flags.filter((flag): flag is RosterFlag => !!flag), canMarkWaiver: member && mayWriteAbout(b, viewerId),
       };
     }),

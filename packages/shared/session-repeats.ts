@@ -12,8 +12,8 @@ import { optionalText } from "./session-settings";
 export const REPEAT_DATES_MAX = 200;
 export const REPEAT_EVERY_WEEKS_MAX = 12;
 
-const { name, focus, ageGroup, bookingMode, hidden, sessionDate, startTime, endTime, locationId, spots } = sessionFields;
-const shared = { name, focus, ageGroup, bookingMode, hidden };
+const { name, focus, levels, bookingMode, hidden, sessionDate, startTime, endTime, locationId, spots } = sessionFields;
+const shared = { name, focus, levels, bookingMode, hidden };
 
 const pattern = {
   weeklyTimes: weeklyTimesSchema,
@@ -45,7 +45,7 @@ const dates = z.array(repeatDate).min(1, "Choose at least one date").max(REPEAT_
 
 export const repeatCreateSchema = z.object({ ...shared, dates, publish: z.boolean() }).strict().superRefine(checkRules);
 export const repeatClashSchema = z.object({ dates }).strict();
-/** The new dates get the name, focus, group and booking of the session in the URL. lastDate: the last date the coach saw. */
+/** The new dates get the name, focus, levels and booking of the session in the URL. lastDate: the last date the coach saw. */
 export const repeatExtendSchema = z.object({ dates, publish: z.boolean(), lastDate: sessionDateSchema }).strict();
 
 /**

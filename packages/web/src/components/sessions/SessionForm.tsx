@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { day, zoneName } from "@/lib/session-format";
 import { useCreateRepeat, useCreateSession, useRepeat, useSessionLocations, useSessionWeek, useUpdateSession } from "@/lib/training-sessions-api";
-import { InputField, LocationField, RadioField } from "./form-fields";
+import { InputField, LevelsField, LocationField, RadioField } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
 import { isUpcoming, RepeatChangeDialog } from "./RepeatDialogs";
 import { RepeatFields, useRepeatDates } from "./RepeatFields";
@@ -43,17 +43,16 @@ export function SessionForm({ organizationId, session, onSaved }: {
     resolver: zodResolver<FormInput, unknown, SessionFormInput>(repeats ? repeatFormSchema as any : sessionFormSchema),
     defaultValues: session
       ? {
-          name: session.name, focus: session.focus, ageGroup: session.ageGroup, locationId: session.location.id, sessionDate: session.sessionDate,
+          name: session.name, focus: session.focus, levels: session.levels, locationId: session.location.id, sessionDate: session.sessionDate,
           startTime: session.startTime, endTime: session.endTime, spots: session.spots, bookingMode: session.bookingMode, hidden: session.hidden,
         }
-      // No default for youth or adult: a wrong one would put children and adults together
+      // No default for the levels, see LevelsField
       : { name: "", focus: "", locationId: "", sessionDate: "", startTime: "", endTime: "", bookingMode: "open", hidden: false, everyWeeks: 1, ends: "count", count: 8, until: "" },
   });
   const { control } = form;
   const bookingMode = form.watch("bookingMode");
   const repeat = useRepeatDates(form);
   const draft = !session || session.status === "draft";
-  const groupFixed = !!session && (session.everBooked || !!session.programId);
   const many = repeats ? ` ${repeat.chosen.length} ${repeat.chosen.length === 1 ? "session" : "sessions"}` : "";
   // A retired location is not in the list, but stays on its sessions
   const options = [...(session?.location.retired ? [session.location] : []), ...(locations ?? [])];
@@ -72,11 +71,11 @@ export function SessionForm({ organizationId, session, onSaved }: {
   const submit = (publish: boolean) => form.handleSubmit(async (values) => {
     setError(null);
     if (session?.repeatId && (!otherDates || otherDates.length > 0)) return setAsking({ ...values, updatedAt: loadedUpdatedAt, publish });
-    const { name, focus, ageGroup, bookingMode, hidden } = values;
+    const { name, focus, levels, bookingMode, hidden } = values;
     try {
       const saved = session
         ? await update.mutateAsync({ ...values, id: session.id, updatedAt: loadedUpdatedAt, publish })
-        : (repeats ? await createRepeat.mutateAsync({ name, focus, ageGroup, bookingMode, hidden, dates: repeat.chosen, publish }) : await create.mutateAsync({ ...values, publish }))[0];
+        : (repeats ? await createRepeat.mutateAsync({ name, focus, levels, bookingMode, hidden, dates: repeat.chosen, publish }) : await create.mutateAsync({ ...values, publish }))[0];
       toast({ title: publish ? `Published${many}` : draft ? "Draft saved" : "Session saved" });
       onSaved(saved);
     } catch (err) {
@@ -90,11 +89,7 @@ export function SessionForm({ organizationId, session, onSaved }: {
         <fieldset disabled={pending} className="min-w-0 space-y-6">
           <InputField control={control} name="name" label="Name" maxLength={SESSION_NAME_MAX} description="Names and focus lines can be public. Leave out school and team names." />
           <InputField control={control} name="focus" label="Focus and who it suits (optional)" maxLength={SESSION_FOCUS_MAX} />
-          <RadioField
-            control={control} name="ageGroup" label="Youth or adult"
-            options={[{ value: "youth", label: "Youth (under 18)", disabled: groupFixed }, { value: "adult", label: "Adult (18 and over)", disabled: groupFixed }]}
-            description={groupFixed && (session.programId ? "The program sets this." : "This cannot change, because an athlete was booked.")}
-          />
+          <LevelsField control={control} name="levels" disabled={!!session?.programId} description={session?.programId && "The program sets the levels."} />
 
           {!session && (
             <div className="flex items-center justify-between gap-4 rounded-lg border p-4">

@@ -14,16 +14,19 @@ import {
   type SessionUpdateInput,
 } from "@shared/training-sessions";
 import { checkInOpensAt } from "@shared/session-bookings";
-import { isAdultOn } from "@shared/session-athletes";
 import { waiversOnFile } from "./session-athlete-service";
-import { activeBookings, endBookings } from "./session-booking-service";
+import { activeBookings, endBookings, losesLevel } from "./session-booking-service";
 import { dateText, holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { declineRequests, hasWaitingRequests, requestsHeldAt, sendDeclinedEmails, sendPlaceChangedEmails, type DeclinedRequests } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
+/** Lists, like the levels, are the same in any order */
+export const sameValue = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b) ? [...a].sort().join() === [...b].sort().join() : a === b;
+
 /** The fields of `next` that differ from `before`, with both values */
 export function changes<T extends Record<string, unknown>>(before: Record<string, unknown>, next: T) {
-  const keys = Object.keys(next).filter((key) => next[key] !== before[key]);
+  const keys = Object.keys(next).filter((key) => !sameValue(next[key], before[key]));
   return {
     earlierValues: Object.fromEntries(keys.map((key) => [key, before[key]])),
     newValues: Object.fromEntries(keys.map((key) => [key, next[key]])),
@@ -135,7 +138,7 @@ export async function selectViews(tx: Transaction | typeof db, where: ReturnType
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
   const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
   return rows.map(({ session: s, location, bookedCount, everBooked, waitingRequests }) => ({
-    id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ageGroup: s.ageGroup, location: locationView(location),
+    id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, location: locationView(location),
     sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
     bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, repeatId: s.repeatId, repeatSlot: s.repeatSlot, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
@@ -166,7 +169,7 @@ export async function listWeek(organizationId: string, date?: string): Promise<C
   return { timeZone, today, weekStart, sessions };
 }
 
-type SharedValues = Pick<SessionCreateInput, "name" | "focus" | "ageGroup" | "bookingMode" | "hidden">;
+type SharedValues = Pick<SessionCreateInput, "name" | "focus" | "levels" | "bookingMode" | "hidden">;
 type DateValues = Pick<SessionCreateInput, "sessionDate" | "startTime" | "endTime" | "locationId" | "spots"> & { repeatId?: string; repeatSlot?: number };
 
 /** One session per date (S4) */
@@ -204,7 +207,7 @@ export const savedAt = (before: SessionRow) => new Date(Math.max(Date.now(), bef
 export const placeOrTimeChanged = (before: SessionRow, after: SessionRow) =>
   after.startsAt.getTime() !== before.startsAt.getTime() || after.endsAt.getTime() !== before.endsAt.getTime() || after.locationId !== before.locationId;
 
-export type SessionValues = Partial<Pick<SessionRow, "name" | "focus" | "ageGroup" | "locationId" | "sessionDate" | "startTime" | "endTime" | "spots" | "bookingMode" | "hidden" | "status" | "timeZone">>;
+export type SessionValues = Partial<Pick<SessionRow, "name" | "focus" | "levels" | "locationId" | "sessionDate" | "startTime" | "endTime" | "spots" | "bookingMode" | "hidden" | "status" | "timeZone">>;
 
 /** Another local date or time than the saved one */
 export const timeMoves = (before: SessionRow, next: SessionValues) =>
@@ -225,11 +228,11 @@ export async function saveSession(tx: Transaction, before: SessionRow, values: S
 
 type ActiveBooking = Awaited<ReturnType<typeof activeBookings>>[number];
 
-/** B2: nobody is moved into the other age group, and attendance taken never belongs to a session that is still to come. booked: the active bookings of this session. */
+/** B2: nobody loses the level they were booked for, and attendance taken never belongs to a session that is still to come. booked: the active bookings of this session. */
 export function refuseMoveWithBookings(before: SessionRow, after: SessionRow, booked: ActiveBooking[]) {
-  const wrong = booked.filter((b) => isAdultOn(b, after.sessionDate) !== (after.ageGroup === "adult"));
-  if (after.sessionDate !== before.sessionDate && wrong.length > 0) {
-    throw new SessionRuleError(409, `${wrong.map((b) => b.name).join(", ")}: ${after.ageGroup === "youth" ? "18 or over" : "under 18"} on ${dateText(after.sessionDate)}, so cannot be in this session. Choose another date, or remove the athlete first.`);
+  const wrong = booked.filter((b) => losesLevel(b, before, after));
+  if (wrong.length > 0) {
+    throw new SessionRuleError(409, `No longer fits the session on ${dateText(after.sessionDate)} after the change: ${wrong.map((b) => b.name).join(", ")}. Choose another date or other levels, or remove the athlete first.`, "wrong_level");
   }
   if (checkInOpensAt(after.startsAt) > new Date() && (after.attendanceDoneAt || booked.some((b) => b.checkedInAt))) {
     throw new SessionRuleError(409, `Attendance was already taken for ${dateText(before.sessionDate)}. Undo the check-ins, and reopen attendance if it is marked done, before you move this session.`);
@@ -258,14 +261,13 @@ export async function updateSession(id: string, actorId: string, { publish, upda
       throw new SessionRuleError(409, "Someone else changed this session. Reload the page to see their changes, then make yours again.", "stale");
     }
     if (before.programId && input.bookingMode !== "coach_assigned") throw new SessionRuleError(409, "A program session is always coach-assigned.");
-    if (input.ageGroup !== before.ageGroup && (before.programId || (await wasEverBooked(tx, id)))) {
-      throw new SessionRuleError(409, before.programId ? "The program sets youth or adult." : "Youth or adult cannot change once an athlete was booked.");
-    }
+    if (before.programId && !sameValue(input.levels, before.levels)) throw new SessionRuleError(409, "The program sets the levels.");
     if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
 
-    // The families asked for this time and place
-    if ((timeMoves(before, input) || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
-      throw new SessionRuleError(409, "Families requested or were invited to this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
+    // The families asked for this time and place, and for one of the levels
+    const levelRemoved = before.levels.some((level) => !input.levels.includes(level));
+    if ((timeMoves(before, input) || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || levelRemoved) && (await hasWaitingRequests(tx, id))) {
+      throw new SessionRuleError(409, "Families requested or were invited to this session, so its date, time, location and booking cannot change, and no level can be removed. Cancel it and create another one.", "has_requests");
     }
     const row = await saveSession(tx, before, { ...input, status: publish ? "published" : before.status }, actorId);
     refuseMoveWithBookings(before, row, await activeBookings(tx, eq(sessionBookings.sessionId, id)));

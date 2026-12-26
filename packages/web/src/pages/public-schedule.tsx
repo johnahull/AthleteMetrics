@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import type { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { usePublicSchedule } from "@/lib/public-schedule-api";
-import { clock, day, zoneNote } from "@/lib/session-format";
+import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
 import { AVAILABILITY } from "./my-sessions-schedule";
 
 const FIRST = 30;
@@ -21,7 +21,7 @@ function SessionRow({ session: s, slug, messageFull, signedIn }: { session: Publ
       <p className="text-sm text-muted-foreground">{clock(s.startTime)} – {clock(s.endTime)}{zoneNote(s.timeZone)}</p>
       <p className="break-words font-medium">{signedIn ? <Link href={path} className="underline underline-offset-4">{s.name}</Link> : s.name}</p>
       {s.focus && <p className="break-words text-sm">{s.focus}</p>}
-      <p className="break-words text-sm text-muted-foreground">{s.area}</p>
+      <p className="break-words text-sm text-muted-foreground">{levelsText(s.levels)} · {s.area}</p>
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <Badge variant={s.availability === "full" || s.availability === "unavailable" ? "secondary" : "outline"}>{s.availability === "request" ? "Open" : AVAILABILITY[s.availability]}</Badge>
         {s.availability === "request" && (

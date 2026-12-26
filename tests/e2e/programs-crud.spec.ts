@@ -88,7 +88,7 @@ test('a coach creates a program, enrolls athletes, renames, retires and deletes'
     await page.getByRole('link', { name: 'New program' }).click();
     await page.getByLabel('Name', { exact: true }).fill(name);
     await page.getByLabel('Length in weeks').fill(String(WEEKS));
-    await page.getByRole('radio', { name: 'Adult (18 and over)' }).click();
+    await page.getByRole('checkbox', { name: 'Adult (18 and over)' }).click();
     const first = await fillTime(1, 'Tuesday');
     await first.getByRole('combobox', { name: 'Location' }).click();
     await page.getByRole('option', { name: new RegExp(area) }).click();
@@ -148,7 +148,7 @@ test('a coach creates a program, enrolls athletes, renames, retires and deletes'
     // A draft can be deleted
     const { weeklyTimes: [{ location }] } = (await (await page.request.get(`${BASE_URL}/api/organizations/${orgId}/programs`)).json()).find((p: any) => p.name === `Renamed ${tag}`);
     const draft = await page.request.post(`${BASE_URL}/api/organizations/${orgId}/programs`, { data: {
-      name: `Draft ${tag}`, weeks: 1, ageGroup: 'youth', shownPublicly: false, publish: false,
+      name: `Draft ${tag}`, weeks: 1, levels: ['middle_school', 'high_school'], shownPublicly: false, publish: false,
       weeklyTimes: [{ dayOfWeek: 1, startTime: '09:00', endTime: '10:00', locationId: location.id, spots: 4 }],
     } });
     expect(draft.ok(), await draft.text()).toBeTruthy();
@@ -185,7 +185,7 @@ test('a coach changes times, adds a make-up date and removes an athlete', async 
       return res.json();
     };
     const time = (dayOfWeek: number) => ({ dayOfWeek, startTime: '17:00', endTime: '18:00', locationId, spots: 4 });
-    const { id } = await post(`/api/organizations/${orgId}/programs`, { name, weeks: WEEKS, ageGroup: 'adult', shownPublicly: false, publish: true, weeklyTimes: [time(2), time(4)] });
+    const { id } = await post(`/api/organizations/${orgId}/programs`, { name, weeks: WEEKS, levels: ['adult'], shownPublicly: false, publish: true, weeklyTimes: [time(2), time(4)] });
     const tuesday = (await (await page.request.get(`${BASE_URL}/api/programs/${id}`)).json()).weeklyTimes[0].id;
     const input = { athleteId: athleteIds[0], startDate: START, weeklyTimeIds: [tuesday] };
     const { planId } = await post(`/api/programs/${id}/enrollments/preview`, input);

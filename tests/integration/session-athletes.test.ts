@@ -202,7 +202,7 @@ describe('pause and group', () => {
   it('pauses and resumes, keeps bookings, and records who and when with the earlier values', async () => {
     const [location] = await db.insert(sessionLocations).values({ organizationId: orgB, publicArea: 'Austin', address: '1 Track Rd' }).returning();
     const [session] = await db.insert(trainingSessions).values({
-      organizationId: orgB, name: 'Speed', ageGroup: 'youth', locationId: location.id, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00',
+      organizationId: orgB, name: 'Speed', levels: ['middle_school', 'high_school'], locationId: location.id, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00',
       timeZone: 'America/Chicago', spots: 6, bookingMode: 'open',
     } as any).returning();
     await db.insert(sessionBookings).values({ organizationId: orgB, sessionId: session.id, athleteId: u.minor.id });
@@ -227,7 +227,7 @@ describe('pause and group', () => {
 
   it('sets the group only for an athlete with no date of birth', async () => {
     expect((await patchStatus(u.coach, u.nodob, { coachSetGroup: 'adult' })).status).toBe(200);
-    expect((await view(u.coach, u.nodob)).coach).toMatchObject({ birthDate: null, coachSetGroup: 'adult' });
+    expect((await view(u.coach, u.nodob)).coach).toMatchObject({ birthDate: null, coachSetGroup: 'adult', levels: ['adult'] });
     expect((await patchStatus(u.coach, u.nodob, { coachSetGroup: null })).status).toBe(200);
     expect((await history(u.nodob)).map((r) => [r.action, r.earlierValues, r.newValues])).toEqual([
       ['group_set', { coachSetGroup: null }, { coachSetGroup: 'adult' }], ['group_set', { coachSetGroup: 'adult' }, { coachSetGroup: null }],

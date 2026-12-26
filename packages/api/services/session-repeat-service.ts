@@ -22,7 +22,7 @@ import { activeBookings, lockAthletesOf } from "./session-booking-service";
 import { confirmed, dateText, lockSession, notFound, planIdOf, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 import {
-  cancelSessions, hhmm, insertSessions, organizationTimeZone, placeOrTimeChanged, refuseMoveWithBookings, requireOpenForChanges, requireUsableLocation, saveSession, selectViews, timeMoves,
+  cancelSessions, hhmm, insertSessions, organizationTimeZone, placeOrTimeChanged, refuseMoveWithBookings, requireOpenForChanges, requireUsableLocation, sameValue, saveSession, selectViews, timeMoves,
   type SessionValues,
 } from "./training-session-service";
 
@@ -84,19 +84,19 @@ function refuseOverlaps(rows: SessionRow[], changed: Set<string>) {
   if (clash) throw new SessionRuleError(409, `Two sessions of this repeat would overlap on ${dateText(clash.sessionDate)}. Choose other times.`, "overlap");
 }
 
-/** More dates with the name, focus, group and booking of the session in the URL, which becomes a repeat when it is not one yet */
+/** More dates with the name, focus, levels and booking of the session in the URL, which becomes a repeat when it is not one yet */
 export const extendRepeat = (id: string, actorId: string, { dates, publish, lastDate }: RepeatExtendInput): Promise<CoachSessionView[]> => db.transaction(async (tx) => {
   const { opened, rows } = await lockRepeat(tx, id);
   if (opened.programId) throw new SessionRuleError(409, "A program date cannot repeat. Change the program instead.");
   if (rows.some((row) => row.sessionDate > lastDate)) throw stale();
-  const { organizationId, name, focus, ageGroup, bookingMode, hidden } = opened;
+  const { organizationId, name, focus, levels, bookingMode, hidden } = opened;
   let { repeatId } = opened;
   if (!repeatId) {
     repeatId = crypto.randomUUID();
     await tx.update(trainingSessions).set({ repeatId, repeatSlot: 0 }).where(eq(trainingSessions.id, id));
   }
   const slotOf = matchSlots(rows, dates);
-  const added = await insertSessions(tx, organizationId, actorId, { name, focus, ageGroup, bookingMode, hidden }, dates.map(({ slot, ...date }) => ({ ...date, repeatId: repeatId!, repeatSlot: slotOf(slot) })), publish);
+  const added = await insertSessions(tx, organizationId, actorId, { name, focus, levels, bookingMode, hidden }, dates.map(({ slot, ...date }) => ({ ...date, repeatId: repeatId!, repeatSlot: slotOf(slot) })), publish);
   refuseOverlaps(await tx.select().from(trainingSessions).where(inRepeat({ organizationId, repeatId })), new Set(added.map((s) => s.id)));
   return added;
 });
@@ -158,7 +158,7 @@ export const changeRepeat = (id: string, actorId: string, { planId, scope, inclu
     if (!opened.repeatId) throw new SessionRuleError(409, "This session does not repeat.");
     requireOpenForChanges(opened);
     if (opened.updatedAt.getTime() !== Date.parse(updatedAt)) throw stale();
-    if (input.ageGroup !== opened.ageGroup) throw new SessionRuleError(409, "Youth or adult can only change for one date at a time.");
+    if (!sameValue(input.levels, opened.levels)) throw new SessionRuleError(409, "The levels can only change for one date at a time.");
     if (mondayOf(input.sessionDate) !== mondayOf(opened.sessionDate)) throw new SessionRuleError(409, "The new date is in another week. Change only this date, or choose a day in the same week.");
     const { organizationId } = opened;
     if (input.locationId !== opened.locationId) await requireUsableLocation(tx, organizationId, input.locationId);

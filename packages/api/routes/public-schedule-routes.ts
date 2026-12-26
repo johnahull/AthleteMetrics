@@ -48,7 +48,7 @@ async function getPublicSchedule(slug: string): Promise<PublicScheduleView | und
   if (!row) return undefined;
 
   const sessions = await db.select({
-    id: trainingSessions.id, name: trainingSessions.name, focus: trainingSessions.focus, sessionDate: trainingSessions.sessionDate,
+    id: trainingSessions.id, name: trainingSessions.name, focus: trainingSessions.focus, levels: trainingSessions.levels, sessionDate: trainingSessions.sessionDate,
     startTime: trainingSessions.startTime, endTime: trainingSessions.endTime, timeZone: trainingSessions.timeZone, area: sessionLocations.publicArea,
     bookingMode: trainingSessions.bookingMode,
     full: isFull(),

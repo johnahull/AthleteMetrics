@@ -65,7 +65,7 @@ export function RepeatChangeDialog({ session: s, values, onSaved, onClose }: {
             ))}
           </RadioGroup>
           {scope !== "this" && (
-            <p className="text-sm text-muted-foreground">Day, time, location and spots change on the same weekly time. Name, focus and who books change on every weekly time. Youth or adult can only change for one date.</p>
+            <p className="text-sm text-muted-foreground">Day, time, location and spots change on the same weekly time. Name, focus and who books change on every weekly time. The levels can only change for one date.</p>
           )}
           <Refusal message={scope === "this" ? update.error?.message : change.error} />
           <div className="flex flex-wrap justify-end gap-2">

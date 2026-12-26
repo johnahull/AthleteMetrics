@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
-import { sessionAgeGroupEnum, sessionBookingModeEnum, trainingSessionStatusEnum } from "./schema/enums";
+import { sessionBookingModeEnum, sessionLevelEnum, trainingSessionStatusEnum } from "./schema/enums";
 import { emailLink, optionalText } from "./session-settings";
 
 /** Coach sessions and saved locations (AM-FEAT-038). The same schemas validate the web form and the API. */
@@ -28,7 +28,8 @@ export const sessionLocationSchema = z.object({
 export const sessionFields = {
   name: requiredText(SESSION_NAME_MAX, "Enter a name"),
   focus: z.string().nullable().transform((v) => (v === null ? null : stripControlChars(v) || null)).pipe(z.string().max(SESSION_FOCUS_MAX).nullable()),
-  ageGroup: z.enum(sessionAgeGroupEnum, "Choose youth or adult"),
+  levels: z.array(z.enum(sessionLevelEnum), "Choose at least one level").min(1, "Choose at least one level")
+    .transform((chosen) => sessionLevelEnum.filter((level) => chosen.includes(level))),
   locationId: z.string().uuid("Choose a location"),
   sessionDate: sessionDateSchema,
   startTime: localTime("Enter a start time"),
@@ -79,7 +80,7 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId"> {
   bookedCount: number;
   /** Booked athletes without a waiver on file */
   missingWaivers: number;
-  /** An athlete was booked at some time: it cannot be deleted, and youth or adult is fixed */
+  /** An athlete was booked at some time: it cannot be deleted */
   everBooked: boolean;
   /** Evaluation requests that wait for the coach, a payment or consent */
   waitingRequests: number;

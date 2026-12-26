@@ -100,7 +100,7 @@ const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: st
 /** Default: tomorrow, 17:00 to 18:05 in Chicago (starts 32 hours from now) */
 const mkSlot = async (over: Record<string, unknown> = {}) =>
   (await db.insert(trainingSessions).values({
-    organizationId: org, name: 'Evaluation', ageGroup: 'youth', locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
+    organizationId: org, name: 'Evaluation', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:05',
     timeZone: 'America/Chicago', spots: 1, bookingMode: 'request', status: 'published', ...over,
   } as any).returning())[0];
 const FAR = { sessionDate: '2027-01-20' };
@@ -118,7 +118,7 @@ const reqUrl = (r: any, action: string) => `/api/evaluation-requests/${r.id}/${a
 const approve = (r: any, who = u.coach) => send(who, 'post', reqUrl(r, 'approve'), {});
 const decline = (r: any, who = u.coach) => send(who, 'post', reqUrl(r, 'decline'), {});
 const complete = (r: any, over: object = {}, who = u.coach) => send(who, 'post', reqUrl(r, 'complete'), { payment: 'paid', athleteId: null, ...over });
-const bookNow = (r: any, who = u.coach) => send(who, 'post', reqUrl(r, 'book'), {});
+const bookNow = (r: any, who = u.coach, body: object = {}) => send(who, 'post', reqUrl(r, 'book'), body);
 const list = async (who = u.coach, organizationId = org) => send(who, 'get', `/api/organizations/${organizationId}/evaluation-requests`);
 const shown = async (r: any, who = u.coach) => (await list(who)).body.requests.find((x: any) => x.id === r.id);
 /** A request the coach has just approved; the emails about it are gone */
@@ -462,7 +462,7 @@ describe('mark paid', () => {
 
   it('a data export has the earlier requests of the same family, and never one from an address that only the profile claims', async () => {
     const own = async (over: Record<string, unknown>) => {
-      const r = await approved(await mkSlot({ ageGroup: over.parentFirstName === null ? 'adult' : 'youth' }), over);
+      const r = await approved(await mkSlot(over.parentFirstName === null ? { levels: ['adult'] } : {}), over);
       await complete(r);
       return (await row(r)).athleteId!;
     };
@@ -479,7 +479,7 @@ describe('mark paid', () => {
   });
 
   it('an adult gets the account and the invitation themself', async () => {
-    const r = await approved(await mkSlot({ ageGroup: 'adult' }), ADULT);
+    const r = await approved(await mkSlot({ levels: ['adult'] }), ADULT);
     expect((await complete(r, { payment: 'waived' })).body).toEqual({ status: 'booked', emailed: true });
     const [athlete] = await athleteOf(r);
     expect(athlete).toMatchObject({ emails: ['pat@example.com'], parentEmail: null, isMinor: false, phoneNumbers: ['512-555-0100'] });
@@ -559,7 +559,7 @@ describe('an existing athlete, chosen by the coach', () => {
     expect(sender).not.toHaveBeenCalled(); // the address of the request proves nothing about the parent on file
   });
 
-  it('asks the coach about a pause first, and refuses someone of another organization, the wrong age group or no consent', async () => {
+  it('asks the coach about a pause first, and refuses someone of another organization or without consent; another level needs a confirmation', async () => {
     const paused = await existing();
     await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: paused.id, pausedAt: new Date() });
     const r = await approved(await mkSlot());
@@ -568,7 +568,7 @@ describe('an existing athlete, chosen by the coach', () => {
     expect(await row(r)).toMatchObject({ status: 'awaiting_payment', athleteId: null });
     const outsider = await mkUser('outsider', { birthDate: '2011-03-01' });
     expect((await complete(r, { athleteId: outsider.id })).status).toBe(404);
-    expect((await complete(r, { athleteId: (await existing({ birthDate: '1990-01-01' })).id })).body.code).toBe('wrong_age_group');
+    expect((await complete(r, { athleteId: (await existing({ birthDate: '1990-01-01' })).id })).body).toMatchObject({ code: 'needs_confirmation', warnings: ['wrong_level'] });
     expect((await complete(r, { athleteId: (await existing(UNDER_13)).id })).body.code).toBe('needs_consent');
     expect(consentEmail).not.toHaveBeenCalled();
     expect((await complete(r, { athleteId: paused.id, accept: ['paused'] })).body.status).toBe('booked');
@@ -750,6 +750,67 @@ describe('after the 72 hours, while the place is free and the session has not st
     expect((await bookNow(r)).body.status).toBe('booked');
   });
 
+  describe('when the coach made it another level in the meantime', () => {
+    const makeAdult = async (slot: any) => {
+      const { name, focus, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = (await send(u.coach, 'get', `/api/sessions/${slot.id}`)).body;
+      const res = await send(u.coach, 'put', `/api/sessions/${slot.id}`, { name, focus, levels: ['adult'], locationId: location, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    };
+    const asked = (res: any) => expect([res.status, res.body.code, res.body.warnings]).toEqual([409, 'needs_confirmation', expect.arrayContaining(['wrong_level'])]);
+
+    it('marking it paid asks about the level first, writes nothing, and books once the coach accepts', async () => {
+      const slot = await mkSlot(FAR);
+      const r = await approved(slot);
+      later(73 * HOUR);
+      await makeAdult(slot);
+      asked(await complete(r));
+      expect([await athleteOf(r), await bookings(slot)]).toEqual([[], []]);
+      expect(await row(r)).toMatchObject({ status: 'awaiting_payment', payment: null });
+      expect(parentInvite).not.toHaveBeenCalled();
+      expect((await complete(r, { accept: ['wrong_level'] })).body).toEqual({ status: 'booked', emailed: true });
+      expect((await bookings(slot))[0].overrides).toContain('wrong_level');
+    });
+
+    it('under 13: asks before the account is made and the parent is asked for consent, and not again while the place is held', async () => {
+      const slot = await mkSlot(FAR);
+      const r = await approved(slot, UNDER_13);
+      later(73 * HOUR);
+      await makeAdult(slot);
+      asked(await complete(r));
+      expect(await athleteOf(r)).toEqual([]);
+      expect(consentEmail).not.toHaveBeenCalled();
+      expect((await complete(r, { accept: ['wrong_level'] })).body.status).toBe('awaiting_consent');
+      await consentGiven(r);
+      expect((await bookNow(r)).body.status).toBe('booked');
+    });
+
+    it('booking after late consent asks too', async () => {
+      const slot = await mkSlot(FAR);
+      const r = await approved(slot, UNDER_13);
+      await complete(r);
+      later(73 * HOUR);
+      await makeAdult(slot);
+      await consentGiven(r);
+      asked(await bookNow(r));
+      expect((await row(r)).status).toBe('awaiting_consent');
+      expect(await bookings(slot)).toEqual([]);
+      expect((await bookNow(r, u.coach, { accept: ['nope'] })).status).toBe(400);
+      expect((await bookNow(r, u.coach, { accept: ['wrong_level'] })).body.status).toBe('booked');
+      expect((await bookings(slot))[0].overrides).toContain('wrong_level');
+    });
+
+    it('asks as well when a birth date corrected during the hold moves the athlete out of the level', async () => {
+      const slot = await mkSlot({ ...FAR, levels: ['middle_school'] });
+      const r = await approved(slot, { birthDate: '2014-02-01' }); // 12: consent first
+      await complete(r);
+      await consentGiven(r);
+      const [athlete] = await athleteOf(r);
+      await db.update(users).set({ birthDate: '2012-01-01' }).where(eq(users.id, athlete.id)); // 15: high school
+      asked(await bookNow(r));
+      expect((await bookNow(r, u.coach, { accept: ['wrong_level'] })).body.status).toBe('booked');
+    });
+  });
+
   it('late consent does not book a full session', async () => {
     const slot = await mkSlot(FAR);
     const r = await approved(slot, UNDER_13);
@@ -829,8 +890,8 @@ describe('check-in to an evaluation', () => {
 describe('the coach changes a session with an approved request', () => {
   const edit = async (slot: any, over: object) => {
     const { id, organizationId, location: l, ...v } = (await send(u.coach, 'get', `/api/sessions/${slot.id}`)).body;
-    const { name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = v;
-    return send(u.coach, 'put', `/api/sessions/${id}`, { name, focus, ageGroup, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over });
+    const { name, focus, levels, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt } = v;
+    return send(u.coach, 'put', `/api/sessions/${id}`, { name, focus, levels, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over });
   };
 
   it('no move, other booking mode or deletion until its deadline', async () => {

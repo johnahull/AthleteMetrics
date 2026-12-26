@@ -1,34 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { attendanceOutcome, bookingBlock, checkInOpensAt, hasParentEmail } from "../session-bookings";
+import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, hasParentEmail, levelsOn } from "../session-bookings";
+import type { SessionLevel } from "../session-athletes";
 
 const athlete = { birthDate: "2009-06-15" as string | null, coachSetGroup: null, birthYear: 2009, coppaStatus: "not_applicable", pausedAt: null };
 const under13 = `${new Date().getFullYear() - 10}-01-01`;
 
-describe("bookingBlock: what a coach can never skip (B2, B5, B10, B13)", () => {
-  it.each([
-    ["the day before the 18th birthday", "2027-06-14", "youth", null],
-    ["the day before the 18th birthday", "2027-06-14", "adult", "wrong_age_group"],
-    ["the 18th birthday", "2027-06-15", "youth", "wrong_age_group"],
-    ["the 18th birthday", "2027-06-15", "adult", null],
-  ] as const)("%s, %s, %s", (_, sessionDate, ageGroup, expected) => {
-    expect(bookingBlock(athlete, { sessionDate, ageGroup })).toBe(expected);
-  });
-
-  it("uses the coach-set group only without a date of birth", () => {
+describe("bookingBlock: what a coach can never skip (B5, B10, B13)", () => {
+  it("needs a group only without a date of birth", () => {
+    expect(bookingBlock(athlete)).toBeNull();
     const unknown = { ...athlete, birthDate: null, birthYear: 1990 };
-    const session = { sessionDate: "2027-06-15", ageGroup: "adult" } as const;
-    expect(bookingBlock(unknown, session)).toBe("needs_age_group");
-    expect(bookingBlock({ ...unknown, coachSetGroup: "adult" }, session)).toBeNull();
-    expect(bookingBlock({ ...unknown, coachSetGroup: "youth" }, session)).toBe("wrong_age_group");
+    expect(bookingBlock(unknown)).toBe("needs_age_group");
+    expect(bookingBlock({ ...unknown, coachSetGroup: "adult" })).toBeNull();
+    expect(bookingBlock({ ...unknown, coachSetGroup: "youth" })).toBeNull();
   });
 
   it("needs consent under 13, also while the athlete is paused", () => {
     const child = { ...athlete, birthDate: under13, pausedAt: new Date() };
-    const session = { sessionDate: "2027-06-15", ageGroup: "youth" } as const;
-    expect(bookingBlock(child, session)).toBe("needs_consent");
-    expect(bookingBlock({ ...child, coppaStatus: "consented" }, session)).toBeNull();
-    expect(bookingBlock({ ...athlete, coppaStatus: "consent_revoked" }, { ...session, sessionDate: "2027-01-01" })).toBe("needs_consent");
+    expect(bookingBlock(child)).toBe("needs_consent");
+    expect(bookingBlock({ ...child, coppaStatus: "consented" })).toBeNull();
+    expect(bookingBlock({ ...athlete, coppaStatus: "consent_revoked" })).toBe("needs_consent");
   });
+});
+
+describe("levelsOn: the levels an athlete fits on a date, by age only", () => {
+  const M = "middle_school", H = "high_school", A = "adult";
+  const on = "2026-10-01";
+  it.each<[string, string, SessionLevel[]]>([
+    ["8", "2018-01-01", [M]],
+    ["the day before 14", "2012-10-02", [M]],
+    ["the 14th birthday, both school levels", "2012-10-01", [M, H]],
+    ["the last day of 14", "2011-10-02", [M, H]],
+    ["the 15th birthday", "2011-10-01", [H]],
+    ["the last day of 17", "2008-10-02", [H]],
+    ["the 18th birthday", "2008-10-01", [H, A]],
+    ["the last day of 18", "2007-10-02", [H, A]],
+    ["the 19th birthday", "2007-10-01", [A]],
+    ["30", "1996-01-01", [A]],
+  ])("%s", (_, birthDate, expected) => {
+    expect(levelsOn({ birthDate, coachSetGroup: null }, on)).toEqual(expected);
+  });
+
+  it.each<["youth" | "adult" | null, SessionLevel[]]>([["adult", [A]], ["youth", [M, H]], [null, []]])("without a date of birth: %s", (coachSetGroup, expected) => {
+    expect(levelsOn({ birthDate: null, coachSetGroup }, on)).toEqual(expected);
+  });
+
+  it("the group the coach set does not count with a date of birth", () => {
+    expect(levelsOn({ birthDate: "2013-01-01", coachSetGroup: "adult" }, on)).toEqual([M]);
+  });
+});
+
+it("a session takes everyone who fits one of its levels", () => {
+  const eighteen = { birthDate: "2008-10-01", coachSetGroup: null };
+  const fits = (...levels: SessionLevel[]) => fitsLevels(eighteen, { sessionDate: "2026-10-01", levels });
+  expect(fits("high_school")).toBe(true);
+  expect(fits("middle_school", "adult")).toBe(true);
+  expect(fits("middle_school")).toBe(false);
 });
 
 it("a parent email counts only when it is not the athlete's own (B4)", () => {

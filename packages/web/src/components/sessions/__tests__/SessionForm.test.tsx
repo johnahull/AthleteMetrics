@@ -17,7 +17,7 @@ const L2 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f";
 const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
 const session = coachSession({ focus: "First steps", location, endTime: "18:00", bookedCount: 0, everBooked: false });
 const saved = {
-  name: "Acceleration", focus: "First steps", ageGroup: "youth", locationId: L1, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00",
+  name: "Acceleration", focus: "First steps", levels: ["middle_school", "high_school"], locationId: L1, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00",
   spots: 6, bookingMode: "open", hidden: false,
 };
 const onSaved = vi.fn();
@@ -51,7 +51,7 @@ describe("new session", () => {
     type(/start time/i, "17:00");
     type(/end time/i, "18:00");
     type(/spots/i, "6");
-    await userEvent.click(screen.getByRole("radio", { name: /youth/i }));
+    for (const name of [/high school/i, /middle school/i]) await userEvent.click(screen.getByRole("checkbox", { name }));
     await chooseLocation(/austin/i);
   };
 
@@ -72,10 +72,10 @@ describe("new session", () => {
     expect(screen.getByText("3 sessions, 1 skipped")).toBeInTheDocument();
     expect(await screen.findByText(/same place and time as Kids/i)).toBeInTheDocument();
     await click("Publish 3 sessions");
-    const { name, focus, ageGroup, bookingMode, hidden } = saved;
+    const { name, focus, levels, bookingMode, hidden } = saved;
     const saturday = { slot: 1, startTime: "09:00", endTime: "10:00", locationId: L1, spots: 8 };
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/session-repeats", {
-      name, focus, ageGroup, bookingMode, hidden, publish: true, dates: [
+      name, focus, levels, bookingMode, hidden, publish: true, dates: [
         { slot: 0, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00", locationId: L1, spots: 6 },
         { ...saturday, sessionDate: "2027-01-09" }, { ...saturday, sessionDate: "2027-01-16" },
       ],
@@ -96,7 +96,7 @@ describe("new session", () => {
     await userEvent.click(await screen.findByRole("checkbox", { name: /Sat, Jan 16/ }));
     await userEvent.click(screen.getByRole("checkbox", { name: /Tue, Jan 12/ }));
     await click("Remove weekly time 1");
-    expect(screen.getAllByRole("checkbox").filter((box) => box.getAttribute("aria-checked") === "false")).toEqual([screen.getByRole("checkbox", { name: /Sat, Jan 16/ })]);
+    expect(screen.getAllByRole("checkbox", { name: /Jan/ }).filter((box) => box.getAttribute("aria-checked") === "false")).toEqual([screen.getByRole("checkbox", { name: /Sat, Jan 16/ })]);
   });
 
   it("a repeat names what is missing, and switching it off keeps the single session", async () => {
@@ -124,10 +124,10 @@ describe("new session", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/sessions", { ...saved, publish: false }));
   });
 
-  it("youth or adult has no default; what is missing is named", async () => {
+  it("the levels have no default; what is missing is named", async () => {
     await renderForm();
     await click("Publish");
-    for (const message of ["Enter a name", "Choose youth or adult", "Choose a location", "Choose a date", "Enter a start time", "Enter the number of spots"]) {
+    for (const message of ["Enter a name", "Choose at least one level", "Choose a location", "Choose a date", "Enter a start time", "Enter the number of spots"]) {
       expect(await screen.findByText(message)).toBeInTheDocument();
     }
     expect(api.post).not.toHaveBeenCalled();
@@ -233,10 +233,12 @@ describe("edit session", () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", expect.objectContaining({ publish: true })));
   });
 
-  it("youth or adult is fixed once an athlete was booked", async () => {
+  it("levels can change after an athlete was booked", async () => {
     await renderForm({ everBooked: true });
-    expect(screen.getByRole("radio", { name: /adult/i })).toBeDisabled();
-    expect(screen.getByText(/cannot change/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: /adult/i }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /middle school/i }));
+    await click("Save changes");
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", expect.objectContaining({ levels: ["high_school", "adult"] })));
   });
 
   it("a retired location stays chosen and says so", async () => {
@@ -248,7 +250,7 @@ describe("edit session", () => {
   it("a program session cannot become open", async () => {
     await renderForm({ programId: "p1", bookingMode: "coach_assigned" });
     expect(screen.getByRole("radio", { name: /^open/i })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: /youth/i })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: /adult/i })).toBeDisabled();
   });
 
   describe("that repeats", () => {

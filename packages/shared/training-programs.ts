@@ -8,7 +8,7 @@ import { addDays, mondayOf, sessionDateSchema, sessionFields, type SessionLocati
 export const PROGRAM_WEEKLY_TIMES_MAX = 14;
 export const PROGRAM_WEEKS_MAX = 52;
 
-const { name, ageGroup, startTime, endTime, locationId, spots } = sessionFields;
+const { name, levels, startTime, endTime, locationId, spots } = sessionFields;
 
 const place = { startTime, endTime, locationId, spots };
 const endAfterStart = (v: { startTime: string; endTime: string }, ctx: z.RefinementCtx) => {
@@ -33,7 +33,7 @@ export const weeklyTimesSchema = z.array(weeklyTimeSchema).min(1, "Add at least 
 export type WeeklyTimeInput = z.infer<typeof weeklyTimeSchema>;
 
 const weeks = z.number("Enter the number of weeks").int("Enter a whole number").min(1, "At least 1 week").max(PROGRAM_WEEKS_MAX);
-const fields = { name, weeks, ageGroup, shownPublicly: z.boolean(), weeklyTimes: weeklyTimesSchema };
+const fields = { name, weeks, levels, shownPublicly: z.boolean(), weeklyTimes: weeklyTimesSchema };
 export const programFormSchema = z.object(fields).strict();
 /** publish: false saves a draft */
 export const programCreateSchema = z.object({ ...fields, publish: z.boolean() }).strict();
@@ -114,7 +114,7 @@ export interface ProgramView extends Omit<ProgramFormInput, "weeklyTimes"> {
   weeklyTimes: WeeklyTimeView[];
   /** Enrollments that have not ended, also those that start later */
   enrolledCount: number;
-  /** It cannot be deleted, and its length, youth or adult and weekly times are fixed */
+  /** It cannot be deleted, and its length, levels and weekly times are fixed */
   everEnrolled: boolean;
   updatedAt: string;
 }
@@ -141,7 +141,7 @@ export interface ProgramDetail extends ProgramView {
 }
 
 /** book: a free spot. full: the coach decides. already_booked: the coach added the athlete before. The others are skipped (G3, G5, G8); moved: to a day outside the enrollment. */
-export type PlannedDateStatus = "book" | "full" | "already_booked" | "past" | "cancelled" | "moved" | "wrong_age_group" | "cancelled_by_family" | "removed_by_coach";
+export type PlannedDateStatus = "book" | "full" | "already_booked" | "past" | "cancelled" | "moved" | "cancelled_by_family" | "removed_by_coach";
 
 export interface PlannedDate {
   /** Weekly time and week: stays the same when the date is moved */
@@ -153,6 +153,8 @@ export interface PlannedDate {
   /** The public area */
   location: string;
   status: PlannedDateStatus;
+  /** Only with status book or full: the athlete fits none of the program's levels on that date. The coach confirms it with the plan. */
+  wrongLevel?: true;
   /** Only with status moved: the new date. sessionDate is then the date it had in the program. */
   movedTo?: string;
 }
@@ -163,7 +165,8 @@ export interface EnrollmentPlan {
   endDate: string;
   /** alternatives: for a full date, the program's other times in that week with a free spot */
   dates: Array<PlannedDate & { alternatives: PlannedDate[] }>;
-  warnings: Array<Exclude<BookingOverride, "over_capacity">>;
+  /** What holds for every date; a full date and another level are on the date itself */
+  warnings: Array<Exclude<BookingOverride, "over_capacity" | "wrong_level">>;
   /** Names of other programs the athlete is in during these weeks (G13) */
   otherPrograms: string[];
   missingWaiver: boolean;
@@ -188,6 +191,6 @@ export interface WeeklyTimeChangePlan {
   stays: string[];
   /** Athletes booked on the dates */
   athletes: number;
-  /** In the other age group on the new date, so no longer booked on it */
+  /** They fitted the levels of the program before, but not on the new date, so they are no longer booked on it. Never those a coach added past the level. */
   notMoved: Array<{ name: string; sessionDate: string }>;
 }

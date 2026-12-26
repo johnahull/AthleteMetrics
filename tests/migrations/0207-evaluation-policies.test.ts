@@ -40,8 +40,8 @@ describe.skipIf(!isDisposableTestDb)('Migration 0207: against a disposable DB (r
       await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0207 ${org}`})`;
       await tx`INSERT INTO session_settings (organization_id) VALUES (${org})`;
       const [place] = await tx`INSERT INTO session_locations (organization_id, public_area, address) VALUES (${org}, 'Austin', 'x') RETURNING id`;
-      const [session] = await tx`INSERT INTO training_sessions (organization_id, name, age_group, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode)
-        VALUES (${org}, 'Evaluation', 'youth', ${place.id}, '2027-01-05', '17:00', '18:05', 'America/Chicago', 1, 'request') RETURNING id`;
+      const [session] = await tx`INSERT INTO training_sessions (organization_id, name, levels, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode)
+        VALUES (${org}, 'Evaluation', ARRAY['high_school'], ${place.id}, '2027-01-05', '17:00', '18:05', 'America/Chicago', 1, 'request') RETURNING id`;
       const ask = (status: string, email: string | null, injury: string | null) => tx`INSERT INTO evaluation_requests
         (organization_id, session_id, status, contact_email, contact_phone, athlete_first_name, athlete_last_name, birth_date, sport, injury_answer, confirm_token_hash, confirmed_at)
         VALUES (${org}, ${session.id}, ${status}, ${email}, ${email && '555-0100'}, 'A', 'B', '2012-01-01', 'Soccer', ${injury}, ${crypto.randomUUID()}, now())`;

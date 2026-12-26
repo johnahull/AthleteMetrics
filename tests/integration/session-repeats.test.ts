@@ -45,7 +45,7 @@ const SAT = ['2027-01-16', '2027-01-23', '2027-01-30'];
 const date = (slot: number, sessionDate: string, over: object = {}) => ({ slot, sessionDate, startTime: '17:00', endTime: '18:00', locationId: location, spots: 4, ...over });
 const tuesdays = () => TUE.map((d) => date(0, d));
 const both = () => [...tuesdays(), ...SAT.map((d) => date(1, d, { startTime: '09:00', endTime: '10:00', spots: 8 }))];
-const shared = { name: 'Acceleration', focus: null, ageGroup: 'youth', bookingMode: 'open', hidden: false, publish: true };
+const shared = { name: 'Acceleration', focus: null, levels: ['middle_school', 'high_school'], bookingMode: 'open', hidden: false, publish: true };
 const post = (url: string, body: object, who = u.coach) => send(who, 'post', url, body);
 const create = (dates: object[], over: object = {}) => post(`/api/organizations/${org}/session-repeats`, { ...shared, dates, ...over });
 /** The sessions in time order */
@@ -56,8 +56,8 @@ const made = async (dates: object[] = tuesdays(), over: object = {}): Promise<an
 };
 const list = async (id: string): Promise<any[]> => (await send(u.coach, 'get', `/api/sessions/${id}/repeat`)).body;
 /** The form as it is saved now, with the changes */
-const formOf = ({ name, focus, ageGroup, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, location: l }: any, over: object = {}) =>
-  ({ name, focus, ageGroup, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over });
+const formOf = ({ name, focus, levels, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, location: l }: any, over: object = {}) =>
+  ({ name, focus, levels, locationId: l.id, sessionDate, startTime, endTime, spots, bookingMode, hidden, updatedAt, publish: false, ...over });
 const change = async (id: string, over: object = {}) => {
   const session = (await send(u.coach, 'get', `/api/sessions/${id}`)).body;
   return post(`/api/sessions/${id}/repeat/change`, formOf(session, { scope: 'later', includeChanged: false, ...over }));
@@ -105,6 +105,7 @@ beforeAll(async () => {
   // 15 years old, and one who turns 18 on January 20
   u.ana = await mkUser('ana', { [org]: 'athlete' }, { birthDate: '2011-05-01' });
   u.bo = await mkUser('bo', { [org]: 'athlete' }, { birthDate: '2009-01-20' });
+  u.cy = await mkUser('cy', { [org]: 'athlete' }, { birthDate: '2008-01-20' }); // turns 19 that day
   u.parent = await mkUser('parent');
 });
 
@@ -234,11 +235,11 @@ describe('change (M3)', () => {
     expect((await list(all[0].id)).map((s) => s.status)).toEqual(['draft', 'draft', 'published', 'published', 'published', 'published']);
   });
 
-  it('refuses another week, the other age group, an overlap, no change, and a session that does not repeat', async () => {
+  it('refuses another week, other levels, an overlap, no change, and a session that does not repeat', async () => {
     const all = await made([...tuesdays(), ...TUE.map((d) => date(1, d, { startTime: '18:00', endTime: '19:00' }))]);
     const refusal = async (over: object, id = all[0].id) => { const res = await change(id, over); return [res.status, res.body.message]; };
     expect(await refusal({ sessionDate: '2027-01-19' })).toEqual([409, expect.stringContaining('another week')]);
-    expect(await refusal({ ageGroup: 'adult' })).toEqual([409, expect.stringContaining('one date at a time')]);
+    expect(await refusal({ levels: ['adult'] })).toEqual([409, expect.stringContaining('one date at a time')]);
     expect(await refusal({ endTime: '18:30' })).toEqual([409, expect.stringContaining('overlap on Jan 12, 2027')]);
     expect(await refusal({})).toEqual([409, expect.stringContaining('Nothing would change')]);
     expect((await refusal({ locationId: otherLocation }))[0]).toBeGreaterThanOrEqual(400);
@@ -301,14 +302,23 @@ describe('change (M3)', () => {
     expect(other.stays).toMatchObject([{ sessionId: all[1].id, reason: 'requests', fields: ['location', 'booking'] }]);
   });
 
-  it('is refused as a whole when a booked athlete is in the other age group then, or attendance was taken', async () => {
+  it('is refused as a whole when a booked athlete fits none of the levels then, or attendance was taken', async () => {
     const all = await made([date(0, '2027-01-12'), date(0, '2027-01-19')]);
-    await book(all[1].id, u.bo); // 17 on Tuesday, 18 on Wednesday
+    await book(all[1].id, u.cy); // 18 on Tuesday, 19 on Wednesday
     const res = await change(all[0].id, { sessionDate: '2027-01-13' });
-    expect([res.status, res.body.message]).toEqual([409, expect.stringMatching(/bo Test: 18 or over on Jan 20, 2027/)]);
+    expect([res.status, res.body.code, res.body.message]).toEqual([409, 'wrong_level', expect.stringMatching(/No longer fits the session on Jan 20, 2027 after the change: .*cy/i)]);
     expect((await change(all[0].id, { name: 'Speed' })).status).toBe(200);
     await db.update(sessionBookings).set({ checkedInAt: new Date(), checkedInBy: u.coach.id }).where(eq(sessionBookings.sessionId, all[1].id));
     expect((await change(all[0].id, { startTime: '16:00' })).body.message).toContain('Attendance was already taken for Jan 19, 2027');
+  });
+
+  it('keeps a booking a coach confirmed past the level', async () => {
+    const all = await made([date(0, '2027-01-12'), date(0, '2027-01-19')]);
+    const { id } = await book(all[1].id, u.cy);
+    await db.update(sessionBookings).set({ overrides: ['wrong_level'] }).where(eq(sessionBookings.id, id));
+    await changed(all[0].id, { sessionDate: '2027-01-13' });
+    expect((await list(all[0].id)).map((s) => s.sessionDate)).toEqual(['2027-01-13', '2027-01-20']);
+    expect(await active(all[1].id)).toMatchObject([{ id, overrides: ['wrong_level'] }]);
   });
 
   it('a new place alone does not move the time after the organization changed its time zone', async () => {
@@ -440,9 +450,9 @@ describe('add dates', () => {
 
   it('makes a repeat of a single session', async () => {
     const { slot, ...single } = date(0, TUE[0]);
-    const session = (await post(`/api/organizations/${org}/sessions`, { ...shared, ...single })).body[0];
+    const session = (await post(`/api/organizations/${org}/sessions`, { ...shared, ...single, levels: ['high_school'] })).body[0];
     expect((await add(session.id, [date(0, TUE[1])], TUE[0])).status).toBe(201);
-    expect((await list(session.id)).map((s) => [s.sessionDate, s.repeatSlot])).toEqual([[TUE[0], 0], [TUE[1], 0]]);
+    expect((await list(session.id)).map((s) => [s.sessionDate, s.repeatSlot, s.levels])).toEqual([[TUE[0], 0, ['high_school']], [TUE[1], 0, ['high_school']]]);
     // The form that was open before still saves
     expect((await send(u.coach, 'put', `/api/sessions/${session.id}`, formOf(session))).status).toBe(200);
   });
@@ -452,9 +462,9 @@ describe('add dates', () => {
     expect((await add(all[0].id, [date(0, '2027-02-02')], TUE[1])).body).toMatchObject({ code: 'stale' });
     expect((await add(all[0].id, [date(0, TUE[2], { startTime: '17:30', endTime: '18:30' })], TUE[2])).status).toBe(409);
     expect(await list(all[0].id)).toHaveLength(3);
-    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: 'P', weeks: 8, ageGroup: 'youth', status: 'published' }).returning();
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: 'P', weeks: 8, levels: ['middle_school', 'high_school'], status: 'published' }).returning();
     const { slot, ...single } = date(0, TUE[0]);
-    const [row] = await db.insert(trainingSessions).values({ ...single, organizationId: org, name: 'P', ageGroup: 'youth', timeZone: 'America/Chicago', bookingMode: 'coach_assigned', status: 'published', programId: program.id } as any).returning();
+    const [row] = await db.insert(trainingSessions).values({ ...single, organizationId: org, name: 'P', levels: ['middle_school', 'high_school'], timeZone: 'America/Chicago', bookingMode: 'coach_assigned', status: 'published', programId: program.id } as any).returning();
     expect((await add(row.id, [date(0, '2027-02-02')], TUE[0])).status).toBe(409);
   });
 });

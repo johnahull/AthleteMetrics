@@ -37,10 +37,10 @@ describe.skipIf(!isDisposableTestDb)('Migration 0209: against a disposable DB (r
       const [org, location, program, repeat] = Array.from({ length: 4 }, () => crypto.randomUUID());
       await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0209 ${org}`})`;
       await tx`INSERT INTO session_locations (id, organization_id, public_area, address) VALUES (${location}, ${org}, 'Austin', '1 Track Rd')`;
-      await tx`INSERT INTO training_programs (id, organization_id, name, weeks, age_group) VALUES (${program}, ${org}, 'P', 8, 'youth')`;
+      await tx`INSERT INTO training_programs (id, organization_id, name, weeks, levels) VALUES (${program}, ${org}, 'P', 8, '{high_school}')`;
       const add = (repeatId: string | null, slot: number | null, programId: string | null = null) => tx.savepoint((sp: any) => sp`
-        INSERT INTO training_sessions (organization_id, name, age_group, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode, program_id, repeat_id, repeat_slot)
-        VALUES (${org}, 'S', 'youth', ${location}, '2027-01-05', '17:00', '18:00', 'America/Chicago', 4, 'coach_assigned', ${programId}, ${repeatId}, ${slot})`);
+        INSERT INTO training_sessions (organization_id, name, levels, location_id, session_date, start_time, end_time, time_zone, spots, booking_mode, program_id, repeat_id, repeat_slot)
+        VALUES (${org}, 'S', '{high_school}', ${location}, '2027-01-05', '17:00', '18:00', 'America/Chicago', 4, 'coach_assigned', ${programId}, ${repeatId}, ${slot})`);
       const rules = async () => {
         await add(null, null);
         await add(repeat, 0);

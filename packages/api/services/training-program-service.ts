@@ -14,7 +14,7 @@ import { db } from "../db";
 import {
   programEnrollments, sessionBookings, sessionLocations, sessionSeries, sessionStandingSpots, trainingPrograms, trainingSessions, users,
 } from "@shared/schema";
-import { bookingBlock, hasParentEmail, type BookingOverride } from "@shared/session-bookings";
+import { bookingBlock, fitsLevels, hasParentEmail, type BookingOverride } from "@shared/session-bookings";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { addDays, mondayOf } from "@shared/training-sessions";
 import {
@@ -25,7 +25,7 @@ import { waiversOnFile } from "./session-athlete-service";
 import { adoptBookings, bookAthlete, COACH_BLOCKED, lockMember } from "./session-booking-service";
 import { dateText, notFound, planChanged, planIdOf, record, SessionRuleError, type Transaction } from "./session-changes";
 import { queueFamilyEmails } from "./session-email-service";
-import { changes, hhmm, locationView, organizationTimeZone, refuseBadTimes, requireUsableLocation, saveSession } from "./training-session-service";
+import { changes, hhmm, locationView, organizationTimeZone, refuseBadTimes, requireUsableLocation, sameValue, saveSession } from "./training-session-service";
 
 type ProgramRow = typeof trainingPrograms.$inferSelect;
 
@@ -76,7 +76,7 @@ async function selectViews(executor: Transaction | typeof db, organizationId: st
     .where(and(inArray(programEnrollments.programId, ids), sql`${lastDay} > GREATEST(${programEnrollments.startDate}, ${todayIn(timeZone)}::date)`))
     .groupBy(programEnrollments.programId)).map((r) => [r.id, r.count]));
   return rows.map(({ program: p, everEnrolled }) => ({
-    id: p.id, organizationId, name: p.name, weeks: p.weeks, ageGroup: p.ageGroup, shownPublicly: p.shownPublicly, status: p.status, timeZone,
+    id: p.id, organizationId, name: p.name, weeks: p.weeks, levels: p.levels, shownPublicly: p.shownPublicly, status: p.status, timeZone,
     // Without one that was replaced before its first week
     weeklyTimes: weeklyTimes.filter((t) => t.programId === p.id && !(t.endsOn && t.endsOn === t.startsOn)).map(({ programId: _, ...t }): WeeklyTimeView => t),
     enrolledCount: enrolled.get(p.id) ?? 0, everEnrolled, updatedAt: p.updatedAt.toISOString(),
@@ -183,8 +183,8 @@ export async function updateProgram(id: string, actorId: string, { publish, upda
     const asText = (times: ProgramCreateInput["weeklyTimes"]) => times.map((t) => [t.dayOfWeek, t.startTime, t.endTime, t.locationId, t.spots].join(" ")).sort().join("\n");
     const oldTimes = view.weeklyTimes.map(({ dayOfWeek, startTime, endTime, spots, location }) => ({ dayOfWeek, startTime, endTime, spots, locationId: location.id }));
     const newTimes = weeklyTimes && asText(oldTimes) !== asText(weeklyTimes) ? weeklyTimes : undefined;
-    if (view.everEnrolled && (newTimes || input.weeks !== before.weeks || input.ageGroup !== before.ageGroup)) {
-      throw new SessionRuleError(409, "An athlete was enrolled, so the length and youth or adult cannot change here. Change a weekly time on the program page.");
+    if (view.everEnrolled && (newTimes || input.weeks !== before.weeks || !sameValue(input.levels, before.levels))) {
+      throw new SessionRuleError(409, "An athlete was enrolled, so the length and the levels cannot change here. Change a weekly time on the program page.");
     }
     if (newTimes) {
       await tx.delete(sessionSeries).where(eq(sessionSeries.programId, id));
@@ -245,7 +245,7 @@ export function chosenGroups(weeklyTimes: WeeklyTimeView[], weeklyTimeIds: strin
  * Every date of every weekly time in the period, and what booking it would mean for the athlete. Locks these sessions,
  * the athlete's other booked ones from startDate on, and the athlete. The caller holds the program. Writes nothing.
  */
-export async function programDates(tx: Transaction, { id: programId, organizationId, ageGroup }: ProgramRow, athleteId: string, startDate: string, endDate: string) {
+export async function programDates(tx: Transaction, { id: programId, organizationId, levels }: ProgramRow, athleteId: string, startDate: string, endDate: string) {
   const timeZone = await organizationTimeZone(tx, organizationId);
   const weeklyTimes = await weeklyTimesOf(tx, [programId]);
   const timeById = new Map(weeklyTimes.map((t) => [t.id, t]));
@@ -266,8 +266,8 @@ export async function programDates(tx: Transaction, { id: programId, organizatio
   const movedAway = new Map(existing.filter(({ session: s }) => !inPeriod(s.sessionDate)).map(({ session: s }) => [dateKey(s.seriesId!, s.seriesWeek!), s]));
 
   const athlete = await lockMember(tx, organizationId, athleteId);
-  const never = bookingBlock(athlete, { sessionDate: startDate, ageGroup });
-  if (never && never !== "wrong_age_group") throw new SessionRuleError(409, COACH_BLOCKED[never], never);
+  const never = bookingBlock(athlete);
+  if (never) throw new SessionRuleError(409, COACH_BLOCKED[never], never);
 
   const bookings = await tx.select().from(sessionBookings)
     .where(and(inArray(sessionBookings.sessionId, [...sessionIds.values()]), or(eq(sessionBookings.status, "active"), eq(sessionBookings.athleteId, athleteId))))
@@ -275,7 +275,6 @@ export async function programDates(tx: Transaction, { id: programId, organizatio
   const booked = bookings.filter((b) => b.status === "active");
   const now = new Date();
   const localNow = now.toLocaleString("sv-SE", { timeZone }); // YYYY-MM-DD HH:MM:SS
-  const wrongGroup = (sessionDate: string) => bookingBlock(athlete, { sessionDate, ageGroup }) !== null;
 
   const movedStatus = (s?: { status: string; sessionDate: string }) =>
     s && (s.status === "cancelled" ? { status: "cancelled" as const } : { status: "moved" as const, movedTo: s.sessionDate });
@@ -286,14 +285,15 @@ export async function programDates(tx: Transaction, { id: programId, organizatio
       return {
         key: dateKey(s.seriesId!, s.seriesWeek!), weeklyTimeId: s.seriesId!, week: s.seriesWeek!, sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), location,
         status: s.status === "cancelled" ? "cancelled" as const : s.startsAt <= now ? "past" as const : here.some((b) => b.athleteId === athleteId) ? "already_booked" as const
-          : wrongGroup(s.sessionDate) ? "wrong_age_group" as const : here.length >= s.spots ? "full" as const : "book" as const,
+          : here.length >= s.spots ? "full" as const : "book" as const,
       };
     }),
     ...weeklyTimes.flatMap((t) => weeklyDates(t.dayOfWeek, startDate, endDate).filter(({ week }) => inForce(t, week) && (!sessionIds.has(dateKey(t.id, week)) || movedAway.has(dateKey(t.id, week)))).map(({ week, sessionDate }) => ({
       key: dateKey(t.id, week), weeklyTimeId: t.id, week, sessionDate, startTime: t.startTime, endTime: t.endTime, location: t.location.publicArea,
-      ...movedStatus(movedAway.get(dateKey(t.id, week))) ?? { status: `${sessionDate} ${t.startTime}` <= localNow ? "past" as const : wrongGroup(sessionDate) ? "wrong_age_group" as const : "book" as const },
+      ...movedStatus(movedAway.get(dateKey(t.id, week))) ?? { status: `${sessionDate} ${t.startTime}` <= localNow ? "past" as const : "book" as const },
     }))),
-  ].sort((a, b) => `${a.sessionDate} ${a.startTime} ${a.key}`.localeCompare(`${b.sessionDate} ${b.startTime} ${b.key}`));
+  ].map((d) => ((d.status === "book" || d.status === "full") && !fitsLevels(athlete, { sessionDate: d.sessionDate, levels }) ? { ...d, wrongLevel: true as const } : d))
+    .sort((a, b) => `${a.sessionDate} ${a.startTime} ${a.key}`.localeCompare(`${b.sessionDate} ${b.startTime} ${b.key}`));
 
   return { timeZone, weeklyTimes, sessions: existing, sessionIds, athlete, own: bookings.filter((b) => b.athleteId === athleteId), all };
 }
@@ -303,11 +303,8 @@ export type ProgramDates = Awaited<ReturnType<typeof programDates>>;
 export async function describePlan<T extends object>(
   tx: Transaction, { organizationId }: ProgramRow, { athlete, timeZone, all }: ProgramDates, chosen: ProgramDate[], isChosen: (weeklyTimeId: string) => boolean, input: unknown, more: T & { removed?: unknown[] },
 ) {
-  if (chosen.length > 0 && chosen.every((d) => d.status === "wrong_age_group")) {
-    throw new SessionRuleError(409, "This program is for a different age group than the athlete is in on these dates.", "wrong_age_group");
-  }
   if (!more.removed?.length && !chosen.some((d) => ["book", "full", "already_booked"].includes(d.status))) {
-    throw new SessionRuleError(409, "No date in this period can be booked: each one is past, cancelled, moved or for the other age group. Choose a later start date.", "no_dates");
+    throw new SessionRuleError(409, "No date in this period can be booked: each one is past, cancelled or moved. Choose a later start date.", "no_dates");
   }
   const content = {
     dates: chosen.map(({ week, ...date }) => ({
@@ -405,21 +402,23 @@ export async function addSpots(tx: Transaction, e: typeof programEnrollments.$in
 
 /** The dates to book after the coach's answers for the full ones (G4) */
 export function resolveDates({ dates, warnings, removed }: Pick<EnrollmentPlan, "dates" | "warnings"> & { removed?: unknown[] }, fullDates: EnrollmentCreateInput["fullDates"]) {
-  const toBook = new Map<string, { over: boolean }>();
+  /** What the coach accepted for the date itself */
+  const toBook = new Map<string, BookingOverride[]>();
+  const level = (date: PlannedDate) => (date.wrongLevel ? ["wrong_level" as const] : []);
   for (const date of dates) {
-    if (date.status === "book") toBook.set(date.key, { over: false });
+    if (date.status === "book") toBook.set(date.key, level(date));
     if (date.status !== "full") continue;
     const answer = fullDates[date.key];
     if (!answer) throw new SessionRuleError(409, "Choose what to do with each full date.", "unresolved");
-    if (answer === "add") toBook.set(date.key, { over: true });
+    if (answer === "add") toBook.set(date.key, ["over_capacity", ...level(date)]);
     else if (answer !== "skip") {
       const other = date.alternatives.find((d) => d.weeklyTimeId === answer);
       if (!other || toBook.has(other.key)) throw new SessionRuleError(400, "That other time is not free for this date. Choose again.");
-      toBook.set(other.key, { over: false });
+      toBook.set(other.key, level(other));
     }
   }
   if (toBook.size === 0 && !removed?.length && !dates.some((d) => d.status === "already_booked")) throw new SessionRuleError(409, "Every date is skipped, so there is nothing to book.", "no_dates");
-  const overrides: BookingOverride[] = [...warnings, ...([...toBook.values()].some((d) => d.over) ? ["over_capacity" as const] : [])];
+  const overrides: BookingOverride[] = [...new Set([...warnings, ...[...toBook.values()].flat()])];
   return { toBook, overrides, notBooked: dates.filter((d) => !toBook.has(d.key) && d.status !== "already_booked").map((d) => d.sessionDate) };
 }
 
@@ -434,7 +433,7 @@ export async function bookDates(tx: Transaction, { program, dates, plan, answers
     const created = await tx.insert(trainingSessions).values(missing.map((d) => {
       const { location, spots } = weeklyTimes.find((t) => t.id === d.weeklyTimeId)!;
       return {
-        organizationId, name: program.name, ageGroup: program.ageGroup, locationId: location.id, sessionDate: d.sessionDate, startTime: d.startTime, endTime: d.endTime, timeZone, spots,
+        organizationId, name: program.name, levels: program.levels, locationId: location.id, sessionDate: d.sessionDate, startTime: d.startTime, endTime: d.endTime, timeZone, spots,
         bookingMode: "coach_assigned" as const, hidden: !program.shownPublicly, status: "published" as const, programId: program.id, seriesId: d.weeklyTimeId, seriesWeek: d.week, createdBy: actorId,
       };
     })).returning();
@@ -448,9 +447,9 @@ export async function bookDates(tx: Transaction, { program, dates, plan, answers
 
   const adopted = plan.dates.filter((d) => d.status === "already_booked").map((d) => sessionIds.get(d.key)!);
   const bookings = await adoptBookings(tx, adopted, athleteId, enrollmentId, actorId);
-  for (const [key, { over }] of toBook) {
+  for (const [key, accepted] of toBook) {
     bookings.push(await bookAthlete(tx, {
-      sessionId: sessionIds.get(key)!, athleteId, actor: { type: "coach", id: actorId }, enrollmentId, accept: [...plan.warnings, ...(over ? ["over_capacity" as const] : [])],
+      sessionId: sessionIds.get(key)!, athleteId, actor: { type: "coach", id: actorId }, enrollmentId, accept: [...plan.warnings, ...accepted],
     }));
   }
   return bookings;

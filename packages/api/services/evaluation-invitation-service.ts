@@ -16,7 +16,7 @@ import { EVALUATION_INVITE_HOURS, EVALUATION_MAX_INVITED, EVALUATION_MAX_LIVE, t
 import { hashToken } from "../lib/token-hash";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { complete, findMatches, invitationEnds, recordAnswer, sendApprovedEmail, takePlace, tellNewAthlete, type Client, type RequestRow } from "./evaluation-approval-service";
-import { footer, isAdult, lockLimits, mailbox, openInvitation, sameAthlete, sameAthleteAndSession, send, sendDeclinedEmails, type DeclinedRequests, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
+import { fitsByAge, footer, isAdult, lockLimits, mailbox, openInvitation, sameAthlete, sameAthleteAndSession, send, sendDeclinedEmails, type DeclinedRequests, slotOf, tellCoaches, whenText } from "./evaluation-request-service";
 import { isSessionFull, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
 
@@ -27,7 +27,7 @@ const matchesOf = async (tx: Transaction, { id, organizationId }: RequestRow) =>
 
 // Invite
 
-export async function inviteFamily(sessionId: string, actorId: string, { relation, payment, newAthlete, ...family }: EvaluationInvitationInput): Promise<void> {
+export async function inviteFamily(sessionId: string, actorId: string, { relation, payment, newAthlete, wrongLevel, ...family }: EvaluationInvitationInput): Promise<void> {
   const token = crypto.randomBytes(32).toString("hex");
   // Before the invitation is saved: after it, only the email can fail, and then the invitation goes again
   const slot = await slotOf(sessionId);
@@ -40,7 +40,8 @@ export async function inviteFamily(sessionId: string, actorId: string, { relatio
     const adult = isAdult(family.birthDate, session);
     if (relation === "self" && !adult) throw new SessionRuleError(400, "The athlete is under 18 on that date, so invite a parent or guardian.", "needs_parent");
     if (relation === "parent" && adult) throw new SessionRuleError(400, "The athlete is 18 or over on that date, so invite the athlete.", "not_a_minor");
-    if (adult !== (session.ageGroup === "adult")) throw new SessionRuleError(400, "This session is for a different age group.", "wrong_age_group");
+    const fits = fitsByAge(family.birthDate, session);
+    if (!fits && !wrongLevel) throw new SessionRuleError(409, "The athlete fits none of the levels of this session on that date.", "wrong_level");
 
     await lockLimits(tx, session.organizationId);
     const open = and(eq(evaluationRequests.organizationId, session.organizationId), openInvitation());
@@ -76,7 +77,7 @@ export async function inviteFamily(sessionId: string, actorId: string, { relatio
       }
       await tx.update(evaluationRequests).set({ knownMatches: matches.map((m) => m.athleteId) }).where(eq(evaluationRequests.id, request.id));
     }
-    await recordAnswer(tx, session, request.id, "evaluation_invited", actorId);
+    await recordAnswer(tx, session, request.id, "evaluation_invited", actorId, fits ? {} : { wrongLevel: true });
     return { session, request };
   });
   const sent = await send(request.contactEmail!, {

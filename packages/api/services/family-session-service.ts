@@ -2,7 +2,7 @@
  * The session schedule as a family sees it, and their own bookings (AM-FEAT-038, requirements V1-V4, S7, B8, M5).
  *
  * athleteIds are the people the viewer may act for (familyOf); every query is limited to them. Never return another
- * athlete, how many are booked, the spots, the youth or adult mark, or why an athlete is not cleared.
+ * athlete, how many are booked, the spots, or why an athlete is not cleared.
  * Booking and cancelling go through session-booking-service.ts.
  */
 
@@ -113,7 +113,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     });
     const isBooked = places.some((p) => p.bookingId);
     return {
-      id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, ...when(s), startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(),
+      id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, ...when(s), startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(),
       area, address: isBooked ? address : null, mapUrl: isBooked ? mapUrl : null, availability: availabilityOf(s, full), places,
     };
   });

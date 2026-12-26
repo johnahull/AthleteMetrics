@@ -1,8 +1,9 @@
 /**
  * What a family sees of the session schedule (AM-FEAT-038): the athlete, or a linked parent. These types hold no names
- * of other athletes and no numbers booked (V3), no youth or adult mark, and the address and map link only of a booked session (B8).
+ * of other athletes and no numbers booked (V3), and the address and map link only of a booked session (B8).
  */
 
+import type { SessionLevel } from "./session-athletes";
 import type { AttendanceOutcome } from "./session-bookings";
 
 /** Someone the viewer may book for */
@@ -31,6 +32,8 @@ export interface FamilySession {
   organizationId: string;
   name: string;
   focus: string | null;
+  /** Who the session is for, never the level of an athlete */
+  levels: SessionLevel[];
   sessionDate: string;
   startTime: string;
   endTime: string;
