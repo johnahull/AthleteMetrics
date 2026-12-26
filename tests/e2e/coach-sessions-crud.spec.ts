@@ -86,7 +86,7 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByLabel('Start time').fill('06:00');
     await page.getByLabel('End time').fill('07:00');
     await page.getByLabel('Spots').fill('4');
-    await page.getByRole('switch', { name: /^Repeat/ }).click();
+    await page.getByRole('switch', { name: 'Repeat' }).click();
     await page.getByRole('button', { name: 'Add weekly time' }).click();
     const saturday = page.getByRole('group', { name: 'Weekly time 2' });
     await saturday.getByRole('combobox', { name: 'Day' }).click();

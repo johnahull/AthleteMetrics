@@ -63,7 +63,8 @@ export function useRepeat(id: string | undefined) {
 /** Other sessions at the same place and time. A help only: without an answer nothing is shown. */
 export function useRepeatClashes(organizationId: string, dates: RepeatDate[]) {
   return useQuery({
-    queryKey: [SESSIONS, "clashes", organizationId, dates],
+    queryKey: ["session-clashes", organizationId, dates], // not under SESSIONS: the dates that were just created would clash with themselves
+    gcTime: 0,
     queryFn: () => apiClient.post<RepeatClash[]>(`/organizations/${organizationId}/session-repeats/clashes`, { dates }),
     enabled: dates.length > 0,
   });

@@ -83,6 +83,22 @@ describe("new session", () => {
     expect(onSaved).toHaveBeenCalledWith(session);
   });
 
+  it("an unticked date stays unticked when a weekly time before it is removed", async () => {
+    await renderForm();
+    await fill();
+    await userEvent.click(screen.getByRole("switch", { name: "Repeat" }));
+    await click("Add weekly time");
+    const second = within(screen.getByRole("group", { name: "Weekly time 2" }));
+    await userEvent.click(second.getByRole("combobox", { name: "Day" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    fireEvent.change(second.getByLabelText("Start time"), { target: { value: "09:00" } });
+    fireEvent.change(second.getByLabelText("End time"), { target: { value: "10:00" } });
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Sat, Jan 16/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Tue, Jan 12/ }));
+    await click("Remove weekly time 1");
+    expect(screen.getAllByRole("checkbox").filter((box) => box.getAttribute("aria-checked") === "false")).toEqual([screen.getByRole("checkbox", { name: /Sat, Jan 16/ })]);
+  });
+
   it("a repeat names what is missing, and switching it off keeps the single session", async () => {
     await renderForm();
     await fill();

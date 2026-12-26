@@ -7,8 +7,8 @@ import { DayField, PlaceFields } from "./form-fields";
 import { LocationsDialog } from "./LocationsDialog";
 
 /** The `weeklyTimes` of a program or a repeating session: a day, times, a location and spots each (AM-FEAT-038) */
-export function WeeklyTimesFields({ form, organizationId, options, disabled, failed }: {
-  form: UseFormReturn<any, unknown, any>; organizationId: string; options: SessionLocationView[]; disabled: boolean; failed: boolean;
+export function WeeklyTimesFields({ form, organizationId, options, disabled, failed, onRemove }: {
+  form: UseFormReturn<any, unknown, any>; organizationId: string; options: SessionLocationView[]; disabled: boolean; failed: boolean; onRemove?: (index: number) => void;
 }) {
   const { control } = form;
   const times = useFieldArray({ control, name: "weeklyTimes" });
@@ -22,7 +22,7 @@ export function WeeklyTimesFields({ form, organizationId, options, disabled, fai
         <div key={item.id} role="group" aria-label={`Weekly time ${i + 1}`} className="space-y-4 rounded-lg border bg-white p-4">
           <DayField control={control} name={`weeklyTimes.${i}.dayOfWeek`} disabled={disabled} />
           <PlaceFields control={control} prefix={`weeklyTimes.${i}.`} options={options} disabled={disabled} failed={failed} />
-          {times.fields.length > 1 && <Button type="button" variant="outline" className="h-11" aria-label={`Remove weekly time ${i + 1}`} onClick={() => times.remove(i)}>Remove</Button>}
+          {times.fields.length > 1 && <Button type="button" variant="outline" className="h-11" aria-label={`Remove weekly time ${i + 1}`} onClick={() => { times.remove(i); onRemove?.(i); }}>Remove</Button>}
         </div>
       ))}
       <div className="flex flex-wrap gap-2">

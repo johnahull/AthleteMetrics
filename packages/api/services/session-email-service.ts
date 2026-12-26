@@ -221,7 +221,8 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
     .where(and(eq(sessionBookings.athleteId, athlete.id), eq(sessionBookings.status, "active")))).map((b) => b.sessionId));
   const items = bookings.filter(({ status, session: s, address, mapUrl }) => {
     const booked = status === "active" && s.status === "published";
-    if (["booked", "enrolled", "times_changed", "repeat_changed"].includes(mail.kind)) return booked && s.startsAt > now;
+    if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
+    if (mail.kind === "repeat_changed") return booked && s.endsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address || earlier.mapUrl !== mapUrl);
     if (mail.kind === "reminder") return booked && s.sessionDate === addDays(localParts(now, s.timeZone).date, 1);
     return !bookedAgain.has(s.id);
@@ -239,9 +240,10 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
   /** Every date with its place and its own cancel link */
   const datesWithLinks = async () => {
+    const named = !program && items.some((i) => i.session.name !== session.name); // a date of a repeat can have its own name
     const lines: SessionEmailContent["lines"] = ["Can't make a date? Cancel only that one with its link."];
     for (const i of items) {
-      lines.push([when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+      lines.push([named && i.session.name, when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
     }
     return lines;
   };

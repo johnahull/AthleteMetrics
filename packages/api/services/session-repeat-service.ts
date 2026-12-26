@@ -19,10 +19,10 @@ import {
 } from "@shared/session-repeats";
 import { hasWaitingRequests, sendDeclinedEmails } from "./evaluation-request-service";
 import { activeBookings, lockAthletesOf } from "./session-booking-service";
-import { confirmed, dateText, lockSession, notFound, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { confirmed, dateText, lockSession, notFound, planIdOf, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 import {
-  cancelSessions, hhmm, insertSessions, organizationTimeZone, placeOrTimeChanged, refuseMoveWithBookings, requireOpenForChanges, requireUsableLocation, saveSession, selectViews,
+  cancelSessions, hhmm, insertSessions, organizationTimeZone, placeOrTimeChanged, refuseMoveWithBookings, requireOpenForChanges, requireUsableLocation, saveSession, selectViews, timeMoves,
   type SessionValues,
 } from "./training-session-service";
 
@@ -138,7 +138,7 @@ export async function cancelRepeat(id: string, actorId: string, { sessionIds, no
 
 /** What changes together. Compared and applied as one, so a date never gets a start after its own end, or hidden while it is open. */
 const GROUPS: Array<{ field: Exclude<RepeatField, "publish">; weekly: boolean; /** Families asked for these as they are */ asked: boolean; of: (s: SessionRow) => unknown }> = [
-  { field: "time", weekly: true, asked: true, of: (s) => [dayOf(s.sessionDate), hhmm(s.startTime), hhmm(s.endTime)] },
+  { field: "time", weekly: true, asked: true, of: (s) => [dayOf(s.sessionDate), hhmm(s.startTime), hhmm(s.endTime), s.timeZone] },
   { field: "location", weekly: true, asked: true, of: (s) => s.locationId },
   { field: "spots", weekly: true, asked: false, of: (s) => s.spots },
   { field: "name", weekly: false, asked: false, of: (s) => s.name },
@@ -163,10 +163,12 @@ export const changeRepeat = (id: string, actorId: string, { planId, scope, inclu
     const { organizationId } = opened;
     if (input.locationId !== opened.locationId) await requireUsableLocation(tx, organizationId, input.locationId);
 
-    const wanted = { ...opened, ...input };
+    const timeZone = await organizationTimeZone(tx, organizationId);
+    // Another day or time is meant in the zone of the organization
+    const wanted = { ...opened, ...input, timeZone: timeMoves(opened, input) ? timeZone : opened.timeZone };
     const changed = GROUPS.filter((g) => !same(g.of(opened), g.of(wanted)));
     const now = new Date();
-    const nowThere = now.toLocaleString("sv-SE", { timeZone: await organizationTimeZone(tx, organizationId) });
+    const nowThere = now.toLocaleString("sv-SE", { timeZone });
     const targets = rows
       .filter((s) => s.id === id || (s.status !== "cancelled" && s.startsAt > now && (scope === "all" || s.startsAt >= opened.startsAt)))
       .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id));
@@ -196,7 +198,7 @@ export const changeRepeat = (id: string, actorId: string, { planId, scope, inclu
 
       const has = (field: RepeatField) => apply.some((g) => g.field === field);
       const next: SessionValues = {
-        ...(has("time") && { sessionDate, startTime: input.startTime, endTime: input.endTime }),
+        ...(has("time") && { sessionDate, startTime: input.startTime, endTime: input.endTime, timeZone }),
         ...(has("location") && { locationId: input.locationId }),
         ...(has("spots") && { spots: input.spots }),
         ...(has("name") && { name: input.name }),
@@ -215,6 +217,7 @@ export const changeRepeat = (id: string, actorId: string, { planId, scope, inclu
 
     const affected = booked.filter((b) => after.has(b.sessionId));
     return {
+      basis: planIdOf([targets.map((s) => [s.id, s.updatedAt]), affected.map((b) => [b.sessionId, b.id]).sort()]),
       weeklyTimeFields: changed.filter((g) => g.weekly).map((g) => g.field),
       everyDayFields: [...changed.filter((g) => !g.weekly).map((g) => g.field), ...(publish && targets.some((s) => s.status === "draft") ? ["publish" as const] : [])],
       dates: saved.map((c) => ({ sessionId: c.after.id, from: c.before.sessionDate, to: c.after.sessionDate, startTime: hhmm(c.after.startTime) })),

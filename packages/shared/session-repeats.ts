@@ -90,6 +90,8 @@ export type RepeatField = "time" | "location" | "spots" | "name" | "focus" | "bo
 export type RepeatStayReason = "changed" | "requests" | "past";
 export interface RepeatChangePlan {
   planId: string;
+  /** What the dates and bookings were when the plan was made: when they change, so does the planId */
+  basis: string;
   /** What changes on the same weekly time, and on every weekly time */
   weeklyTimeFields: RepeatField[];
   everyDayFields: RepeatField[];

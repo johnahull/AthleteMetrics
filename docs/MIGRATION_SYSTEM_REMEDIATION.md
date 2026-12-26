@@ -89,7 +89,7 @@
 >
 > 0207 (`session_settings.evaluation_hold_hours` and `evaluation_asks_injury`, `evaluation_requests.injury_answer` can be NULL for any request, and `evaluation_refund_checks`, AM-FEAT-038; CASCADE on organization delete; idempotent; `_down` drops the settings and the refund notes, and gives requests without an injury answer "not_sure"; run it before the 0206 and 0205 `_down`) is provisional: renumber at merge if another branch lands 0207 first (file, `_down`, tests `0198-session-settings`, `0204-evaluation-requests`, `0205-evaluation-approval` and `0207-evaluation-policies`, tracking row, this line). Needs 0205.
 >
-> 0208 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0208 first (file, `_down`, tests `0199-session-tables` and `0208-session-repeats`, tracking row, this line). Needs 0199.
+> 0209 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0209 first (file, `_down`, tests `0199-session-tables` and `0209-session-repeats`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 

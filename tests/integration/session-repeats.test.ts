@@ -258,12 +258,47 @@ describe('change (M3)', () => {
     expect((await change(all[0].id, { startTime: '16:30', updatedAt: all[0].updatedAt })).status).toBe(409);
   });
 
+  it('asks again when a date changed, or another athlete is booked, after the coach chose to change it too', async () => {
+    const all = await made();
+    const own = await editOne(all[1], { startTime: '19:30', endTime: '20:30' });
+    await book(all[2].id, u.ana);
+    const over = { startTime: '16:00', endTime: '16:45', includeChanged: true };
+    const save = async (planId: string) => { const res = await change(all[0].id, { ...over, planId }); return [res.status, res.body.code]; };
+    const first = (await change(all[0].id, over)).body.planId;
+    await editOne(own, { startTime: '20:00', endTime: '21:00' });
+    expect(await save(first)).toEqual([409, 'plan_changed']);
+    const second = (await change(all[0].id, over)).body.planId;
+    await db.delete(sessionBookings).where(eq(sessionBookings.sessionId, all[2].id));
+    await book(all[2].id, u.bo);
+    expect(await save(second)).toEqual([409, 'plan_changed']);
+    expect((await list(all[0].id)).map((s) => s.startTime)).toEqual(['17:00', '20:00', '17:00']);
+  });
+
+  it('a date with the new time in the old time zone is listed, and moves only when it is changed too', async () => {
+    const all = await made();
+    await editOne(all[1], { startTime: '16:00', endTime: '17:00' });
+    await db.update(sessionSettings).set({ timeZone: 'America/Denver' }).where(eq(sessionSettings.organizationId, org));
+    const over = { startTime: '16:00', endTime: '17:00' };
+    expect((await change(all[0].id, over)).body.stays).toMatchObject([{ sessionId: all[1].id, reason: 'changed', fields: ['time'] }]);
+    await changed(all[0].id, { ...over, includeChanged: true });
+    expect((await list(all[0].id)).map((s) => [s.startTime, s.timeZone])).toEqual(TUE.map(() => ['16:00', 'America/Denver']));
+  });
+
+  it('keeps the local time over a clock change', async () => {
+    const all = await made([date(0, '2027-03-09'), date(0, '2027-03-16')]);
+    await changed(all[0].id, { startTime: '16:00', endTime: '17:00' });
+    const rows = await db.select({ at: trainingSessions.startsAt }).from(trainingSessions).where(eq(trainingSessions.organizationId, org)).orderBy(asc(trainingSessions.startsAt));
+    expect(rows.map((r) => r.at.toISOString())).toEqual(['2027-03-09T22:00:00.000Z', '2027-03-16T21:00:00.000Z']);
+  });
+
   it('dates a family asked for keep time, place and booking; the rest changes', async () => {
     const all = await made([0, 1, 2].map((i) => date(0, TUE[i], { spots: 1 })), { bookingMode: 'request' });
     await ask(all[1].id);
     const plan = await changed(all[0].id, { startTime: '16:00', endTime: '17:05', name: 'Evaluation' });
     expect(plan.stays).toMatchObject([{ sessionId: all[1].id, reason: 'requests', fields: ['time'] }]);
     expect((await list(all[0].id)).map((s) => [s.startTime, s.name])).toEqual([['16:00', 'Evaluation'], ['17:00', 'Evaluation'], ['16:00', 'Evaluation']]);
+    const other = await changed(all[0].id, { locationId: location2, bookingMode: 'open' });
+    expect(other.stays).toMatchObject([{ sessionId: all[1].id, reason: 'requests', fields: ['location', 'booking'] }]);
   });
 
   it('is refused as a whole when a booked athlete is in the other age group then, or attendance was taken', async () => {
@@ -316,6 +351,16 @@ describe('emails', () => {
     expect(mails[0].text).toContain('Tuesday, February 2, 4:00 PM');
     expect(mails[0].text).toContain('Tuesday, February 9, 4:00 PM');
     expect(mails[0].links.filter((l) => l.url.includes('/cancel-booking?token='))).toHaveLength(2);
+  });
+
+  it('names each date when they have different names, and tells of a session that is under way', async () => {
+    const all = await made([date(0, '2027-01-04', { startTime: '08:30', endTime: '10:00' }), date(0, '2027-01-11', { startTime: '08:30', endTime: '10:00' })]);
+    await editOne(all[1], { name: 'Testing day' });
+    for (const s of all) await book(s.id, u.ana);
+    expect((await changed(all[0].id, { locationId: location2 })).emailed).toBe(1);
+    const [mail] = await deliver();
+    expect(mail.text).toContain('Acceleration, Monday, January 4');
+    expect(mail.text).toContain('Testing day, Monday, January 11');
   });
 
   it('one that is held says only what is still true', async () => {
@@ -456,6 +501,6 @@ it(`changes ${REPEAT_DATES_MAX} dates with bookings in one go`, async () => {
   const all = await made(Array.from({ length: REPEAT_DATES_MAX }, (_, i) => date(i % 14, day(i))));
   await db.insert(sessionBookings).values(all.map((s) => ({ organizationId: org, sessionId: s.id, athleteId: u.ana.id, bookedBy: u.coach.id })) as any);
   const started = performance.now();
-  expect((await change(all[0].id, { scope: 'all', name: 'Speed' })).body.dates).toHaveLength(REPEAT_DATES_MAX);
+  expect((await changed(all[0].id, { scope: 'all', name: 'Speed', bookingMode: 'coach_assigned' })).dates).toHaveLength(REPEAT_DATES_MAX);
   console.info(`${REPEAT_DATES_MAX} dates: ${Math.round(performance.now() - started)} ms`);
 }, 30_000);

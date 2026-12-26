@@ -25,6 +25,11 @@ export function useRepeatDates(form: UseFormReturn<any, unknown, any>) {
     chosen: dates.filter((d) => !skipped.has(keyOf(d))),
     isChosen: (key: string) => !skipped.has(key),
     toggle: (key: string) => setSkipped((before) => { const next = new Set(before); if (!next.delete(key)) next.add(key); return next; }),
+    /** The slot is the place in the list, so the ones after the removed weekly time move up */
+    removeSlot: (removed: number) => setSkipped((before) => new Set([...before].flatMap((key) => {
+      const [slot, sessionDate] = key.split(" ");
+      return Number(slot) === removed ? [] : [`${Number(slot) - (Number(slot) > removed ? 1 : 0)} ${sessionDate}`];
+    }))),
   };
 }
 
@@ -33,12 +38,12 @@ export function RepeatFields({ form, repeat, organizationId, options, disabled, 
   form: UseFormReturn<any, unknown, any>; repeat: ReturnType<typeof useRepeatDates>; organizationId: string; options: SessionLocationView[]; disabled: boolean; failed: boolean;
 }) {
   const { control } = form;
-  const { dates, chosen, tooMany, isComplete, isChosen, toggle } = repeat;
+  const { dates, chosen, tooMany, isComplete, isChosen, toggle, removeSlot } = repeat;
   const { data: clashes } = useRepeatClashes(organizationId, useDebounce(dates, 400));
   const clashOf = (d: RepeatDate) => clashes?.find((c) => c.sessionDate === d.sessionDate && c.startTime === d.startTime);
   return (
     <>
-      <WeeklyTimesFields form={form} organizationId={organizationId} options={options} disabled={disabled} failed={failed} />
+      <WeeklyTimesFields form={form} organizationId={organizationId} options={options} disabled={disabled} failed={failed} onRemove={removeSlot} />
       <div className="grid gap-4 sm:grid-cols-2">
         <InputField control={control} name="startsOn" label="First day" type="date" />
         <InputField control={control} name="everyWeeks" label="Repeat every (weeks)" type="number" min={1} max={REPEAT_EVERY_WEEKS_MAX} />
@@ -65,7 +70,7 @@ export function RepeatFields({ form, repeat, organizationId, options, disabled, 
           <p role="status" className="text-sm font-medium">{sessions(chosen.length)}{chosen.length < dates.length && `, ${dates.length - chosen.length} skipped`}</p>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{isComplete ? "The pattern gives no date before the last day." : "Fill in the weekly times and the first day to see the dates."}</p>
+        <p className="text-sm text-muted-foreground">{isComplete ? "The pattern gives no date before the last day." : "The dates show here once the weekly times and the pattern are complete."}</p>
       )}
     </>
   );

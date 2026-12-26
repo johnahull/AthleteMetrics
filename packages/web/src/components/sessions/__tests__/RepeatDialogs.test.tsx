@@ -54,6 +54,13 @@ describe("cancel several dates", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/sessions/s1/repeat/cancel", { sessionIds: ["s3"] }));
   });
 
+  it("this and later starts at this session, not at an earlier one that day", async () => {
+    await open("Cancel several dates", dates[1], [date("morning", "2027-01-05", { startTime: "09:00", endTime: "10:00", repeatSlot: 1 }), dates[1], dates[2]]);
+    await userEvent.click(await screen.findByRole("button", { name: "This and later dates" }));
+    expect(screen.getByRole("checkbox", { name: /9:00 AM/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Cancel 2 sessions" })).toBeInTheDocument();
+  });
+
   it("is not there for a session that does not repeat", async () => {
     await open("Add more dates", date("s1", "2027-01-05", { repeatId: null, repeatSlot: null }));
     expect(screen.queryByRole("menuitem", { name: "Cancel several dates" })).toBeNull();
@@ -73,4 +80,19 @@ it("adds dates after the last one, with the time of each weekly time", async () 
       { slot: 1, sessionDate: "2027-02-06", startTime: "09:00", endTime: "10:00", locationId: L1, spots: 8 },
     ],
   }));
+});
+
+it("fills the form from the last date that was not cancelled, also of drafts, and names what is missing", async () => {
+  const draft = { status: "draft" as const };
+  await open("Add more dates", date("s1", "2027-01-05", draft), [
+    date("s1", "2027-01-05", { ...draft, location: { ...location, retired: true } }), date("s2", "2027-01-13", { status: "cancelled" }),
+  ]);
+  expect(await screen.findByRole("combobox", { name: "Day" })).toHaveTextContent("Tuesday");
+  await userEvent.click(screen.getByRole("button", { name: /^Publish/ }));
+  expect(await screen.findByText("Choose a location")).toBeInTheDocument();
+});
+
+it("never starts before today", async () => {
+  await open("Add more dates", date("s0", "2020-01-07", { ended: true }), [date("s0", "2020-01-07", { ended: true })]);
+  expect((await screen.findByLabelText<HTMLInputElement>("First day")).value >= new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)).toBe(true);
 });

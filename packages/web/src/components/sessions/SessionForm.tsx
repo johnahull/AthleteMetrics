@@ -98,8 +98,11 @@ export function SessionForm({ organizationId, session, onSaved }: {
 
           {!session && (
             <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-              <Label htmlFor="repeats" className="grid gap-y-1">Repeat<span className="font-normal text-muted-foreground">On one or more days a week. You can skip dates.</span></Label>
-              <Switch id="repeats" checked={repeats} onCheckedChange={switchRepeat} />
+              <div className="grid gap-y-0.5">
+                <Label htmlFor="repeats">Repeat</Label>
+                <p id="repeats-help" className="text-sm text-muted-foreground">On one or more days a week. You can skip dates.</p>
+              </div>
+              <Switch id="repeats" aria-describedby="repeats-help" checked={repeats} onCheckedChange={switchRepeat} />
             </div>
           )}
           {repeats ? (

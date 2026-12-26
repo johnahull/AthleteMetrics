@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import { repeatPatternSchema, type RepeatChangePlan, type RepeatField, type RepeatPattern, type RepeatStayReason } from "@shared/session-repeats";
+import { todayIn } from "@shared/session-athletes";
 import { addDays, type CoachSessionView, type SessionUpdateInput } from "@shared/training-sessions";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
@@ -24,7 +25,7 @@ export const isUpcoming = (s: CoachSessionView) => s.status !== "cancelled" && !
 
 const FIELD: Record<RepeatField, string> = { time: "day and time", location: "location", spots: "spots", name: "name", focus: "focus", booking: "who books", publish: "published" };
 const STAYS: Record<RepeatStayReason, string> = {
-  changed: "Not changed: it has its own value", requests: "Not changed: a family requested the evaluation", past: "Not changed: the new time is already over",
+  changed: "Keep their own value", requests: "Keep what a family requested", past: "Keep their time: the new one is already over",
 };
 const valueOf = (s: CoachSessionView, field: RepeatField) => ({
   time: `${longDay(s.sessionDate)}, ${clock(s.startTime)} – ${clock(s.endTime)}`, location: s.location.publicArea, spots: String(s.spots), name: s.name, focus: s.focus ?? "none",
@@ -110,6 +111,11 @@ export function CancelDatesDialog({ session: s, onClose }: { session: CoachSessi
     setRange(next);
     setChosen(new Set(dates.filter((d) => next.from && next.to && d.sessionDate >= next.from && d.sessionDate <= next.to).map((d) => d.id)));
   };
+  const chooseLater = () => {
+    const at = (d: CoachSessionView) => `${d.sessionDate} ${d.startTime}`;
+    setRange({ from: s.sessionDate, to: last });
+    setChosen(new Set(dates.filter((d) => at(d) >= at(s)).map((d) => d.id)));
+  };
   const toggle = (id: string) => setChosen((before) => { const next = new Set(before); if (!next.delete(id)) next.add(id); return next; });
   const booked = picked.reduce((n, d) => n + d.bookedCount, 0);
   const requests = picked.reduce((n, d) => n + d.waitingRequests, 0);
@@ -130,7 +136,7 @@ export function CancelDatesDialog({ session: s, onClose }: { session: CoachSessi
               </div>
             ))}
           </div>
-          <Button type="button" variant="outline" className="h-11" onClick={() => choose({ from: s.sessionDate, to: last })}>This and later dates</Button>
+          <Button type="button" variant="outline" className="h-11" onClick={chooseLater}>This and later dates</Button>
           <DateChecks
             legend="Dates to cancel" isChosen={(id) => chosen.has(id)} onToggle={toggle}
             dates={dates.map((d) => ({
@@ -170,7 +176,7 @@ function AddDatesForm({ session, dates: existing, onClose }: { session: CoachSes
   // What the form is filled from: a refetch must not hide dates that someone else added
   const [{ last, lastDate }] = useState(() => {
     const bySlot = new Map<number, CoachSessionView>();
-    for (const d of existing) if (d.status !== "cancelled" || bySlot.get(d.repeatSlot ?? 0)?.status !== "published") bySlot.set(d.repeatSlot ?? 0, d);
+    for (const d of existing) if (d.status !== "cancelled" || (bySlot.get(d.repeatSlot ?? 0)?.status ?? "cancelled") === "cancelled") bySlot.set(d.repeatSlot ?? 0, d);
     return { last: [...bySlot.values()], lastDate: existing.map((d) => d.sessionDate).sort().slice(-1)[0] };
   });
   const form = useForm<z.input<typeof repeatPatternSchema>, unknown, RepeatPattern>({
@@ -178,14 +184,14 @@ function AddDatesForm({ session, dates: existing, onClose }: { session: CoachSes
     defaultValues: {
       // A retired location must be chosen again
       weeklyTimes: last.map((d) => ({ dayOfWeek: Number(day(d.sessionDate, "i")) % 7, startTime: d.startTime, endTime: d.endTime, locationId: d.location.retired ? "" : d.location.id, spots: d.spots })),
-      startsOn: addDays(lastDate, 1), everyWeeks: 1, ends: "count", count: 4 * last.length, until: "",
+      startsOn: [addDays(lastDate, 1), todayIn(session.timeZone)].sort()[1], everyWeeks: 1, ends: "count", count: 4 * last.length, until: "",
     },
   });
   const repeat = useRepeatDates(form);
   const submit = (publish: boolean) => form.handleSubmit(() => extend.mutate({ dates: repeat.chosen, publish, lastDate }, {
     onSuccess: (added) => { toast({ title: `${count(added.length, "session")} added` }); onClose(); },
   }));
-  const disabled = extend.isPending || repeat.chosen.length === 0;
+  const disabled = extend.isPending || (repeat.isComplete && repeat.chosen.length === 0);
   return (
     <Form {...form}>
       <form className="min-w-0 space-y-4" noValidate onSubmit={submit(false)}>

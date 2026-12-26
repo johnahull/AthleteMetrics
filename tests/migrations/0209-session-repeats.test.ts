@@ -1,5 +1,5 @@
 /**
- * Migration 0208: training_sessions.repeat_id and repeat_slot (AM-FEAT-038). Compares what db:push made with what the
+ * Migration 0209: training_sessions.repeat_id and repeat_slot (AM-FEAT-038). Compares what db:push made with what the
  * SQL file makes. Runs in a rolled-back transaction on a disposable database only.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -11,13 +11,13 @@ import postgres from 'postgres';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../../migrations', f), 'utf-8');
-const NAME = '0208_add_session_repeats';
+const NAME = '0209_add_session_repeats';
 
 const dbUrl = process.env.DATABASE_URL || '';
 const isDisposableTestDb =
   process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
-describe.skipIf(!isDisposableTestDb)('Migration 0208: against a disposable DB (rolled back)', () => {
+describe.skipIf(!isDisposableTestDb)('Migration 0209: against a disposable DB (rolled back)', () => {
   let sql: ReturnType<typeof postgres>;
   beforeAll(() => { sql = postgres(dbUrl, { max: 1, onnotice: () => {} }); });
   afterAll(async () => { await sql.end(); });
@@ -35,7 +35,7 @@ describe.skipIf(!isDisposableTestDb)('Migration 0208: against a disposable DB (r
       expect([declared.columns.length, declared.checks.length, declared.indexes.length]).toEqual([2, 3, 1]);
 
       const [org, location, program, repeat] = Array.from({ length: 4 }, () => crypto.randomUUID());
-      await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0208 ${org}`})`;
+      await tx`INSERT INTO organizations (id, name) VALUES (${org}, ${`mig0209 ${org}`})`;
       await tx`INSERT INTO session_locations (id, organization_id, public_area, address) VALUES (${location}, ${org}, 'Austin', '1 Track Rd')`;
       await tx`INSERT INTO training_programs (id, organization_id, name, weeks, age_group) VALUES (${program}, ${org}, 'P', 8, 'youth')`;
       const add = (repeatId: string | null, slot: number | null, programId: string | null = null) => tx.savepoint((sp: any) => sp`

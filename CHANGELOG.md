@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Number of weeks" on a new session is replaced by "Repeat". Weekly copies made before stay separate sessions.
 
 ### Deployment notes
-- Migration `0208_add_session_repeats` adds two columns, three CHECKs and an index to `training_sessions`.
+- Migration `0209_add_session_repeats` adds two columns, three CHECKs and an index to `training_sessions`.
 
 ## [0.49.0] - 2026-12-24
 

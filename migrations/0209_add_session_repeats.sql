@@ -1,4 +1,4 @@
--- Migration 0208: the dates of a repeating session are linked (AM-FEAT-038)
+-- Migration 0209: the dates of a repeating session are linked (AM-FEAT-038)
 --
 -- repeat_id: the same on every date of one repeat; there is no parent row. repeat_slot: which weekly time of the
 -- repeat (0-13), so a date that was moved still belongs to it. Sessions made as weekly copies before this stay unlinked.

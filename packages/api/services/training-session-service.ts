@@ -204,7 +204,7 @@ export const savedAt = (before: SessionRow) => new Date(Math.max(Date.now(), bef
 export const placeOrTimeChanged = (before: SessionRow, after: SessionRow) =>
   after.startsAt.getTime() !== before.startsAt.getTime() || after.endsAt.getTime() !== before.endsAt.getTime() || after.locationId !== before.locationId;
 
-export type SessionValues = Partial<Pick<SessionRow, "name" | "focus" | "ageGroup" | "locationId" | "sessionDate" | "startTime" | "endTime" | "spots" | "bookingMode" | "hidden" | "status">>;
+export type SessionValues = Partial<Pick<SessionRow, "name" | "focus" | "ageGroup" | "locationId" | "sessionDate" | "startTime" | "endTime" | "spots" | "bookingMode" | "hidden" | "status" | "timeZone">>;
 
 /** Another local date or time than the saved one */
 export const timeMoves = (before: SessionRow, next: SessionValues) =>
@@ -213,7 +213,7 @@ export const timeMoves = (before: SessionRow, next: SessionValues) =>
 /** Writes new values with their history. The caller holds the session, checked the rules and queues the emails. */
 export async function saveSession(tx: Transaction, before: SessionRow, values: SessionValues, actorId: string): Promise<SessionRow> {
   // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
-  const next = { ...values, timeZone: timeMoves(before, values) ? await organizationTimeZone(tx, before.organizationId) : before.timeZone };
+  const next = { ...values, timeZone: values.timeZone ?? (timeMoves(before, values) ? await organizationTimeZone(tx, before.organizationId) : before.timeZone) };
   const [row] = await tx.update(trainingSessions).set({ ...next, updatedAt: savedAt(before) }).where(eq(trainingSessions.id, before.id)).returning();
   refuseBadTimes(row);
   await record(tx, {
