@@ -179,6 +179,7 @@ describe('read and save', () => {
       messageAfterRequest: 'Fill in the form.', afterRequestUrl: 'https://example.com/form', messageAfterApproval: 'Pay to keep it.', paymentUrl: 'https://example.com/pay',
       evaluationHoldHours: 24, evaluationAsksInjury: false,
       evaluationUrl: 'https://example.com/eval', waiverUrl: 'https://example.com/waiver', waiverRequired: true,
+      enrollmentAgreementUrl: 'https://example.com/agreement', enrollmentAgreementVersion: '2027-01-05',
     };
     expect((await put(u.orgadmin, orgB, values)).body).toEqual({ ...values, waiverCurrentVersion: 1, waiverOldestAcceptedVersion: 1, updatedAt: expect.any(String) });
     expect((await put(u.orgadmin, orgB, { ...values, messageFull: 'No room.' })).status).toBe(200);
@@ -186,11 +187,20 @@ describe('read and save', () => {
     expect(await db.select().from(sessionSettings).where(eq(sessionSettings.organizationId, orgB))).toHaveLength(1);
   });
 
+  it('what the API returns can be sent back, so an organization with saved settings can save again', async () => {
+    await db.insert(sessionSettings).values({ organizationId: orgB, enrollmentAgreementVersion: '2027-01-05' });
+    const { waiverCurrentVersion, waiverOldestAcceptedVersion, ...loaded } = (await get(u.orgadmin, orgB)).body;
+    const res = await put(u.orgadmin, orgB, loaded);
+    expect(res.status).toBe(200);
+    expect(res.body.enrollmentAgreementVersion).toBe('2027-01-05');
+  });
+
   it('400 on invalid input, and nothing is written', async () => {
     for (const bad of [
       { websiteUrl: 'javascript:alert(1)' }, { paymentUrl: 'javascript:alert(1)' }, { afterRequestUrl: 'https://user@example.com/' }, { publicSlug: 'Not OK!' }, { timeZone: 'Mars/Olympus' },
       { sessionsEnabled: true }, { publicPageEnabled: true }, { waiverCurrentVersion: 5 },
       { evaluationHoldHours: 23 }, { evaluationHoldHours: 169 }, { evaluationHoldHours: 48.5 }, { evaluationHoldHours: null }, { evaluationAsksInjury: null },
+      { enrollmentAgreementUrl: 'javascript:alert(1)' }, { enrollmentAgreementVersion: '2027-02-30' },
     ]) expect((await put(u.orgadmin, orgB, bad)).status, JSON.stringify(bad)).toBe(400);
     expect(await stored(orgB)).toBeUndefined();
   });

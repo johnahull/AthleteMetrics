@@ -2,11 +2,11 @@
  * Organization session settings (AM-FEAT-038)
  *
  * One row per organization, created on the first save; no row means the defaults (everything off).
- * CASCADE on organization delete. The SQL migrations (0198, 0204, 0207) must match this definition exactly.
+ * CASCADE on organization delete. The SQL migrations (0198, 0204, 0207, 0210) must match this definition exactly.
  */
 
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer, check } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, date, boolean, integer, check } from "drizzle-orm/pg-core";
 import { organizations } from "./core";
 import { EVALUATION_HOLD_HOURS_DEFAULT, EVALUATION_HOLD_HOURS_MAX, EVALUATION_HOLD_HOURS_MIN, SESSION_MESSAGE_DEFAULTS } from "../../session-settings";
 
@@ -39,6 +39,9 @@ export const sessionSettings = pgTable("session_settings", {
   waiverRequired: boolean("waiver_required").default(false).notNull(),
   waiverCurrentVersion: integer("waiver_current_version").default(1).notNull(),
   waiverOldestAcceptedVersion: integer("waiver_oldest_accepted_version").default(1).notNull(),
+  // The agreement a payer accepts before Stripe (AM-FEAT-039), and the date of its text
+  enrollmentAgreementUrl: text("enrollment_agreement_url"),
+  enrollmentAgreementVersion: date("enrollment_agreement_version"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Last save of the settings, used to refuse a stale save; publishing a waiver version leaves it alone
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

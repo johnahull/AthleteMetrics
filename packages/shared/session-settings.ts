@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isRealDate } from "./coach-notes";
 import { stripControlChars } from "./eval-report-config";
 
 /** Organization session settings (AM-FEAT-038). The same schema validates the web form and the API. */
@@ -89,6 +90,8 @@ export const sessionSettingsSchema = z.object({
   evaluationAsksInjury: z.boolean(),
   waiverUrl: link,
   waiverRequired: z.boolean(),
+  enrollmentAgreementUrl: emailLink,
+  enrollmentAgreementVersion: optionalText(10, (v) => /^20\d\d-\d\d-\d\d$/.test(v) && isRealDate(v), "Choose a date"),
 }).strict().superRefine((v, ctx) => {
   if (v.sessionsEnabled && !v.timeZone) ctx.addIssue({ code: "custom", path: ["timeZone"], message: "Choose a time zone to turn Sessions on" });
   if (v.publicPageEnabled && !v.publicSlug) ctx.addIssue({ code: "custom", path: ["publicSlug"], message: "Enter a link name to turn the public page on" });
@@ -115,6 +118,8 @@ export const DEFAULT_SESSION_SETTINGS: SessionSettingsInput = {
   evaluationAsksInjury: true,
   waiverUrl: null,
   waiverRequired: false,
+  enrollmentAgreementUrl: null,
+  enrollmentAgreementVersion: null,
 };
 
 /** updatedAt of settings nobody has saved yet, also when only a waiver version was published */

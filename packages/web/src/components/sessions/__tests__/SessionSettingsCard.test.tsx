@@ -85,6 +85,20 @@ describe("SessionSettingsCard", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Session settings saved" })));
   });
 
+  it("sends the enrollment agreement back untouched, also on a second save", async () => {
+    const agreement = { enrollmentAgreementUrl: "https://example.com/agreement", enrollmentAgreementVersion: "2027-01-05" };
+    api.get.mockResolvedValue({ ...saved, ...agreement });
+    api.put.mockImplementation(async (_url: string, body: object) => ({ ...saved, ...body }));
+    renderCard();
+    await screen.findByRole("switch", { name: "Sessions" });
+    for (const count of [1, 2]) {
+      type(/website/i, `https://example.com/${count}`);
+      save();
+      await waitFor(() => expect(toast).toHaveBeenCalledTimes(count));
+      expect(api.put).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ ...agreement, websiteUrl: `https://example.com/${count}` }));
+    }
+  });
+
   it("saves what a family is shown after an evaluation request and after the approval", async () => {
     renderCard();
     await screen.findByRole("switch", { name: "Sessions" });
