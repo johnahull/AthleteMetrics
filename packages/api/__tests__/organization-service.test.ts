@@ -881,7 +881,7 @@ describe.skip('OrganizationService', () => {
 
       await organizationService.removeUserFromOrganization(orgId, 'user-to-remove', siteAdminUserId);
 
-      expect(mockStorage.removeUserFromOrganization).toHaveBeenCalledWith('user-to-remove', orgId, false);
+      expect(mockStorage.removeUserFromOrganization).toHaveBeenCalledWith('user-to-remove', orgId, false, siteAdminUserId);
     });
 
     it('should allow org admin to remove athletes and coaches', async () => {
@@ -952,7 +952,7 @@ describe.skip('OrganizationService', () => {
       await organizationService.removeUserFromOrganization(orgId, 'admin-to-remove', siteAdminUserId);
 
       // isAdminRemoval should be true
-      expect(mockStorage.removeUserFromOrganization).toHaveBeenCalledWith('admin-to-remove', orgId, true);
+      expect(mockStorage.removeUserFromOrganization).toHaveBeenCalledWith('admin-to-remove', orgId, true, siteAdminUserId);
     });
   });
 

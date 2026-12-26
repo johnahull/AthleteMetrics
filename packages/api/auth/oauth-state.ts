@@ -46,7 +46,8 @@ export function requireOAuthState(provider: OAuthProvider) {
     const valid = typeof state === 'string' &&
       timingSafeTokenCompare(signature, sign(provider, `${expected}.${expires}`)) &&
       Number(expires) > Date.now() &&
-      timingSafeTokenCompare(state, expected);
+      // Only the 64 random characters: the routes append a return path, which they check themselves
+      timingSafeTokenCompare(state.slice(0, 64), expected);
     if (!valid) {
       console.warn(`[OAuth Security] Refused a ${provider} callback without a matching state`);
       return res.redirect('/login?error=oauth_failed');

@@ -31,6 +31,8 @@ export function OnboardingTour() {
         return orgAdminSteps;
       case 'coach':
         return coachSteps;
+      case 'parent':
+        return []; // The athlete tour points at links a parent does not have
       case 'athlete':
       default:
         return athleteSteps;

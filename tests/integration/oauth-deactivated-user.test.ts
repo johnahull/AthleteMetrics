@@ -16,8 +16,9 @@ import { hashToken } from '../../packages/api/lib/token-hash';
 import { OAuthService } from '../../packages/api/services/oauth-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
+const sent = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('../../packages/api/services/email-service', () => ({
-  EmailService: vi.fn().mockImplementation(() => ({ sendAccountLinkingEmail: vi.fn().mockResolvedValue(true) })),
+  EmailService: vi.fn().mockImplementation(() => ({ sendAccountLinkingEmail: sent })),
 }));
 
 const PREFIX = 'oadeact_';
@@ -72,5 +73,15 @@ describe('OAuth and deactivated accounts', () => {
     const result = await new OAuthService().confirmAccountLinking(token);
     expect(result.success).toBe(true);
     expect(await isActive(u.id)).toBe(true);
+  });
+
+  it.each([true, false])('a confirmed link keeps what the provider said about the address (verified: %s)', async (verified) => {
+    const u = await mkUser({ password: await bcrypt.hash('RealPassword1!', 4) });
+    const service = new OAuthService();
+    const result = await service.handleGoogleAuth({ id: `g_${uid()}`, emails: [{ value: u.emails![0], verified }], name: {} });
+    expect(result.requiresLinking).toBe(true);
+    expect((await service.confirmAccountLinking(sent.mock.lastCall![3])).success).toBe(true);
+    const [linked] = await db.select().from(users).where(eq(users.id, u.id));
+    expect(linked).toMatchObject({ oauthEmail: u.emails![0], oauthEmailVerified: verified });
   });
 });

@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/queryClient";
 import { ApiTokensCard } from "@/components/api-tokens/ApiTokensCard";
+import { AthleteSessionCard } from "@/components/sessions/AthleteSessionCard";
 import { updateProfileSchema, changePasswordSchema, type UpdateProfile, type ChangePassword } from "@shared/schema";
 import { User, Lock, Save, Eye, EyeOff, Mail, CheckCircle2, AlertCircle, Shield } from "lucide-react";
 
@@ -28,8 +30,13 @@ export default function Profile() {
     defaultValues: {
       firstName: user?.firstName || "",
       lastName: user?.lastName || "",
-      parentEmail: (user as any)?.parentEmail ?? null,
+      parentEmail: null,
     },
+  });
+
+  const { data: details } = useQuery<{ isMinor?: boolean | null; parentEmail?: string | null }>({
+    queryKey: [`/api/users/${user?.id}/profile`],
+    enabled: !!user?.id,
   });
 
   const passwordForm = useForm<ChangePassword>({
@@ -48,6 +55,7 @@ export default function Profile() {
     },
     onSuccess: (updatedUser) => {
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
+      queryClient.invalidateQueries({ queryKey: [`/api/users/${user?.id}/profile`] });
       toast({
         title: "Success",
         description: "Profile updated successfully",
@@ -56,7 +64,7 @@ export default function Profile() {
       profileForm.reset({
         firstName: updatedUser.firstName,
         lastName: updatedUser.lastName,
-        parentEmail: updatedUser.parentEmail ?? null,
+        parentEmail: null,
       });
     },
     onError: () => {
@@ -92,8 +100,10 @@ export default function Profile() {
 
   const sendVerificationEmailMutation = useMutation({
     mutationFn: async () => {
-      const response = await apiRequest("POST", "/api/auth/send-verification-email");
-      return response.json();
+      const response = await apiRequest("POST", "/api/enhanced-auth/request-email-verification", {});
+      const result = await response.json();
+      if (!result.success) throw new Error(result.message);
+      return result;
     },
     onSuccess: () => {
       toast({
@@ -207,7 +217,22 @@ export default function Profile() {
                 />
 
                 {/* Only show for minor athletes */}
-                {(user as any)?.isMinor && (
+                {details?.isMinor && details.parentEmail && (
+                  <div>
+                    <Label htmlFor="profile-parentEmail">Parent/Guardian Email</Label>
+                    <Input
+                      id="profile-parentEmail"
+                      value={details.parentEmail}
+                      disabled
+                      className="bg-gray-50"
+                      data-testid="input-profile-parentEmail"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Ask your organization admin to change this address
+                    </p>
+                  </div>
+                )}
+                {details?.isMinor && !details.parentEmail && (
                   <FormField
                     control={profileForm.control}
                     name="parentEmail"
@@ -303,20 +328,19 @@ export default function Profile() {
                 </div>
               </div>
 
-              {!user.emailVerified && (
-                <>
-                  <Separator />
-                  <Button
-                    onClick={() => sendVerificationEmailMutation.mutate()}
-                    disabled={sendVerificationEmailMutation.isPending}
-                    variant="outline"
-                    className="w-full"
-                  >
-                    <Mail className="h-4 w-4 mr-2" />
-                    {sendVerificationEmailMutation.isPending ? "Sending..." : "Send Verification Email"}
-                  </Button>
-                </>
+              <Separator />
+              {user.emailVerified && (
+                <p className="text-sm text-gray-600">Did your email address change? Verify the new one to get session emails.</p>
               )}
+              <Button
+                onClick={() => sendVerificationEmailMutation.mutate()}
+                disabled={sendVerificationEmailMutation.isPending}
+                variant="outline"
+                className="w-full"
+              >
+                <Mail className="h-4 w-4 mr-2" />
+                {sendVerificationEmailMutation.isPending ? "Sending..." : "Send Verification Email"}
+              </Button>
 
               <Separator />
 
@@ -470,6 +494,9 @@ export default function Profile() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Coaches and admins who train (AM-FEAT-038); athletes have it on My Profile */}
+      {user.role !== "athlete" && <AthleteSessionCard athleteId={user.id} className="mt-6" />}
 
       {/* AI agent API tokens (coaches and org admins only) */}
       <div className="mt-6">

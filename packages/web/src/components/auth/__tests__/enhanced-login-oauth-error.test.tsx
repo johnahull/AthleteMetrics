@@ -14,6 +14,14 @@ describe('EnhancedLoginForm OAuth error messages', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps ?redirect when it clears the message, so signing in another way still returns there', () => {
+    const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+    vi.stubGlobal('location', { search: '?error=oauth_failed&redirect=%2Fmy-sessions%2Fs1', pathname: '/login', origin: 'http://localhost', href: 'http://localhost/login' });
+    render(<EnhancedLoginForm />);
+    expect(replaceState).toHaveBeenCalledWith({}, '', '/login?redirect=%2Fmy-sessions%2Fs1');
+    replaceState.mockRestore();
+  });
+
   it('explains ?error=account_deactivated (OAuth sign-in of a deactivated account)', () => {
     vi.stubGlobal('location', { search: '?error=account_deactivated', pathname: '/login', origin: 'http://localhost', href: 'http://localhost/login' });
     render(<EnhancedLoginForm />);

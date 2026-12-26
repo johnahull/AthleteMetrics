@@ -38,10 +38,11 @@ const usernameCheckLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'general'),
 });
 
-async function sendNewEmailVerification(userId: string, firstName: string, email: string) {
-  const { token } = await storage.createEmailVerificationToken(userId, email);
+export async function sendNewEmailVerification(user: { id: string; firstName: string; username: string }, email: string) {
+  const { token } = await storage.createEmailVerificationToken(user.id, email);
   emailService.sendEmailVerification(email, {
-    userName: firstName,
+    userName: user.firstName,
+    accountName: user.username,
     verificationLink: `${process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app'}/verify-email?token=${token}`,
   }).catch((err: unknown) => console.error("[ProfileComplete] verification email failed:", err));
 }
@@ -468,7 +469,8 @@ export function registerProfileRoutes(app: Express) {
           // No date is stored here, so this only refuses one that contradicts a minor's birth year or other evidence on file
           if (needDob && isOwnBirthDateLocked(user, dob)) return fail(403, OWN_BIRTH_DATE_LOCKED_MESSAGE, "birthDate");
           const athleteEmail = updates.emails?.[0] ?? user.emails?.find((e) => !isPlaceholderEmail(e));
-          parentEmail = body.parentEmail;
+          // One already on file stays: only an org admin or site admin changes it
+          parentEmail = user.parentEmail?.toLowerCase() ?? body.parentEmail;
           if (under13 && !parentEmail) return fail(400, "Parent or guardian email is required for athletes under 13.", "parentEmail");
           if (parentEmail && (parentEmail === athleteEmail?.toLowerCase() || (user.emails ?? []).some((e) => e.toLowerCase() === parentEmail))) return fail(400, "Parent email must differ from the athlete's email.", "parentEmail");
           if (needDob) {
@@ -543,7 +545,7 @@ export function registerProfileRoutes(app: Express) {
         }
         auditCompletion();
         if (needEmail && updates.emails) {
-          await sendNewEmailVerification(userId, user.firstName, updates.emails[0])
+          await sendNewEmailVerification(user, updates.emails[0])
             .catch((err: unknown) => console.error("[ProfileComplete] verification token failed:", err));
         }
         // Only now end every session of this user, including the current one.
@@ -570,7 +572,7 @@ export function registerProfileRoutes(app: Express) {
 
       if (needEmail && updates.emails) {
         const newEmail = updates.emails[0];
-        await sendNewEmailVerification(userId, user.firstName, newEmail)
+        await sendNewEmailVerification(user, newEmail)
           .catch((err: unknown) => console.error("[ProfileComplete] verification token failed:", err));
         req.session.user = { ...req.session.user!, email: newEmail, emailVerified: false };
       }

@@ -42,6 +42,54 @@ describe('EmailService', () => {
     process.env = originalEnv;
   });
 
+  describe('sendSessionEmail (AM-FEAT-038)', () => {
+    const mail = {
+      subject: 'Booked: Speed & Power',
+      lines: ['<img src=x onerror=alert(1)> at 1 "Track" Rd', { label: 'Cancel here', url: 'https://app.example.com/cancel-booking?token=a&b=<c>' }, { label: 'Bad', url: 'javascript:alert(1)' }],
+    };
+
+    it('escapes every line and link, and the plain text has the link', async () => {
+      mockSend.mockResolvedValueOnce({ data: { id: 'x' }, error: null });
+      expect(await emailService.sendSessionEmail('parent@example.com', mail, 'key-1')).toBe(true);
+      const [sent, options] = mockSend.mock.calls[0] as any[];
+      expect(sent.html).toContain('&lt;img src=x onerror=alert(1)&gt; at 1 &quot;Track&quot; Rd');
+      expect(sent.html).not.toContain('<img');
+      expect(sent.html).toContain('href="https://app.example.com/cancel-booking?token=a&amp;b=&lt;c&gt;"');
+      expect(sent.html).not.toContain('javascript:');
+      expect(sent.text).toContain('Cancel here: https://app.example.com/cancel-booking?token=a&b=<c>');
+      expect(sent.text).toContain('at 1 "Track" Rd');
+      expect(sent.subject).toBe('Booked: Speed & Power');
+      expect(options).toEqual({ idempotencyKey: 'key-1' });
+    });
+
+    it('false when it was refused; true when an earlier try with the same key had arrived', async () => {
+      mockSend.mockResolvedValueOnce({ data: null, error: { name: 'rate_limit_exceeded', message: '' } });
+      expect(await emailService.sendSessionEmail('parent@example.com', mail, 'key-1')).toBe(false);
+      mockSend.mockResolvedValueOnce({ data: null, error: { name: 'invalid_idempotent_request', message: '' } });
+      expect(await emailService.sendSessionEmail('parent@example.com', mail, 'key-1')).toBe(true);
+    });
+
+    it('logs only the id of the email', async () => {
+      const plain = { subject: mail.subject, lines: ['Speed'] };
+      const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+      for (const spy of logs) spy.mockClear().mockImplementation(() => {});
+      mockSend.mockResolvedValueOnce({ data: { id: 'x' }, error: null });
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      mockSend.mockResolvedValueOnce({ data: null, error: { name: 'validation_error', message: 'parent@example.com is not valid' } });
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      mockSend.mockRejectedValueOnce(new Error('parent@example.com exploded'));
+      await emailService.sendSessionEmail('parent@example.com', plain, 'key-1');
+      await emailService.sendSessionEmail('parent@example', plain, 'key-1');
+      const written = logs.flatMap((spy) => spy.mock.calls).map((args) => args.map((a) => (a instanceof Error ? a.stack : JSON.stringify(a))).join(' '));
+      for (const spy of logs) spy.mockRestore();
+      expect(written).toHaveLength(4);
+      for (const line of written) {
+        expect(line).toContain('key-1');
+        expect(line).not.toMatch(/parent@|Speed/);
+      }
+    });
+  });
+
   describe('HTML Escaping Security', () => {
     it('should escape <script> tags in user names', async () => {
       mockSend.mockResolvedValueOnce({ data: { id: 'test-id' }, error: null });

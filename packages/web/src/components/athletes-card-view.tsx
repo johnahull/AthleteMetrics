@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { User, Calendar, School, Mail, Phone, ChevronRight } from 'lucide-react';
 import { Link } from 'wouter';
 import { Button } from '@/components/ui/button';
@@ -30,9 +31,10 @@ interface AthletesCardViewProps {
   athletes: Athlete[];
   onAthleteClick?: (athleteId: string) => void;
   getSportName?: (code: string) => string;
+  renderStatus?: (athleteId: string) => ReactNode;
 }
 
-export function AthletesCardView({ athletes, onAthleteClick, getSportName }: AthletesCardViewProps) {
+export function AthletesCardView({ athletes, onAthleteClick, getSportName, renderStatus }: AthletesCardViewProps) {
   const calculateAge = (birthYear: number | null) => {
     if (!birthYear) return null;
     const currentYear = new Date().getFullYear();
@@ -112,6 +114,7 @@ export function AthletesCardView({ athletes, onAthleteClick, getSportName }: Ath
             </CardHeader>
 
             <CardContent className="space-y-3">
+              {renderStatus?.(athlete.id)}
               {/* Team Information */}
               {athlete.teamName && (
                 <div className="flex items-center gap-2 text-sm">

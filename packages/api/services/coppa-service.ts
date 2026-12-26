@@ -19,6 +19,7 @@ import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
+import { endFutureBookings } from './session-booking-service';
 import {
   parentalConsents,
   parentAthleteLinks,
@@ -30,7 +31,7 @@ import { reports, reportSnapshots } from '@shared/schema/tables/reports';
 import type { ParentalConsent, ConsentStatus } from '@shared/schema';
 import {
   isUnder13,
-  isUnderAgeOrUnknownDob,
+  birthYearProvesAge, isUnderAgeOrUnknownDob,
   COPPA_AGE_THRESHOLD,
   getConsentTokenExpiry,
   getAuditRetentionDate,
@@ -55,10 +56,14 @@ export interface InitiateConsentParams {
   organizationId?: string;
   ip?: string;
   userAgent?: string;
+  /** Only while the athlete waits for the consent of this parent. Otherwise nothing changes, and the result has `answered`. */
+  onlyIfWaiting?: boolean;
 }
 
 export interface InitiateConsentResult {
   success: boolean;
+  /** onlyIfWaiting: the parent answered meanwhile, or another parent email is on file */
+  answered?: boolean;
   consentId?: string;
   error?: string;
   emailSent?: boolean;
@@ -152,7 +157,7 @@ export class CoppaService extends BaseService {
    * exists — they could log in without parental consent (COPPA violation).
    */
   async initiateConsent(params: InitiateConsentParams): Promise<InitiateConsentResult> {
-    const { athleteUserId, parentEmail, organizationId, ip, userAgent } = params;
+    const { athleteUserId, parentEmail, organizationId, ip, userAgent, onlyIfWaiting } = params;
 
     try {
       const rawToken = this.generateRawToken();
@@ -186,14 +191,19 @@ export class CoppaService extends BaseService {
         consentId = consent.id;
 
         // Update user COPPA status and link to consent record
-        await tx.update(users)
+        const updated = await tx.update(users)
           .set({
             coppaStatus: 'pending_consent',
             isMinor: true,
             parentEmail,
             parentConsentId: consent.id,
           })
-          .where(eq(users.id, athleteUserId));
+          .where(and(
+            eq(users.id, athleteUserId),
+            onlyIfWaiting ? and(eq(users.coppaStatus, 'pending_consent'), sql`lower(trim(${users.parentEmail})) = lower(trim(${parentEmail}))`) : undefined,
+          ))
+          .returning({ id: users.id });
+        if (onlyIfWaiting && updated.length === 0) throw new Error('CONSENT_ANSWERED');
 
         // A join request waits on this consent, so it must live as long as the new token (also after a resend)
         await tx.update(membershipRequests)
@@ -249,6 +259,9 @@ export class CoppaService extends BaseService {
 
       return { success: true, consentId: consentId!, emailSent };
     } catch (error) {
+      if (error instanceof Error && error.message === 'CONSENT_ANSWERED') {
+        return { success: false, answered: true, error: 'The parent already answered.' };
+      }
       console.error('[COPPA] initiateConsent failed:', error);
       return {
         success: false,
@@ -430,14 +443,15 @@ export class CoppaService extends BaseService {
           // Mark email as verified when consent is confirmed — the parent's
           // email-link verification of the VPC token is equivalent to email
           // ownership proof for the athlete's account. Under-13 athletes can't
-          // log in to trigger resend-verification, so we set it here.
+          // log in to trigger resend-verification, so we set it here. It proves the
+          // parent's mailbox, not the athlete's, so no child links come with it (null).
           await tx.update(users)
             .set({
               coppaStatus: 'consented',
               coppaConsentConfirmedAt: new Date(),
-              isEmailVerified: true,
             })
             .where(eq(users.id, consent.athleteUserId));
+          await this.storage.markEmailVerified(consent.athleteUserId, null, tx);
 
           // Staff see a join request only from now on, so give them the full 30 days to decide
           await tx.update(membershipRequests)
@@ -560,6 +574,7 @@ export class CoppaService extends BaseService {
               eq(parentAthleteLinks.athleteUserId, consent.athleteUserId),
               eq(parentAthleteLinks.isActive, true),
             ));
+          await endFutureBookings(tx, consent.athleteUserId, 'consent_revoked'); // AM-FEAT-038, B5
 
           return consent;
         });
@@ -680,6 +695,7 @@ export class CoppaService extends BaseService {
               eq(parentAthleteLinks.athleteUserId, athleteUserId),
               eq(parentAthleteLinks.isActive, true),
             ));
+          await endFutureBookings(tx, athleteUserId, 'consent_revoked'); // AM-FEAT-038, B5
         });
 
         if (revokedCount === 0) {
@@ -741,7 +757,6 @@ export class CoppaService extends BaseService {
       }
     }
 
-    const year = new Date().getFullYear();
     const blocked: BlockedFromAI[] = [];
     for (const id of ids) {
       const u = byId.get(id);
@@ -753,7 +768,7 @@ export class CoppaService extends BaseService {
           if (isUnderAgeOrUnknownDob(u.birthDate, COPPA_AGE_THRESHOLD)) blocked.push({ id, name: u.name, reason: 'consent_required' });
         } else if (u.birthDate != null) {
           blocked.push({ id, name: u.name, reason: 'age_unknown' }); // a bad stored date is never overridden by the year
-        } else if (u.birthYear == null || u.birthYear < 1900 || year - u.birthYear - 1 < COPPA_AGE_THRESHOLD) {
+        } else if (!birthYearProvesAge(u.birthYear, COPPA_AGE_THRESHOLD)) {
           // No date and no birth year that proves 13+ even in the worst case
           blocked.push({ id, name: u.name, reason: 'age_unknown' });
         }
@@ -792,29 +807,6 @@ export class CoppaService extends BaseService {
       details: detailsJson,
       retainUntil,
     });
-  }
-
-  /**
-   * Link a registered parent user account to all parentAthleteLinks matching their email.
-   *
-   * Called after a parent registers via POST /api/auth/register/parent.
-   * Finds all rows where parentEmail matches AND parentUserId is null, then
-   * sets parentUserId so session-based access checks work for the parent.
-   *
-   * @param parentUserId - The newly registered parent user's ID
-   * @param parentEmail  - The email that was used during consent flow
-   * @returns Number of rows updated
-   */
-  async linkParentAccount(parentUserId: string, parentEmail: string): Promise<number> {
-    const result = await db.update(parentAthleteLinks)
-      .set({ parentUserId })
-      .where(and(
-        eq(parentAthleteLinks.parentEmail, parentEmail),
-        isNull(parentAthleteLinks.parentUserId),
-      ))
-      .returning({ id: parentAthleteLinks.id });
-
-    return result.length;
   }
 
   /**

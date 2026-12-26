@@ -16,6 +16,7 @@ import { usePeerComparisonStatus, useUpdatePeerComparisonStatus } from '@/hooks/
 import { useOnboarding } from '@/components/onboarding';
 import { AthleteHeader } from '@/components/athlete/profile/AthleteHeader';
 import { ContactInfoCard } from '@/components/athlete/profile/ContactInfoCard';
+import { AthleteSessionCard } from '@/components/sessions/AthleteSessionCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
@@ -115,6 +116,8 @@ export default function MyProfilePage() {
         phones={athlete.phoneNumbers ?? undefined}
         school={athlete.school}
       />
+
+      {isOwnProfile && athleteId && <AthleteSessionCard athleteId={athleteId} />}
 
       {/* Additional Information Card */}
       <Card>

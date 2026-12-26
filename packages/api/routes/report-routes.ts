@@ -68,6 +68,7 @@ import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
+import { linkedChildAmong } from "../permissions/parent-middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
@@ -4133,16 +4134,7 @@ async function canOpenRestrictedEval(
   if (isMeasurementWriterRole(await getOrgRole(sessionUser, organizationId))) return true;
   if (!athleteId) return false;
   if (sessionUser.id === athleteId) return true;
-  const [link] = await db
-    .select({ id: parentAthleteLinks.id })
-    .from(parentAthleteLinks)
-    .where(and(
-      eq(parentAthleteLinks.parentUserId, sessionUser.id),
-      eq(parentAthleteLinks.athleteUserId, athleteId),
-      eq(parentAthleteLinks.isActive, true),
-    ))
-    .limit(1);
-  return !!link;
+  return !!(await linkedChildAmong(sessionUser, [athleteId]));
 }
 
 /**
@@ -4219,9 +4211,11 @@ async function enforcePublicSnapshotAccess(
         .select({ id: parentAthleteLinks.id })
         .from(parentAthleteLinks)
         .innerJoin(userOrganizations, eq(userOrganizations.userId, parentAthleteLinks.athleteUserId))
+        .innerJoin(users, eq(users.id, parentAthleteLinks.parentUserId))
         .where(and(
           eq(parentAthleteLinks.parentUserId, sessionUser.id),
           eq(parentAthleteLinks.isActive, true),
+          eq(users.isEmailVerified, true),
           eq(userOrganizations.organizationId, orgId),
         ))
         .limit(1);

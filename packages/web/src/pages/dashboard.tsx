@@ -277,9 +277,11 @@ export default function Dashboard() {
     });
   }, [user, userRole, organizationContext, effectiveOrganizationId, dashboardStats, error]);
 
-  // Redirect athletes away from organization dashboard (MUST be before any early returns)
+  // Redirect athletes and parents away from organization dashboard (MUST be before any early returns)
   useEffect(() => {
-    if (!isSiteAdmin && userRole === "athlete" && user?.athleteId) {
+    if (!isSiteAdmin && userRole === "parent") {
+      setLocation("/parent-dashboard");
+    } else if (!isSiteAdmin && userRole === "athlete" && user?.athleteId) {
       setLocation(`/athletes/${user.athleteId}`);
     }
   }, [isSiteAdmin, userRole, user?.athleteId, setLocation]);

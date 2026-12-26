@@ -10,6 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertCircle, CheckCircle2, Loader2, Mail, XCircle } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { apiClient } from '@/lib/api';
+import { safeRedirectPath } from '@/utils/safe-redirect';
 import { clearPendingJoinCode, getPendingJoinCode } from '@/lib/pending-join-code';
 import { isUnder13, isMinorAge } from '@shared/coppa-utils';
 
@@ -123,7 +124,8 @@ export default function CompleteProfile() {
         return;
       }
       // Full load re-runs the auth check, so the layout sees the completed profile
-      window.location.assign(joinCode ? `/join/${joinCode}` : '/dashboard');
+      window.location.assign(safeRedirectPath(new URLSearchParams(window.location.search).get('redirect'))
+        ?? (joinCode ? `/join/${joinCode}` : '/dashboard'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save your profile');
     } finally {

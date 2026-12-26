@@ -25,6 +25,7 @@ import express, { type Express } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
 import { users } from '@shared/schema/tables/core';
 import { parentalConsents, parentAthleteLinks } from '@shared/schema/tables/coppa';
 import { eq, like } from 'drizzle-orm';
@@ -460,7 +461,7 @@ describe('POST /api/auth/register/parent', () => {
       expect(res.body.errors[0].field).toBe('email');
     });
 
-    it('links parent to athletes when consentId matches parentEmail', async () => {
+    it('links parent to athletes when consentId matches parentEmail, once the address is verified', async () => {
       const id = uniqueId();
       const { athlete, parentEmail } = await createTestAthleteUser(`${TEST_PREFIX}lnk_`);
       createdAthleteIds.push(athlete.id);
@@ -486,17 +487,17 @@ describe('POST /api/auth/register/parent', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.linkedAthletes).toBeGreaterThanOrEqual(1);
 
-      // Verify parentAthleteLinks was updated with parentUserId
-      const [link] = await db.select()
-        .from(parentAthleteLinks)
-        .where(eq(parentAthleteLinks.athleteUserId, athlete.id));
-
-      expect(link).toBeDefined();
-      expect(link.parentUserId).toBeTruthy();
-
-      // Track created user for cleanup
       const [createdUser] = await db.select().from(users).where(like(users.username, username));
-      if (createdUser) createdUserIds.push(createdUser.id);
+      createdUserIds.push(createdUser.id);
+      const storedLink = async () => (await db.select()
+        .from(parentAthleteLinks)
+        .where(eq(parentAthleteLinks.athleteUserId, athlete.id)))[0];
+
+      // Registering does not prove the address: the link is attached when the address is verified
+      expect((await storedLink()).parentUserId).toBeNull();
+      const { token } = await storage.createEmailVerificationToken(createdUser.id, parentEmail);
+      await storage.verifyEmailToken(token);
+      expect((await storedLink()).parentUserId).toBe(createdUser.id);
     });
   });
 
@@ -641,17 +642,16 @@ describe('POST /api/auth/register/parent', () => {
 
 /**
  * When a parent registers WITHOUT a consentId, the registration route calls
- * coppaService.linkParentAccount(parentUserId, parentEmail) which finds all
- * parentAthleteLinks rows with matching parentEmail AND parentUserId IS NULL,
- * and sets parentUserId on them.
+ * storage.markEmailVerified, which attaches the active parentAthleteLinks rows
+ * waiting for that address once the parent has verified it.
  *
  * These tests verify the HTTP-level behaviour for that code path.
  */
-describe('POST /api/auth/register/parent — linkParentAccount without consentId (GAP 3)', () => {
+describe('POST /api/auth/register/parent — links by email without consentId (GAP 3)', () => {
   /**
    * Pre-existing email-only links (created during consent initiation) should
-   * be claimed by the parent account as soon as they register — even without
-   * supplying a consentId.
+   * be claimed by the parent account once it verifies the address — even
+   * without supplying a consentId.
    */
   it('links parent to all prior email-matched pending parentAthleteLinks entries', async () => {
     const id = uniqueId();
@@ -695,9 +695,11 @@ describe('POST /api/auth/register/parent — linkParentAccount without consentId
 
     // Track created parent user for cleanup
     const [createdParent] = await db.select().from(users).where(like(users.username, username));
-    if (createdParent) createdUserIds.push(createdParent.id);
+    createdUserIds.push(createdParent.id);
 
-    // Both email-only links should now have parentUserId set
+    // Both email-only links are attached once the address is verified
+    const { token } = await storage.createEmailVerificationToken(createdParent.id, createdParent.emails[0]);
+    await storage.verifyEmailToken(token);
     const [updatedLink1] = await db.select({ parentUserId: parentAthleteLinks.parentUserId })
       .from(parentAthleteLinks)
       .where(eq(parentAthleteLinks.id, link1.id));
@@ -706,8 +708,8 @@ describe('POST /api/auth/register/parent — linkParentAccount without consentId
       .from(parentAthleteLinks)
       .where(eq(parentAthleteLinks.id, link2.id));
 
-    expect(updatedLink1.parentUserId).toBeTruthy();
-    expect(updatedLink2.parentUserId).toBeTruthy();
+    expect(updatedLink1.parentUserId).toBe(createdParent.id);
+    expect(updatedLink2.parentUserId).toBe(createdParent.id);
   });
 
   /**

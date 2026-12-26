@@ -23,7 +23,7 @@ import { isUnder13, wasUnder13At, COPPA_ACTIONS } from "@shared/coppa-utils";
 const RETROACTIVE_EMAIL_DELAY_MS = 100;
 
 // Rate limiter for consent mutation endpoints (strict — prevents email flooding)
-const consentMutateLimiter = rateLimit({
+export const consentMutateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   limit: 5,
   message: { message: "Too many consent requests, please try again later." },
@@ -87,6 +87,14 @@ export function registerCoppaRoutes(app: Express) {
         return res.status(400).json({
           code: 'parent_email_must_differ',
           message: "Parent email must be different from the athlete's email address.",
+        });
+      }
+
+      // Same rule as update-parent-email: a parent address on file is never redirected by the athlete
+      if (user.parentEmail && user.parentEmail.toLowerCase() !== parentEmail) {
+        return res.status(403).json({
+          code: 'parent_email_on_file',
+          message: "A parent or guardian email is already on file. Ask your organization admin to change it.",
         });
       }
 
