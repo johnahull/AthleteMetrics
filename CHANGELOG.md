@@ -7,15 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-26
+
 ### Added
-- Training sessions can repeat on several weekdays, each with its own time, location and spots, every N weeks, until a date or for a number of sessions. The coach sees every date first and can skip some; dates at the same place and time as another session are marked.
-- The dates of a repeat are linked. A change can count for one date, this and later dates, or all upcoming dates, after a check of what changes. Several dates can be cancelled at once, and more dates can be added. Each family gets one email per change.
+- Sessions, a per-organization setting: saved locations (address, map link or both), single sessions and weekly programs, family booking and "My sessions", roster, check-in, attendance history, a public schedule page and cancellation by emailed link (#972).
+- Evaluation requests from families without an account, and coach invitations to an evaluation slot, with approval, payment marked by hand, refund notes and parental consent under 13 (#972).
+- A yes/no waiver tick, athlete pause and safety information, session emails to verified addresses and a reminder email the day before (#972).
+- Sessions repeat on several weekdays with linked dates that can be changed, cancelled or added together (#973).
+- Sessions and programs have any mix of three levels: middle school, high school and adult, by age on the session date (#974).
 
 ### Changed
-- "Number of weeks" on a new session is replaced by "Repeat". Weekly copies made before stay separate sessions.
+- Accepting a parent invitation creates only the parent link, no organization membership or team (#972).
+- Changing the primary email address requires verifying it again. An existing account must prove the invited address to accept a parent invitation (#972).
+
+### Security
+- Parent rights come only from an active link and a verified email, and links attach only by proof of the address (#972).
+- A minor cannot change or clear the parent email on their account (#972).
+- Medical notes are removed from the AI (LLM) export (#972).
 
 ### Deployment notes
-- Migration `0209_add_session_repeats` adds two columns, three CHECKs and an index to `training_sessions`.
+- Migrations `0198` to `0209`, applied by the deploy. No new environment variables.
+- Rolling back the code needs `0208_session_levels_down.sql` first; it loses level data.
+- After the deploy: run `scripts/repair-parent-memberships.ts` (dry run first), cancel and resend pending parent invitations, and warn parents whose email is unverified (#926).
+- Reminder emails share the email provider's daily limit.
 
 ## [0.49.0] - 2026-12-24
 
