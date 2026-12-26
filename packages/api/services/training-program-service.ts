@@ -8,7 +8,6 @@
  * lock makes enrollments in one program take turns, so no date is created twice.
  */
 
-import crypto from "crypto";
 import { and, asc, count, eq, exists, gt, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
@@ -24,9 +23,9 @@ import {
 } from "@shared/training-programs";
 import { waiversOnFile } from "./session-athlete-service";
 import { adoptBookings, bookAthlete, COACH_BLOCKED, lockMember } from "./session-booking-service";
-import { notFound, record, SessionRuleError, type Transaction } from "./session-changes";
+import { dateText, notFound, planChanged, planIdOf, record, SessionRuleError, type Transaction } from "./session-changes";
 import { queueFamilyEmails } from "./session-email-service";
-import { changes, hhmm, locationView, organizationTimeZone, refuseBadTimes, requireUsableLocation, sameValue } from "./training-session-service";
+import { changes, hhmm, locationView, organizationTimeZone, refuseBadTimes, requireUsableLocation, sameValue, saveSession } from "./training-session-service";
 
 type ProgramRow = typeof trainingPrograms.$inferSelect;
 
@@ -169,8 +168,7 @@ async function updateUpcomingDates(tx: Transaction, before: ProgramRow, after: P
       hidden: after.shownPublicly === before.shownPublicly ? session.hidden : !after.shownPublicly,
     });
     if (Object.keys(change.newValues).length === 0) continue;
-    await tx.update(trainingSessions).set({ ...change.newValues, updatedAt: new Date(Math.max(Date.now(), session.updatedAt.getTime() + 1)) }).where(eq(trainingSessions.id, session.id));
-    await record(tx, { organizationId: after.organizationId, entityType: "session", entityId: session.id, sessionId: session.id, action: "edited", ...change, actorId });
+    await saveSession(tx, session, change.newValues, actorId);
   }
 }
 
@@ -230,7 +228,6 @@ export async function deleteProgram(id: string, actorId: string): Promise<void> 
 // Enrollment
 
 const dateKey = (weeklyTimeId: string, week: string) => `${weeklyTimeId}:${week}`;
-export const dateText = (date: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(date));
 const overlaps = (startDate: string, endDate: string) =>
   sql`daterange(${programEnrollments.startDate}, ${lastDay}) && daterange(${startDate}::date, ${endDate}::date)`;
 
@@ -323,9 +320,6 @@ export async function describePlan<T extends object>(
   };
   return { planId: planIdOf([input, content]), ...content };
 }
-
-export const planIdOf = (content: unknown) => crypto.createHash("sha256").update(JSON.stringify(content)).digest("hex");
-export const planChanged = (plan: object) => new SessionRuleError(409, "Something changed since you saw this list. Nothing was saved. Check the new list.", "plan_changed", { plan });
 
 /**
  * What enrolling would do now, or a SessionRuleError when it is not possible at all. Holds every row the answer depends

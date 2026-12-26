@@ -71,7 +71,7 @@ test('a family without an account requests an evaluation, and the coach approves
     const slot = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/sessions`, {
       data: {
         name: 'Evaluation', focus: null, levels: ['middle_school', 'high_school'], locationId: (await location.json()).id, sessionDate, startTime: '17:00', endTime: '18:05', spots: 1,
-        bookingMode: 'request', hidden: false, weeks: 1, publish: true,
+        bookingMode: 'request', hidden: false, publish: true,
       },
     });
     expect(slot.ok(), await slot.text()).toBeTruthy();
@@ -222,7 +222,7 @@ test('a coach invites a family to a slot, and it is booked when they accept', as
     const sessionDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
     const makeSlot = async (startTime: string, endTime: string) => {
       const slot = await page.request.post(`${BASE_URL}/api/organizations/${org.id}/sessions`, {
-        data: { name: 'Evaluation', focus: null, levels: ['middle_school', 'high_school'], locationId, sessionDate, startTime, endTime, spots: 1, bookingMode: 'request', hidden: false, weeks: 1, publish: true },
+        data: { name: 'Evaluation', focus: null, levels: ['middle_school', 'high_school'], locationId, sessionDate, startTime, endTime, spots: 1, bookingMode: 'request', hidden: false, publish: true },
       });
       expect(slot.ok(), await slot.text()).toBeTruthy();
       return (await slot.json())[0].id as string;

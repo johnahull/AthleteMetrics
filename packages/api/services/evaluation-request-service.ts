@@ -265,6 +265,7 @@ export async function hasWaitingRequests(tx: Transaction, sessionId: string): Pr
 }
 
 type Declined = { id: string; contactEmail: string };
+export interface DeclinedRequests { sessionId: string; declined: Declined[] }
 /** Only a booked request can lack it (a database CHECK) */
 const contactEmail = sql<string>`${evaluationRequests.contactEmail}`;
 
@@ -299,8 +300,13 @@ export async function slotOf(sessionId: string) {
 }
 
 /** After the commit, and not awaited by the coach's request. cancelled: the whole session, with the coach's line; otherwise the coach declined the request. */
-export async function sendDeclinedEmails(sessionId: string, declined: Declined[], cancelled?: { note?: string | null }): Promise<void> {
-  if (declined.length === 0) return;
+export async function sendDeclinedEmails(requests: DeclinedRequests[], cancelled?: { note?: string | null }): Promise<void> {
+  const mails: Parameters<typeof sendAll>[0] = [];
+  for (const r of requests) if (r.declined.length > 0) mails.push(...await declinedMails(r, cancelled));
+  await sendAll(mails);
+}
+
+async function declinedMails({ sessionId, declined }: DeclinedRequests, cancelled?: { note?: string | null }): Promise<Parameters<typeof sendAll>[0]> {
   try {
     const { session, organization, settings } = await slotOf(sessionId);
     const content: SessionEmailContent = {
@@ -313,9 +319,10 @@ export async function sendDeclinedEmails(sessionId: string, declined: Declined[]
         footer(organization),
       ],
     };
-    await sendAll(declined.map(({ id, contactEmail }) => ({ to: contactEmail, content, key: `evalreq-${cancelled ? "cancelled" : "declined"}:${id}` })));
+    return declined.map(({ id, contactEmail }) => ({ to: contactEmail, content, key: `evalreq-${cancelled ? "cancelled" : "declined"}:${id}` }));
   } catch (error) {
     console.error("Evaluation decline emails failed:", sessionId, error instanceof Error ? error.name : "unknown error");
+    return [];
   }
 }
 

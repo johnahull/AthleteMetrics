@@ -9,38 +9,21 @@ import {
 } from "@shared/training-programs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Form } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { clock, day } from "@/lib/session-format";
-import { useConfirmedChange, useRemoveFromProgram } from "@/lib/training-programs-api";
-import { useSessionLocations } from "@/lib/training-sessions-api";
+import { useRemoveFromProgram } from "@/lib/training-programs-api";
+import { useConfirmedChange, useSessionLocations } from "@/lib/training-sessions-api";
 import { WARNING } from "./AddAthleteDialog";
+import { ChangeDialog, Confirm, DateSection, longDay as long, Refusal } from "./change-dialog";
 import { DayField, InputField, PlaceFields } from "./form-fields";
 import { timeText } from "./program-parts";
 
 /** Changes to a program with athletes in it (AM-FEAT-038, G9, G10, G14). Each is mounted while it is open. */
 
-const long = (date: string) => day(date, "EEE, MMM d");
 const EMAIL = "Families get one email, if their address is verified.";
-
-function ChangeDialog({ title, description, onClose, children }: { title: string; description: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-const Refusal = ({ message }: { message: string | null | undefined }) => (message ? <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert> : null);
 
 /** The locations to choose from; the one in use stays possible after it was retired */
 function useLocationOptions(organizationId: string, used: SessionLocationView) {
@@ -129,15 +112,6 @@ function NameList({ title, rows }: { title: string; rows: Array<{ name: string; 
   );
 }
 
-function Confirm({ change, label, destructive, onSaved }: { change: { isPending: boolean; back: () => void; save: (onSaved: () => void) => void }; label: string; destructive?: boolean; onSaved: () => void }) {
-  return (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="outline" className="h-11" disabled={change.isPending} onClick={change.back}>Back</Button>
-      <Button variant={destructive ? "destructive" : "default"} className="h-11" disabled={change.isPending} onClick={() => change.save(onSaved)}>{label}</Button>
-    </div>
-  );
-}
-
 /** G14: another time from a chosen week, or none (ends) */
 export function WeeklyTimeDialog({ program, time: t, ends, onClose }: { program: ProgramDetail; time: WeeklyTimeView; ends: boolean; onClose: () => void }) {
   const { toast } = useToast();
@@ -172,17 +146,9 @@ export function WeeklyTimeDialog({ program, time: t, ends, onClose }: { program:
           <p className="font-medium">From the week of {day(week!, "MMM d, yyyy")}</p>
           <Refusal message={change.error} />
           {plan.dates.length > 0 ? (
-            <section>
-              <h3 className="mb-1 text-sm font-semibold">{ends ? "Dates to cancel" : "Dates that change"} ({plan.dates.length})</h3>
-              <ul className="space-y-1 text-sm">{plan.dates.map((d) => <li key={d.from}>{long(d.from)}{d.to && d.to !== d.from && ` moves to ${long(d.to)}`}</li>)}</ul>
-            </section>
+            <DateSection title={ends ? "Dates to cancel" : "Dates that change"} dates={plan.dates.map((d) => ({ key: d.from, text: `${long(d.from)}${d.to && d.to !== d.from ? ` moves to ${long(d.to)}` : ""}` }))} />
           ) : <p className="text-sm">No date exists yet from that week on.</p>}
-          {plan.stays.length > 0 && (
-            <section>
-              <h3 className="mb-1 text-sm font-semibold">Not changed: moved by a coach before ({plan.stays.length})</h3>
-              <ul className="space-y-1 text-sm">{plan.stays.map((d) => <li key={d}>{long(d)}</li>)}</ul>
-            </section>
-          )}
+          <DateSection title="Not changed: moved by a coach before" dates={plan.stays.map((d) => ({ key: d, text: long(d) }))} />
           <NameList title="No longer booked: other level on the new date" rows={plan.notMoved.map((a) => ({ name: a.name, note: long(a.sessionDate) }))} />
           <p className="text-sm text-muted-foreground">{plan.athletes} {plan.athletes === 1 ? "athlete is" : "athletes are"} booked on these dates.{plan.athletes > 0 && ` ${EMAIL}`} This cannot be undone.</p>
           <Confirm change={change} label={ends ? "End weekly time" : "Change weekly time"} destructive={ends} onSaved={() => { toast({ title: ends ? "Weekly time ended" : "Weekly time changed" }); onClose(); }} />

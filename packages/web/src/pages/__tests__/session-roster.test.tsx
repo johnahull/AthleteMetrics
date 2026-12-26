@@ -5,6 +5,7 @@ import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route } from "wouter";
 import type { RosterAthlete, SessionRoster } from "@shared/session-bookings";
+import { coachSession } from "@/components/sessions/__tests__/coach-session";
 import SessionRosterPage from "../session-roster";
 
 const toast = vi.fn();
@@ -14,12 +15,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 
 const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, levels: ["high_school"], flags: [], canMarkWaiver: true, ...over });
 const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
-  session: {
-    id: "s1", organizationId: "o1", name: "Acceleration", focus: null, levels: ["middle_school", "high_school"],
-    location: { id: "l1", publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false },
-    sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false,
-    status: "published", programId: null, bookedCount: 1, missingWaivers: 0, waitingRequests: 0, everBooked: true, ended: false, updatedAt: "2027-01-01T00:00:00.000Z", ...session,
-  },
+  session: coachSession({ bookedCount: 1, ...session }),
   checkInOpensAt: "2027-01-05T22:00:00.000Z", checkInOpen: true, waiverRequired: true, waiverVersion: 2, attendanceDoneAt: null, athletes: [athlete()], ...over,
 });
 const card = (over: object = {}) => ({

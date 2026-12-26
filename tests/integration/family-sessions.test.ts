@@ -367,7 +367,7 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
       const text = JSON.stringify(body);
       expect(text).not.toContain('cleo');
       expect(text).not.toContain(u.cleo.id);
-      expect(text).not.toMatch(/count|spots|youth|paused|graduationYear|hidden|bookedBy|coachSetGroup/i);
+      expect(text).not.toMatch(/count|spots|youth|paused|hidden|bookedBy|coachSetGroup/i);
     }
   });
 

@@ -188,6 +188,10 @@ export const trainingSessions = pgTable("training_sessions", {
   seriesId: varchar("series_id", { length: 36 }),
   seriesWeek: date("series_week"),
   makeupForSessionId: varchar("makeup_for_session_id", { length: 36 }),
+  // Outside programs: the dates of one repeat have the same id, and slot tells which of its weekly times a date is, also
+  // after it moved. No parent row and no foreign key: every query on it must filter organization_id too.
+  repeatId: varchar("repeat_id", { length: 36 }),
+  repeatSlot: integer("repeat_slot"),
   // Set when the coach marks attendance done; nobody checked in and NULL here = "attendance not taken" (A5)
   attendanceDoneAt: instant("attendance_done_at"),
   attendanceDoneBy: actor("attendance_done_by"),
@@ -203,6 +207,7 @@ export const trainingSessions = pgTable("training_sessions", {
   orgStartsIdx: index("training_sessions_org_starts_idx").on(table.organizationId, table.startsAt),
   programIdx: index("training_sessions_program_idx").on(table.programId),
   seriesWeekUnique: uniqueIndex("training_sessions_series_week_uniq").on(table.seriesId, table.seriesWeek),
+  repeatIdx: index("training_sessions_repeat_idx").on(table.repeatId),
   // One make-up per cancelled date (G9)
   makeupUnique: uniqueIndex("training_sessions_makeup_uniq").on(table.makeupForSessionId),
   timeOrder: check("training_sessions_time_order", sql`${table.endTime} > ${table.startTime}`),
@@ -215,6 +220,9 @@ export const trainingSessions = pgTable("training_sessions", {
   programIsAssigned: check("training_sessions_program_is_assigned", sql`${table.programId} IS NULL OR ${table.bookingMode} = 'coach_assigned'`),
   seriesWeekPair: check("training_sessions_series_week_pair", sql`(${table.seriesId} IS NULL) = (${table.seriesWeek} IS NULL)`),
   seriesWeekMonday: check("training_sessions_series_week_monday", sql`EXTRACT(ISODOW FROM ${table.seriesWeek}) = 1`),
+  repeatPair: check("training_sessions_repeat_pair", sql`(${table.repeatId} IS NULL) = (${table.repeatSlot} IS NULL)`),
+  repeatSlotValid: check("training_sessions_repeat_slot_valid", sql`${table.repeatSlot} BETWEEN 0 AND 13`),
+  repeatNoProgram: check("training_sessions_repeat_no_program", sql`${table.repeatId} IS NULL OR ${table.programId} IS NULL`),
   programOnly: check("training_sessions_series_needs_program", sql`${table.programId} IS NOT NULL OR (${table.seriesId} IS NULL AND ${table.makeupForSessionId} IS NULL)`),
 }));
 

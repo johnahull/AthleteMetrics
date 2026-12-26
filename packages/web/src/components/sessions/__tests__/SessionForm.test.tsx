@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CoachSessionView } from "@shared/training-sessions";
+import { coachSession } from "./coach-session";
 import { SessionForm } from "../SessionForm";
 
 const toast = vi.fn();
@@ -14,11 +15,7 @@ vi.mock("@/lib/api", () => ({ apiClient: api }));
 const L1 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0e";
 const L2 = "7b1f7b36-6d4c-4d3e-9b8a-3f0f0b0c0d0f";
 const location = { id: L1, publicArea: "Austin", address: "1 Track Rd", mapUrl: null, retired: false };
-const session: CoachSessionView = {
-  id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", levels: ["middle_school", "high_school"], location, sessionDate: "2027-01-05",
-  startTime: "17:00", endTime: "18:00", timeZone: "America/Chicago", spots: 6, bookingMode: "open", hidden: false, status: "published", programId: null,
-  missingWaivers: 0, waitingRequests: 0, bookedCount: 0, everBooked: false, ended: false, updatedAt: "2027-01-01T00:00:00.000Z",
-};
+const session = coachSession({ focus: "First steps", location, endTime: "18:00", bookedCount: 0, everBooked: false });
 const saved = {
   name: "Acceleration", focus: "First steps", levels: ["middle_school", "high_school"], locationId: L1, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00",
   spots: 6, bookingMode: "open", hidden: false,
@@ -42,7 +39,7 @@ const chooseLocation = async (name: RegExp) => {
 beforeEach(() => {
   vi.clearAllMocks();
   api.get.mockResolvedValue([location]);
-  api.post.mockResolvedValue([session]);
+  api.post.mockImplementation(async (url: string) => (url.endsWith("/clashes") ? [] : [session]));
   api.put.mockResolvedValue(session);
 });
 
@@ -58,13 +55,60 @@ describe("new session", () => {
     await chooseLocation(/austin/i);
   };
 
-  it("publishes weekly copies in one step", async () => {
+  it("publishes a repeat with a time per day, without the date that was unticked", async () => {
+    api.post.mockImplementation(async (url: string) => (url.endsWith("/clashes") ? [{ sessionDate: "2027-01-09", startTime: "09:00", name: "Kids", otherStartTime: "09:30", otherEndTime: "10:30" }] : [session]));
     await renderForm();
     await fill();
-    type(/weeks/i, "8");
-    await click("Publish 8 sessions");
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/sessions", { ...saved, weeks: 8, publish: true }));
+    await userEvent.click(screen.getByRole("switch", { name: /repeat/i }));
+    await click("Add weekly time");
+    const second = within(screen.getByRole("group", { name: "Weekly time 2" }));
+    await userEvent.click(second.getByRole("combobox", { name: "Day" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    fireEvent.change(second.getByLabelText("Start time"), { target: { value: "09:00" } });
+    fireEvent.change(second.getByLabelText("End time"), { target: { value: "10:00" } });
+    fireEvent.change(second.getByLabelText("Spots"), { target: { value: "8" } });
+    type(/^number of sessions/i, "4");
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Tue, Jan 12/ }));
+    expect(screen.getByText("3 sessions, 1 skipped")).toBeInTheDocument();
+    expect(await screen.findByText(/same place and time as Kids/i)).toBeInTheDocument();
+    await click("Publish 3 sessions");
+    const { name, focus, levels, bookingMode, hidden } = saved;
+    const saturday = { slot: 1, startTime: "09:00", endTime: "10:00", locationId: L1, spots: 8 };
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/session-repeats", {
+      name, focus, levels, bookingMode, hidden, publish: true, dates: [
+        { slot: 0, sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:00", locationId: L1, spots: 6 },
+        { ...saturday, sessionDate: "2027-01-09" }, { ...saturday, sessionDate: "2027-01-16" },
+      ],
+    }));
     expect(onSaved).toHaveBeenCalledWith(session);
+  });
+
+  it("an unticked date stays unticked when a weekly time before it is removed", async () => {
+    await renderForm();
+    await fill();
+    await userEvent.click(screen.getByRole("switch", { name: "Repeat" }));
+    await click("Add weekly time");
+    const second = within(screen.getByRole("group", { name: "Weekly time 2" }));
+    await userEvent.click(second.getByRole("combobox", { name: "Day" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Saturday" }));
+    fireEvent.change(second.getByLabelText("Start time"), { target: { value: "09:00" } });
+    fireEvent.change(second.getByLabelText("End time"), { target: { value: "10:00" } });
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Sat, Jan 16/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /Tue, Jan 12/ }));
+    await click("Remove weekly time 1");
+    expect(screen.getAllByRole("checkbox", { name: /Jan/ }).filter((box) => box.getAttribute("aria-checked") === "false")).toEqual([screen.getByRole("checkbox", { name: /Sat, Jan 16/ })]);
+  });
+
+  it("a repeat names what is missing, and switching it off keeps the single session", async () => {
+    await renderForm();
+    await fill();
+    await userEvent.click(screen.getByRole("switch", { name: /repeat/i }));
+    type(/^number of sessions/i, "");
+    await click(/^Publish/);
+    expect(await screen.findByText("Enter the number of sessions")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: /repeat/i }));
+    await click("Publish");
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/sessions", { ...saved, publish: true }));
   });
 
   it("shows the organization's time zone", async () => {
@@ -77,7 +121,7 @@ describe("new session", () => {
     await renderForm();
     await fill();
     await click("Save as draft");
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/sessions", { ...saved, weeks: 1, publish: false }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/organizations/o1/sessions", { ...saved, publish: false }));
   });
 
   it("the levels have no default; what is missing is named", async () => {
@@ -150,9 +194,9 @@ describe("edit session", () => {
     expect(screen.getByRole("combobox", { name: "Location" })).toHaveTextContent("Austin, google.com/maps/place/Memorial+Stadium/@… (retired)");
   });
 
-  it("saves with the time of the last save, and has no weekly copies", async () => {
+  it("saves with the time of the last save, and cannot start to repeat", async () => {
     await renderForm({});
-    expect(screen.queryByLabelText(/weeks/i)).toBeNull();
+    expect(screen.queryByRole("switch", { name: /repeat/i })).toBeNull();
     type(/end time/i, "18:30");
     await click("Save changes");
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", { ...saved, endTime: "18:30", publish: false, updatedAt: session.updatedAt }));
@@ -207,5 +251,68 @@ describe("edit session", () => {
     await renderForm({ programId: "p1", bookingMode: "coach_assigned" });
     expect(screen.getByRole("radio", { name: /^open/i })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: /adult/i })).toBeDisabled();
+  });
+
+  describe("that repeats", () => {
+    const linked = { repeatId: "r1", repeatSlot: 0 };
+    const later = coachSession({ ...linked, id: "s2", sessionDate: "2027-01-12", spots: 8, location });
+    const repeatOf = (list: CoachSessionView[]) => api.get.mockImplementation(async (url: string) => (url.endsWith("/repeat") ? list : url.endsWith("/sessions") ? { timeZone: "America/Chicago", sessions: [] } : [location]));
+    const plan = {
+      planId: "p1", weeklyTimeFields: ["spots"], everyDayFields: ["name"], dates: [{ sessionId: "s1", from: "2027-01-05", to: "2027-01-06", startTime: "17:00" }],
+      stays: [{ sessionId: "s2", sessionDate: "2027-01-12", startTime: "17:00", reason: "changed", fields: ["spots"] }], athletes: 2, emailed: 0,
+    };
+
+    it("asks for which dates; the default is only this one", async () => {
+      repeatOf([{ ...session, ...linked }, later]);
+      await renderForm(linked);
+      type(/spots/i, "7");
+      await click("Save changes");
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByRole("radio", { name: "Only Tue, Jan 5" })).toBeChecked();
+      await userEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith("/sessions/s1", { ...saved, spots: 7, publish: false, updatedAt: session.updatedAt }));
+      expect(api.post).not.toHaveBeenCalledWith(expect.stringContaining("/change"), expect.anything());
+      expect(onSaved).toHaveBeenCalled();
+    });
+
+    it("shows what changes and what stays before a wider change is saved", async () => {
+      repeatOf([{ ...session, ...linked }, later]);
+      api.post.mockResolvedValue(plan);
+      await renderForm(linked);
+      type(/spots/i, "7");
+      await click("Save changes");
+      await userEvent.click(await screen.findByRole("radio", { name: "This and later dates" }));
+      await click("Check");
+      const input = { ...saved, spots: 7, publish: false, updatedAt: session.updatedAt, scope: "later", includeChanged: false };
+      expect(await screen.findByText("Tue, Jan 5 moves to Wed, Jan 6, 5:00 PM")).toBeInTheDocument();
+      expect(screen.getByText("Tue, Jan 12, 5:00 PM: spots stays 8")).toBeInTheDocument();
+      expect(screen.getByText(/2 athletes are booked.*No email is sent/)).toBeInTheDocument();
+      expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/repeat/change", input);
+      await click("Change these too");
+      await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/repeat/change", { ...input, includeChanged: true }));
+      await click("Change 1 session");
+      await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/sessions/s1/repeat/change", { ...input, includeChanged: true, planId: "p1" }));
+      expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", sessionDate: "2027-01-06" }));
+    });
+
+    it("names the time zone of a date that keeps its time in another one", async () => {
+      repeatOf([{ ...session, ...linked }, { ...later, timeZone: "America/Denver" }]);
+      api.post.mockResolvedValue({ ...plan, stays: [{ ...plan.stays[0], fields: ["time"] }] });
+      await renderForm(linked);
+      await click("Save changes");
+      await userEvent.click(await screen.findByRole("radio", { name: "All upcoming dates" }));
+      await click("Check");
+      expect(await screen.findByText(/day and time stays Tue, Jan 12, .*\(Mountain Time\)/)).toBeInTheDocument();
+    });
+
+    it("does not ask when no other date is left", async () => {
+      repeatOf([{ ...session, ...linked }, { ...later, status: "cancelled" }]);
+      await renderForm(linked);
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith("/sessions/s1/repeat"));
+      await screen.findByText(/Times are in/);
+      await click("Save changes");
+      await waitFor(() => expect(api.put).toHaveBeenCalled());
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });

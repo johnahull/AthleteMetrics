@@ -13,11 +13,13 @@ import { requireSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { getPgErrorCode } from "../lib/pg-error";
 import { hasOrgRole } from "../permissions/measurement-helpers";
 import {
-  cancelSession, createLocation, createSessions, deleteSession, getSession, listLocations, listWeek, locationOrganizationId, retireLocation,
+  cancelSession, createLocation, createSession, deleteSession, getSession, listLocations, listWeek, locationOrganizationId, retireLocation,
   sessionOrganizationId, updateLocation, updateSession,
 } from "../services/training-session-service";
+import { cancelRepeat, changeRepeat, createRepeat, extendRepeat, findClashes, listRepeat } from "../services/session-repeat-service";
 import { SessionRuleError } from "../services/session-changes";
 import { sessionCancelSchema, sessionCreateSchema, sessionDateSchema, sessionLocationSchema, sessionUpdateSchema } from "@shared/training-sessions";
+import { repeatCancelSchema, repeatChangeSchema, repeatClashSchema, repeatCreateSchema, repeatExtendSchema } from "@shared/session-repeats";
 
 const uuid = z.string().uuid();
 
@@ -66,7 +68,7 @@ export function registerTrainingSessionRoutes(app: Express) {
     res.json(await listWeek(req.params.id, sessionDateSchema.optional().parse(req.query.week)));
   }));
   app.post("/api/organizations/:id/sessions", ofOrganization, handle("creating the session", async (req, res) => {
-    res.status(201).json(await createSessions(req.params.id, req.session.user!.id, sessionCreateSchema.parse(req.body)));
+    res.status(201).json(await createSession(req.params.id, req.session.user!.id, sessionCreateSchema.parse(req.body)));
   }));
   app.get("/api/sessions/:id", ofSession, handle("loading the session", async (req, res) => {
     res.json(await getSession(req.params.id));
@@ -80,5 +82,27 @@ export function registerTrainingSessionRoutes(app: Express) {
   app.delete("/api/sessions/:id", ofSession, handle("deleting the session", async (req, res) => {
     await deleteSession(req.params.id, req.session.user!.id);
     res.json({ id: req.params.id });
+  }));
+
+  // Repeating sessions
+  app.post("/api/organizations/:id/session-repeats", ofOrganization, handle("creating the sessions", async (req, res) => {
+    res.status(201).json(await createRepeat(req.params.id, req.session.user!.id, repeatCreateSchema.parse(req.body)));
+  }));
+  // Writes nothing
+  app.post("/api/organizations/:id/session-repeats/clashes", ofOrganization, handle("checking the dates", async (req, res) => {
+    res.json(await findClashes(req.params.id, repeatClashSchema.parse(req.body).dates));
+  }));
+  app.get("/api/sessions/:id/repeat", ofSession, handle("loading the dates", async (req, res) => {
+    res.json(await listRepeat(req.params.id));
+  }));
+  // Without planId nothing is saved: the answer says what would happen
+  app.post("/api/sessions/:id/repeat/change", ofSession, handle("changing the sessions", async (req, res) => {
+    res.json(await changeRepeat(req.params.id, req.session.user!.id, repeatChangeSchema.parse(req.body)));
+  }));
+  app.post("/api/sessions/:id/repeat/cancel", ofSession, handle("cancelling the sessions", async (req, res) => {
+    res.json({ cancelled: await cancelRepeat(req.params.id, req.session.user!.id, repeatCancelSchema.parse(req.body)) });
+  }));
+  app.post("/api/sessions/:id/repeat/dates", ofSession, handle("adding the dates", async (req, res) => {
+    res.status(201).json(await extendRepeat(req.params.id, req.session.user!.id, repeatExtendSchema.parse(req.body)));
   }));
 }

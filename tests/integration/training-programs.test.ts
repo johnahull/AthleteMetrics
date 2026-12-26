@@ -1014,6 +1014,16 @@ describe("change an athlete's weekly times (G8)", () => {
     expect((await enrollmentsOf(athlete))[0].overrides.sort()).toEqual(['over_capacity', 'paused']);
   });
 
+  it('marks the new dates on which the athlete fits no level; only they get the override', async () => {
+    const program = await mkProgram({ levels: ['high_school'] });
+    const athlete = await mkAthlete('bday2', { birthDate: '2008-01-20' }); // 19 before the last Thursday
+    const id = await enroll(program, athlete);
+    const p = await change(program, id, { fromDate: '2027-01-11', weeklyTimeIds: [program.thu] });
+    expect(p.dates.map((d: any) => [d.sessionDate, !!d.wrongLevel])).toEqual([['2027-01-14', false], ['2027-01-21', true]]);
+    expect((await bookingsOf(athlete)).filter((b) => b.status === 'active').map((b) => [b.date, b.overrides])).toEqual([['2027-01-05', []], ['2027-01-14', []], ['2027-01-21', ['wrong_level']]]);
+    expect((await enrollmentsOf(athlete))[0].overrides).toEqual(['wrong_level']);
+  });
+
   it('works for a joined enrollment that is longer than the program', async () => {
     const program = await mkProgram();
     const athlete = await mkAthlete('long');

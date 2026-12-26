@@ -23,6 +23,7 @@ function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZ
     s.bookingMode === "coach_assigned" && "Coach-assigned",
     s.bookingMode === "request" && "By request",
     s.hidden && "Hidden",
+    s.repeatId && "Repeats",
   ].filter((label): label is string => !!label);
 
   return (

@@ -84,7 +84,11 @@ const fields = (over: Record<string, unknown> = {}) => ({
   startTime: '17:00', endTime: '18:00', spots: 4, bookingMode: 'open', hidden: false, ...over,
 });
 const create = (over: Record<string, unknown> = {}, who = u.coach) =>
-  send(who, 'post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, weeks: 1, ...over });
+  send(who, 'post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, ...over });
+const repeat = (dates: string[], times: { startTime: string; endTime: string }) => {
+  const { name, focus, levels, bookingMode, hidden, locationId, spots } = fields();
+  return send(u.coach, 'post', `/api/organizations/${orgB}/session-repeats`, { name, focus, levels, bookingMode, hidden, publish: true, dates: dates.map((sessionDate) => ({ slot: 0, sessionDate, ...times, locationId, spots })) });
+};
 /** Creates one session and returns it */
 const made = async (over: Record<string, unknown> = {}) => {
   const res = await create(over);
@@ -154,7 +158,7 @@ describe('access', () => {
     ['post', `/api/organizations/${orgB}/session-locations`, { publicArea: 'Austin', address: '2 Track Rd', mapUrl: null }],
     ['put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Track Rd', mapUrl: null }],
     ['get', `/api/organizations/${orgB}/sessions`],
-    ['post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true, weeks: 1 }],
+    ['post', `/api/organizations/${orgB}/sessions`, { ...fields(), publish: true }],
     ['get', `/api/sessions/${session.id}`],
     ['put', `/api/sessions/${session.id}`, { ...fields({ name: 'Changed' }), publish: false, updatedAt: session.updatedAt }],
     ['post', `/api/sessions/${session.id}/cancel`],
@@ -298,23 +302,11 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
       id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, levels: ['middle_school', 'high_school'],
       location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
       sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
-      hidden: false, status: 'draft', programId: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
+      hidden: false, status: 'draft', programId: null, repeatId: null, repeatSlot: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
     }]);
     expect((await made()).status).toBe('published');
     expect(await stored(res.body[0].id)).toMatchObject({ createdBy: u.coach.id });
     expect(await history(res.body[0].id)).toMatchObject([{ entityType: 'session', action: 'created', actorType: 'coach', actorId: u.coach.id, sessionId: res.body[0].id }]);
-  });
-
-  it('publishes eight Tuesdays in one step, as separate sessions', async () => {
-    const res = await create({ weeks: 8 });
-    expect(res.body.map((s: any) => [s.sessionDate, s.status])).toEqual([
-      '2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26', '2027-02-02', '2027-02-09', '2027-02-16', '2027-02-23',
-    ].map((date) => [date, 'published']));
-    expect(new Set(res.body.map((s: any) => s.id)).size).toBe(8);
-
-    // No link: changing one leaves the others alone
-    expect((await edit(res.body[1], { sessionDate: '2027-01-13', name: 'Moved' })).status).toBe(200);
-    expect(await stored(res.body[2].id)).toMatchObject({ sessionDate: '2027-01-19', name: 'Acceleration' });
   });
 
   it('a hidden session is always coach-assigned', async () => {
@@ -322,15 +314,15 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     expect(await made({ hidden: true, bookingMode: 'coach_assigned' })).toMatchObject({ hidden: true, bookingMode: 'coach_assigned' });
   });
 
-  it('evaluation slots families request: published weekly, never hidden', async () => {
-    const res = await create({ bookingMode: 'request', spots: 1, endTime: '18:05', weeks: 2 });
-    expect([res.status, res.body.map((s: any) => [s.bookingMode, s.sessionDate])]).toEqual([201, [['request', '2027-01-05'], ['request', '2027-01-12']]]);
+  it('evaluation slots families request: published, never hidden', async () => {
+    const res = await create({ bookingMode: 'request', spots: 1, endTime: '18:05' });
+    expect([res.status, res.body.map((s: any) => [s.bookingMode, s.sessionDate])]).toEqual([201, [['request', '2027-01-05']]]);
     expect((await create({ bookingMode: 'request', hidden: true })).status).toBe(400);
     expect((await edit(await made(), { bookingMode: 'request' })).body.bookingMode).toBe('request');
   });
 
-  it('refuses a session that has already ended, and writes no copy of it', async () => {
-    const res = await create({ ...ENDED, weeks: 3 });
+  it('refuses a session that has already ended', async () => {
+    const res = await create(ENDED);
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(/already ended/i);
     expect((await week()).sessions).toEqual([]);
@@ -351,8 +343,8 @@ describe('times (S9)', () => {
     return rows.map((r) => [r.sessionDate, r.startsAt.toISOString(), r.endsAt.toISOString()]);
   };
 
-  it('weekly copies keep the local time over the 2027-03-14 clock change', async () => {
-    const early = await create({ sessionDate: '2027-03-07', startTime: '06:00', endTime: '07:00', weeks: 3 });
+  it('a repeat keeps the local time over the 2027-03-14 clock change', async () => {
+    const early = await repeat(['2027-03-07', '2027-03-14', '2027-03-21'], { startTime: '06:00', endTime: '07:00' });
     expect(await instants(early.body)).toEqual([
       ['2027-03-07', '2027-03-07T12:00:00.000Z', '2027-03-07T13:00:00.000Z'],
       ['2027-03-14', '2027-03-14T11:00:00.000Z', '2027-03-14T12:00:00.000Z'],
@@ -364,7 +356,7 @@ describe('times (S9)', () => {
   });
 
   it('and over the 2027-11-07 clock change', async () => {
-    const early = await create({ sessionDate: '2027-10-31', startTime: '06:00', endTime: '07:00', weeks: 3 });
+    const early = await repeat(['2027-10-31', '2027-11-07', '2027-11-14'], { startTime: '06:00', endTime: '07:00' });
     expect(await instants(early.body)).toEqual([
       ['2027-10-31', '2027-10-31T11:00:00.000Z', '2027-10-31T12:00:00.000Z'],
       ['2027-11-07', '2027-11-07T12:00:00.000Z', '2027-11-07T13:00:00.000Z'],
@@ -394,7 +386,7 @@ describe('times (S9)', () => {
   it('refuses times that the clock change turns around, and writes nothing', async () => {
     // 2:30 does not exist on that day and becomes 3:30, after the end
     const gap = { sessionDate: '2027-03-14', startTime: '02:30', endTime: '03:15' };
-    const res = await create({ ...gap, sessionDate: '2027-03-07', weeks: 2 });
+    const res = await repeat(['2027-03-07', '2027-03-14'], { startTime: '02:30', endTime: '03:15' });
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(/2027-03-14/);
     expect((await week('2027-03-07')).sessions).toEqual([]);

@@ -11,7 +11,6 @@ export const SESSION_FOCUS_MAX = 200;
 export const SESSION_AREA_MAX = 100;
 export const SESSION_ADDRESS_MAX = 300;
 export const SESSION_SPOTS_MAX = 500;
-export const SESSION_WEEKS_MAX = 52;
 export const SESSION_CANCEL_NOTE_MAX = 200;
 
 const requiredText = (max: number, message: string) => z.string().transform(stripControlChars).pipe(z.string().min(1, message).max(max));
@@ -26,7 +25,7 @@ export const sessionLocationSchema = z.object({
   mapUrl: emailLink,
 }).strict().refine((v) => v.address || v.mapUrl, { path: ["address"], message: "Enter an address, a map link, or both" });
 
-const fields = {
+export const sessionFields = {
   name: requiredText(SESSION_NAME_MAX, "Enter a name"),
   focus: z.string().nullable().transform((v) => (v === null ? null : stripControlChars(v) || null)).pipe(z.string().max(SESSION_FOCUS_MAX).nullable()),
   levels: z.array(z.enum(sessionLevelEnum), "Choose at least one level").min(1, "Choose at least one level")
@@ -39,21 +38,20 @@ const fields = {
   bookingMode: z.enum(sessionBookingModeEnum),
   hidden: z.boolean(),
 };
-/** How many weekly sessions to create, the first one included */
-const weeks = z.number("Enter the number of weeks").int("Enter a whole number").min(1, "At least 1 week").max(SESSION_WEEKS_MAX);
 
-function checkRules(v: { startTime: string; endTime: string; hidden: boolean; bookingMode: string }, ctx: z.RefinementCtx) {
-  if (v.endTime <= v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "The end time must be after the start time" });
+export function checkRules(v: { startTime?: string; endTime?: string; hidden?: boolean; bookingMode?: string }, ctx: z.RefinementCtx) {
+  if (v.startTime && v.endTime && v.endTime <= v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "The end time must be after the start time" });
   if (v.hidden && v.bookingMode !== "coach_assigned") ctx.addIssue({ code: "custom", path: ["hidden"], message: "Only a coach-assigned session can be hidden" });
 }
 
-export const sessionFormSchema = z.object({ ...fields, weeks }).strict().superRefine(checkRules);
+/** Unknown keys are left out: the form also holds the fields of a repeat */
+export const sessionFormSchema = z.object(sessionFields).superRefine(checkRules);
 
 /** publish: false saves a draft */
-export const sessionCreateSchema = z.object({ ...fields, weeks, publish: z.boolean() }).strict().superRefine(checkRules);
+export const sessionCreateSchema = z.object({ ...sessionFields, publish: z.boolean() }).strict().superRefine(checkRules);
 
 /** publish: false leaves the status as it is. updatedAt is the value the coach loaded; an older one is refused. */
-export const sessionUpdateSchema = z.object({ ...fields, publish: z.boolean(), updatedAt: z.string().datetime() }).strict().superRefine(checkRules);
+export const sessionUpdateSchema = z.object({ ...sessionFields, publish: z.boolean(), updatedAt: z.string().datetime() }).strict().superRefine(checkRules);
 
 /** note: one line for the email to the booked families (E4) */
 export const sessionCancelSchema = z.object({ note: optionalText(SESSION_CANCEL_NOTE_MAX).optional() }).strict();
@@ -69,13 +67,16 @@ export interface SessionLocationView extends SessionLocationInput {
 }
 
 /** A session as coaches see it. Never send this to a family: it has the address, the map link and the number booked. */
-export interface CoachSessionView extends Omit<SessionFormInput, "locationId" | "weeks"> {
+export interface CoachSessionView extends Omit<SessionFormInput, "locationId"> {
   id: string;
   organizationId: string;
   location: SessionLocationView;
   timeZone: string;
   status: (typeof trainingSessionStatusEnum)[number];
   programId: string | null;
+  /** The same on every linked date of a repeat; repeatSlot: which weekly time of it */
+  repeatId: string | null;
+  repeatSlot: number | null;
   bookedCount: number;
   /** Booked athletes without a waiver on file */
   missingWaivers: number;
