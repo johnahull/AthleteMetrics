@@ -195,9 +195,36 @@ async function wasEverBooked(tx: Transaction, sessionId: string): Promise<boolea
   return (await tx.select({ id: sessionBookings.id }).from(sessionBookings).where(eq(sessionBookings.sessionId, sessionId)).limit(1)).length > 0;
 }
 
-/** B2: nobody is moved into the other age group, and attendance taken never belongs to a session that is still to come */
-async function refuseMoveWithBookings(tx: Transaction, before: SessionRow, after: SessionRow) {
-  const booked = await activeBookings(tx, eq(sessionBookings.sessionId, after.id));
+/** Later than the previous save, also within one millisecond */
+export const savedAt = (before: SessionRow) => new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1));
+
+/** Families are told about these. The instants, so a new time zone that moves the start counts too. */
+export const placeOrTimeChanged = (before: SessionRow, after: SessionRow) =>
+  after.startsAt.getTime() !== before.startsAt.getTime() || after.endsAt.getTime() !== before.endsAt.getTime() || after.locationId !== before.locationId;
+
+type SessionValues = Partial<Pick<SessionRow, "name" | "focus" | "ageGroup" | "locationId" | "sessionDate" | "startTime" | "endTime" | "spots" | "bookingMode" | "hidden" | "status">>;
+
+/** Another local date or time than the saved one */
+export const timeMoves = (before: SessionRow, next: SessionValues) =>
+  (next.sessionDate ?? before.sessionDate) !== before.sessionDate || hhmm(next.startTime ?? before.startTime) !== hhmm(before.startTime) || hhmm(next.endTime ?? before.endTime) !== hhmm(before.endTime);
+
+/** Writes new values with their history. The caller holds the session, checked the rules and queues the emails. */
+export async function saveSession(tx: Transaction, before: SessionRow, values: SessionValues, actorId: string): Promise<SessionRow> {
+  // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
+  const next = { ...values, timeZone: timeMoves(before, values) ? await organizationTimeZone(tx, before.organizationId) : before.timeZone };
+  const [row] = await tx.update(trainingSessions).set({ ...next, updatedAt: savedAt(before) }).where(eq(trainingSessions.id, before.id)).returning();
+  refuseBadTimes(row);
+  await record(tx, {
+    organizationId: row.organizationId, entityType: "session", entityId: row.id, sessionId: row.id, action: row.status === before.status ? "edited" : "published",
+    ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,
+  });
+  return row;
+}
+
+type ActiveBooking = Awaited<ReturnType<typeof activeBookings>>[number];
+
+/** B2: nobody is moved into the other age group, and attendance taken never belongs to a session that is still to come. booked: the active bookings of this session. */
+export function refuseMoveWithBookings(before: SessionRow, after: SessionRow, booked: ActiveBooking[]) {
   const wrong = booked.filter((b) => isAdultOn(b, after.sessionDate) !== (after.ageGroup === "adult"));
   if (after.sessionDate !== before.sessionDate && wrong.length > 0) {
     throw new SessionRuleError(409, `${wrong.map((b) => b.name).join(", ")}: ${after.ageGroup === "youth" ? "18 or over" : "under 18"} on that date, so cannot be in this session. Choose another date, or remove the athlete first.`);
@@ -210,9 +237,7 @@ async function refuseMoveWithBookings(tx: Transaction, before: SessionRow, after
 /** M1: athletes added to a draft are told when it is published. M7: a new date, time or location is sent to booked families; other edits are not. */
 async function queueEditEmails(tx: Transaction, before: SessionRow, after: SessionRow) {
   const published = before.status === "draft" && after.status === "published";
-  // The instants, so a new time zone that moves the start counts too
-  const moved = after.startsAt.getTime() !== before.startsAt.getTime() || after.endsAt.getTime() !== before.endsAt.getTime() || after.locationId !== before.locationId;
-  if (after.status !== "published" || !(published || moved)) return;
+  if (after.status !== "published" || !(published || placeOrTimeChanged(before, after))) return;
   const booked = await tx.select().from(sessionBookings).where(and(eq(sessionBookings.sessionId, after.id), eq(sessionBookings.status, "active")));
   if (published) return queueFamilyEmails(tx, "booked", after.organizationId, booked);
   const [place] = await tx.select({ address: sessionLocations.address, mapUrl: sessionLocations.mapUrl }).from(sessionLocations).where(eq(sessionLocations.id, before.locationId));
@@ -236,24 +261,12 @@ export async function updateSession(id: string, actorId: string, { publish, upda
     }
     if (input.locationId !== before.locationId) await requireUsableLocation(tx, before.organizationId, input.locationId);
 
-    const moved = input.sessionDate !== before.sessionDate || input.startTime !== hhmm(before.startTime) || input.endTime !== hhmm(before.endTime);
     // The families asked for this time and place
-    if ((moved || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
+    if ((timeMoves(before, input) || input.locationId !== before.locationId || input.bookingMode !== before.bookingMode || input.ageGroup !== before.ageGroup) && (await hasWaitingRequests(tx, id))) {
       throw new SessionRuleError(409, "Families requested or were invited to this session, so its date, time, location, booking and youth or adult cannot change. Cancel it and create another one.", "has_requests");
     }
-    // Unless the coach enters a new date or time, the session stays at the same moment, also after the organization changed its zone
-    const timeZone = moved ? await organizationTimeZone(tx, before.organizationId) : before.timeZone;
-    const next = { ...input, timeZone, status: publish ? "published" as const : before.status };
-    const [row] = await tx.update(trainingSessions)
-      // Always later than the previous save, also within one millisecond
-      .set({ ...next, updatedAt: new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1)) })
-      .where(eq(trainingSessions.id, id)).returning();
-    refuseBadTimes(row);
-    await refuseMoveWithBookings(tx, before, row);
-    await record(tx, {
-      organizationId: row.organizationId, entityType: "session", entityId: id, sessionId: id, action: row.status === before.status ? "edited" : "published",
-      ...changes({ ...before, startTime: hhmm(before.startTime), endTime: hhmm(before.endTime) }, next), actorId,
-    });
+    const row = await saveSession(tx, before, { ...input, status: publish ? "published" : before.status }, actorId);
+    refuseMoveWithBookings(before, row, await activeBookings(tx, eq(sessionBookings.sessionId, id)));
     await queueEditEmails(tx, before, row);
     return getSession(id, tx);
   });
@@ -267,18 +280,33 @@ export async function cancelLocked(tx: Transaction, { id, organizationId, status
   return endBookings(tx, eq(sessionBookings.sessionId, id), "session_cancelled", { type: "coach", id: actorId });
 }
 
-/** The session stays in the history (M5). Its bookings end with the reason session_cancelled, so they never count as absences. note: the coach's line in the email (E4). */
+export interface DeclinedRequests { sessionId: string; declined: Awaited<ReturnType<typeof declineRequests>> }
+
+/**
+ * The sessions stay in the history (M5). Their bookings end with the reason session_cancelled, so they never count as
+ * absences. Each family gets one email; note: the coach's line in it (E4). The caller holds the sessions, and sends the
+ * emails about the declined requests after the commit.
+ */
+export async function cancelSessions(tx: Transaction, rows: SessionRow[], actorId: string, note?: string | null): Promise<DeclinedRequests[]> {
+  rows.forEach(requireOpenForChanges);
+  const ended = [];
+  const declined: DeclinedRequests[] = [];
+  for (const row of rows) {
+    const bookings = await cancelLocked(tx, row, actorId);
+    if (row.status === "published") ended.push(...bookings); // families never heard of a draft
+    declined.push({ sessionId: row.id, declined: await declineRequests(tx, row.id) });
+  }
+  const urgent = new Set(rows.filter((row) => startsWithin12Hours(row.startsAt)).map((row) => row.id));
+  if (ended.length > 0) await queueFamilyEmails(tx, "cancelled", rows[0].organizationId, ended, { isUrgent: (b) => urgent.has(b.sessionId), note: note ?? undefined });
+  return declined;
+}
+
 export async function cancelSession(id: string, actorId: string, note?: string | null): Promise<CoachSessionView> {
   const { view, declined } = await db.transaction(async (tx) => {
-    const before = await lockSession(tx, id);
-    requireOpenForChanges(before);
-    const ended = await cancelLocked(tx, before, actorId);
-    if (before.status === "published") {
-      await queueFamilyEmails(tx, "cancelled", before.organizationId, ended, { isUrgent: () => startsWithin12Hours(before.startsAt), note: note ?? undefined });
-    }
-    return { declined: await declineRequests(tx, id), view: await getSession(id, tx) };
+    const declined = await cancelSessions(tx, [await lockSession(tx, id)], actorId, note);
+    return { declined, view: await getSession(id, tx) };
   });
-  void sendDeclinedEmails(id, declined, { note });
+  for (const d of declined) void sendDeclinedEmails(d.sessionId, d.declined, { note });
   return view;
 }
 

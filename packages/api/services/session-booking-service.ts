@@ -219,6 +219,15 @@ export async function lockUsersAndMemberships(tx: Transaction, userIds: string[]
   return locked;
 }
 
+/** Everyone with a booking on these sessions or a place in these weekly times. Waits for someone who is leaving, whose rows the caller then sees as ended. */
+export async function lockAthletesOf(tx: Transaction, organizationId: string, sessionIds: string[], weeklyTimeIds: string[] = []) {
+  await tx.select({ id: users.id }).from(users).innerJoin(userOrganizations, and(eq(userOrganizations.userId, users.id), eq(userOrganizations.organizationId, organizationId)))
+    .where(or(
+      inArray(users.id, tx.select({ id: sessionStandingSpots.athleteId }).from(sessionStandingSpots).where(inArray(sessionStandingSpots.seriesId, weeklyTimeIds))),
+      inArray(users.id, tx.select({ id: sessionBookings.athleteId }).from(sessionBookings).where(and(inArray(sessionBookings.sessionId, sessionIds), eq(sessionBookings.status, "active")))),
+    )).orderBy(users.id).for("share", { of: [users, userOrganizations] });
+}
+
 /** Active bookings with what decides the age group, clearance and waiver, also of athletes who have left since */
 export function activeBookings(executor: Transaction | typeof db, which: SQL | undefined) {
   return executor.select({

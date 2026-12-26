@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { useFieldArray, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus } from "lucide-react";
-import { PROGRAM_WEEKLY_TIMES_MAX, programFormSchema, type ProgramFormInput, type ProgramView } from "@shared/training-programs";
+import { programFormSchema, type ProgramFormInput, type ProgramView } from "@shared/training-programs";
 import { SESSION_NAME_MAX, SESSION_WEEKS_MAX } from "@shared/training-sessions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -13,8 +12,8 @@ import { useToast } from "@/hooks/use-toast";
 import { zoneName } from "@/lib/session-format";
 import { useCreateProgram, useUpdateProgram } from "@/lib/training-programs-api";
 import { useSessionLocations, useSessionWeek } from "@/lib/training-sessions-api";
-import { DayField, InputField, PlaceFields, RadioField } from "./form-fields";
-import { LocationsDialog } from "./LocationsDialog";
+import { InputField, RadioField } from "./form-fields";
+import { WeeklyTimesFields } from "./WeeklyTimesFields";
 
 type FormInput = z.input<typeof programFormSchema>;
 
@@ -42,7 +41,6 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
       : { name: "", shownPublicly: false, weeklyTimes: [{ startTime: "", endTime: "", locationId: "" }] },
   });
   const { control } = form;
-  const times = useFieldArray({ control, name: "weeklyTimes" });
   const used = (program?.weeklyTimes ?? []).map((t) => t.location).filter((l, i, all) => l.retired && all.findIndex((o) => o.id === l.id) === i);
   const options = [...used, ...(locations ?? [])];
 
@@ -58,11 +56,6 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
       setError((err as Error).message);
     }
   });
-  const addTime = () => {
-    const { locationId = "", spots } = form.getValues("weeklyTimes").slice(-1)[0] ?? {};
-    times.append({ startTime: "", endTime: "", locationId, spots } as FormInput["weeklyTimes"][number]);
-  };
-
   return (
     <Form {...form}>
       <form onSubmit={submit(false)} noValidate>
@@ -77,24 +70,7 @@ export function ProgramForm({ organizationId, program, onSaved }: { organization
 
           {!fixed && <section aria-labelledby="weekly-times" className="space-y-4">
             <h2 id="weekly-times" className="text-base font-semibold">Weekly times</h2>
-            {times.fields.map((item, i) => (
-              <div key={item.id} role="group" aria-label={`Weekly time ${i + 1}`} className="space-y-4 rounded-lg border bg-white p-4">
-                <DayField control={control} name={`weeklyTimes.${i}.dayOfWeek`} disabled={pending} />
-                <PlaceFields control={control} prefix={`weeklyTimes.${i}.`} options={options} disabled={pending} failed={locationsFailed} />
-                {times.fields.length > 1 && <Button type="button" variant="outline" className="h-11" aria-label={`Remove weekly time ${i + 1}`} onClick={() => times.remove(i)}>Remove</Button>}
-              </div>
-            ))}
-            <div className="flex flex-wrap gap-2">
-              {times.fields.length < PROGRAM_WEEKLY_TIMES_MAX && (
-                <Button type="button" variant="outline" className="h-11" onClick={addTime}><Plus className="mr-2 h-4 w-4" aria-hidden="true" />Add weekly time</Button>
-              )}
-              <LocationsDialog
-                organizationId={organizationId}
-                onAdded={(location) => form.getValues("weeklyTimes").forEach((t, i) => {
-                  if (!t.locationId) form.setValue(`weeklyTimes.${i}.locationId`, location.id, { shouldDirty: true, shouldValidate: true });
-                })}
-              />
-            </div>
+            <WeeklyTimesFields form={form} organizationId={organizationId} options={options} disabled={pending} failed={locationsFailed} />
             {organizationZone && <p className="text-sm text-muted-foreground">Times are in {zoneName(organizationZone)}.</p>}
           </section>}
 

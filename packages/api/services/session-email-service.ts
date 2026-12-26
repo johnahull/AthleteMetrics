@@ -237,6 +237,14 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const list = items.flatMap((i) => [i.session.name, when(i.session)]);
   const mapOf = (i: { mapUrl: string | null }) => (i.mapUrl ? [{ label: "Map", url: i.mapUrl }] : []);
   const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
+  /** Every date with its place and its own cancel link */
+  const datesWithLinks = async () => {
+    const lines: SessionEmailContent["lines"] = ["Can't make a date? Cancel only that one with its link."];
+    for (const i of items) {
+      lines.push([when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+    }
+    return lines;
+  };
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
 
@@ -267,10 +275,6 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       };
     case "enrolled": // G6: every date with its own link
     case "times_changed": { // G8, G14: every date the athlete has now
-      const dates: SessionEmailContent["lines"] = [];
-      for (const i of items) {
-        dates.push([when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i), { label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
-      }
       const enrolled = mail.kind === "enrolled";
       return {
         subject: `${enrolled ? "Enrolled" : "New dates"}: ${program}, ${items.length === 1 ? "1 session" : `${items.length} sessions`}`,
@@ -278,7 +282,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
           enrolled ? `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`
             : `The weekly times of ${program} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below. This list replaces the dates in earlier emails about the program.`,
           ...(await waiverLines()),
-          "Can't make a date? Cancel only that one with its link.", ...dates, footer,
+          ...(await datesWithLinks()), footer,
         ],
       };
     }
