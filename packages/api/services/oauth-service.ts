@@ -7,6 +7,7 @@ import { BaseService } from './base-service';
 import { EmailService } from './email-service';
 import { isPasswordPending } from '../auth/pending-password';
 import type { User, InsertOAuthUser } from '@shared/schema';
+import { errorLabel } from '../lib/pg-error';
 import { getLegalAcceptanceTimestamp, AUDIT_ACTION_LEGAL_ACCEPTED } from '@shared/legal-acceptance';
 
 export interface OAuthProfile {
@@ -249,7 +250,7 @@ export class OAuthService extends BaseService {
       try {
         await this.storage.deleteUser(user.id);
       } catch (cleanupError) {
-        console.error('[CRITICAL] Failed to cleanup user after audit log failure:', cleanupError);
+        console.error('[CRITICAL] Failed to cleanup user after audit log failure:', errorLabel(cleanupError));
       }
       throw new Error('Failed to complete OAuth registration');
     }

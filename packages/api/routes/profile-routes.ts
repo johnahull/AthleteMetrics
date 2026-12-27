@@ -19,6 +19,7 @@ import { isUnder13, isMinorAge, isTeenMinor, isOwnBirthDateLocked, OWN_BIRTH_DAT
 import { isPlaceholderEmail } from "@shared/email-utils";
 import { getMissingProfileFields } from "../services/profile-completion";
 import { loadProfileStatus } from "../services/profile-status";
+import { errorLabel } from "../lib/pg-error";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { coppaService } from "../services/coppa-service";
 import { emailService } from "../services/email-service";
@@ -263,10 +264,10 @@ export function registerProfileRoutes(app: Express) {
         return res.status(400).json({ message: "Cannot delete your own account" });
       }
 
-      await storage.deleteUser(id);
+      await storage.deleteUser(id, currentUser?.id);
       res.json({ message: "User deleted successfully" });
     } catch (error) {
-      console.error("Error deleting user:", error);
+      console.error("Error deleting user:", errorLabel(error));
       res.status(500).json({ message: "Failed to delete user" });
     }
   });

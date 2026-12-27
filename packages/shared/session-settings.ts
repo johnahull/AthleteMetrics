@@ -90,7 +90,7 @@ export const sessionSettingsSchema = z.object({
   evaluationAsksInjury: z.boolean(),
   waiverUrl: link,
   waiverRequired: z.boolean(),
-  enrollmentAgreementUrl: emailLink,
+  enrollmentAgreementUrl: emailLink.refine((v) => !v || v.startsWith("https://"), "Paste the full link. It starts with https://"),
   enrollmentAgreementVersion: optionalText(10, (v) => /^20\d\d-\d\d-\d\d$/.test(v) && isRealDate(v), "Choose a date"),
 }).strict().superRefine((v, ctx) => {
   if (v.sessionsEnabled && !v.timeZone) ctx.addIssue({ code: "custom", path: ["timeZone"], message: "Choose a time zone to turn Sessions on" });

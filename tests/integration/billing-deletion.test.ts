@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  billingCustomers, billingOffers, billingSubscriptions, dataDeletionRequests, evaluationRequests, parentalConsents, sessionBookings, sessionHistory, trainingSessions, users,
+  auditLogs, billingCustomers, billingOffers, billingSubscriptions, dataDeletionRequests, evaluationRequests, parentalConsents, sessionBookings, sessionHistory, trainingSessions, users,
 } from '@shared/schema';
 import { insertOffer, insertSubscription, NOW, offer, someoneWaits, sub, uid } from '../helpers/billing-fixtures';
 import { sessionFixtures } from '../helpers/session-fixtures';
@@ -41,9 +41,9 @@ const mkSub = (athleteId: string | null, over: Partial<typeof billingSubscriptio
 const mkOffer = (athleteId: string, over: Partial<typeof billingOffers.$inferInsert> = {}) => insertOffer({ organizationId: org, athleteId, acceptedTerms: TERMS, createdBy: admin.id, ...over });
 
 const PATHS: Array<[string, (id: string) => Promise<unknown>]> = [
-  ['deleteUser', (id) => storage.deleteUser(id)],
-  ['deleteAthlete', (id) => storage.deleteAthlete(id)],
-  ['hardDeleteUser', (id) => storage.hardDeleteUser(id)],
+  ['deleteUser', (id) => storage.deleteUser(id, admin.id)],
+  ['deleteAthlete', (id) => storage.deleteAthlete(id, undefined, admin.id)],
+  ['hardDeleteUser', (id) => storage.hardDeleteUser(id, admin.id)],
   ['processDeletion', async (id) => {
     const [request] = await db.insert(dataDeletionRequests).values({ athleteUserId: id, requestedByEmail: 'parent@example.com', status: 'pending' }).returning();
     const result = await new CoppaDeletionService().processDeletion(request.id, admin.id);
@@ -142,6 +142,16 @@ describe.each(PATHS)('%s', (_name, remove) => {
     expect([...handed.checkoutSessionIds].sort()).toEqual(withPage.map((r) => r.checkoutSessionId).sort());
   });
 
+  it('an athlete who pays for themself is no longer named as the payer either', async () => {
+    const athlete = await fx.mkUser('z', { [org]: 'athlete' });
+    const parent = await fx.mkUser('p', { [org]: 'parent' });
+    const own = [await mkSub(athlete.id, { payerUserId: athlete.id }), await mkSub(athlete.id, { payerUserId: athlete.id, status: 'canceled' })];
+    const byParent = [await mkSub(athlete.id, { payerUserId: parent.id }), await mkSub(athlete.id, { payerUserId: parent.id, status: 'canceled' })];
+    await remove(athlete.id);
+    for (const row of own) expect(await sub(row.id)).toMatchObject({ athleteId: null, payerUserId: null });
+    for (const row of byParent) expect(await sub(row.id)).toMatchObject({ athleteId: null, payerUserId: parent.id });
+  });
+
   it('a subscription that the deleted person only pays keeps charging', async () => {
     const parent = await fx.mkUser('p', { [org]: 'parent' });
     const child = await fx.mkUser('c', { [org]: 'athlete' });
@@ -227,6 +237,29 @@ describe.each(PATHS)('%s', (_name, remove) => {
     expect(await sub(kept.id)).toEqual(kept);
     expect(await offer(keptOffer.id)).toEqual(keptOffer);
     expect(cancelInStripe).not.toHaveBeenCalled();
+  });
+});
+
+/** processDeletion lists the same counts in its own audit row */
+describe.each(PATHS.filter(([name]) => name !== 'processDeletion'))('%s and the audit log', (_name, remove) => {
+  const auditOf = (id: string) => db.select().from(auditLogs).where(and(eq(auditLogs.resourceId, id), eq(auditLogs.action, 'user_deleted')));
+
+  it('records who caused a cancel and how many rows it reached, without a Stripe ID or address', async () => {
+    const athlete = await fx.mkUser('h', { [org]: 'athlete' });
+    await mkSub(athlete.id);
+    await mkSub(athlete.id, { status: 'canceled' });
+    await mkOffer(athlete.id);
+    await mkOffer(athlete.id, { status: 'withdrawn', checkoutSessionId: `cs_${uid()}` });
+    await remove(athlete.id);
+    const rows = await auditOf(athlete.id);
+    expect(rows).toMatchObject([{ userId: admin.id, resourceType: 'user' }]);
+    expect(JSON.parse(rows[0].details!)).toEqual({ billing: ['billing_subscriptions_unlinked (2)', 'billing_offers (1)', 'billing_offers_unlinked (1)'] });
+  });
+
+  it('records nothing for an athlete without billing rows', async () => {
+    const athlete = await fx.mkUser('i', { [org]: 'athlete' });
+    await remove(athlete.id);
+    expect(await auditOf(athlete.id)).toEqual([]);
   });
 });
 

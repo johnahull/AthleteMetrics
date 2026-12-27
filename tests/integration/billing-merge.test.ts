@@ -13,9 +13,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { execFile } from 'child_process';
 import path from 'path';
 import { promisify } from 'util';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { billingOffers, billingSubscriptions, dataDeletionRequests, evaluationRequests, membershipRequests, sessionBookings, sessionHistory, trainingSessions, users } from '@shared/schema';
+import { auditLogs, billingOffers, billingSubscriptions, dataDeletionRequests, evaluationRequests, membershipRequests, sessionBookings, sessionHistory, trainingSessions, users } from '@shared/schema';
 import { insertOffer, insertSubscription, NOW, offer, someoneWaits, sub, uid } from '../helpers/billing-fixtures';
 import { sessionFixtures } from '../helpers/session-fixtures';
 
@@ -302,6 +302,22 @@ describe.each(PATHS)('$name', ({ everyOrganization, mkPair, merge }) => {
     expect(await sub(kept.id)).toEqual(kept);
     for (const row of offers) expect(await offer(row.id)).toEqual(row);
     expect(cancelInStripe).not.toHaveBeenCalled();
+  });
+});
+
+describe('mergeProfiles', () => {
+  it('counts the billing rows in the audit log, and does not show them to the admin, who may not know the other organization', async () => {
+    const { source, target } = await mergeProfiles.mkPair();
+    const child = await fx.mkUser('child', { [org]: 'athlete' });
+    await insertSubscription({ organizationId: org, athleteId: source.id });
+    await insertSubscription({ organizationId: otherOrg, athleteId: child.id, payerUserId: source.id });
+    await insertOffer({ organizationId: org, athleteId: target.id });
+    await insertOffer({ organizationId: org, athleteId: source.id });
+    await insertOffer({ organizationId: org, athleteId: source.id, kind: 'one_time' });
+    const { summary } = await mergeProfiles.merge(source, target) as { summary: object };
+    const [row] = await db.select().from(auditLogs).where(and(eq(auditLogs.resourceId, target.id), eq(auditLogs.action, 'profile_merge')));
+    expect(JSON.parse(row.details!).summary).toEqual({ ...summary, billingSubscriptionsTransferred: 1, billingPayerSubscriptionsTransferred: 1, billingOffersTransferred: 2 });
+    expect(Object.keys(summary).join()).not.toMatch(/billing/i);
   });
 });
 

@@ -48,6 +48,12 @@ describe("sessionSettingsSchema", () => {
     }
   });
 
+  it("the enrollment agreement takes only an https link: families accept its terms", () => {
+    expect(errorPaths({ enrollmentAgreementUrl: "http://example.com/agreement" })).toContain("enrollmentAgreementUrl");
+    expect(parse({ enrollmentAgreementUrl: "HTTPS://example.com/agreement" }).data!.enrollmentAgreementUrl).toBe("https://example.com/agreement");
+    expect(errorPaths({ afterRequestUrl: "http://example.com", paymentUrl: "http://example.com" })).toEqual([]);
+  });
+
   it("the version of the enrollment agreement is a real date, or null when blank", () => {
     expect(parse({ enrollmentAgreementVersion: " 2027-01-05 " }).data!.enrollmentAgreementVersion).toBe("2027-01-05");
     expect(parse({ enrollmentAgreementVersion: "" }).data!.enrollmentAgreementVersion).toBeNull();

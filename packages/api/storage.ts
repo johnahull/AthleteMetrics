@@ -38,7 +38,7 @@ import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { deleteEvaluationRequests, lockEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
-import { cancelBillingInStripe, countOpenBilling, deleteAthleteBilling, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from "./services/athlete-billing-data";
+import { auditBillingDeletion, cancelBillingInStripe, countOpenBilling, deleteAthleteBilling, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from "./services/athlete-billing-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -170,8 +170,8 @@ export interface IStorage {
   getUser(id: string, executor?: any): Promise<User | undefined>;
   getUsersBatch(ids: string[]): Promise<Map<string, User>>;
   updateUser(id: string, user: Partial<InsertUser>, executor?: any): Promise<User>;
-  deleteUser(id: string): Promise<void>;
-  hardDeleteUser(id: string): Promise<void>;
+  deleteUser(id: string, actorId?: string): Promise<void>;
+  hardDeleteUser(id: string, actorId?: string): Promise<void>;
   getUserOrganizations(userId: string): Promise<(UserOrganization & { organization: Organization })[]>;
   getUnaffiliatedUsers(): Promise<UnaffiliatedUser[]>;
   isParentAccount(userId: string): Promise<boolean>;
@@ -343,7 +343,7 @@ export interface IStorage {
   createAthlete(athlete: Partial<InsertUser>): Promise<User>;
   updateAthlete(id: string, athlete: Partial<InsertUser>, options?: { teamScopeOrgIds?: string[] }): Promise<User>;
   /** mayDelete: checked first, in the same transaction. False when it refused; nothing is deleted then. */
-  deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean>;
+  deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>, actorId?: string): Promise<boolean>;
 
   // Measurements
   getMeasurements(filters?: {
@@ -889,7 +889,7 @@ export class DatabaseStorage implements IStorage {
    *   - acceptedBy already handled (set to NULL)
    *   - cancelledBy already handled (set to NULL)
    */
-  async deleteUser(id: string): Promise<void> {
+  async deleteUser(id: string, actorId?: string): Promise<void> {
     let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
@@ -900,7 +900,9 @@ export class DatabaseStorage implements IStorage {
       // user deleted. READ COMMITTED on purpose: every statement below then sees what committed during the wait, where
       // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
-      billing = (await deleteAthleteBilling(tx, id)).stripe;
+      const deletedBilling = await deleteAthleteBilling(tx, id);
+      billing = deletedBilling.stripe;
+      await auditBillingDeletion(tx, id, actorId, deletedBilling.categories);
 
       // They hold an injury answer. Early, while the records that prove the address exist.
       await deleteEvaluationRequests(tx, id);
@@ -1001,7 +1003,7 @@ export class DatabaseStorage implements IStorage {
    * IMPORTANT: This does NOT delete measurements themselves (they remain for statistical purposes)
    * but removes the ability to identify the user in those measurements.
    */
-  async hardDeleteUser(id: string): Promise<void> {
+  async hardDeleteUser(id: string, actorId?: string): Promise<void> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     await db.transaction(async (tx: any) => {
@@ -1011,7 +1013,9 @@ export class DatabaseStorage implements IStorage {
       await lockEvaluationRequests(tx, id);
       await deleteEvaluationRequests(tx, id);
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
-      billing = (await deleteAthleteBilling(tx, id)).stripe;
+      const deletedBilling = await deleteAthleteBilling(tx, id);
+      billing = deletedBilling.stripe;
+      await auditBillingDeletion(tx, id, actorId, deletedBilling.categories);
 
       const { sessions } = await import('@shared/schema');
 
@@ -2860,7 +2864,7 @@ export class DatabaseStorage implements IStorage {
           tx
         );
         // Of this organization only (AM-FEAT-039): the existing athlete's account goes on in the others
-        billing = await mergeAthleteBilling(tx, linkToAthleteId, request.userId, { organizationId: request.organizationId, actorId: processedBy });
+        billing = (await mergeAthleteBilling(tx, linkToAthleteId, request.userId, { organizationId: request.organizationId, actorId: processedBy })).stripe;
       }
 
       // Add user to organization. The status flip, the athlete link and this insert all run on `tx`, so the approval
@@ -3957,7 +3961,7 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean> {
+  async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>, actorId?: string): Promise<boolean> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     // Use a transaction to ensure all deletions happen atomically
@@ -3967,7 +3971,9 @@ export class DatabaseStorage implements IStorage {
       if (mayDelete && !(await mayDelete(tx))) return false;
       await deleteEvaluationRequests(tx, id); // before the user row, see hardDeleteUser
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
-      billing = (await deleteAthleteBilling(tx, id)).stripe;
+      const deletedBilling = await deleteAthleteBilling(tx, id);
+      billing = deletedBilling.stripe;
+      await auditBillingDeletion(tx, id, actorId, deletedBilling.categories);
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure

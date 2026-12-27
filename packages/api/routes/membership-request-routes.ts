@@ -8,6 +8,7 @@ import { storage, PENDING_MEMBERSHIP_REQUEST_LIMIT } from "../storage";
 import { requireAuth } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { isSiteAdmin } from "@shared/auth-utils";
+import { errorLabel } from "../lib/pg-error";
 import { toSafeUser } from "../lib/safe-user";
 import { createMembershipRequestSchema, type OrganizationType } from "@shared/schema";
 
@@ -320,7 +321,7 @@ export function registerMembershipRequestRoutes(app: Express) {
           : "Membership request approved successfully"
       });
     } catch (error) {
-      console.error("Error approving membership request:", error);
+      console.error("Error approving membership request:", errorLabel(error));
       if (error instanceof Error && EXPECTED_DECISION_ERRORS.has(error.message)) {
         return res.status(400).json({ message: error.message });
       }

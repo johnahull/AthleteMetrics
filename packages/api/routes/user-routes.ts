@@ -11,6 +11,7 @@ import { requireAuth, requireSiteAdmin } from "../middleware";
 import { sanitizeSearchTerm, validateSearchTerm } from "@shared/input-sanitization";
 import { storage } from "../storage";
 import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
+import { errorLabel, isDatabaseError } from "../lib/pg-error";
 import { toSafeUser, visibilityForRole, withoutPrivateMemberDetails, type UserVisibility } from "../lib/safe-user";
 import { updateProfileSchema } from "@shared/schema";
 // Session types are loaded globally
@@ -397,8 +398,8 @@ export function registerUserRoutes(app: Express) {
       
       res.json({ message: "User deleted successfully" });
     } catch (error) {
-      console.error("Delete user error:", error);
-      const message = error instanceof Error ? error.message : "Failed to delete user";
+      console.error("Delete user error:", errorLabel(error));
+      const message = error instanceof Error && !isDatabaseError(error) ? error.message : "Failed to delete user";
       const statusCode = message.includes("Unauthorized") ? 403 : 500;
       res.status(statusCode).json({ message });
     }

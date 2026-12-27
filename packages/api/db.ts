@@ -11,7 +11,7 @@ if (!process.env.DATABASE_URL) {
 }
 
 const DATABASE_URL = process.env.DATABASE_URL;
-const isLocalhost = DATABASE_URL.includes('localhost') || DATABASE_URL.includes('127.0.0.1');
+const isLocalhost = ['localhost', '127.0.0.1'].includes(new URL(DATABASE_URL).hostname);
 
 // PostgreSQL configuration with connection pooling
 const isProduction = process.env.NODE_ENV === 'production';

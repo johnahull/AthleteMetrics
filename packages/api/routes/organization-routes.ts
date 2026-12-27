@@ -17,6 +17,7 @@ import { DEFAULT_PROMPT_TEXT } from "../services/ai-insights-service";
 import { AI_PROMPT_OVERRIDE_MAX, ORG_AI_PROMPT_OVERRIDE_KEYS, orgAiPromptOverridesSchema, sanitizePromptOverride } from "@shared/ai-prompt-overrides";
 import type { OrganizationType } from "@shared/schema";
 import { isSafeLogoUrl } from "./report-branding-utils";
+import { errorLabel, isDatabaseError } from "../lib/pg-error";
 import { revokeAfterWrite } from "../lib/session-helpers";
 // Session types are loaded globally
 
@@ -40,7 +41,8 @@ const directoryLimiter = rateLimit({
  * Prevents leaking sensitive implementation details in error responses
  */
 function sanitizeError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) {
+  // The message of a database error holds the query and its parameters, which may contain an allowed word
+  if (!(error instanceof Error) || isDatabaseError(error)) {
     return fallback;
   }
 
@@ -1173,7 +1175,7 @@ export function registerOrganizationRoutes(app: Express) {
 
       res.json({ message: "Organization deleted successfully" });
     } catch (error) {
-      console.error("Delete organization error:", error);
+      console.error("Delete organization error:", errorLabel(error));
       const message = sanitizeError(error, "Failed to delete organization");
       const statusCode = message.includes("Unauthorized") ? 403
         : message.includes("not found") ? 404
@@ -1271,7 +1273,7 @@ export function registerOrganizationRoutes(app: Express) {
 
       res.json(result);
     } catch (error) {
-      console.error("Profile merge error:", error);
+      console.error("Profile merge error:", errorLabel(error));
       const message = sanitizeError(error, "Failed to merge profiles");
       const statusCode = message.includes("Unauthorized") ? 403
         : message.includes("not found") ? 404

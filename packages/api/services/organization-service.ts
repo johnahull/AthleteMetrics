@@ -8,6 +8,7 @@ import type { Organization, InsertOrganization, UpdateOrganization, User, UserOr
 import crypto from "crypto";
 import { invitationsVisibleTo, toSafeUser, visibilityForRole } from "../lib/safe-user";
 import { omitOrgAiTextUnless } from "./ai-style-example";
+import { errorLabel } from "../lib/pg-error";
 import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface OrganizationFilters {
@@ -707,7 +708,7 @@ export class OrganizationService extends BaseService {
         userAgent: sanitizedUserAgent,
       });
     } catch (error) {
-      console.error("OrganizationService.deleteOrganization:", error);
+      console.error("OrganizationService.deleteOrganization:", errorLabel(error));
       throw error;
     }
   }

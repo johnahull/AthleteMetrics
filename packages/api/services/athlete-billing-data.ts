@@ -7,6 +7,7 @@
 
 import { and, count, eq, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db';
+import { auditLogs } from '@shared/schema/tables/auth';
 import { billingOffers, billingSubscriptions, type BillingOffer } from '@shared/schema/tables/billing';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -56,8 +57,8 @@ export async function closeOffers(
 /**
  * Takes the athlete out of every billing row, in every organization. Call it after lockAthleteBilling and the lock on the
  * user row; READ COMMITTED, so these statements see what committed in between.
- * - A subscription stays as the payer's record. One that can still charge is marked, so the daily job cancels it if the
- *   call after the commit does not.
+ * - A subscription stays as the payer's record, unless the athlete paid for themself: then it names nobody. One that can
+ *   still charge is marked, so the daily job cancels it if the call after the commit does not.
  * - An offer goes, unless it has a Checkout page: that may have been paid a moment ago, and the mark is how the sync
  *   knows to cancel what it started.
  * categories: for the audit log of a COPPA deletion.
@@ -70,17 +71,27 @@ export async function deleteAthleteBilling(tx: Tx, athleteId: string): Promise<{
   const checkoutSessionIds = await closeOffers(tx, eq(billingOffers.athleteId, athleteId), { status: 'withdrawn', athleteId: null, recipientEmail: null, cancelRequestedAt: now });
 
   const ofAthlete = eq(billingSubscriptions.athleteId, athleteId);
+  const unnamed = { athleteId: null, payerUserId: sql`NULLIF(${billingSubscriptions.payerUserId}, ${athleteId})`, updatedAt: now };
   const live = await tx.update(billingSubscriptions)
-    .set({ athleteId: null, cancelRequestedAt: now, needsDecision: true, updatedAt: now })
+    .set({ ...unnamed, cancelRequestedAt: now, needsDecision: true })
     .where(and(ofAthlete, notInArray(billingSubscriptions.status, OVER)))
     .returning({ id: billingSubscriptions.stripeSubscriptionId });
-  const over = await tx.update(billingSubscriptions).set({ athleteId: null, updatedAt: now }).where(ofAthlete).returning({ id: billingSubscriptions.id });
+  const over = await tx.update(billingSubscriptions).set(unnamed).where(ofAthlete).returning({ id: billingSubscriptions.id });
 
   const categories: string[] = [];
   if (live.length + over.length > 0) categories.push(`billing_subscriptions_unlinked (${live.length + over.length})`);
   if (deleted.length > 0) categories.push(`billing_offers (${deleted.length})`);
   if (checkoutSessionIds.length > 0) categories.push(`billing_offers_unlinked (${checkoutSessionIds.length})`);
   return { stripe: { subscriptionIds: live.map((row) => row.id), checkoutSessionIds }, categories };
+}
+
+/**
+ * Who caused the cancel, in the transaction of the deletion. actorId: none for a job or a failed registration.
+ * A new action name needs a migration: audit_logs_action_valid lists them, and a database made with db:push lacks that check.
+ */
+export async function auditBillingDeletion(tx: Tx, athleteId: string, actorId: string | undefined, categories: string[]): Promise<void> {
+  if (categories.length === 0) return;
+  await tx.insert(auditLogs).values({ userId: actorId, action: 'user_deleted', resourceType: 'user', resourceId: athleteId, details: JSON.stringify({ billing: categories }) });
 }
 
 /**
@@ -94,7 +105,7 @@ export async function deleteAthleteBilling(tx: Tx, athleteId: string): Promise<{
  */
 export async function mergeAthleteBilling(
   tx: Tx, sourceId: string, targetId: string, { organizationId, actorId }: { organizationId?: string; actorId?: string } = {},
-): Promise<StripeBillingIds> {
+): Promise<{ stripe: StripeBillingIds; counts: Record<string, number> }> {
   const ofSourceOffers = and(eq(billingOffers.athleteId, sourceId), organizationId ? eq(billingOffers.organizationId, organizationId) : undefined)!;
   // The conditions of billing_offers_one_open_plan_uniq. Not marked for cancelling: a payment just made is still the athlete's.
   const checkoutSessionIds = await closeOffers(tx, and(
@@ -103,12 +114,15 @@ export async function mergeAthleteBilling(
       AND t.status = 'open' AND t.source = 'staff' AND t.kind = 'subscription')`,
   )!, { status: 'withdrawn', withdrawnBy: actorId });
   const updatedAt = new Date();
-  await tx.update(billingOffers).set({ athleteId: targetId, updatedAt }).where(ofSourceOffers);
+  const offers = await tx.update(billingOffers).set({ athleteId: targetId, updatedAt }).where(ofSourceOffers).returning({ id: billingOffers.id });
 
   const inOrganization = organizationId ? eq(billingSubscriptions.organizationId, organizationId) : undefined;
-  await tx.update(billingSubscriptions).set({ athleteId: targetId, updatedAt }).where(and(eq(billingSubscriptions.athleteId, sourceId), inOrganization));
-  await tx.update(billingSubscriptions).set({ payerUserId: targetId, updatedAt }).where(and(eq(billingSubscriptions.payerUserId, sourceId), inOrganization));
-  return { subscriptionIds: [], checkoutSessionIds };
+  const has = await tx.update(billingSubscriptions).set({ athleteId: targetId, updatedAt }).where(and(eq(billingSubscriptions.athleteId, sourceId), inOrganization)).returning({ id: billingSubscriptions.id });
+  const pays = await tx.update(billingSubscriptions).set({ payerUserId: targetId, updatedAt }).where(and(eq(billingSubscriptions.payerUserId, sourceId), inOrganization)).returning({ id: billingSubscriptions.id });
+  return {
+    stripe: { subscriptionIds: [], checkoutSessionIds },
+    counts: { billingSubscriptionsTransferred: has.length, billingPayerSubscriptionsTransferred: pays.length, billingOffersTransferred: offers.length },
+  };
 }
 
 /**

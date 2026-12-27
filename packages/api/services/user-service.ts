@@ -9,6 +9,7 @@ import type { User, InsertUser } from "@shared/schema";
 import { z } from "zod";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { verifyUserPassword } from "../auth/pending-password";
+import { errorLabel } from "../lib/pg-error";
 import { revokeAfterWrite } from "../lib/session-helpers";
 
 export interface UserFilters {
@@ -233,9 +234,9 @@ export class UserService extends BaseService {
         throw new Error("Cannot delete your own account");
       }
 
-      await this.storage.deleteUser(userId);
+      await this.storage.deleteUser(userId, requestingUserId);
     } catch (error) {
-      console.error("UserService.deleteUser:", error);
+      console.error("UserService.deleteUser:", errorLabel(error));
       throw error;
     }
   }

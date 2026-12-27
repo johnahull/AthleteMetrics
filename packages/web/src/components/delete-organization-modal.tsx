@@ -116,7 +116,8 @@ export default function DeleteOrganizationModal({
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>Cannot Delete</AlertTitle>
               <AlertDescription>
-                This organization has active dependencies. You must remove all users, teams, and measurements before deletion.
+                This organization has active dependencies.
+                {(dependencies.users > 0 || dependencies.teams > 0 || dependencies.measurements > 0) && " You must remove all users, teams, and measurements before deletion."}
                 {dependencies.billing > 0 && (
                   <p className="mt-2">
                     Active subscriptions or open payments: {dependencies.billing}. Cancel them in Stripe first, or families would still be charged.
@@ -124,6 +125,7 @@ export default function DeleteOrganizationModal({
                 )}
                 <div className="mt-2 text-sm">
                   <strong>Suggestion:</strong> Use "Deactivate" instead to preserve data while disabling the organization.
+                  {dependencies.billing > 0 && " Deactivating does not stop the charges."}
                 </div>
               </AlertDescription>
             </Alert>

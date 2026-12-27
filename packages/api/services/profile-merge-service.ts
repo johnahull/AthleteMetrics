@@ -322,7 +322,8 @@ export class ProfileMergeService extends BaseService {
 
       // 0. Subscriptions and offers in EVERY organization (AM-FEAT-039): the source account ends, and a subscription left on
       // it would keep charging out of sight. After the locks, so what a sync or match committed meanwhile is seen.
-      billing = await mergeAthleteBilling(tx, sourceUserId, targetUserId, { actorId });
+      const movedBilling = await mergeAthleteBilling(tx, sourceUserId, targetUserId, { actorId });
+      billing = movedBilling.stripe;
       // Now the full lock, which clearing the sign-in IDs in step 18 needs: a check-in in progress holds the row FOR KEY
       // SHARE and then waits for the booking that step 8d3 locks. Here it finishes first.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, sourceUserId)).for("update");
@@ -763,7 +764,8 @@ export class ProfileMergeService extends BaseService {
           sourceUserId,
           targetUserId,
           organizationId: orgId,
-          summary,
+          // The billing counts only here: the answer goes to an admin who may not know the other organizations
+          summary: { ...summary, ...movedBilling.counts },
           sourceUserFullName: sourceUser.fullName,
           targetUserFullName: targetUser.fullName,
         }),

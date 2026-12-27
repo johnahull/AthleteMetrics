@@ -68,6 +68,7 @@ import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData, lockEvaluationRequests } from './athlete-session-data';
 import { cancelBillingInStripe, deleteAthleteBilling, lockAthleteBilling, NO_STRIPE_BILLING } from './athlete-billing-data';
+import { errorLabel } from '../lib/pg-error';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
@@ -603,7 +604,7 @@ export class CoppaDeletionService extends BaseService {
           statusCode: 409,
         };
       }
-      console.error('[COPPA Deletion] processDeletion failed:', error);
+      console.error('[COPPA Deletion] processDeletion failed:', errorLabel(error));
       return {
         success: false,
         error: 'Failed to process deletion',
