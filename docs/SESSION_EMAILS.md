@@ -4,6 +4,12 @@
 
 Every session email, evaluation request emails included, is sent as `"<organization> via AthleteMetrics" <EMAIL_FROM_ADDRESS>`. The address is the same for every organization, so an organization sets nothing up. The name is cleaned for the mail header (`EmailService.fromHeader`); when nothing is left of it, `EMAIL_FROM_NAME` is used.
 
+## Who is a minor
+
+The same for every session email (`isMinor` in `session-email-service.ts`): the birth date decides. Without one, an athlete is a minor when `users.is_minor` is set or a birth year is on file that does not prove 18, also when a coach set the group "adult". Only when neither says so does the coach's group decide, and without a group the athlete counts as a minor. So the parent gets a copy, the athlete's own copy waits for the night, and only the parent is written to when the athlete is or may be under 13.
+
+This is a rule for emails only. Booking, waivers and check-in follow the birth date or the coach's group (`isAdultOn`).
+
 ## Message to the roster (E10)
 
 From the roster page a coach emails a short text to the families of everyone booked on **one** session: "Message roster", `POST /api/sessions/:id/messages` with `{ messageId, message }`. The answer is `201 { athletes, unreachable: [name] }`.
@@ -12,7 +18,6 @@ From the roster page a coach emails a short text to the families of everyone boo
 - **When:** the session is published and has not ended. 5 messages per session in 24 hours (409 `message_limit`), and 20 requests per coach in 15 minutes.
 - **Who gets it:** athletes with an active booking who are members. Not the families of evaluation requests that are approved but not booked. One email per athlete and recipient, so a parent of two booked athletes gets two.
 - **Parent first:** a minor's own copy goes out only after the provider accepted the parent's copy. When the parent has no verified address, or that copy is given up, the minor gets nothing. This is stricter than E7, which the other emails follow.
-- **Who is a minor:** without a birth date, `users.is_minor` or a birth year that does not prove 18 wins over the group "adult" that a coach set. The other session emails follow the coach's group.
 - **Proof of the parent address:** only a parent's. The consent for this athlete, an evaluation request that a parent made for this athlete, or an account with that address that can be the parent's. Not the athlete's own account, not the account of a sibling or teammate who is or may be a minor, and never an account that is itself the child of a parent link, active or ended:
   - With a birth date, the account must be an adult's. Without one, `users.is_minor` rules it out, and a birth year must prove 18.
   - With neither date nor year, it counts when an active link makes it a parent of this athlete, or when nothing shows an athlete (no athlete role, no parent email on file). Parent accounts have no birth date.

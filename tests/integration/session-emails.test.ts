@@ -255,6 +255,27 @@ describe('who gets it (E2, E5)', () => {
     }
     expect(to(await deliver())).toEqual(['byyear@example.com', 'grown@example.com', PARENT, PARENT]);
   });
+
+  it.each<[string, object, string[]]>([
+    ['birth year', { birthYear: 2012 }, ['grouped@example.com']],
+    ['minor flag', { birthYear: 1995, isMinor: true }, ['grouped@example.com']],
+    ['birth year that does not prove 13', { birthYear: 2015, coppaStatus: 'consented' }, []],
+  ])('the group adult set by a coach does not make a known minor an adult: %s', async (_name, known, own) => {
+    const athlete = await mkAthlete('grouped', { birthDate: null, ...known });
+    await db.insert(sessionAthleteSettings).values({ organizationId: org, athleteId: athlete.id, coachSetGroup: 'adult' });
+    const session = await mkSession({ levels: ['adult'], sessionDate: '2027-01-06' });
+    vi.setSystemTime(new Date(NIGHT));
+    await add(session, athlete);
+    expect(to(await deliver())).toEqual([PARENT]);
+    vi.setSystemTime(new Date(SEVEN));
+    expect(to(await deliver())).toEqual(own);
+    vi.setSystemTime(new Date('2027-01-05T15:00:00Z')); // 9:00 the day before
+    await db.update(trainingSessions).set({ updatedAt: new Date(NIGHT) }).where(eq(trainingSessions.id, session.id));
+    await queueReminderEmails();
+    expect(to(await deliver())).toEqual([...own, PARENT]);
+    await cancel(session);
+    expect(to(await deliver())).toEqual([...own, PARENT]);
+  });
 });
 
 describe('only verified addresses', () => {
@@ -1120,9 +1141,6 @@ describe('a message from the coach (E10)', () => {
     expect(more).toEqual([]);
     expect(copy).toMatchObject({ to: 'grouped@example.com', replyTo: undefined });
     expect(copy.text).toMatch(/ask a parent/i);
-    // The other emails keep the coach's answer
-    await cancel(session);
-    expect(to(await deliver())).toEqual(['grouped@example.com']);
   });
 
   it('is dropped when Sessions was switched off since', async () => {

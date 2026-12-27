@@ -103,17 +103,17 @@ const athletesOf = (executor: Transaction | typeof db, organizationId: string, i
   .where(inArray(users.id, ids)).orderBy(users.id);
 type Athlete = Awaited<ReturnType<typeof athletesOf>>[number];
 
-/** For a coach's message (E10), a birth year or the minor flag also wins over the group the coach set */
-const isMinor = (athlete: Athlete, timeZone: string, kind: string) => !isAdultOn(athlete, todayIn(timeZone))
-  || (kind === "message" && !athlete.birthDate && (athlete.isMinor || (athlete.birthYear !== null && !birthYearProvesAge(athlete.birthYear, 18))));
+/** Stricter than the booking rules: a birth year or the minor flag also wins over the group the coach set */
+const isMinor = (athlete: Athlete, timeZone: string) => !isAdultOn(athlete, todayIn(timeZone))
+  || (!athlete.birthDate && (athlete.isMinor || (athlete.birthYear !== null && !birthYearProvesAge(athlete.birthYear, 18))));
 
 /** The addresses that can receive mail. Only a verified one gets any: that is checked when the email is sent. */
 const deliverable = (emails: Array<string | null> | null) => (emails ?? []).map((e) => e?.trim() ?? "").filter((e) => !isPlaceholderEmail(e));
 
 /** An adult; a minor and the parent (E2); or the parent only when the athlete is or may be under 13 (E5), consent was revoked, or both have the same address */
-function familyAddresses(athlete: Athlete, timeZone: string, kind: string): Array<{ to: Recipient; emails: string[] }> {
+function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipient; emails: string[] }> {
   const own = deliverable(athlete.emails);
-  if (!isMinor(athlete, timeZone, kind)) return own.length > 0 ? [{ to: "athlete", emails: own }] : [];
+  if (!isMinor(athlete, timeZone)) return own.length > 0 ? [{ to: "athlete", emails: own }] : [];
   const parent = deliverable([athlete.parentEmail]);
   const mayBeUnder13 = athlete.birthDate ? isUnder13OrUnknownDob(athlete.birthDate) : !birthYearProvesAge(athlete.birthYear, COPPA_AGE_THRESHOLD);
   const others = mayBeUnder13 || athlete.coppaStatus === "consent_revoked" ? [] : own.filter((email) => email.toLowerCase() !== parent[0]?.toLowerCase());
@@ -126,8 +126,8 @@ export async function reachableByMessage(tx: Transaction, organizationId: string
   const reachable = new Set<string>();
   if (!settings?.timeZone) return reachable;
   for (const athlete of await athletesOf(tx, organizationId, athleteIds)) {
-    const first = isMinor(athlete, settings.timeZone, "message") ? "parent" : "athlete";
-    const emails = familyAddresses(athlete, settings.timeZone, "message").find((a) => a.to === first)?.emails;
+    const first = isMinor(athlete, settings.timeZone) ? "parent" : "athlete";
+    const emails = familyAddresses(athlete, settings.timeZone).find((a) => a.to === first)?.emails;
     if (emails && await firstVerifiedAddress(emails, first === "parent" ? { parentOf: athlete.id, notByAthlete: true } : { userId: athlete.id }, tx)) reachable.add(athlete.id);
   }
   return reachable;
@@ -164,10 +164,10 @@ export async function queueFamilyEmails<B extends BookingRef>(
   const rows = athletes.flatMap((athlete) => {
     const own = bookings.filter((b) => b.athleteId === athlete.id).sort((a, b) => a.id.localeCompare(b.id));
     const urgent = own.some(isUrgent);
-    return familyAddresses(athlete, timeZone, kind).map(({ to, emails: [email] }) => ({
+    return familyAddresses(athlete, timeZone).map(({ to, emails: [email] }) => ({
       organizationId, athleteId: athlete.id, sessionId: own.length === 1 ? own[0].sessionId : null, recipientEmail: email, kind,
       payload: { to, bookingIds: own.map((b) => b.id), urgent, earlier, note, senderId } satisfies Payload,
-      sendAt: to === "athlete" && !urgent && isMinor(athlete, timeZone, kind) ? afterNight(now, timeZone) : now,
+      sendAt: to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(now, timeZone) : now,
       dedupeKey: [kind, own[0].id, version, to].join(":"),
       createdAt: now,
     }));
@@ -353,7 +353,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         subject: `Message about ${nameAndDate}`,
         lines: [
           `${senderName} sent a message to everyone booked on this session:`, ...list,
-          to === "athlete" && isMinor(athlete, timeZone, mail.kind) ? "Do not reply to this email. To answer, ask a parent to reply to their copy." : `Reply to this email to answer ${senderName}.`,
+          to === "athlete" && isMinor(athlete, timeZone) ? "Do not reply to this email. To answer, ask a parent to reply to their copy." : `Reply to this email to answer ${senderName}.`,
           // Last and with a label, so the coach's words do not look like ours
           "From the coach:", ...note!.split(/\s*[\r\n]+\s*/), footer,
         ],
@@ -411,10 +411,10 @@ async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
 
   // The address may have been corrected, the athlete may have turned 18, the coach may have left
   const coach = to === "coach" ? (await coachAddresses(db, mail.organizationId)).find((c) => c.emails.includes(mail.recipientEmail)) : undefined;
-  const emails = to === "coach" ? coach?.emails : familyAddresses(athlete, timeZone, mail.kind).find((a) => a.to === to)?.emails;
+  const emails = to === "coach" ? coach?.emails : familyAddresses(athlete, timeZone).find((a) => a.to === to)?.emails;
   if (!emails) return dropped("Not an address for this athlete any more");
   // Also a second try, or one that a stopped server left until the night
-  const minorsCopy = to === "athlete" && isMinor(athlete, timeZone, mail.kind);
+  const minorsCopy = to === "athlete" && isMinor(athlete, timeZone);
   const heldUntil = (sendAt: Date) => ({ attempts: mail.attempts - 1, sendAt, gaveUpAt: null, lastError: null });
   const sendAt = minorsCopy && !urgent ? afterNight(new Date(), timeZone) : new Date();
   if (sendAt > new Date()) return heldUntil(sendAt);
