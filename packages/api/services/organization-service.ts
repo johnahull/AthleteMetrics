@@ -649,7 +649,7 @@ export class OrganizationService extends BaseService {
 
   /**
    * Delete organization permanently (site admin only)
-   * Only allowed if organization has no users, teams, or measurements
+   * Only allowed if organization has no users, teams, measurements, live subscriptions or open payments
    */
   async deleteOrganization(
     organizationId: string,
@@ -719,7 +719,7 @@ export class OrganizationService extends BaseService {
     organizationId: string,
     requestingUserId: string,
     context: { ipAddress?: string; userAgent?: string } = {}
-  ): Promise<{ users: number; teams: number; measurements: number }> {
+  ): Promise<{ users: number; teams: number; measurements: number; billing: number }> {
     try {
       // Verify permissions
       if (!(await this.isSiteAdmin(requestingUserId))) {
@@ -748,7 +748,8 @@ export class OrganizationService extends BaseService {
           counts: {
             users: Number(counts.users),
             teams: Number(counts.teams),
-            measurements: Number(counts.measurements)
+            measurements: Number(counts.measurements),
+            billing: Number(counts.billing)
           }
         }),
         ipAddress: context.ipAddress || null,

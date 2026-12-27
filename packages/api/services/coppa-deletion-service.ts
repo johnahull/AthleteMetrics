@@ -5,6 +5,8 @@
  * parents may request deletion of their child's data at any time.
  *
  * Cascade delete order (respects FK constraints and data integrity):
+ * 0.  Billing: subscriptions stay without the athlete and are cancelled in Stripe after the commit; offers are deleted,
+ *     or kept without the athlete while a Checkout page may still be paid; EVERY organization; see athlete-billing-data.ts
  * 1.  Measurements for athlete
  * 2.  Wellness responses
  * 2b. Push subscriptions (endpoint URL, user agent — PII)
@@ -65,6 +67,7 @@ import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData } from './athlete-session-data';
+import { cancelBillingInStripe, deleteAthleteBilling, lockAthleteBilling, NO_STRIPE_BILLING } from './athlete-billing-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
@@ -251,7 +254,11 @@ export class CoppaDeletionService extends BaseService {
       // Run the entire cascade in a single transaction so partial deletes
       // are impossible. If any step fails, the whole thing rolls back.
       let imageKeys: string[] = [];
+      let billing = NO_STRIPE_BILLING;
       await db.transaction(async (tx) => {
+        // Before every other lock: a payment sync takes these before the user row
+        await lockAthleteBilling(tx, [athleteUserId]);
+
         // STEP 0: Mark as 'processing' BEFORE cascade deletes anything.
         // Use WHERE status='pending' as an optimistic lock — if two concurrent
         // callers both pass the pre-transaction status check, only the first
@@ -271,7 +278,18 @@ export class CoppaDeletionService extends BaseService {
         }
 
         // Lock the athlete's user row so coach-notes writes (which take FOR SHARE on it) either finish before this
-        // transaction clears them or wait and then see the athlete deleted
+        // transaction clears them or wait and then see the athlete deleted. Not FOR UPDATE: that blocks the foreign key check
+        // of a payment sync that is saving a subscription, which can deadlock (see storage.deleteUser).
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, athleteUserId)).for('no key update');
+
+        // STEP 0b: Take the athlete out of subscriptions and offers (AM-FEAT-039). After the lock on the user row, so a
+        // subscription matched meanwhile is seen.
+        const deletedBilling = await deleteAthleteBilling(tx, athleteUserId);
+        billing = deletedBilling.stripe;
+        deletedCategories.push(...deletedBilling.categories);
+
+        // Now FOR UPDATE: a check-in or a booking in progress holds the row FOR KEY SHARE, which the lock above lets through.
+        // It finishes first, so the steps below delete what it wrote. A payment sync has finished: it held the billing rows.
         await tx.select({ id: users.id }).from(users).where(eq(users.id, athleteUserId)).for('update');
 
         // STEP 1: Delete measurements
@@ -558,6 +576,9 @@ export class CoppaDeletionService extends BaseService {
       // STEP 11b: Delete the kinogram images of the deleted form reviews from the bucket (never fails the deletion;
       // a failure is logged and the orphan sweep removes the object later)
       await deleteObjects(imageKeys);
+
+      // STEP 11c: Cancel in Stripe (never fails the deletion; the daily job retries)
+      await cancelBillingInStripe(billing);
 
       // STEP 12: Send completion notification email (outside transaction —
       // email failures should not roll back the deletion or report failure)

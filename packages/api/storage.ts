@@ -1,6 +1,6 @@
 import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import {
-  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox,
+  organizations, teams, users, measurements, userOrganizations, userTeams, invitations, auditLogs, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, athleteProfiles, athleteNotes, athleteFormReviews, athleteSafetyInfo, sessionEmailOutbox, billingOffers,
   siteMetrics, organizationMetrics,
   siteBenchmarks, customBenchmarks, organizationBenchmarks,
   siteSettings, reports,
@@ -38,6 +38,7 @@ import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { cancelBillingInStripe, countOpenBilling, deleteAthleteBilling, lockAthleteBilling, NO_STRIPE_BILLING } from "./services/athlete-billing-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -190,7 +191,7 @@ export interface IStorage {
   deleteOrganization(id: string): Promise<void>;
   deactivateOrganization(id: string): Promise<void>;
   reactivateOrganization(id: string): Promise<void>;
-  getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number }>;
+  getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number; billing: number }>;
   getOrganizationUsers(organizationId: string): Promise<(UserOrganization & { user: User })[]>;
   getOrganizationProfile(organizationId: string): Promise<Organization & {
     coaches: Array<{ user: User, role: string }>,
@@ -889,15 +890,18 @@ export class DatabaseStorage implements IStorage {
    *   - cancelledBy already handled (set to NULL)
    */
   async deleteUser(id: string): Promise<void> {
+    let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
-      // Lock the user first. A safety save, booking or waiver in progress holds this row (lockAthlete in
+      await lockAthleteBilling(tx, [id]); // first: a payment sync locks these before the user row
+      // Then lock the user. A safety save, booking or waiver in progress holds this row (lockAthlete in
       // session-athlete-service.ts), so it commits before anything here is touched (no deadlock), and later ones find the
       // user deleted. READ COMMITTED on purpose: every statement below then sees what committed during the wait, where
       // SERIALIZABLE would miss it or fail. Not FOR UPDATE: that also blocks foreign key checks, which can deadlock.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
+      billing = (await deleteAthleteBilling(tx, id)).stripe;
 
-      // They hold an injury answer. First, while the records that prove the address exist.
+      // They hold an injury answer. Early, while the records that prove the address exist.
       await deleteEvaluationRequests(tx, id);
 
       // Revoke all active sessions for security (explicit revocation)
@@ -973,6 +977,7 @@ export class DatabaseStorage implements IStorage {
         })
         .where(eq(users.id, id));
     });
+    await cancelBillingInStripe(billing);
   }
 
   /**
@@ -997,13 +1002,16 @@ export class DatabaseStorage implements IStorage {
    */
   async hardDeleteUser(id: string): Promise<void> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
+    let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     await db.transaction(async (tx: any) => {
-      // Set SERIALIZABLE isolation level to prevent race conditions
-      await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
+      // The locks and READ COMMITTED: see deleteUser. The evaluation requests before the user row, as when a coach answers
+      // one (evaluation-approval-service.ts), and while the records that prove the address exist.
+      await lockAthleteBilling(tx, [id]);
+      await deleteEvaluationRequests(tx, id);
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
+      billing = (await deleteAthleteBilling(tx, id)).stripe;
 
       const { sessions } = await import('@shared/schema');
-
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
@@ -1039,6 +1047,7 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(users).where(eq(users.id, id));
     });
     await deleteObjects(imageKeys);
+    await cancelBillingInStripe(billing);
   }
 
   // Users in no organization (parents included, flagged), for site admins to assign
@@ -1372,7 +1381,10 @@ export class DatabaseStorage implements IStorage {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use transaction with row-level locking to prevent race conditions
     await db.transaction(async (tx: any) => {
-      // 1. Lock the organization row to prevent concurrent modifications
+      // 1. Lock the offers, then the organization row, to prevent concurrent modifications. The offers first: a "Pay" in
+      // progress holds one while it stores its Checkout page, which the count below must see.
+      // Accepted: an offer created after this lock, whose "Pay" is not committed yet at the count, is not counted.
+      await tx.select({ id: billingOffers.id }).from(billingOffers).where(eq(billingOffers.organizationId, id)).orderBy(billingOffers.id).for('update');
       const org = await tx.select()
         .from(organizations)
         .where(eq(organizations.id, id))
@@ -1399,11 +1411,15 @@ export class DatabaseStorage implements IStorage {
         .where(eq(userOrganizations.organizationId, id));
       const measurementsCount = Number(measurementsResult[0]?.count || 0);
 
-      if (usersCount > 0 || teamsCount > 0 || measurementsCount > 0) {
+      // Deleting the rows would leave Stripe charging with nothing here to show it
+      const billingCount = await countOpenBilling(tx, id);
+
+      if (usersCount > 0 || teamsCount > 0 || measurementsCount > 0 || billingCount > 0) {
         const errors = [];
         if (usersCount > 0) errors.push(`${usersCount} users`);
         if (teamsCount > 0) errors.push(`${teamsCount} teams`);
         if (measurementsCount > 0) errors.push(`${measurementsCount} measurements`);
+        if (billingCount > 0) errors.push(`${billingCount} active subscriptions or open payments`);
         throw new Error(`Cannot delete organization with active dependencies: ${errors.join(', ')}`);
       }
 
@@ -1427,7 +1443,7 @@ export class DatabaseStorage implements IStorage {
       .where(eq(organizations.id, id));
   }
 
-  async getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number }> {
+  async getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number; billing: number }> {
     // Execute all counts in a single transaction to prevent race conditions
     // This ensures atomic snapshot of dependency counts
     return await db.transaction(async (tx) => {
@@ -1454,6 +1470,7 @@ export class DatabaseStorage implements IStorage {
         users: usersCount,
         teams: teamsCount,
         measurements: measurementsCount,
+        billing: await countOpenBilling(tx, id),
       };
     });
   }
@@ -3928,15 +3945,18 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAthlete(id: string, mayDelete?: (tx: any) => Promise<boolean>): Promise<boolean> {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
+    let billing = NO_STRIPE_BILLING; // cancelled in Stripe after the commit
     // Use a transaction to ensure all deletions happen atomically
     const deleted = await db.transaction(async (tx: any) => {
+      await lockAthleteBilling(tx, [id]); // the locks: see deleteUser
       if (mayDelete && !(await mayDelete(tx))) return false;
+      await deleteEvaluationRequests(tx, id); // before the user row, see hardDeleteUser
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
+      billing = (await deleteAthleteBilling(tx, id)).stripe;
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
-
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
@@ -3995,6 +4015,7 @@ export class DatabaseStorage implements IStorage {
       return true;
     });
     await deleteObjects(imageKeys);
+    await cancelBillingInStripe(billing);
     return deleted;
   }
 

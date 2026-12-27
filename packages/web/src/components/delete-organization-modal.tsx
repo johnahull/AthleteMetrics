@@ -39,7 +39,7 @@ export default function DeleteOrganizationModal({
   }, [isOpen, organization.id]);
 
   // Fetch dependency counts when modal opens using centralized API client
-  const { data: dependencies, isError: isDependenciesError, error: dependenciesError } = useQuery<{ users: number; teams: number; measurements: number }>({
+  const { data: dependencies, isError: isDependenciesError, error: dependenciesError } = useQuery<{ users: number; teams: number; measurements: number; billing: number }>({
     ...queries.organizationDependencies(organization.id),
     enabled: isOpen && !!organization.id,
   });
@@ -53,7 +53,7 @@ export default function DeleteOrganizationModal({
     }
   };
 
-  const hasDependencies = dependencies && (dependencies.users > 0 || dependencies.teams > 0 || dependencies.measurements > 0);
+  const hasDependencies = dependencies && (dependencies.users > 0 || dependencies.teams > 0 || dependencies.measurements > 0 || dependencies.billing > 0);
   // Frontend validation: case-insensitive match for UX
   // Note: Backend uses constant-time comparison for security - this is just for user feedback
   const confirmationMatches = confirmationName.trim().toLowerCase() === organization.name.trim().toLowerCase();
@@ -117,6 +117,11 @@ export default function DeleteOrganizationModal({
               <AlertTitle>Cannot Delete</AlertTitle>
               <AlertDescription>
                 This organization has active dependencies. You must remove all users, teams, and measurements before deletion.
+                {dependencies.billing > 0 && (
+                  <p className="mt-2">
+                    Active subscriptions or open payments: {dependencies.billing}. Cancel them in Stripe first, or families would still be charged.
+                  </p>
+                )}
                 <div className="mt-2 text-sm">
                   <strong>Suggestion:</strong> Use "Deactivate" instead to preserve data while disabling the organization.
                 </div>

@@ -8,6 +8,8 @@
  * - Every reference to a person or an offer is ON DELETE SET NULL, not CASCADE: a deleted athlete must not hide a
  *   subscription that still charges. They are single-column keys, because SET NULL on a composite key would also clear
  *   organization_id, so the code checks that an athlete and an offer are of this organization.
+ * - Two deletion paths only soft-delete the user, so SET NULL does not fire: services/athlete-billing-data.ts clears and
+ *   exports the rows of an athlete. A new table with an athlete_id must be added there.
  */
 
 import { sql, type AnyColumn } from "drizzle-orm";

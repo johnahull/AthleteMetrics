@@ -32,6 +32,7 @@ import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/re
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
+import { exportAthleteBilling, type AthleteBillingExport } from './athlete-billing-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
 
@@ -163,6 +164,8 @@ export interface ExportBundle {
   }>;
   /** Session bookings, attendance, programs, pause, emergency contact and waivers, every organization (AM-FEAT-038) */
   sessionData: AthleteSessionExport;
+  /** Plans and offers for this athlete, with the terms that were accepted, every organization (AM-FEAT-039) */
+  billing: AthleteBillingExport;
   /** Requests to join an organization (also those still waiting on parental consent) */
   membershipRequests: Array<{
     id: string;
@@ -397,6 +400,7 @@ export class CoppaExportService extends BaseService {
    * - Report snapshots (metadata, not full PDF/data blobs)
    * - Eval reports (full config including the frozen model)
    * - Session and program data (AM-FEAT-038)
+   * - Subscriptions and offers (AM-FEAT-039)
    * - Requests to join an organization
    */
   private async buildExportBundle(athleteUserId: string): Promise<ExportBundle> {
@@ -575,6 +579,7 @@ export class CoppaExportService extends BaseService {
       athleteNotes: athleteNoteRows,
       formReviews: formReviewRows.map((r) => ({ ...r, imageFile: r.hasImage ? `form-review-${r.id}.jpg` : null })),
       sessionData: await exportAthleteSessionData(athleteUserId),
+      billing: await exportAthleteBilling(athleteUserId),
       membershipRequests: membershipRequestRows,
     };
   }

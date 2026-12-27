@@ -34,6 +34,7 @@ describe('DeleteOrganizationModal', () => {
     users: 0,
     teams: 0,
     measurements: 0,
+    billing: 0,
   };
 
   const renderWithQueryClient = (component: React.ReactElement) => {
@@ -176,6 +177,23 @@ describe('DeleteOrganizationModal', () => {
       expect(screen.getByText(/Cannot Delete/i)).toBeInTheDocument();
       expect(screen.getByText(/active dependencies/i)).toBeInTheDocument();
       expect(screen.getByText(/Deactivate.*instead/i)).toBeInTheDocument();
+    });
+
+    it('should refuse and say why when only subscriptions or payments are left', () => {
+      mockUseQuery.mockReturnValue({ data: { users: 0, teams: 0, measurements: 0, billing: 2 }, isError: false, error: null });
+      renderWithQueryClient(<DeleteOrganizationModal organization={mockOrganization} isOpen={true} onClose={vi.fn()} onConfirm={vi.fn()} />);
+
+      expect(screen.getByText(/Active subscriptions or open payments: 2\. Cancel them in Stripe first/)).toBeInTheDocument();
+      expect(screen.queryByTestId('delete-org-confirmation-input')).not.toBeInTheDocument();
+      expect(screen.getByTestId('confirm-delete-org-button')).toBeDisabled();
+    });
+
+    it('should say nothing about subscriptions when there are none', () => {
+      mockUseQuery.mockReturnValue({ data: { users: 1, teams: 0, measurements: 0, billing: 0 }, isError: false, error: null });
+      renderWithQueryClient(<DeleteOrganizationModal organization={mockOrganization} isOpen={true} onClose={vi.fn()} onConfirm={vi.fn()} />);
+
+      expect(screen.getByText(/Cannot Delete/i)).toBeInTheDocument();
+      expect(screen.queryByText(/subscriptions/i)).not.toBeInTheDocument();
     });
 
     it('should not show confirmation input when dependencies exist', () => {
