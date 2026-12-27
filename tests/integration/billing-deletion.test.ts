@@ -10,12 +10,12 @@ process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import crypto from 'crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
   billingCustomers, billingOffers, billingSubscriptions, dataDeletionRequests, evaluationRequests, parentalConsents, sessionBookings, sessionHistory, trainingSessions, users,
 } from '@shared/schema';
+import { insertOffer, insertSubscription, NOW, offer, someoneWaits, sub, uid } from '../helpers/billing-fixtures';
 import { sessionFixtures } from '../helpers/session-fixtures';
 
 const cancelInStripe = vi.hoisted(() => vi.fn());
@@ -32,24 +32,13 @@ import { completeRequest } from '../../packages/api/services/evaluation-approval
 import { closeOffers, lockAthleteBilling, lockStripeObjects } from '../../packages/api/services/athlete-billing-data';
 
 const fx = sessionFixtures('bdel_', () => { throw new Error('no app in this file'); });
-const uid = () => crypto.randomBytes(6).toString('hex');
-const NOW = new Date('2027-01-05T12:00:00Z');
 const TERMS = { plan: 'Plan', agreementVersion: '2027-01-01' };
 let org: string;
 let otherOrg: string;
 let admin: any;
 
-const mkSub = async (athleteId: string | null, over: Partial<typeof billingSubscriptions.$inferInsert> = {}) =>
-  (await db.insert(billingSubscriptions).values({
-    organizationId: org, athleteId, stripeSubscriptionId: `sub_${uid()}`, stripeCustomerId: 'cus_1', stripePriceId: 'price_1', stripeProductId: 'prod_1', planName: 'Plan',
-    unitAmount: 100, currency: 'usd', interval: 'month', intervalCount: 1, status: 'active', startedAt: NOW, source: 'checkout', syncedAt: NOW, acceptedTerms: TERMS, ...over,
-  }).returning())[0];
-const mkOffer = async (athleteId: string, over: Partial<typeof billingOffers.$inferInsert> = {}) =>
-  (await db.insert(billingOffers).values({
-    organizationId: org, kind: 'subscription', source: 'staff', athleteId, stripePriceId: 'price_1', expiresAt: NOW, recipientEmail: 'parent@example.com', acceptedTerms: TERMS, createdBy: admin.id, ...over,
-  }).returning())[0];
-const sub = async (id: string) => (await db.select().from(billingSubscriptions).where(eq(billingSubscriptions.id, id)))[0];
-const offer = async (id: string) => (await db.select().from(billingOffers).where(eq(billingOffers.id, id)))[0];
+const mkSub = (athleteId: string | null, over: Partial<typeof billingSubscriptions.$inferInsert> = {}) => insertSubscription({ organizationId: org, athleteId, acceptedTerms: TERMS, ...over });
+const mkOffer = (athleteId: string, over: Partial<typeof billingOffers.$inferInsert> = {}) => insertOffer({ organizationId: org, athleteId, acceptedTerms: TERMS, createdBy: admin.id, ...over });
 
 const PATHS: Array<[string, (id: string) => Promise<unknown>]> = [
   ['deleteUser', (id) => storage.deleteUser(id)],
@@ -61,12 +50,6 @@ const PATHS: Array<[string, (id: string) => Promise<unknown>]> = [
     if (!result.success) throw new Error(result.error);
   }],
 ];
-
-/** Until a transaction of this database waits for a lock, or n of them */
-const someoneWaits = (n = 1) => vi.waitFor(async () => {
-  const waiting = await db.execute(sql`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
-  expect(waiting.length).toBeGreaterThanOrEqual(n);
-}, { timeout: 5000, interval: 20 });
 
 const mkSession = async () =>
   (await db.insert(trainingSessions).values({
@@ -310,22 +293,26 @@ describe.each(PATHS.filter(([name]) => name !== 'deleteUser'))('%s between its t
   });
 });
 
-describe.each(PATHS.filter(([name]) => name === 'deleteAthlete' || name === 'hardDeleteUser'))('%s and an evaluation request', (_name, remove) => {
-  it('waits for a coach who is answering it before it locks the user row, so the two cannot deadlock', async () => {
-    const athlete = await fx.mkUser('e', { [org]: 'athlete' });
+describe.each(PATHS)('%s and an evaluation request', (_name, remove) => {
+  // One from before the account names no athlete and is found by its proven address
+  it.each([['names the athlete', 'athlete'], ['names nobody', null]])('waits for a coach who answers one that %s, and for a cancelled session, before it locks more, so they cannot deadlock', async (_case, names) => {
+    const email = `bdel_${uid()}@example.com`;
+    const athlete = await fx.mkUser('e', { [org]: 'athlete' }, { emails: [email], oauthEmail: email, oauthEmailVerified: true, birthDate: '2016-03-01' });
+    const session = await mkSession();
     const [asked] = await db.insert(evaluationRequests).values({
-      organizationId: org, sessionId: (await mkSession()).id, athleteId: athlete.id, status: 'awaiting_consent', confirmedAt: NOW, holdUntil: NOW, parentFirstName: 'Pat', parentLastName: 'Lee',
-      contactEmail: `bdel_${uid()}@example.com`, contactPhone: '555-0100', athleteFirstName: 'Test', athleteLastName: 'Kid', birthDate: '2016-03-01', sport: 'Soccer', injuryAnswer: 'yes',
+      organizationId: org, sessionId: session.id, athleteId: names && athlete.id, status: names ? 'awaiting_consent' : 'awaiting_payment', confirmedAt: NOW, holdUntil: NOW, parentFirstName: 'Pat', parentLastName: 'Lee',
+      contactEmail: email, contactPhone: '555-0100', athleteFirstName: athlete.firstName, athleteLastName: 'Kid', birthDate: '2016-03-01', sport: 'Soccer', injuryAnswer: 'yes',
       confirmTokenHash: `HASH-${uid()}`,
     } as any).returning();
     let done!: Promise<unknown>;
     await db.transaction(async (tx) => {
-      // As bookRequest does: the request, then the athlete
-      await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(eq(evaluationRequests.id, asked.id)).for('update');
+      // The session, then the request, then the athlete, as everywhere. noWait fails at once if the deletion holds the row.
+      await tx.select({ id: trainingSessions.id }).from(trainingSessions).where(eq(trainingSessions.id, session.id)).for('no key update');
       done = remove(athlete.id);
       done.catch(() => {}); // awaited below
       await someoneWaits();
-      await tx.select({ id: users.id }).from(users).where(eq(users.id, athlete.id)).for('no key update', { noWait: true }); // fails at once if the deletion holds it
+      await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(eq(evaluationRequests.id, asked.id)).for('update', { noWait: true });
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, athlete.id)).for('no key update', { noWait: true });
     });
     await done;
     expect(await db.select().from(evaluationRequests).where(eq(evaluationRequests.id, asked.id))).toEqual([]);

@@ -23,8 +23,8 @@
  *   DATABASE_URL="..." npx tsx scripts/merge-duplicate-users.ts --verbose
  */
 
-import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
+import { closeDatabase, db } from '../packages/api/db';
+import { cancelBillingInStripe, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from '../packages/api/services/athlete-billing-data';
 import {
   users,
   userOrganizations,
@@ -45,16 +45,6 @@ const DRY_RUN = process.argv.includes('--dry-run');
 const VERBOSE = process.argv.includes('--verbose');
 const EMAIL_INDEX = process.argv.indexOf('--email');
 const EMAIL_FILTER = EMAIL_INDEX !== -1 ? process.argv[EMAIL_INDEX + 1] : null;
-
-const DATABASE_URL = process.env.DATABASE_URL;
-
-if (!DATABASE_URL) {
-  console.error('❌ DATABASE_URL environment variable is required');
-  process.exit(1);
-}
-
-const client = postgres(DATABASE_URL);
-const db = drizzle(client);
 
 interface UserInfo {
   id: string;
@@ -215,8 +205,16 @@ async function mergeUsers(
     log(`  📦 Merging ${secondaryId} -> ${primaryId}`, true);
 
     try {
+      let billing = NO_STRIPE_BILLING; // Checkout pages of closed offers, expired in Stripe after the commit
       // Wrap all merge operations in a transaction for data consistency
       const result = await db.transaction(async (tx) => {
+        // 0. Subscriptions and offers (AM-FEAT-039), with the locks of ProfileMergeService.mergeProfiles
+        await lockAthleteBilling(tx, [secondaryId, primaryId]);
+        const locked = await tx.select({ deletedAt: users.deletedAt }).from(users).where(inArray(users.id, [secondaryId, primaryId])).orderBy(users.id).for('no key update');
+        // The list of duplicates is from before the first merge: someone with two addresses may be merged away by now
+        if (locked.length !== 2 || locked.some((user) => user.deletedAt)) throw new Error('One of the two users was already merged or deleted. Run the script again.');
+        billing = await mergeAthleteBilling(tx, secondaryId, primaryId);
+
         let measurementsCount = 0;
         let orgsCount = 0;
         let teamsCount = 0;
@@ -372,6 +370,8 @@ async function mergeUsers(
         return { measurementsCount, orgsCount, teamsCount };
       });
 
+      await cancelBillingInStripe(billing);
+
       // Update stats after successful transaction
       stats.measurementsTransferred += result.measurementsCount;
       stats.orgsTransferred += result.orgsCount;
@@ -430,7 +430,6 @@ async function main(): Promise<void> {
 
     if (duplicateGroups.length === 0) {
       console.log('\n✅ No duplicate emails found!');
-      await client.end();
       return;
     }
 
@@ -476,7 +475,7 @@ async function main(): Promise<void> {
     console.error('\n❌ Fatal error:', error);
     process.exit(1);
   } finally {
-    await client.end();
+    await closeDatabase();
   }
 }
 

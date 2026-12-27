@@ -84,8 +84,36 @@ export async function deleteAthleteBilling(tx: Tx, athleteId: string): Promise<{
 }
 
 /**
- * Cancels the subscriptions and expires the Checkout pages, after the deletion has committed. Must never throw: the
- * deletion stands, and the daily job retries what is marked.
+ * Moves what the source has and what they pay to the target, in EVERY organization unless one is given. All offers move,
+ * closed ones too: a late payment would otherwise land on the account that is gone. Where both have an open plan offer
+ * the target's stays and the source's is closed. Call it after lockAthleteBilling and the lock on both user rows, like
+ * deleteAthleteBilling, and in the same order: the offers first.
+ * Code that creates an offer or matches a subscription must, after the Stripe and offer locks and before writing the row,
+ * lock the athlete and the payer FOR SHARE, and refuse a deleted one. The foreign key alone does not wait for a merge, and
+ * the new row would stay on the source.
+ */
+export async function mergeAthleteBilling(
+  tx: Tx, sourceId: string, targetId: string, { organizationId, actorId }: { organizationId?: string; actorId?: string } = {},
+): Promise<StripeBillingIds> {
+  const ofSourceOffers = and(eq(billingOffers.athleteId, sourceId), organizationId ? eq(billingOffers.organizationId, organizationId) : undefined)!;
+  // The conditions of billing_offers_one_open_plan_uniq. Not marked for cancelling: a payment just made is still the athlete's.
+  const checkoutSessionIds = await closeOffers(tx, and(
+    ofSourceOffers, eq(billingOffers.status, 'open'), eq(billingOffers.source, 'staff'), eq(billingOffers.kind, 'subscription'),
+    sql`EXISTS (SELECT 1 FROM ${billingOffers} t WHERE t.athlete_id = ${targetId} AND t.organization_id = ${billingOffers.organizationId}
+      AND t.status = 'open' AND t.source = 'staff' AND t.kind = 'subscription')`,
+  )!, { status: 'withdrawn', withdrawnBy: actorId });
+  const updatedAt = new Date();
+  await tx.update(billingOffers).set({ athleteId: targetId, updatedAt }).where(ofSourceOffers);
+
+  const inOrganization = organizationId ? eq(billingSubscriptions.organizationId, organizationId) : undefined;
+  await tx.update(billingSubscriptions).set({ athleteId: targetId, updatedAt }).where(and(eq(billingSubscriptions.athleteId, sourceId), inOrganization));
+  await tx.update(billingSubscriptions).set({ payerUserId: targetId, updatedAt }).where(and(eq(billingSubscriptions.payerUserId, sourceId), inOrganization));
+  return { subscriptionIds: [], checkoutSessionIds };
+}
+
+/**
+ * Cancels the subscriptions and expires the Checkout pages, after the deletion or merge has committed. Must never throw:
+ * what committed stands, and the daily job retries.
  * shortcut: does nothing until the Stripe client exists (AM-FEAT-039 PR 2.1); no billing rows can exist before it.
  */
 export async function cancelBillingInStripe(_ids: StripeBillingIds): Promise<void> {}

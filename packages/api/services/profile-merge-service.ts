@@ -49,7 +49,8 @@ import type { User } from "@shared/schema";
 import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
-import { mergeAthleteSessionData } from "./athlete-session-data";
+import { cancelBillingInStripe, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from "./athlete-billing-data";
+import { lockEvaluationRequests, mergeAthleteSessionData } from "./athlete-session-data";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { verifiedAfterEmailChange } from "./verified-address";
@@ -297,7 +298,11 @@ export class ProfileMergeService extends BaseService {
     }
 
     let formReviewImageKeysToDelete: string[] = []; // kinograms of dropped (clashing) form reviews, deleted after the commit
+    let billing = NO_STRIPE_BILLING; // Checkout pages of closed offers, expired in Stripe after the commit
     const result = await db.transaction(async (tx) => {
+      // Before the user rows: a payment sync and a coach who answers a request lock theirs first
+      await lockAthleteBilling(tx, [sourceUserId, targetUserId]);
+      await lockEvaluationRequests(tx, sourceUserId);
       // Wait for other merges, deletions and session bookings of either profile, then work from the rows as they are now
       const locked = await lockUsersAndMemberships(tx, [sourceUserId, targetUserId]);
       const sourceUser = locked.find(u => u.id === sourceUserId);
@@ -314,6 +319,13 @@ export class ProfileMergeService extends BaseService {
       // This prevents race conditions where actor permissions change between initial check and merge execution
       await this.validateMergeAuthorization(orgId, actorId);
       await this.validateMergeable(orgId, sourceUser, targetUser);
+
+      // 0. Subscriptions and offers in EVERY organization (AM-FEAT-039): the source account ends, and a subscription left on
+      // it would keep charging out of sight. After the locks, so what a sync or match committed meanwhile is seen.
+      billing = await mergeAthleteBilling(tx, sourceUserId, targetUserId, { actorId });
+      // Now the full lock, which clearing the sign-in IDs in step 18 needs: a check-in in progress holds the row FOR KEY
+      // SHARE and then waits for the booking that step 8d3 locks. Here it finishes first.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, sourceUserId)).for("update");
 
       const summary = {
         measurementsTransferred: 0,
@@ -765,6 +777,7 @@ export class ProfileMergeService extends BaseService {
       };
     });
     await deleteObjects(formReviewImageKeysToDelete);
+    await cancelBillingInStripe(billing);
 
     return {
       success: true,

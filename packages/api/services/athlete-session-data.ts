@@ -49,6 +49,17 @@ export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
   tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
 
 /**
+ * Before a deletion or merge locks the user row, and after lockAthleteBilling: a coach who answers a request or cancels a
+ * session locks the session, then its requests, then the athletes (lockSession in session-changes.ts).
+ */
+export async function lockEvaluationRequests(tx: Tx, athleteId: string): Promise<void> {
+  await tx.select({ id: trainingSessions.id }).from(trainingSessions)
+    .where(inArray(trainingSessions.id, tx.select({ id: evaluationRequests.sessionId }).from(evaluationRequests).where(requestsOf(athleteId))))
+    .orderBy(trainingSessions.id).for('no key update');
+  await tx.select({ id: evaluationRequests.id }).from(evaluationRequests).where(requestsOf(athleteId)).orderBy(evaluationRequests.id).for('update');
+}
+
+/**
  * Requirement V5, provisional: a deletion request deletes everything, attendance and waiver records included. Whether
  * the organization's retention policy may keep some of it is an open attorney question; the answer changes this function
  * only (deleteAthlete and hardDeleteUser remove the user row, so there the foreign keys cascade, after

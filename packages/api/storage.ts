@@ -37,8 +37,8 @@ import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
-import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
-import { cancelBillingInStripe, countOpenBilling, deleteAthleteBilling, lockAthleteBilling, NO_STRIPE_BILLING } from "./services/athlete-billing-data";
+import { deleteEvaluationRequests, lockEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { cancelBillingInStripe, countOpenBilling, deleteAthleteBilling, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from "./services/athlete-billing-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
 import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
@@ -894,6 +894,7 @@ export class DatabaseStorage implements IStorage {
     // Use a transaction to ensure all deletions happen atomically
     await db.transaction(async (tx: any) => {
       await lockAthleteBilling(tx, [id]); // first: a payment sync locks these before the user row
+      await lockEvaluationRequests(tx, id); // and a coach who answers a request locks it before the user row
       // Then lock the user. A safety save, booking or waiver in progress holds this row (lockAthlete in
       // session-athlete-service.ts), so it commits before anything here is touched (no deadlock), and later ones find the
       // user deleted. READ COMMITTED on purpose: every statement below then sees what committed during the wait, where
@@ -1007,6 +1008,7 @@ export class DatabaseStorage implements IStorage {
       // The locks and READ COMMITTED: see deleteUser. The evaluation requests before the user row, as when a coach answers
       // one (evaluation-approval-service.ts), and while the records that prove the address exist.
       await lockAthleteBilling(tx, [id]);
+      await lockEvaluationRequests(tx, id);
       await deleteEvaluationRequests(tx, id);
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
       billing = (await deleteAthleteBilling(tx, id)).stripe;
@@ -2804,8 +2806,16 @@ export class DatabaseStorage implements IStorage {
       throw new Error('Only pending requests can be approved');
     }
 
+    let billing = NO_STRIPE_BILLING; // Checkout pages of closed offers, expired in Stripe after the commit
     // Use transaction to ensure atomicity of approval operations
-    return await db.transaction(async (tx: any) => {
+    const approved = await db.transaction(async (tx: any) => {
+      if (linkToAthleteId) {
+        // Before the user rows: see ProfileMergeService.mergeProfiles
+        await lockAthleteBilling(tx, [request.userId, linkToAthleteId]);
+        await lockEvaluationRequests(tx, linkToAthleteId);
+        // Both users in ID order, like every merge. The share lock below on the requester alone would come out of order.
+        await tx.select({ id: users.id }).from(users).where(inArray(users.id, [request.userId, linkToAthleteId])).orderBy(users.id).for("no key update");
+      }
       // The same rules the pending list applies, enforced here so a known request id cannot bypass them: an
       // inactive or deleted requester, one without parental consent, or an inactive organization cannot be
       // approved. Read INSIDE the transaction with a share lock: a deactivation committing at the same moment
@@ -2849,6 +2859,8 @@ export class DatabaseStorage implements IStorage {
           request.organizationId,
           tx
         );
+        // Of this organization only (AM-FEAT-039): the existing athlete's account goes on in the others
+        billing = await mergeAthleteBilling(tx, linkToAthleteId, request.userId, { organizationId: request.organizationId, actorId: processedBy });
       }
 
       // Add user to organization. The status flip, the athlete link and this insert all run on `tx`, so the approval
@@ -2857,6 +2869,8 @@ export class DatabaseStorage implements IStorage {
 
       return updated;
     });
+    await cancelBillingInStripe(billing);
+    return approved;
   }
 
   /**
@@ -3949,6 +3963,7 @@ export class DatabaseStorage implements IStorage {
     // Use a transaction to ensure all deletions happen atomically
     const deleted = await db.transaction(async (tx: any) => {
       await lockAthleteBilling(tx, [id]); // the locks: see deleteUser
+      await lockEvaluationRequests(tx, id); // before mayDelete, which locks the user row
       if (mayDelete && !(await mayDelete(tx))) return false;
       await deleteEvaluationRequests(tx, id); // before the user row, see hardDeleteUser
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");

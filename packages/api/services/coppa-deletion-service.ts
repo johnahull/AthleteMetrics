@@ -66,7 +66,7 @@ import {
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
-import { deleteAthleteSessionData } from './athlete-session-data';
+import { deleteAthleteSessionData, lockEvaluationRequests } from './athlete-session-data';
 import { cancelBillingInStripe, deleteAthleteBilling, lockAthleteBilling, NO_STRIPE_BILLING } from './athlete-billing-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
@@ -258,6 +258,8 @@ export class CoppaDeletionService extends BaseService {
       await db.transaction(async (tx) => {
         // Before every other lock: a payment sync takes these before the user row
         await lockAthleteBilling(tx, [athleteUserId]);
+        // The same for a coach who answers an evaluation request. Step 5c deletes them.
+        await lockEvaluationRequests(tx, athleteUserId);
 
         // STEP 0: Mark as 'processing' BEFORE cascade deletes anything.
         // Use WHERE status='pending' as an optimistic lock — if two concurrent
