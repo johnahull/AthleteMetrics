@@ -176,6 +176,13 @@ export class CoppaService extends BaseService {
             eq(parentalConsents.status, 'pending'),
           ));
 
+        // Before the insert: its foreign key check locks the athlete too weakly for the update below, which then
+        // deadlocks with a deletion of the athlete. Nothing is stored about an athlete who was just deleted.
+        // This holds for a first request. With a consent still pending, the update above locks that row first, so a resend
+        // can still deadlock with processDeletion.
+        const [athlete] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, athleteUserId)).for('no key update');
+        if (!athlete || athlete.deletedAt) throw new Error(onlyIfWaiting ? 'CONSENT_ANSWERED' : 'Athlete not found');
+
         // Create new consent record (hash only — never raw token)
         const [consent] = await tx.insert(parentalConsents).values({
           athleteUserId,

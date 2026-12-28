@@ -33,12 +33,11 @@ vi.mock('../db', () => ({
     values: vi.fn().mockReturnThis(),
     returning: vi.fn().mockResolvedValue([{ id: 'audit-123' }]),
     transaction: vi.fn().mockImplementation(async (callback) => {
-      let selectCallCount = 0;
+      const { users } = await import('@shared/schema');
 
       // Helper to create chainable mock that resolves to empty array
       const createChainableMock = (resolveValue: any = []) => {
         const chain: any = {};
-        chain.from = vi.fn().mockReturnValue(chain);
         chain.where = vi.fn().mockReturnValue(chain);
         chain.orderBy = vi.fn().mockReturnValue(chain);
         chain.set = vi.fn().mockReturnValue(chain);
@@ -51,18 +50,13 @@ vi.mock('../db', () => ({
       };
 
       const tx: any = {
-        select: vi.fn().mockImplementation(() => {
-          selectCallCount++;
-          // First call locks and re-reads both users
-          if (selectCallCount === 1) {
-            return createChainableMock([
-              { id: 'source-user-123', deletedAt: null, emails: ['source@example.com'] },
-              { id: 'target-user-123', deletedAt: null, emails: ['target@example.com'] },
-            ]);
-          }
-          // Subsequent calls return empty arrays
-          return createChainableMock([]);
-        }),
+        // By table, not by the order of the calls: both users, and nothing in any other table
+        select: vi.fn().mockImplementation(() => ({
+          from: vi.fn().mockImplementation((table) => createChainableMock(table === users ? [
+            { id: 'source-user-123', deletedAt: null, emails: ['source@example.com'] },
+            { id: 'target-user-123', deletedAt: null, emails: ['target@example.com'] },
+          ] : [])),
+        })),
         update: vi.fn().mockImplementation(() => createChainableMock([])),
         delete: vi.fn().mockImplementation(() => createChainableMock([])),
         execute: vi.fn().mockResolvedValue([]), // raw SQL of mergeAthleteSessionData

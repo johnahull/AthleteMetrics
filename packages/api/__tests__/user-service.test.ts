@@ -510,7 +510,7 @@ describe.skip("UserService", () => {
 
       await userService.deleteUser(mockUserId, mockSiteAdminId);
 
-      expect(mockStorage.deleteUser).toHaveBeenCalledWith(mockUserId);
+      expect(mockStorage.deleteUser).toHaveBeenCalledWith(mockUserId, mockSiteAdminId);
     });
 
     it("should throw error if non-admin tries to delete", async () => {

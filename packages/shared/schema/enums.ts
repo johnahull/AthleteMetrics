@@ -185,3 +185,14 @@ export const sessionHistoryEntityEnum = [
   'enrollment', 'standing_spot', 'booking', 'athlete_settings', 'waiver',
 ] as const;
 export const sessionActorTypeEnum = ['family', 'coach', 'email_link', 'system'] as const;
+
+/**
+ * Stripe subscription billing (AM-FEAT-039); each list is also a CHECK in the database (migration 0210)
+ */
+/** Stripe's own values */
+export const billingSubscriptionStatusEnum = ['active', 'trialing', 'past_due', 'unpaid', 'paused', 'canceled', 'incomplete', 'incomplete_expired'] as const;
+export const billingIntervalEnum = ['day', 'week', 'month', 'year'] as const;
+export const billingSubscriptionSourceEnum = ['checkout', 'payment_link_or_dashboard'] as const;
+export const billingOfferKindEnum = ['subscription', 'one_time'] as const;
+export const billingOfferSourceEnum = ['staff', 'website'] as const;
+export const billingOfferStatusEnum = ['open', 'completed', 'withdrawn'] as const;

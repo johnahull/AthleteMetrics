@@ -18,6 +18,7 @@ import {
 } from "@shared/legal-acceptance";
 import { coppaService } from "../services/coppa-service";
 import { requestMembershipByJoinCode } from "../services/join-by-code-service";
+import { errorLabel } from "../lib/pg-error";
 import { regenerateSession, saveSession } from "../lib/session-helpers";
 import { consumeRegistrationToken } from "../services/registration-token-store";
 import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
@@ -305,7 +306,7 @@ export function registerRegistrationRoutes(app: Express) {
         try {
           await storage.deleteUser(userId);
         } catch (cleanupError) {
-          console.error('[CRITICAL] Failed to cleanup user after audit log failure:', cleanupError);
+          console.error('[CRITICAL] Failed to cleanup user after audit log failure:', errorLabel(cleanupError));
         }
         return res.status(500).json({
           success: false,
@@ -574,7 +575,7 @@ export function registerRegistrationRoutes(app: Express) {
         try {
           await storage.deleteUser(userId);
         } catch (cleanupError) {
-          console.error('[CRITICAL] Failed to cleanup parent user after audit log failure:', cleanupError);
+          console.error('[CRITICAL] Failed to cleanup parent user after audit log failure:', errorLabel(cleanupError));
         }
         return res.status(500).json({ success: false, message: "Registration failed due to system error. Please try again." });
       }

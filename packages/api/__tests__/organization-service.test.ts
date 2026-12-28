@@ -741,7 +741,7 @@ describe.skip('OrganizationService', () => {
 
   describe('getOrganizationDependencyCounts', () => {
     it('should return dependency counts for site admin', async () => {
-      const counts = { users: 10, teams: 5, measurements: 100 };
+      const counts = { users: 10, teams: 5, measurements: 100, billing: 2 };
       vi.mocked(mockStorage.getOrganization).mockResolvedValue(mockOrg);
       vi.mocked(mockStorage.getOrganizationDependencyCounts).mockResolvedValue(counts);
       vi.mocked(mockStorage.createAuditLog).mockResolvedValue(undefined as any);

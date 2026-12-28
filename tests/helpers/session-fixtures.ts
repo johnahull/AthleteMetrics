@@ -39,7 +39,7 @@ export function sessionFixtures(prefix: string, app: () => Express) {
     },
     mkLocation: async (organizationId: string, publicArea = 'Austin'): Promise<string> =>
       (await db.insert(sessionLocations).values({ organizationId, publicArea, address: '1 Track Rd' }).returning())[0].id,
-    async send(who: any, method: 'get' | 'post' | 'put', url: string, body?: object) {
+    async send(who: any, method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) {
       // A login lasts less than the days some tests skip
       const key = `${who.id} ${new Date().toISOString().slice(0, 10)}`;
       if (!cookies[key]) {

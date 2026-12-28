@@ -11,6 +11,7 @@ if (!process.env.DATABASE_URL) {
 }
 
 const DATABASE_URL = process.env.DATABASE_URL;
+const isLocalhost = ['localhost', '127.0.0.1'].includes(new URL(DATABASE_URL).hostname);
 
 // PostgreSQL configuration with connection pooling
 const isProduction = process.env.NODE_ENV === 'production';
@@ -68,7 +69,7 @@ const client = postgres(DATABASE_URL, {
   connect_timeout: 10, // Seconds to wait for connection
   max_lifetime: finalPoolConfig.max_lifetime, // Connection lifetime before forced refresh
   // SSL configuration: require SSL for remote databases, allow plaintext for localhost/test
-  ssl: DATABASE_URL.includes('localhost') || process.env.NODE_ENV === 'test' ? false : 'require',
+  ssl: isLocalhost || process.env.NODE_ENV === 'test' ? false : 'require',
   prepare: true, // Enable prepared statements for 5-10% query performance boost
   onnotice: () => {}, // Suppress PostgreSQL notices in production
   // Pin non-production sessions to UTC. The schema uses `timestamp without time
@@ -86,7 +87,6 @@ const db = drizzle(client, { schema });
 // Create a separate pg.Pool specifically for connect-pg-simple session store
 // connect-pg-simple requires the pg library's Pool interface, not postgres-js
 // SSL configuration must match postgres-js client: disable for localhost to support CI with local PostgreSQL containers
-const isLocalhost = DATABASE_URL.includes('localhost') || DATABASE_URL.includes('127.0.0.1');
 const sessionPool = new Pool({
   connectionString: DATABASE_URL,
   max: Math.min(5, finalPoolConfig.max), // Use fewer connections for session store

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { getPgErrorCode, getPgError, PG_UNIQUE_VIOLATION } from '../pg-error';
+import { getPgErrorCode, getPgError, PG_UNIQUE_VIOLATION, isDatabaseError } from '../pg-error';
+import { DrizzleQueryError } from 'drizzle-orm';
 
 describe('PG_UNIQUE_VIOLATION', () => {
   it('equals 23505', () => {
@@ -73,5 +74,14 @@ describe('getPgError', () => {
   it('returns undefined when no error in the chain has a code', () => {
     const err = new Error('no pg code');
     expect(getPgError(err)).toBeUndefined();
+  });
+});
+
+describe('isDatabaseError', () => {
+  it('is true for a driver code and for a drizzle error without one, false for our own errors', () => {
+    expect(isDatabaseError(Object.assign(new Error('x'), { code: '40P01' }))).toBe(true);
+    expect(isDatabaseError(new DrizzleQueryError('select $1', ['sub_x'], new TypeError('bad parameter')))).toBe(true);
+    expect(isDatabaseError(new Error('Cannot delete your own account'))).toBe(false);
+    expect(isDatabaseError(undefined)).toBe(false);
   });
 });

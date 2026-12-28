@@ -27,6 +27,7 @@ import {
   type AthleteAuthority,
 } from "../middleware/athlete-permissions";
 import { getOrgRole } from "../permissions/index";
+import { errorLabel } from "../lib/pg-error";
 import { toSafeUser } from "../lib/safe-user";
 import { athleteQuerySchema } from "../validation/athlete-validation";
 import { ZodError } from "zod";
@@ -618,14 +619,12 @@ export function registerAthleteRoutes(app: Express) {
       const athleteId = req.params.id;
 
       console.log('[DELETE ATHLETE] Starting deletion for athlete:', athleteId);
-      await storage.deleteAthlete(athleteId);
+      await storage.deleteAthlete(athleteId, undefined, req.session.user!.id);
       console.log('[DELETE ATHLETE] Successfully deleted athlete:', athleteId);
       res.json({ message: "Athlete deleted successfully" });
     } catch (error) {
-      console.error("[DELETE ATHLETE] Error:", error);
-      console.error("[DELETE ATHLETE] Error stack:", error instanceof Error ? error.stack : 'No stack trace');
-      const message = error instanceof Error ? error.message : "Failed to delete athlete";
-      res.status(500).json({ message, error: String(error) });
+      console.error("[DELETE ATHLETE] Error:", errorLabel(error));
+      res.status(500).json({ message: "Failed to delete athlete" });
     }
   });
 
@@ -680,7 +679,7 @@ export function registerAthleteRoutes(app: Express) {
 
         // Delete authorized athletes in parallel
         const deleteResults = await Promise.allSettled(
-          authorizedAthleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          authorizedAthleteIds.map(athleteId => storage.deleteAthlete(athleteId, undefined, currentUser.id))
         );
 
         // Count successes and failures
@@ -688,21 +687,21 @@ export function registerAthleteRoutes(app: Express) {
           if (result.status === 'fulfilled') {
             deletedCount++;
           } else {
-            console.error(`[BULK DELETE] Failed to delete athlete ${authorizedAthleteIds[index]}:`, result.reason);
+            console.error(`[BULK DELETE] Failed to delete athlete ${authorizedAthleteIds[index]}:`, errorLabel(result.reason));
             failedCount++;
           }
         });
       } else {
         // Site admin can delete all - process in parallel
         const deleteResults = await Promise.allSettled(
-          athleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          athleteIds.map(athleteId => storage.deleteAthlete(athleteId, undefined, currentUser.id))
         );
 
         deleteResults.forEach((result, index) => {
           if (result.status === 'fulfilled') {
             deletedCount++;
           } else {
-            console.error(`[BULK DELETE] Failed to delete athlete ${athleteIds[index]}:`, result.reason);
+            console.error(`[BULK DELETE] Failed to delete athlete ${athleteIds[index]}:`, errorLabel(result.reason));
             failedCount++;
           }
         });
@@ -714,9 +713,8 @@ export function registerAthleteRoutes(app: Express) {
         message: `${deletedCount} athlete(s) deleted successfully${failedCount > 0 ? `, ${failedCount} failed` : ''}`
       });
     } catch (error) {
-      console.error("[BULK DELETE] Error:", error);
-      const message = error instanceof Error ? error.message : "Failed to bulk delete athletes";
-      res.status(500).json({ message });
+      console.error("[BULK DELETE] Error:", errorLabel(error));
+      res.status(500).json({ message: "Failed to bulk delete athletes" });
     }
   });
 

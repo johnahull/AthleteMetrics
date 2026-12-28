@@ -20,7 +20,7 @@ import { coppaService } from "./coppa-service";
 import { emailService, type SessionEmailContent } from "./email-service";
 import { EVALUATION_ACCOUNT_PREFIX } from "./evaluation-account-cleanup";
 import { decline, fitsByAge, footer, lockLimits, sendAll, sendDeclinedEmails, slotOf, whenText, withdrawInvitations } from "./evaluation-request-service";
-import { bookAthlete } from "./session-booking-service";
+import { bookAthlete, lockMember } from "./session-booking-service";
 import { isSessionFull, lockSession, notFound, record, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { appUrl, momentText } from "./session-email-service";
 import { hhmm } from "./training-session-service";
@@ -236,6 +236,9 @@ export async function completeRequest(id: string, actorId: string, input: Evalua
 /** The caller holds the session and the request, which has its place. After the commit, call tellNewAthlete. */
 export async function complete(tx: Transaction, session: SessionRow, request: RequestRow, actorId: string, { payment, athleteId, accept = [] }: EvaluationCompleteInput) {
   const { id } = request;
+  // Before every row that names the athlete: its foreign key check would lock them too weakly, and the full lock in
+  // bookAthlete then deadlocks with a deletion of the athlete.
+  if (athleteId) await lockMember(tx, session.organizationId, athleteId);
   await tx.update(evaluationRequests).set({ payment }).where(eq(evaluationRequests.id, id));
   await recordAnswer(tx, session, id, "request_paid", actorId, { payment });
   if (athleteId) {
