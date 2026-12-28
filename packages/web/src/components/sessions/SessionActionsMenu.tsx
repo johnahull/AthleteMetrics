@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import { MoreVertical } from "lucide-react";
+import { sessionCalendarEntry } from "@shared/session-calendar";
 import type { CoachSessionView } from "@shared/training-sessions";
 import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
@@ -9,10 +10,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useToast } from "@/hooks/use-toast";
 import { day } from "@/lib/session-format";
 import { useCancelSession, useDeleteSession } from "@/lib/training-sessions-api";
+import { CalendarMenuItems } from "./AddToCalendar";
 import { CancelNote } from "./change-dialog";
 import { AddDatesDialog, CancelDatesDialog } from "./RepeatDialogs";
 
-/** Edit, cancel or delete one session (M5, M6), cancel several dates of its repeat or add some. Shows nothing when none is possible. */
+/** Add to a calendar, edit, cancel or delete one session (M5, M6), cancel several dates of its repeat or add some. Shows nothing when none is possible. */
 export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSessionView; onDeleted?: () => void }) {
   const { toast } = useToast();
   const cancel = useCancelSession();
@@ -52,6 +54,7 @@ export function SessionActionsMenu({ session: s, onDeleted }: { session: CoachSe
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {canChange && <DropdownMenuItem asChild><Link href={`/sessions/${s.id}/edit`}>Edit</Link></DropdownMenuItem>}
+          {canChange && <CalendarMenuItems id={s.id} entry={sessionCalendarEntry({ ...s, area: s.location.publicArea, address: s.location.address, mapUrl: s.location.mapUrl })} />}
           {canChange && <DropdownMenuItem onSelect={() => { setNote(""); setCancelling(true); }}>Cancel session</DropdownMenuItem>}
           {canChange && s.repeatId && <DropdownMenuItem onSelect={() => setOpen("cancel")}>Cancel several dates</DropdownMenuItem>}
           {canAdd && <DropdownMenuItem onSelect={() => setOpen("add")}>Add more dates</DropdownMenuItem>}

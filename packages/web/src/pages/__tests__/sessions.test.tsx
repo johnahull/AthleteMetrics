@@ -156,7 +156,14 @@ describe("Sessions page", () => {
   it("a program date can be cancelled, never deleted", async () => {
     renderPage([coachSession({ programId: "p1", everBooked: false, bookedCount: 0 })]);
     await openMenu("Acceleration");
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Edit", "Cancel session"]);
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Edit", "Add to Google Calendar", "Apple Calendar or Outlook (.ics file)", "Cancel session"]);
+  });
+
+  it.each(["published", "draft"] as const)("adds a %s session to the coach's calendar from its menu", async (status) => {
+    renderPage([coachSession({ status, focus: "Starts" })]);
+    await openMenu("Acceleration");
+    const url = new URL(screen.getByRole("menuitem", { name: "Add to Google Calendar" }).getAttribute("href")!);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ text: "Acceleration", dates: "20270105T230000Z/20270106T001500Z", location: "1 Track Rd", details: "Starts" });
   });
 
   it("explains a 404: Sessions is off", async () => {

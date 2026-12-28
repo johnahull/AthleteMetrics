@@ -54,6 +54,15 @@ Nothing is queued while Sessions is off or the organization is deactivated.
 - One email per booking, session date and recipient (`dedupe_key` `reminder:<booking>:<date>:<recipient>`), also with several servers. A session that moves to another day gets a new reminder for that day.
 - It is checked again when it is sent: nothing when the booking ended, the session was cancelled, or it is not tomorrow any more. So a reminder that the provider refused is never sent on the day of the session.
 
+## Add to calendar
+
+`booked`, `reminder`, `changed`, `enrolled`, `times_changed` and `repeat_changed` carry "Add to Google Calendar" links (`packages/shared/session-calendar.ts`); cancellations and removals do not.
+
+- A link is a **one-time copy**: the calendar entry does not follow later changes. The three change emails ask the family to delete the old entry.
+- Only for dates that have not started. After each date's cancel link; with several dates, each label names its date.
+- Above 30 dates an email has one link to `/my-sessions` instead (it needs a login), because Gmail cuts off long emails, which would hide cancel links.
+- The link holds the session's name, focus, time, zone and place as in the email. Never an athlete name.
+
 ## Before you release
 
 Check the daily and monthly limit of the Resend plan. Reminders and messages to a roster share it with invitations, password resets and every other email, and most of them go out right after 9:00.

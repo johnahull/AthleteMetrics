@@ -67,6 +67,19 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await expect(sessionsIn(page)).toContainText('Draft');
     await expect(sessionsIn(page)).toContainText('5:00 PM – 6:00 PM');
 
+    // The coach's own calendar
+    await sessionsIn(page).getByRole('button', { name: `Actions for ${NAME}` }).click();
+    await expect(page.getByRole('menuitem', { name: 'Add to Google Calendar' })).toHaveAttribute('href', /calendar\.google\.com/);
+    if (process.env.SCREENSHOTS) {
+      for (const [size, width, height] of [['desktop', 1280, 720], ['mobile', 375, 667]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `screenshots/am038-family-calendar-coach-${size}.png`, fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
+    await page.keyboard.press('Escape');
+
     // Publish it
     await act(page, 'Edit');
     await page.getByRole('checkbox', { name: /^Adult/ }).click();

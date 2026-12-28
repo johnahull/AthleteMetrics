@@ -75,6 +75,9 @@ export interface FamilyBooking {
   startTime: string;
   endTime: string;
   timeZone: string;
+  startsAt: string;
+  endsAt: string;
+  focus: string | null;
   area: string;
   address: string | null;
   mapUrl: string | null;

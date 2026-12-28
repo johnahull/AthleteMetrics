@@ -15,6 +15,7 @@ process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
+import { addDays } from '@shared/training-sessions';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -127,6 +128,10 @@ const deliver = async (): Promise<Mail[]> => {
   }));
 };
 const to = (mails: Mail[]) => mails.map((m) => m.to).sort();
+const GOOGLE = 'Add to Google Calendar';
+const OLD_ENTRY = 'If you added an earlier time or place to your calendar, delete the old entry.';
+const calendarLabels = (mail: Mail) => Object.keys(mail.links).filter((label) => label.endsWith('to Google Calendar'));
+const inCalendar = (mail: Mail, label = GOOGLE) => Object.fromEntries(new URL(mail.links[label]).searchParams);
 /** The cancel link of a new booking's email to the parent */
 const tokenFor = async (session: any, athlete: any) => {
   await clearQueue();
@@ -557,7 +562,9 @@ describe('changes (M7)', () => {
     const mails = await deliver();
     expect(to(mails)).toEqual([PARENT, 'teen@example.com']);
     expect(mails[0].subject).toBe('Changed: 2 sessions');
-    expect(mails[0].text).toMatch(/Acceleration\n.*January 7.*\n2 Gate Rd\nSpeed\n.*January 8.*\n2 Gate Rd\nBefore: 1 Track Rd/);
+    expect(mails[0].text).toMatch(/Acceleration\n.*January 7.*\n2 Gate Rd\n\[Add Thursday, January 7, 5:00 PM to Google Calendar\]\nSpeed\n.*January 8.*\n2 Gate Rd\n\[Add Friday, January 8, 5:00 PM to Google Calendar\]\nBefore: 1 Track Rd/);
+    expect(mails[0].text).toContain(OLD_ENTRY);
+    expect(inCalendar(mails[0], 'Add Friday, January 8, 5:00 PM to Google Calendar')).toMatchObject({ text: 'Speed', location: '2 Gate Rd', dates: '20270108T230000Z/20270109T000000Z' });
   });
 
   describe('the map link of a location', () => {
@@ -586,7 +593,7 @@ describe('changes (M7)', () => {
 
       await save('1 Track Rd', MAP); // nothing was replaced, so there is no "Before"
       let mail = await changed();
-      expect(mail.text).toContain('(Central Time)\n1 Track Rd\n[Map]\nSent for');
+      expect(mail.text).toContain(`(Central Time)\n1 Track Rd\n[Map]\n[${GOOGLE}]\n${OLD_ENTRY}\nSent for`);
       expect(mail.links.Map).toBe(MAP);
 
       await save('1 Track Rd', MAP);
@@ -594,16 +601,16 @@ describe('changes (M7)', () => {
 
       await save('1 Track Rd', NEW_MAP);
       mail = await changed();
-      expect(mail.text).toContain('1 Track Rd\n[Map]\n[Map before the change]\nSent for');
+      expect(mail.text).toContain(`1 Track Rd\n[Map]\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nSent for`);
       expect(mail.links).toMatchObject({ Map: NEW_MAP, 'Map before the change': MAP });
 
       await save(null, NEW_MAP);
       mail = await changed();
-      expect(mail.text).toContain('(Central Time)\n[Map]\nBefore: 1 Track Rd\nSent for');
+      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nSent for`);
 
       await save('2 Gate Rd', null);
       mail = await changed();
-      expect(mail.text).toContain('(Central Time)\n2 Gate Rd\n[Map before the change]\nSent for');
+      expect(mail.text).toContain(`(Central Time)\n2 Gate Rd\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nSent for`);
       expect(mail.links.Map).toBeUndefined();
     });
 
@@ -614,7 +621,7 @@ describe('changes (M7)', () => {
       const [other] = await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Round Rock', mapUrl: MAP }).returning();
       await edit(session, { locationId: other.id });
       const mail = await changed();
-      expect(mail.text).toContain('(Central Time)\n[Map]\nBefore: 1 Track Rd\nSent for');
+      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nSent for`);
       expect(mail.links.Map).toBe(MAP);
     });
   });
@@ -946,6 +953,91 @@ describe('reminder the day before (E9)', () => {
     vi.setSystemTime(new Date('2027-01-04T15:00:30Z'));
     await add(await mkSession({ levels: ['adult'] }), u.adult);
     expect((await deliver()).map((m) => m.subject.split(':')[0])).toEqual(['Booked', 'Reminder', 'Reminder']);
+  });
+});
+
+describe('add to calendar', () => {
+  it('a booking has one link with the session, its place and its zone, and no name of the athlete', async () => {
+    await add(await mkSession({ focus: 'First steps' }), u.teen);
+    for (const mail of await deliver()) {
+      expect(calendarLabels(mail)).toEqual([GOOGLE]);
+      expect(inCalendar(mail)).toEqual({ action: 'TEMPLATE', text: 'Acceleration', dates: '20270107T230000Z/20270108T000000Z', ctz: 'America/Chicago', location: '1 Track Rd', details: 'First steps' });
+      expect(mail.links[GOOGLE]).not.toMatch(/teen/i);
+      expect(mail.text).not.toContain(OLD_ENTRY);
+    }
+  });
+
+  it('the reminder has it', async () => {
+    vi.setSystemTime(new Date('2027-01-03T18:00:00Z'));
+    const session = await mkSession({ sessionDate: '2027-01-05' });
+    await db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: u.teen.id, actor: { type: 'coach', id: u.coach.id } }));
+    await clearQueue();
+    vi.setSystemTime(new Date(NOW));
+    await queueReminderEmails();
+    const mails = await deliver();
+    expect(mails).toHaveLength(2);
+    for (const mail of mails) expect(calendarLabels(mail)).toEqual([GOOGLE]);
+  });
+
+  it('a cancellation has none', async () => {
+    const session = await mkSession();
+    await add(session, u.teen);
+    await clearQueue();
+    await cancel(session);
+    const mails = await deliver();
+    expect(mails).toHaveLength(2);
+    for (const mail of mails) {
+      expect(calendarLabels(mail)).toEqual([]);
+      expect(mail.text).not.toContain(OLD_ENTRY);
+    }
+  });
+
+  it('a removal, a cancellation with the email link and the notice to the coaches have none', async () => {
+    const none = (mails: Mail[], subject: string) => {
+      const found = mails.filter((m) => m.subject.startsWith(subject));
+      expect(found.length, subject).toBeGreaterThan(0);
+      for (const mail of found) {
+        expect(calendarLabels(mail)).toEqual([]);
+        expect(mail.text).not.toContain(OLD_ENTRY);
+      }
+    };
+    const removed = await mkSession();
+    const booking = await add(removed, u.teen);
+    await clearQueue();
+    expect((await send(u.coach, 'post', `/api/sessions/${removed.id}/bookings/${booking}/remove`, {})).status).toBe(200);
+    none(await deliver(), 'No longer booked');
+    const token = await tokenFor(await mkSession({ sessionDate: '2027-01-04' }), u.teen);
+    expect((await useLink(token)).status).toBe(200);
+    const mails = await deliver();
+    none(mails, 'Spot cancelled');
+    none(mails, 'Cancelled by family');
+  });
+
+  it('a change that arrives after the start has no link and says nothing about the calendar', async () => {
+    const session = await mkSession();
+    await add(session, u.teen);
+    await clearQueue();
+    await edit(session, { startTime: '16:00' });
+    vi.setSystemTime(new Date('2027-01-07T22:30:00Z')); // during the session
+    const mails = await deliver();
+    expect(mails.length).toBeGreaterThan(0);
+    for (const mail of mails) {
+      expect(calendarLabels(mail)).toEqual([]);
+      expect(mail.text).not.toContain(OLD_ENTRY);
+    }
+  });
+
+  it.each([[30, 30, false], [31, 0, true]])('with %i dates there are %i links, or one to My sessions', async (count, links, overflow) => {
+    for (let i = 0; i < count; i++) {
+      const session = await mkSession({ name: `Speed ${i}`, sessionDate: addDays('2027-01-07', i) });
+      await db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: u.teen.id, actor: { type: 'coach', id: u.coach.id } }));
+    }
+    await clearQueue();
+    expect((await send(u.coach, 'put', `/api/session-locations/${location}`, { publicArea: 'Austin', address: '2 Gate Rd', mapUrl: null })).status).toBe(200);
+    const mail = (await deliver()).find((m) => m.to === PARENT)!;
+    expect(calendarLabels(mail)).toHaveLength(links);
+    expect(mail.links['Add dates to your calendar']).toBe(overflow ? 'https://app.example.com/my-sessions' : undefined);
+    expect(mail.text).toContain(OLD_ENTRY);
   });
 });
 

@@ -50,7 +50,7 @@ const canCancel = (session: SessionRow, booking: BookingRow) =>
 const viewAthlete = (viewerId: string, { id, name }: { id: string; name: string }): FamilyAthlete => ({ id, name, isSelf: id === viewerId });
 /** The viewer first, then by name */
 const familyOrder = (a: FamilyAthlete, b: FamilyAthlete) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
-const when = (s: SessionRow) => ({ sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone });
+const when = (s: SessionRow) => ({ sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString() });
 
 /** Of a session that is still ahead */
 export function bookingAvailability(bookingMode: SessionRow["bookingMode"], full: boolean) {
@@ -113,7 +113,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     });
     const isBooked = places.some((p) => p.bookingId);
     return {
-      id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, ...when(s), startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(),
+      id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, ...when(s),
       area, address: isBooked ? address : null, mapUrl: isBooked ? mapUrl : null, availability: availabilityOf(s, full), places,
     };
   });
@@ -167,7 +167,7 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
   const now = new Date();
   rows.sort((a, b) => a.session.startsAt.getTime() - b.session.startsAt.getTime() || a.session.id.localeCompare(b.session.id));
   const view = ({ booking: b, session: s, organizationName, area, address, mapUrl, anyoneCheckedIn }: (typeof rows)[number]): FamilyBooking => ({
-    bookingId: b.id, sessionId: s.id, organizationName, name: s.name, ...when(s), area, address: b.status === "active" ? address : null, mapUrl: b.status === "active" ? mapUrl : null,
+    bookingId: b.id, sessionId: s.id, organizationName, name: s.name, focus: s.focus, ...when(s), area, address: b.status === "active" ? address : null, mapUrl: b.status === "active" ? mapUrl : null,
     outcome: familyOutcome(attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt })),
     coachAssigned: s.bookingMode !== "open", canCancel: canCancel(s, b),
   });

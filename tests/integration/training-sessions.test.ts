@@ -301,7 +301,7 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     expect(res.body).toEqual([{
       id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, levels: ['middle_school', 'high_school'],
       location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
-      sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
+      sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', startsAt: '2027-01-05T23:00:00.000Z', endsAt: '2027-01-06T00:00:00.000Z', spots: 4, bookingMode: 'open',
       hidden: false, status: 'draft', programId: null, repeatId: null, repeatSlot: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
     }]);
     expect((await made()).status).toBe('published');
