@@ -29,12 +29,12 @@ vi.mock('../../auth/oauth-state', () => ({
   requireOAuthState: () => (_req: any, _res: any, next: any) => next(),
 }));
 vi.mock('../../services/oauth-service', () => ({
-  OAuthService: vi.fn().mockImplementation(() => ({ getUserById: mocks.getUserById })),
+  OAuthService: vi.fn().mockImplementation(function () { return { getUserById: mocks.getUserById }; }),
 }));
 vi.mock('../../services/auth-service', () => ({
-  AuthService: vi.fn().mockImplementation(() => ({
+  AuthService: vi.fn().mockImplementation(function () { return {
     determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'athlete', primaryOrganizationId: 'org-1' }),
-  })),
+  }; }),
 }));
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
 

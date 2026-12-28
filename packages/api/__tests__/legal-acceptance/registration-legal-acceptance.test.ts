@@ -23,7 +23,7 @@ vi.mock('../../services/email-service', () => {
     sendConsentConfirmedNotification: vi.fn().mockResolvedValue(true),
   };
   return {
-    EmailService: vi.fn().mockImplementation(() => mockMethods),
+    EmailService: vi.fn().mockImplementation(function () { return mockMethods; }),
     emailService: mockMethods,
   };
 });

@@ -1,6 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { BenchmarkProgressChart } from '../BenchmarkProgressChart';
+
+// Mock Chart.js
+vi.mock('react-chartjs-2', () => ({
+  Line: vi.fn(() => <div data-testid="mock-line-chart">Line Chart</div>),
+}));
 
 describe('BenchmarkProgressChart', () => {
   const mockData = {
@@ -26,13 +31,6 @@ describe('BenchmarkProgressChart', () => {
       },
     ],
   };
-
-  beforeEach(() => {
-    // Mock Chart.js
-    vi.mock('react-chartjs-2', () => ({
-      Line: vi.fn(() => <div data-testid="mock-line-chart">Line Chart</div>),
-    }));
-  });
 
   it('should render line chart with progress data', () => {
     render(<BenchmarkProgressChart data={mockData} />);

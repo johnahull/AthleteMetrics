@@ -8,15 +8,15 @@ const { openaiSpy, anthropicSpy, googleSpy, googleModelSpy } = vi.hoisted(() => 
 }));
 
 vi.mock('openai', () => ({
-  default: vi.fn().mockImplementation(() => ({ chat: { completions: { create: openaiSpy } } })),
+  default: vi.fn().mockImplementation(function () { return { chat: { completions: { create: openaiSpy } } }; }),
 }));
 vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn().mockImplementation(() => ({ messages: { create: anthropicSpy } })),
+  default: vi.fn().mockImplementation(function () { return { messages: { create: anthropicSpy } }; }),
 }));
 vi.mock('@google/generative-ai', () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(() => ({
-    getGenerativeModel: googleModelSpy.mockImplementation(() => ({ generateContent: googleSpy })),
-  })),
+  GoogleGenerativeAI: vi.fn().mockImplementation(function () { return {
+    getGenerativeModel: googleModelSpy.mockImplementation(function () { return { generateContent: googleSpy }; }),
+  }; }),
 }));
 // No Google or legacy-style OpenAI model is selectable today; add one of each so those request shapes stay tested
 vi.mock('@shared/ai-models', async (importOriginal) => {

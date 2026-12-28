@@ -12,8 +12,8 @@ vi.mock('jspdf', () => {
   };
 
   return {
-    default: vi.fn(() => mockDoc),
-    jsPDF: vi.fn(() => mockDoc),
+    default: vi.fn(function () { return mockDoc; }),
+    jsPDF: vi.fn(function () { return mockDoc; }),
   };
 });
 

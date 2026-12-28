@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
@@ -59,8 +59,8 @@ const mockMeasurement: Measurement = {
 };
 
 describe('DeleteMeasurementDialog', () => {
-  let mockOnConfirm: ReturnType<typeof vi.fn>;
-  let mockOnCancel: ReturnType<typeof vi.fn>;
+  let mockOnConfirm: Mock<(...args: any[]) => any>;
+  let mockOnCancel: Mock<(...args: any[]) => any>;
 
   beforeEach(() => {
     vi.clearAllMocks();

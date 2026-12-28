@@ -22,21 +22,16 @@ export default defineConfig({
     // - 2GB heap per fork (reduced from 4GB to detect leaks earlier)
     // - 10s test timeout (catches slow tests)
     // - 30s hook timeout (allows cleanup operations)
-    // - maxForks=2 (reduced from 3: 2 × ~800MB = ~1.6GB under 2GB heap)
+    // - maxWorkers=2 (reduced from 3: 2 × ~800MB = ~1.6GB under 2GB heap)
     // - happy-dom environment (2-3x memory reduction vs jsdom)
     // - isolate: true (prevents leak propagation between test files)
     // - execArgv with gc flags to help Node release memory faster
     pool: 'forks', // Use process forks instead of threads for better memory isolation
-    poolOptions: {
-      forks: {
-        singleFork: false, // Enable parallel test execution for better performance
-        maxForks: 2, // Limit to 2 concurrent forks for memory control (~800MB each)
-        execArgv: [
-          '--expose-gc', // Allow manual garbage collection in tests if needed
-          '--max-old-space-size=2048', // 2GB per fork (overrides package.json for individual workers)
-        ],
-      },
-    },
+    maxWorkers: 2, // Limit to 2 concurrent forks for memory control (~800MB each)
+    execArgv: [
+      '--expose-gc', // Allow manual garbage collection in tests if needed
+      '--max-old-space-size=2048', // 2GB per fork (overrides package.json for individual workers)
+    ],
     isolate: true, // Isolate tests between files for better cleanup
     maxConcurrency: 3, // Reduced from 5 to limit concurrent test execution
 

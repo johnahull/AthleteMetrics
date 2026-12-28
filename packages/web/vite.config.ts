@@ -10,6 +10,26 @@ import { VitePWA } from 'vite-plugin-pwa';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+// Vite 8 (Rolldown) no longer accepts the object form of manualChunks
+const VENDOR_CHUNKS: Record<string, string[]> = {
+  // Vendor libraries
+  'vendor-react': ['react', 'react-dom'],
+  'vendor-router': ['wouter'],
+  'vendor-query': ['@tanstack/react-query'],
+  'vendor-forms': ['react-hook-form', '@hookform/resolvers', 'zod'],
+  'vendor-ui': ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu', '@radix-ui/react-tabs'],
+
+  // Chart.js and related
+  'vendor-charts': ['chart.js', 'react-chartjs-2', 'chartjs-plugin-annotation'],
+
+  // Heavy utilities
+  'vendor-utils': ['date-fns', 'lucide-react'],
+
+  // Large specific modules
+  'html2canvas': ['html2canvas-pro'],
+  'purify': ['dompurify']
+};
+
 export default defineConfig({
   plugins: [
     react(),
@@ -85,25 +105,12 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, "..", "..", "dist", "public"),
     emptyOutDir: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          // Vendor libraries
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-router': ['wouter'],
-          'vendor-query': ['@tanstack/react-query'],
-          'vendor-forms': ['react-hook-form', '@hookform/resolvers', 'zod'],
-          'vendor-ui': ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu', '@radix-ui/react-tabs'],
-
-          // Chart.js and related
-          'vendor-charts': ['chart.js', 'react-chartjs-2', 'chartjs-plugin-annotation'],
-
-          // Heavy utilities
-          'vendor-utils': ['date-fns', 'lucide-react'],
-
-          // Large specific modules
-          'html2canvas': ['html2canvas-pro'],
-          'purify': ['dompurify']
+        manualChunks(id: string) {
+          return Object.keys(VENDOR_CHUNKS).find((name) =>
+            VENDOR_CHUNKS[name].some((pkg) => id.includes(`/node_modules/${pkg}/`)),
+          );
         },
         // Optimize chunk file names
         chunkFileNames: (chunkInfo) => {

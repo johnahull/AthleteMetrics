@@ -15,10 +15,10 @@ vi.mock('../services/derived-metric-calculator', () => {
   const mockRecalculateForAthlete = vi.fn().mockResolvedValue(undefined);
 
   return {
-    DerivedMetricCalculator: vi.fn(() => ({
+    DerivedMetricCalculator: vi.fn(function () { return {
       processNewMeasurement: mockProcessNewMeasurement,
       recalculateForAthlete: mockRecalculateForAthlete,
-    })),
+    }; }),
   };
 });
 

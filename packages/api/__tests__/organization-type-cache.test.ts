@@ -8,19 +8,19 @@ import { OrganizationTypeService } from '../services/organization-type-service';
 
 // Mock the services and storage that OrganizationTypeService depends on
 vi.mock('../services/metric-service', () => ({
-  MetricService: vi.fn().mockImplementation(() => ({
+  MetricService: vi.fn().mockImplementation(function () { return {
     getSiteMetrics: vi.fn().mockResolvedValue([
       { id: '1', code: 'METRIC_1', label: 'Test Metric', category: 'test' }
     ]),
-  })),
+  }; }),
 }));
 
 vi.mock('../services/benchmark-service', () => ({
-  BenchmarkService: vi.fn().mockImplementation(() => ({
+  BenchmarkService: vi.fn().mockImplementation(function () { return {
     getSiteBenchmarks: vi.fn().mockResolvedValue([
       { id: '1', name: 'Test Benchmark', category: 'test' }
     ]),
-  })),
+  }; }),
 }));
 
 // Mock the storage in BaseService
