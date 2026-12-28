@@ -63,11 +63,11 @@ vi.mock('../../packages/api/services/email-service', () => ({
     sendWelcome: vi.fn().mockResolvedValue(true),
     sendPasswordReset: vi.fn().mockResolvedValue(true),
   },
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendParentalConsentRequest: vi.fn().mockResolvedValue(true),
     sendConsentConfirmedNotification: vi.fn().mockResolvedValue(true),
     sendEmailVerification: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 // The AI call itself is stubbed so "allowed" means a real 200

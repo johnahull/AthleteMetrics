@@ -57,12 +57,12 @@ vi.mock('../../packages/api/services/email-service', () => ({
     sendPasswordReset: vi.fn().mockResolvedValue(true),
     sendExportReadyNotification: vi.fn().mockResolvedValue(true),
   },
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendParentalConsentRequest: vi.fn().mockResolvedValue(true),
     sendConsentConfirmedNotification: vi.fn().mockResolvedValue(true),
     sendEmailVerification: vi.fn().mockResolvedValue(true),
     sendExportReadyNotification: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
