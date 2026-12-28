@@ -26,16 +26,11 @@ export default defineConfig({
     unstubGlobals: true,
     unstubEnvs: true,
     pool: 'forks',
-    poolOptions: {
-      forks: {
-        singleFork: false,
-        maxForks: 2,
-        execArgv: [
-          '--expose-gc',
-          '--max-old-space-size=2048',
-        ],
-      },
-    },
+    maxWorkers: 2, // Limit to 2 concurrent forks for memory control (~800MB each)
+    execArgv: [
+      '--expose-gc',
+      '--max-old-space-size=2048',
+    ],
     isolate: true,
     maxConcurrency: 3,
     include: [
@@ -63,7 +58,7 @@ export default defineConfig({
     ],
     // CRITICAL: Run integration tests sequentially to prevent database race conditions
     // Integration tests share the same database and can interfere with each other
-    // when run in parallel (maxForks > 1). Foreign key violations occur when one
+    // when run in parallel (maxWorkers > 1). Foreign key violations occur when one
     // test deletes an organization while another test tries to create a team.
     fileParallelism: false, // Run test files one at a time
   },

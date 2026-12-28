@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { anthropicSpy } = vi.hoisted(() => ({ anthropicSpy: vi.fn() }));
 vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn().mockImplementation(() => ({ messages: { create: anthropicSpy } })),
+  default: vi.fn().mockImplementation(function () { return { messages: { create: anthropicSpy } }; }),
 }));
 
 import { buildPrompt, fillFirstName, generateCoachingInsights, type ReportData } from '../ai-insights-service';

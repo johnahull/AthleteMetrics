@@ -31,7 +31,7 @@ const serviceMocks = vi.hoisted(() => ({ parseAndMatch: undefined as any, commit
 
 // Mock service to avoid DB calls
 vi.mock('../../services/device-import-service', () => ({
-  DeviceImportService: vi.fn().mockImplementation(() => ({
+  DeviceImportService: vi.fn().mockImplementation(function () { return {
     parseAndMatch: (serviceMocks.parseAndMatch = vi.fn().mockResolvedValue({
       batchId: 'test-batch-id',
       preview: { athletes: [], summary: { totalAthletes: 0, exactMatches: 0, fuzzyMatches: 0, unmatched: 0, totalDrills: 0, outlierCount: 0 } },
@@ -47,7 +47,7 @@ vi.mock('../../services/device-import-service', () => ({
     rollbackBatch: vi.fn().mockResolvedValue(undefined),
     getBatches: vi.fn().mockResolvedValue([]),
     getBatchDetail: vi.fn().mockResolvedValue({ id: 'test-batch-id', status: 'completed' }),
-  })),
+  }; }),
 }));
 
 // Mock rate limiting to not interfere

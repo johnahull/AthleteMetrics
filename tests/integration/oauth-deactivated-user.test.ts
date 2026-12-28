@@ -18,7 +18,7 @@ import { purgeTestRows } from '../helpers/purge-test-rows';
 
 const sent = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('../../packages/api/services/email-service', () => ({
-  EmailService: vi.fn().mockImplementation(() => ({ sendAccountLinkingEmail: sent })),
+  EmailService: vi.fn().mockImplementation(function () { return { sendAccountLinkingEmail: sent }; }),
 }));
 
 const PREFIX = 'oadeact_';

@@ -24,11 +24,11 @@ import { EmailService } from '../email-service';
 const mockSend = vi.fn();
 
 vi.mock('resend', () => ({
-  Resend: vi.fn().mockImplementation(() => ({
+  Resend: vi.fn().mockImplementation(function () { return {
     emails: {
       send: mockSend,
     },
-  })),
+  }; }),
 }));
 
 // ---------------------------------------------------------------------------

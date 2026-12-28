@@ -10,13 +10,13 @@ import Publish from '../publish';
 
 const save = vi.fn();
 vi.mock('jspdf', () => ({
-  default: vi.fn().mockImplementation(() => ({
+  default: vi.fn().mockImplementation(function () { return {
     internal: { pageSize: { getWidth: () => 210, getHeight: () => 297 } },
     setFontSize: vi.fn(),
     text: vi.fn(),
     addPage: vi.fn(),
     save,
-  })),
+  }; }),
 }));
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: { id: 'u1', username: 'u', isSiteAdmin: true }, isAuthenticated: true }),

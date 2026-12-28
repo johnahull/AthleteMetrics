@@ -54,7 +54,7 @@ vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedVa
 vi.mock('../../packages/api/services/measurement-notification-service', () => ({ notifyNewMeasurement }));
 vi.mock('../../packages/api/services/email-service', () => ({
   emailService: { sendFormReviewNotification: formReviewMail, sendEmailVerification: vi.fn().mockResolvedValue(true), sendInvitation: vi.fn().mockResolvedValue(true), sendWelcome: vi.fn().mockResolvedValue(true) },
-  EmailService: vi.fn().mockImplementation(() => ({})),
+  EmailService: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';

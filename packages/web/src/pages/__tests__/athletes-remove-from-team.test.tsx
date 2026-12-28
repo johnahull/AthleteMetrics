@@ -52,7 +52,7 @@ describe('Athletes page - remove from team', () => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.clearAllMocks();
     window.history.pushState({}, '', '/athletes?teamId=team-1');
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('confirm', vi.fn(() => true));
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {

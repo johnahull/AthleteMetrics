@@ -15,9 +15,9 @@ import { purgeTestRows } from "../../../tests/helpers/purge-test-rows";
 // Mock EmailService to avoid sending actual emails
 vi.mock("../services/email-service", () => {
   return {
-    EmailService: vi.fn().mockImplementation(() => ({
+    EmailService: vi.fn().mockImplementation(function () { return {
       sendAccountLinkingEmail: vi.fn().mockResolvedValue(true),
-    })),
+    }; }),
   };
 });
 

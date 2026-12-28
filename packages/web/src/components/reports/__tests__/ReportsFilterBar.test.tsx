@@ -413,12 +413,7 @@ describe('ReportsFilterBar', () => {
   });
 
   it('handles loading state for teams gracefully', () => {
-    vi.mock('@/hooks/use-teams', () => ({
-      useTeams: () => ({
-        data: undefined,
-        isLoading: true,
-      }),
-    }));
+    mockUseTeams.mockReturnValue({ data: undefined, isLoading: true });
 
     render(<ReportsFilterBar {...defaultProps} />, { wrapper: createWrapper() });
 
@@ -427,12 +422,7 @@ describe('ReportsFilterBar', () => {
   });
 
   it('handles loading state for metrics gracefully', () => {
-    vi.mock('@/hooks/use-metrics', () => ({
-      useMetrics: () => ({
-        data: undefined,
-        isLoading: true,
-      }),
-    }));
+    mockUseMetrics.mockReturnValue({ data: undefined, isLoading: true });
 
     render(<ReportsFilterBar {...defaultProps} />, { wrapper: createWrapper() });
 

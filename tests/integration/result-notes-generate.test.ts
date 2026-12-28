@@ -29,7 +29,7 @@ import { purgeTestRows } from '../helpers/purge-test-rows';
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 vi.mock('../../packages/api/services/email-service', () => ({
   emailService: { sendReportSharedNotification: vi.fn().mockResolvedValue(true), sendEmailVerification: vi.fn().mockResolvedValue(true) },
-  EmailService: vi.fn().mockImplementation(() => ({})),
+  EmailService: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 // The AI limiter (10 per window) is not under test here and this file makes more calls than that
