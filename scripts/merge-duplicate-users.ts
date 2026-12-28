@@ -26,6 +26,7 @@
 import { closeDatabase, db } from '../packages/api/db';
 import { errorLabel, isDatabaseError } from '../packages/api/lib/pg-error';
 import { cancelBillingInStripe, lockAthleteBilling, mergeAthleteBilling, NO_STRIPE_BILLING } from '../packages/api/services/athlete-billing-data';
+import { lockEvaluationRequests } from '../packages/api/services/athlete-session-data';
 import {
   users,
   userOrganizations,
@@ -211,6 +212,7 @@ async function mergeUsers(
       const result = await db.transaction(async (tx) => {
         // 0. Subscriptions and offers (AM-FEAT-039), with the locks of ProfileMergeService.mergeProfiles
         await lockAthleteBilling(tx, [secondaryId, primaryId]);
+        await lockEvaluationRequests(tx, secondaryId);
         const locked = await tx.select({ deletedAt: users.deletedAt }).from(users).where(inArray(users.id, [secondaryId, primaryId])).orderBy(users.id).for('no key update');
         // The list of duplicates is from before the first merge: someone with two addresses may be merged away by now
         if (locked.length !== 2 || locked.some((user) => user.deletedAt)) throw new Error('One of the two users was already merged or deleted. Run the script again.');

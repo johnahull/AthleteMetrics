@@ -408,6 +408,21 @@ describe('scripts/merge-duplicate-users.ts', () => {
     for (const row of [synced, unmatched]) expect(await sub(row.id)).toMatchObject({ athleteId: target.id });
   }, 40_000);
 
+  it('takes the session and request locks before the user, as the profile merge does', async () => {
+    const { email, source } = await mkPair();
+    const asked = await mkRequest(source);
+    let done!: ReturnType<typeof run>;
+    await db.transaction(async (tx) => {
+      // A coach answering the request holds the session and then asks for the athlete
+      await tx.select({ id: trainingSessions.id }).from(trainingSessions).where(eq(trainingSessions.id, asked.sessionId)).for('no key update');
+      done = run(['--email', email]);
+      done.catch(() => {}); // awaited below
+      await someoneWaits(1, 20_000); // the script starts slowly
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, source.id)).for('no key update', { noWait: true }); // fails at once if the script holds it
+    });
+    expect((await done).stdout).toContain('Users merged: 1');
+  }, 40_000);
+
   it('moves nothing to an account that was merged away earlier in the same run', async () => {
     // Sorted by address: b goes into a, and is then the one to keep for the second address
     const [first, second] = [address('1'), address('2')];
