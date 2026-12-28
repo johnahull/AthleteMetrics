@@ -140,6 +140,21 @@ test('a coach plans, publishes, moves, cancels and deletes sessions', async ({ p
     await page.getByRole('button', { name: 'Publish 8 sessions' }).click();
     await page.goto(`${BASE_URL}/sessions?week=${day(21)}`);
     await expect(sessionsIn(page)).toHaveCount(2);
+
+    // The month: choose a day, open its session and come back to the month
+    const long = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
+    const wednesday = day(22);
+    await page.goto(`${BASE_URL}/sessions?view=month&month=${wednesday.slice(0, 7)}`);
+    const dayButton = page.getByRole('button', { name: new RegExp(`^${long(wednesday)}, 1 session$`) });
+    await dayButton.click();
+    await page.locator('section').getByRole('link', { name: NAME, exact: true }).click(); // the day's list, not the grid
+    await page.locator(`a[href="/sessions?week=${wednesday}"]`).click();
+    await expect(dayButton).toHaveAttribute('aria-pressed', 'true');
+
+    // On a phone the whole day is the button
+    await page.setViewportSize({ width: 375, height: 667 });
+    const box = (await dayButton.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   } finally {
     await deactivateOrganization(org.id);
   }

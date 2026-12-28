@@ -6,6 +6,7 @@ import { AddAthleteDialog } from "@/components/sessions/AddAthleteDialog";
 import { AthleteCardDialog } from "@/components/sessions/AthleteCardDialog";
 import { InviteFamilyDialog } from "@/components/sessions/InviteFamilyDialog";
 import { MapLink } from "@/components/sessions/MapLink";
+import { MessageRosterDialog } from "@/components/sessions/MessageRosterDialog";
 import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
 import { ASK_ANOTHER_COACH, WaiverTick } from "@/components/sessions/WaiverSection";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -115,7 +116,11 @@ function Roster({ roster }: { roster: SessionRoster }) {
           </p>
           {!roster.checkInOpen && <p className="mb-3 text-sm text-muted-foreground">Check-in opens at {instantIn(roster.checkInOpensAt, s.timeZone)}.</p>}
           {done && <p className="mb-3 text-sm text-muted-foreground">Attendance is done. Whoever is not checked in counts as not there. You can still correct it.</p>}
-          <div className="mb-4 flex flex-wrap gap-2">
+        </>
+      )}
+      <div className={cancelled ? "hidden" : "mb-4 flex flex-wrap gap-2"}>
+        {!cancelled && (
+          <>
             <AddAthleteDialog sessionId={s.id} organizationId={s.organizationId} bookedIds={athletes.map((a) => a.athleteId)} emailNote={emailNote} />
             {s.bookingMode === "request" && s.status === "published" && !started && <InviteFamilyDialog session={s} />}
             {roster.checkInOpen && (
@@ -123,16 +128,17 @@ function Roster({ roster }: { roster: SessionRoster }) {
                 {done ? "Reopen attendance" : "Mark attendance done"}
               </Button>
             )}
-          </div>
-          {athletes.length === 0 ? <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No athletes yet.</p> : (
-            <ul className="space-y-2">
-              {athletes.map((a) => (
-                <AthleteRow key={a.bookingId} athlete={a} roster={roster} mutations={mutations} onOpen={() => setCard(a)} onRemove={() => askRemove(a)} />
-              ))}
-            </ul>
-          )}
-        </>
-      )}
+          </>
+        )}
+        <MessageRosterDialog sessionId={s.id} canSend={s.status === "published" && !s.ended && athletes.length > 0} />
+      </div>
+      {!cancelled && (athletes.length === 0 ? <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No athletes yet.</p> : (
+        <ul className="space-y-2">
+          {athletes.map((a) => (
+            <AthleteRow key={a.bookingId} athlete={a} roster={roster} mutations={mutations} onOpen={() => setCard(a)} onRemove={() => askRemove(a)} />
+          ))}
+        </ul>
+      ))}
       <AthleteCardDialog athlete={card} organizationId={s.organizationId} onClose={() => setCard(null)} />
       {ConfirmationComponent}
     </>

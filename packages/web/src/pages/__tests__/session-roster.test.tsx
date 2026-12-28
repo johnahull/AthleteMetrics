@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { act, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -43,11 +43,13 @@ const renderPage = (data: SessionRoster | Error) => {
     return data;
   });
   window.history.replaceState(null, "", "/sessions/s1");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <Route path="/sessions/:id"><SessionRosterPage /></Route>
     </QueryClientProvider>,
   );
+  return client;
 };
 const row = async (name: string) => (await screen.findByRole("button", { name: `Open card of ${name}` })).closest("li")!;
 const refused = (body: { message: string; code?: string; warnings?: string[] }) => Object.assign(new Error(body.message), { status: 409, details: body });
@@ -278,6 +280,130 @@ describe("Session roster", () => {
   it("says so when the roster cannot be loaded", async () => {
     renderPage(new Error("boom"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/i);
+  });
+
+  describe("message the roster", () => {
+    const BUTTON = { name: "Message roster" };
+    const open = async () => {
+      renderPage(roster());
+      await userEvent.click(await screen.findByRole("button", BUTTON));
+      return within(screen.getByRole("dialog"));
+    };
+    const box = () => screen.getByLabelText("Message");
+    const submit = () => userEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const sentBody = (call: number) => api.post.mock.calls[call][1] as { messageId: string; message: string };
+
+    it.each([
+      ["a draft", roster({}, { status: "draft" })],
+      ["an ended session", roster({}, { ended: true })],
+      ["a session without athletes", roster({ athletes: [] })],
+    ])("not for %s", async (_name, data) => {
+      renderPage(data);
+      await screen.findByRole("button", { name: "Add athlete" });
+      expect(screen.queryByRole("button", BUTTON)).toBeNull();
+    });
+
+    it("says what may be in it and who sees the address, counts, and sends once", async () => {
+      api.post.mockResolvedValue({ athletes: 1, unreachable: [] });
+      const dialog = await open();
+      expect(dialog.getByText(/Logistics only\. No names or medical details: everyone gets the same text/)).toBeInTheDocument();
+      expect(dialog.getByText(/One email for each athlete.*a parent of two gets two/)).toBeInTheDocument();
+      expect(dialog.getByText(/Families will see your email address/)).toBeInTheDocument();
+      expect(dialog.getByRole("button", { name: "Send message" })).toBeDisabled();
+      await userEvent.type(box(), "Bring spikes.");
+      expect(dialog.getByText("13 of 1000")).toBeInTheDocument();
+      expect(box()).toHaveAttribute("maxLength", "1000");
+      await submit();
+      expect(api.post).toHaveBeenCalledWith("/sessions/s1/messages", { messageId: expect.stringMatching(/^[0-9a-f-]{36}$/), message: "Bring spikes." });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(toast).toHaveBeenCalledWith({ title: "Message sent", description: "The family of 1 athlete gets it by email." });
+      await userEvent.click(screen.getByRole("button", BUTTON));
+      expect(box()).toHaveValue("");
+    });
+
+    it("lists who was not reached until the coach closes it", async () => {
+      api.post.mockResolvedValue({ athletes: 2, unreachable: ["Ben Ray", "Cy Fox"] });
+      const dialog = await open();
+      await userEvent.type(box(), "Hi");
+      await submit();
+      expect(await dialog.findByText("Ben Ray")).toBeInTheDocument();
+      expect(dialog.getByText("Cy Fox")).toBeInTheDocument();
+      expect(dialog.getByRole("status")).toHaveTextContent("The families of 2 athletes get it by email.");
+      expect(dialog.queryByLabelText("Message")).toBeNull();
+      await userEvent.click(dialog.getByRole("button", { name: "Done" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it.each([
+      ["is cancelled", roster({ athletes: [] }, { status: "cancelled", bookedCount: 0 })],
+      ["ends", roster({}, { ended: true })],
+      ["has nobody left", roster({ athletes: [] })],
+    ])("keeps the draft and the names when the session %s while the dialog is open", async (_name, later) => {
+      api.post.mockResolvedValue({ athletes: 1, unreachable: ["Ben Ray"] });
+      const client = renderPage(roster());
+      await userEvent.click(await screen.findByRole("button", BUTTON));
+      const dialog = within(screen.getByRole("dialog"));
+      await userEvent.type(box(), "Hi");
+      const reload = async (data: SessionRoster) => {
+        api.get.mockResolvedValue(data);
+        await act(() => client.invalidateQueries());
+      };
+      await reload(later);
+      await waitFor(() => expect(screen.queryByRole("button", { ...BUTTON, hidden: true })).toBeNull());
+      expect(box()).toHaveValue("Hi");
+      await submit();
+      expect(await dialog.findByText("Ben Ray")).toBeInTheDocument();
+      await reload(roster());
+      await reload(later);
+      expect(dialog.getByText("Ben Ray")).toBeInTheDocument();
+      await userEvent.click(dialog.getByRole("button", { name: "Done" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("trying again keeps the id, also after closing; a new text gets a new one", async () => {
+      api.post.mockRejectedValue(new Error("Network error"));
+      await open();
+      await userEvent.type(box(), "Hi");
+      await submit();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Network error");
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await userEvent.click(screen.getByRole("button", BUTTON));
+      expect(box()).toHaveValue("Hi");
+      await submit();
+      expect(sentBody(1)).toEqual(sentBody(0));
+      await userEvent.type(box(), "!");
+      expect(screen.queryByRole("alert")).toBeNull();
+      await submit();
+      expect(sentBody(2).message).toBe("Hi!");
+      expect(sentBody(2).messageId).not.toBe(sentBody(0).messageId);
+      await userEvent.type(box(), "{Backspace} ");
+      await submit();
+      expect(sentBody(3).messageId).toBe(sentBody(0).messageId); // the first try may have arrived, and the server trims
+      api.post.mockResolvedValue({ athletes: 1, unreachable: [] });
+      await submit();
+      await userEvent.click(await screen.findByRole("button", BUTTON));
+      await userEvent.type(box(), "Hi");
+      await submit();
+      expect(sentBody(5).messageId).not.toBe(sentBody(0).messageId); // sent on purpose a second time
+    });
+
+    it("names everyone when nobody can be reached", async () => {
+      api.post.mockRejectedValue(Object.assign(new Error("Nobody can be reached, so nothing was sent."), { status: 409, details: { code: "nobody_reachable", unreachable: ["Ana Lee"] } }));
+      const dialog = await open();
+      await userEvent.type(box(), "Hi");
+      await submit();
+      const alert = await dialog.findByRole("alert");
+      expect(alert).toHaveTextContent("Nobody can be reached");
+      expect(alert).toHaveTextContent("Ana Lee");
+    });
+
+    it("sends a coach without a verified address to the page that verifies it", async () => {
+      api.post.mockRejectedValue(refused({ message: "Verify your own email address first.", code: "sender_unverified" }));
+      const dialog = await open();
+      await userEvent.type(box(), "Hi");
+      await submit();
+      expect(await dialog.findByRole("link", { name: "Send Verification Email" })).toHaveAttribute("href", "/profile");
+    });
   });
 
   describe("invite a family", () => {

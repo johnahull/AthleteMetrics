@@ -8,7 +8,7 @@ import { createOwnOrganization, deactivateOrganization } from './helpers/organiz
  * SESSION EMAILS E2E Tests (AM-FEAT-038 PR 8)
  *
  * A family opens the cancel link of an email signed out: opening it changes nothing, the button frees the spot, and the
- * link works once. A coach reads who is told by email, and cancels a session with a line for the families.
+ * link works once. A coach messages the roster, reads who is told by email, and cancels a session with a line for the families.
  *
  * Needs DATABASE_URL of the database the app under test uses (only the hash of a link is stored, so the test inserts its
  * own), and an app WITHOUT email credentials. The default E2E user must be a site admin. Run locally until the E2E suite
@@ -30,7 +30,7 @@ const shoot = async (page: Page, name: string) => {
 
 test.skip(!DATABASE_URL, 'DATABASE_URL is required to insert a cancel link');
 
-test('the cancel link frees one spot, and a coach cancels a session with a line for the families', async ({ page, browser }) => {
+test('a coach messages the roster, the cancel link frees one spot, and a coach cancels a session with a line for the families', async ({ page, browser }) => {
   const sql = postgres(DATABASE_URL!, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL!) ? false : 'require' });
   await loginAsDefaultUser(page);
   const me = await (await page.request.get(`${BASE_URL}/api/auth/me`)).json();
@@ -49,6 +49,14 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     const { updatedAt } = await (await page.request.get(settingsUrl)).json();
     const saved = await page.request.put(settingsUrl, { data: { ...original, ...over, updatedAt } });
     expect(saved.ok(), await saved.text()).toBeTruthy();
+  };
+
+  const proofs: string[] = [];
+  /** What redeeming the emailed link leaves behind */
+  const verify = async (userId: string, email: string) => {
+    const token = crypto.randomUUID();
+    proofs.push(token);
+    await sql`INSERT INTO email_verification_tokens (user_id, email, token, is_used, expires_at) VALUES (${userId}, ${email}, ${token}, true, now())`;
   };
 
   let locationId: string | undefined;
@@ -73,6 +81,29 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     const token = crypto.randomBytes(32).toString('hex');
     await sql`INSERT INTO session_cancel_tokens (token_hash, booking_id, email_id)
       SELECT ${crypto.createHash('sha256').update(token).digest('hex')}, ${booking.id}, id FROM session_email_outbox WHERE kind = 'booked' AND payload->'bookingIds' ? ${booking.id}`;
+
+    // The coach messages the roster; only Ben has a verified address
+    const [coach] = await sql`SELECT id, emails[1] AS email FROM users WHERE id = ${me?.user?.id ?? me?.id}`;
+    const [ben] = await sql`SELECT u.id, u.emails[1] AS email FROM session_bookings b JOIN users u ON u.id = b.athlete_id WHERE b.session_id = ${session.id} AND u.first_name = 'Ben'`;
+    await verify(coach.id, coach.email);
+    await page.goto(`${BASE_URL}/sessions/${session.id}`);
+    await expect(page.getByRole('button', { name: 'Message roster' })).toBeVisible();
+    await shoot(page, 'roster');
+    await page.getByRole('button', { name: 'Message roster' }).click();
+    const messageDialog = page.getByRole('dialog');
+    await messageDialog.getByLabel('Message').fill('Bring spikes.\nPark behind the gym.');
+    await messageDialog.getByRole('button', { name: 'Send message' }).click();
+    await expect(messageDialog.getByRole('alert')).toContainText('Nobody can be reached');
+    await verify(ben.id, ben.email);
+    await messageDialog.getByLabel('Message').fill('Bring spikes.\nPark behind the gym');
+    await expect(messageDialog.getByRole('alert')).toHaveCount(0);
+    await shoot(page, 'message-roster');
+    await messageDialog.getByRole('button', { name: 'Send message' }).click();
+    await expect(messageDialog.getByRole('status')).toContainText(`Ana Mail${tag}`);
+    await shoot(page, 'message-roster-unreachable');
+    await messageDialog.getByRole('button', { name: 'Done' }).click();
+    const messages = await sql`SELECT athlete_id, payload->>'note' AS note FROM session_email_outbox WHERE session_id = ${session.id} AND kind = 'message'`;
+    expect(messages.map((m) => [m.athlete_id, m.note])).toEqual([[ben.id, 'Bring spikes.\nPark behind the gym']]);
 
     // The family, signed out
     const signedOut = await browser.newContext({ storageState: { cookies: [], origins: [] } });
@@ -120,6 +151,7 @@ test('the cancel link frees one spot, and a coach cancels a session with a line 
     const [mail] = await sql`SELECT payload->>'note' AS note FROM session_email_outbox WHERE session_id = ${session.id} AND kind = 'cancelled'`;
     expect(mail.note).toBe('The track is closed.');
   } finally {
+    if (proofs.length > 0) await sql`DELETE FROM email_verification_tokens WHERE token IN ${sql(proofs)}`;
     await deactivateOrganization(org.id);
     await sql.end();
   }

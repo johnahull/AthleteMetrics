@@ -205,6 +205,8 @@ export const trainingSessions = pgTable("training_sessions", {
   seriesOrgFk: foreignKey({ name: "training_sessions_series_org_fk", columns: [table.seriesId, table.organizationId], foreignColumns: [sessionSeries.id, sessionSeries.organizationId] }),
   makeupOrgFk: foreignKey({ name: "training_sessions_makeup_org_fk", columns: [table.makeupForSessionId, table.organizationId], foreignColumns: [table.id, table.organizationId] }),
   orgStartsIdx: index("training_sessions_org_starts_idx").on(table.organizationId, table.startsAt),
+  // The coach week and month views filter on the local date (AM-FEAT-038)
+  orgDateIdx: index("training_sessions_org_date_idx").on(table.organizationId, table.sessionDate),
   programIdx: index("training_sessions_program_idx").on(table.programId),
   seriesWeekUnique: uniqueIndex("training_sessions_series_week_uniq").on(table.seriesId, table.seriesWeek),
   repeatIdx: index("training_sessions_repeat_idx").on(table.repeatId),

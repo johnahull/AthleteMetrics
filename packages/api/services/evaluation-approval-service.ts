@@ -176,6 +176,7 @@ export async function sendApprovedEmail(request: RequestRow & { holdUntil: Date 
     const deadline = momentText(request.holdUntil, session.timeZone);
     const waived = request.payment === "waived"; // only of an invitation, and then the coach books
     const content: SessionEmailContent = {
+      organizationName: organization,
       subject: `Your evaluation ${request.invitation ? "time is held" : "is approved"}: ${organization}`,
       lines: [
         `${request.invitation ? `You accepted the invitation of ${organization}.` : `${organization} approved your evaluation request.`} ${waived ? "There is nothing to pay. It is booked once the coach confirms it." : "It is booked once the coach has your payment."}`,
