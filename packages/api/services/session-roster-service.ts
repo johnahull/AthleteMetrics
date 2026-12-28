@@ -1,16 +1,17 @@
 /**
- * Roster, check-in and attendance history (AM-FEAT-038, requirements R1-R6 and A1-A8). The routes check the caller's
+ * Roster, check-in and attendance history (AM-FEAT-038, requirements R1-R6, A1-A8 and E10). The routes check the caller's
  * access. Never write a name or an emergency contact to session_history.
  */
 
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, like, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { athleteSafetyInfo, sessionBookings, sessionLocations, trainingSessions, users } from "@shared/schema";
-import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, levelsOn, type AttendanceEntry, type RosterFlag, type SessionRoster } from "@shared/session-bookings";
+import { athleteSafetyInfo, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, trainingSessions, users } from "@shared/schema";
+import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, levelsOn, type AttendanceEntry, type RosterFlag, type SessionMessageResult, type SessionRoster } from "@shared/session-bookings";
 import { getSessionAthlete, mayWriteAbout, settingsOf, waiversOnFile } from "./session-athlete-service";
-import { activeBookings } from "./session-booking-service";
+import { activeBookings, lockAthletesOf } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { messageSender, queueFamilyEmails, reachableByMessage, startsWithin12Hours } from "./session-email-service";
 import { getSession } from "./training-session-service";
 
 export async function getRoster(sessionId: string, viewerId: string): Promise<SessionRoster> {
@@ -101,6 +102,52 @@ export async function setAttendanceDone(sessionId: string, done: boolean, actorI
       organizationId: session.organizationId, entityType: "session", entityId: sessionId, sessionId, action: done ? "attendance_done" : "attendance_reopened",
       earlierValues: { attendanceDoneAt: session.attendanceDoneAt, attendanceDoneBy: session.attendanceDoneBy }, newValues: next, actorId,
     });
+  });
+}
+
+const MESSAGES_PER_DAY = 5;
+const DAY = 24 * 60 * 60 * 1000;
+
+/** E10: a coach's text to the families of everyone booked. The history holds the count; the text is only in the emails, so it goes with them. */
+export async function messageRoster(sessionId: string, senderId: string, { messageId, message }: { messageId: string; message: string }): Promise<SessionMessageResult> {
+  return db.transaction(async (tx) => {
+    const session = await lockSession(tx, sessionId);
+    const now = new Date();
+    const sent = (await tx.select({ values: sessionHistory.newValues, createdAt: sessionHistory.createdAt }).from(sessionHistory)
+      .where(and(eq(sessionHistory.entityId, sessionId), eq(sessionHistory.action, "message_sent"))))
+      .map(({ values, createdAt }) => ({ ...(values as { messageId: string; recipients: number }), createdAt }));
+
+    // The answer to the first try was lost. The history has no names, so whoever has no email of it was unreachable.
+    const earlier = sent.find((m) => m.messageId === messageId);
+    if (earlier) {
+      const emails = await tx.select({ athleteId: sessionEmailOutbox.athleteId }).from(sessionEmailOutbox)
+        .where(and(eq(sessionEmailOutbox.sessionId, sessionId), like(sessionEmailOutbox.dedupeKey, `message:%:${messageId}:%`)));
+      const reached = new Set(emails.map((e) => e.athleteId));
+      const booked = await activeBookings(tx, and(eq(sessionBookings.sessionId, sessionId), lte(sessionBookings.bookedAt, earlier.createdAt)));
+      return { athletes: earlier.recipients, unreachable: booked.filter((b) => !reached.has(b.id)).map((b) => b.name) };
+    }
+
+    if (session.status === "cancelled") throw sessionCancelled();
+    if (session.status !== "published") throw new SessionRuleError(409, "This session is a draft. Publish it first.");
+    if (session.endsAt <= now) throw new SessionRuleError(409, "This session has ended.");
+    if (!(await messageSender(tx, senderId))) throw new SessionRuleError(409, "Verify your own email address first. Families reply to it.", "sender_unverified");
+    if (sent.filter((m) => m.createdAt.getTime() > now.getTime() - DAY).length >= MESSAGES_PER_DAY) {
+      throw new SessionRuleError(409, `This session got ${MESSAGES_PER_DAY} messages in the last 24 hours. Try again later.`, "message_limit");
+    }
+
+    await lockAthletesOf(tx, session.organizationId, [sessionId]);
+    const booked = await activeBookings(tx, eq(sessionBookings.sessionId, sessionId));
+    const reachable = await reachableByMessage(tx, session.organizationId, booked.filter((b) => b.isMember && !b.deletedAt).map((b) => b.id));
+    const unreachable = booked.filter((b) => !reachable.has(b.id)).map((b) => b.name);
+    if (reachable.size === 0) throw new SessionRuleError(409, "Nobody can be reached, so nothing was sent.", "nobody_reachable", { unreachable });
+    await queueFamilyEmails(tx, "message", session.organizationId, booked.filter((b) => reachable.has(b.id)).map((b) => ({ id: b.bookingId, athleteId: b.id, sessionId })), {
+      isUrgent: () => startsWithin12Hours(session.startsAt), note: message, senderId, version: messageId,
+    });
+    await record(tx, {
+      organizationId: session.organizationId, entityType: "session", entityId: sessionId, sessionId, action: "message_sent",
+      newValues: { messageId, recipients: reachable.size }, actorId: senderId, createdAt: now,
+    });
+    return { athletes: reachable.size, unreachable };
   });
 }
 

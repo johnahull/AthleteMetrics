@@ -1,5 +1,5 @@
 /**
- * Bookings by a coach, roster, check-in and attendance history (AM-FEAT-038)
+ * Bookings by a coach, roster, check-in, attendance history and a message to the families (AM-FEAT-038)
  *
  * SECURITY MODEL: as in training-session-routes.ts: a coach or org admin of the ROW's organization or a site admin, with
  * Sessions on; everyone else gets 404. The answers name athletes: never reuse them for a family or the public page.
@@ -7,13 +7,26 @@
  */
 
 import type { Express } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
 import { db } from "../db";
-import { addBookingSchema, attendanceDoneSchema, checkInSchema } from "@shared/session-bookings";
+import { addBookingSchema, attendanceDoneSchema, checkInSchema, sessionMessageSchema } from "@shared/session-bookings";
 import { bookAthlete, endBooking } from "../services/session-booking-service";
 import { notFound } from "../services/session-changes";
-import { getAttendance, getRoster, setAttendanceDone, setCheckIn } from "../services/session-roster-service";
+import { getAttendance, getRoster, messageRoster, setAttendanceDone, setCheckIn } from "../services/session-roster-service";
+import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { handle, ofOrganization, ofSession } from "./training-session-routes";
+
+// Each one sends an email to every family
+const messageLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  keyGenerator: (req) => req.session?.user?.id ?? ipKeyGenerator(req.ip ?? "unknown"),
+  message: { message: "Too many messages, please try again later." },
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: (req) => shouldSkipRateLimiting(req, "general"),
+});
 
 function rowId(value: string): string {
   const id = z.string().uuid().safeParse(value);
@@ -44,6 +57,9 @@ export function registerSessionRosterRoutes(app: Express) {
     const { done } = attendanceDoneSchema.parse(req.body);
     await setAttendanceDone(req.params.id, done, req.session.user!.id);
     res.json({ done });
+  }));
+  app.post("/api/sessions/:id/messages", ofSession, messageLimiter, handle("sending the message", async (req, res) => {
+    res.status(201).json(await messageRoster(req.params.id, req.session.user!.id, sessionMessageSchema.parse(req.body)));
   }));
   app.get("/api/organizations/:id/athletes/:athleteId/session-attendance", ofOrganization, handle("loading the attendance", async (req, res) => {
     res.set("Cache-Control", "private, no-store").json({ entries: await getAttendance(req.params.id, rowId(req.params.athleteId)) });

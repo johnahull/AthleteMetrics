@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stripControlChars } from "./eval-report-config";
 import { bookingEndReasonEnum, bookingOverrideEnum, sessionLevelEnum } from "./schema/enums";
 import { isAgeOn, sessionClearance, type AgeFacts, type SessionLevel } from "./session-athletes";
 import type { CoachSessionView } from "./training-sessions";
@@ -61,6 +62,21 @@ export const addBookingSchema = z.object({
 }).strict();
 export const checkInSchema = z.object({ checkedIn: z.boolean() }).strict();
 export const attendanceDoneSchema = z.object({ done: z.boolean() }).strict();
+
+export const SESSION_MESSAGE_MAX = 1000;
+/** E10. messageId: made by the client, one per text, so that trying again never sends it twice */
+export const sessionMessageSchema = z.object({
+  messageId: z.string().uuid(),
+  message: z.string().transform(stripControlChars).pipe(z.string().min(1, "Write a message").max(SESSION_MESSAGE_MAX)),
+}).strict();
+
+/** Coaches only: it has names */
+export interface SessionMessageResult {
+  /** The booked athletes whose family gets it */
+  athletes: number;
+  /** The names of the others: no verified address, or not a member any more */
+  unreachable: string[];
+}
 
 /** not_a_member: left the organization after the session */
 export type RosterFlag = "no_waiver" | "paused" | "no_emergency_contact" | "not_a_member" | "wrong_level" | BookingBlock;

@@ -5,10 +5,12 @@
  * request and the accepted link of a coach's invitation to one are: they go to the mailbox only.
  */
 
-import { and, eq, exists, inArray, isNotNull, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, isNull, ne, notExists, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { emailVerificationTokens, evaluationRequests, parentalConsents, parentAthleteLinks, users } from "@shared/schema";
+import { emailVerificationTokens, evaluationRequests, parentalConsents, parentAthleteLinks, userOrganizations, users } from "@shared/schema";
+import { birthYearProvesAge } from "@shared/coppa-utils";
+import { isAdultOn, todayIn } from "@shared/session-athletes";
 
 /** Lowercase without outer spaces: a value, or a column that always holds it so */
 type Address = string | AnyColumn;
@@ -61,24 +63,54 @@ export const provenByFamilyOf = (athleteId: string, address: AnyColumn) => or(
 );
 
 /**
+ * An account that can be the parent's proves the address. A teammate or sibling can share the family address, so never one
+ * that is or may be a minor's, or that is or was the child of a parent link: known age decides; without it, an account
+ * linked as the parent of this athlete, or one that nothing shows to be an athlete's (a parent account has no birth date).
+ */
+async function provenByParentAccount(executor: Pick<typeof db, "select">, athleteId: string, address: string): Promise<boolean> {
+  const accounts = await executor.select({
+    birthDate: users.birthDate, birthYear: users.birthYear, isMinor: users.isMinor,
+    isLinked: sql<boolean>`${exists(db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+      .where(and(eq(parentAthleteLinks.parentUserId, users.id), eq(parentAthleteLinks.athleteUserId, athleteId), eq(parentAthleteLinks.isActive, true))))}`,
+    maybeAthlete: sql<boolean>`${or(
+      isNotNull(users.parentEmail),
+      exists(db.select({ id: userOrganizations.id }).from(userOrganizations).where(and(eq(userOrganizations.userId, users.id), eq(userOrganizations.role, "athlete")))),
+    )}`,
+  }).from(users).where(and(
+    ne(users.id, athleteId), accountProves(address),
+    notExists(db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, users.id))),
+  ));
+  return accounts.some(({ birthDate, birthYear, isMinor, isLinked, maybeAthlete }) =>
+    birthDate ? isAdultOn({ birthDate, coachSetGroup: null }, todayIn("UTC"))
+      : !isMinor && (birthYear !== null ? birthYearProvesAge(birthYear, 18) : isLinked || !maybeAthlete));
+}
+
+/**
  * The first of these addresses that is verified. userId: it must be the account's own proof. parentOf: any account that
- * proves it, or the consent or the evaluation request that was confirmed from that mailbox for this child.
+ * proves it, or the consent or the evaluation request that was confirmed from that mailbox for this child. notByAthlete:
+ * only what a parent proved counts, not the account of the athlete or of another minor, or a request the athlete made.
  */
 export async function firstVerifiedAddress(
   emails: string[],
-  by: { userId: string } | { parentOf: string },
+  by: { userId: string } | { parentOf: string; notByAthlete?: boolean },
   executor: Pick<typeof db, "select"> = db,
 ): Promise<string | undefined> {
   for (const email of emails) {
     const address = email.trim().toLowerCase();
-    const [account] = await executor.select({ id: users.id }).from(users)
-      .where(and("userId" in by ? eq(users.id, by.userId) : undefined, accountProves(address))).limit(1);
-    if (account) return email;
+    const parentOnly = "parentOf" in by && by.notByAthlete;
+    if (parentOnly) {
+      if (await provenByParentAccount(executor, by.parentOf, address)) return email;
+    } else {
+      const [account] = await executor.select({ id: users.id }).from(users)
+        .where(and("userId" in by ? eq(users.id, by.userId) : undefined, accountProves(address))).limit(1);
+      if (account) return email;
+    }
     if ("parentOf" in by) {
       const [consent] = await executor.select({ id: parentalConsents.id }).from(parentalConsents)
         .where(consentProves(by.parentOf, address)).limit(1);
       if (consent) return email;
-      const [request] = await executor.select({ id: proof.id }).from(proof).where(requestProves(by.parentOf, address)).limit(1);
+      const [request] = await executor.select({ id: proof.id }).from(proof)
+        .where(and(requestProves(by.parentOf, address), parentOnly ? isNotNull(proof.parentFirstName) : undefined)).limit(1);
       if (request) return email;
     }
   }

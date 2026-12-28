@@ -131,7 +131,8 @@ export async function exportAthleteSessionData(athleteId: string) {
     .innerJoin(sessionSeries, eq(sessionSeries.id, sessionStandingSpots.seriesId))
     .where(eq(sessionStandingSpots.athleteId, athleteId));
 
-  // The payload may hold a live cancel link and coach emails name the coach, so neither payload nor recipient is exported
+  // The payload may hold a live cancel link and coach emails name the coach, so neither payload nor recipient is exported.
+  // Only the text of a coach's message (E10): nothing else holds it.
   const emails = await db.select({
     id: sessionEmailOutbox.id,
     organizationId: sessionEmailOutbox.organizationId,
@@ -140,6 +141,7 @@ export async function exportAthleteSessionData(athleteId: string) {
     sendAt: sessionEmailOutbox.sendAt,
     sentAt: sessionEmailOutbox.sentAt,
     gaveUpAt: sessionEmailOutbox.gaveUpAt,
+    message: sql<string | null>`CASE WHEN ${sessionEmailOutbox.kind} = 'message' THEN ${sessionEmailOutbox.payload}->>'note' END`,
   })
     .from(sessionEmailOutbox)
     .where(eq(sessionEmailOutbox.athleteId, athleteId));
