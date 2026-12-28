@@ -1,71 +1,92 @@
+import { useEffect } from "react";
 import { Link, Redirect, useSearchParams } from "wouter";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { addDays, type CoachSessionView } from "@shared/training-sessions";
+import { format } from "date-fns";
+import { addDays, mondayOf, sessionDateSchema } from "@shared/training-sessions";
 import { LocationsDialog } from "@/components/sessions/LocationsDialog";
-import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
+import { SessionMonth } from "@/components/sessions/SessionMonth";
+import { SessionRow } from "@/components/sessions/SessionRow";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTemplateOrganizationId } from "@/hooks/use-template-organization";
 import type { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { canManageEvent } from "@/lib/event-permissions";
-import { clock, day, levelsText, zoneName } from "@/lib/session-format";
+import { day, zoneName } from "@/lib/session-format";
 import { useSessionWeek } from "@/lib/training-sessions-api";
+import { cn } from "@/lib/utils";
 
-function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZone: string }) {
-  const cancelled = s.status === "cancelled";
-  const labels = [
-    s.status === "draft" && "Draft",
-    cancelled && "Cancelled",
-    !cancelled && s.bookedCount >= s.spots && "Full",
-    levelsText(s.levels),
-    s.bookingMode === "coach_assigned" && "Coach-assigned",
-    s.bookingMode === "request" && "By request",
-    s.hidden && "Hidden",
-    s.repeatId && "Repeats",
-  ].filter((label): label is string => !!label);
+/** The links back from a session say only its week, so the chosen view is remembered here */
+const VIEW_KEY = "sessions-view";
 
-  return (
-    <li className="flex items-start justify-between gap-2 rounded-lg border bg-white p-4">
-      <div className="min-w-0 space-y-1">
-        <p className="text-sm text-muted-foreground">
-          {clock(s.startTime)} – {clock(s.endTime)}{s.timeZone !== timeZone && ` (${zoneName(s.timeZone)})`}
-        </p>
-        <p className="break-words font-medium">
-          <Link href={`/sessions/${s.id}`} className="underline underline-offset-4">{s.name}</Link>
-        </p>
-        <p className="break-words text-sm text-muted-foreground">
-          {s.location.publicArea}{!cancelled && <> · <span className="font-medium text-foreground">{s.bookedCount} of {s.spots} booked{s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}</span></>}
-        </p>
-        {s.waitingRequests > 0 && (
-          <p><Link href="/sessions/requests" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{s.waitingRequests} {s.waitingRequests === 1 ? "request" : "requests"}</Link></p>
-        )}
-        <div className="flex flex-wrap gap-1 pt-1">
-          {labels.map((label) => <Badge key={label} variant={label === "Cancelled" ? "destructive" : label === "Draft" || label === "Full" ? "secondary" : "outline"}>{label}</Badge>)}
-        </div>
-      </div>
-      <SessionActionsMenu session={s} />
-    </li>
-  );
+/** A date from the address, or nothing when it is not a real one */
+const dateParam = (value: string | null) => (value && sessionDateSchema.safeParse(value).success ? value : undefined);
+
+const addMonths = (month: string, count: number) => {
+  const d = new Date(`${month}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + count);
+  return d.toISOString().slice(0, 7);
+};
+
+/** The Monday the month's grid starts on, and how many weeks it has */
+function monthGrid(month: string) {
+  const start = mondayOf(`${month}-01`);
+  const next = `${addMonths(month, 1)}-01`;
+  let weeks = 4;
+  while (addDays(start, weeks * 7) < next) weeks++;
+  return { start, weeks };
 }
 
-/** The coach's sessions, one week at a time, grouped by day (AM-FEAT-038) */
+/** The coach's sessions, a week or a month at a time (AM-FEAT-038) */
 export default function Sessions() {
   const { user, userOrganizations } = useAuth();
   const organizationId = useTemplateOrganizationId();
   const allowed = canManageEvent(user, userOrganizations, { organizationId });
   const [params, setParams] = useSearchParams();
-  const { data, error } = useSessionWeek(allowed ? organizationId : null, params.get("week") ?? undefined);
+  const view = (params.get("view") ?? sessionStorage.getItem(VIEW_KEY)) === "month" ? "month" : "week";
+  useEffect(() => sessionStorage.setItem(VIEW_KEY, view), [view]);
+
+  const week = params.get("week") ?? undefined;
+  const dayInAddress = dateParam(params.get("day")) ?? dateParam(week ?? null);
+  const monthInAddress = dateParam(`${params.get("month")}-01`)?.slice(0, 7);
+  const month = monthInAddress ?? dayInAddress?.slice(0, 7) ?? format(new Date(), "yyyy-MM");
+  const grid = view === "month" ? monthGrid(month) : undefined;
+  const { data, error, isPlaceholderData } = useSessionWeek(allowed ? organizationId : null, grid ? grid.start : week, grid?.weeks);
 
   if (!organizationId) return <p className="p-4 sm:p-6">Please select an organization to manage sessions.</p>;
   if (!allowed) return <Redirect to="/" />;
 
-  const days = [...new Set(data?.sessions.map((s) => s.sessionDate))];
-  const showWeek = (week?: string) => setParams(week ? { week } : {});
+  const days = view === "week" ? [...new Set(data?.sessions.map((s) => s.sessionDate))] : [];
+  const showWeek = (w?: string, replace = false) => setParams({ view: "week", ...(w && { week: w }) }, { replace });
+  const showMonth = (m: string) => setParams({ view: "month", month: m });
+
+  // The day whose sessions are listed under the month
+  const inGrid = grid && dayInAddress && dayInAddress >= grid.start && dayInAddress < addDays(grid.start, grid.weeks * 7);
+  const chosen = inGrid ? dayInAddress : data?.today.startsWith(month) ? data.today : `${month}-01`;
+
+  const chooseDay = (date: string) => setParams({ view: "month", month, day: date }, { replace: true });
+  // Replaces the address: the view is also remembered, so going back would not undo the switch
+  const switchView = (next: "week" | "month") => {
+    if (next === view) return;
+    sessionStorage.setItem(VIEW_KEY, next);
+    if (next === "week") showWeek(chosen, true);
+    else setParams({ view: next, ...(week && { day: week }) }, { replace: true });
+  };
+
+  const list = (date: string) => (
+    <ul className="space-y-2">
+      {data!.sessions.filter((s) => s.sessionDate === date).map((s) => (
+        <SessionRow key={s.id} session={s} timeZone={data!.timeZone} />
+      ))}
+    </ul>
+  );
+  const heading = (date: string) => `${day(date, "EEEE, MMMM d")}${date === data!.today ? " (today)" : ""}`;
+  const arrow = (label: string, Icon: typeof ChevronLeft, onClick: () => void) => (
+    <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label={label} onClick={onClick}><Icon className="h-5 w-5" /></Button>
+  );
 
   return (
-    <div className="mx-auto max-w-3xl p-4 sm:p-6">
+    <div className={cn("mx-auto p-4 sm:p-6", view === "month" ? "max-w-6xl" : "max-w-3xl")}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold text-gray-900">Sessions</h1>
         {!error && (
@@ -77,6 +98,16 @@ export default function Sessions() {
           </div>
         )}
       </div>
+
+      {!error && (
+        <div className="mb-3 flex gap-1" role="group" aria-label="View">
+          {(["week", "month"] as const).map((v) => (
+            <Button key={v} variant={v === view ? "default" : "outline"} className="h-11" aria-pressed={v === view} onClick={() => switchView(v)}>
+              {v === "week" ? "Week" : "Month"}
+            </Button>
+          ))}
+        </div>
+      )}
 
       {error ? (
         <Alert variant={(error as ApiError).status === 404 ? "default" : "destructive"}>
@@ -91,26 +122,53 @@ export default function Sessions() {
       ) : (
         <>
           <div className="mb-1 flex items-center gap-1">
-            <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Previous week" onClick={() => showWeek(addDays(data.weekStart, -7))}><ChevronLeft className="h-5 w-5" /></Button>
-            <Button variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Next week" onClick={() => showWeek(addDays(data.weekStart, 7))}><ChevronRight className="h-5 w-5" /></Button>
-            <p role="status" className="px-2 font-medium">{day(data.weekStart, "MMM d")} – {day(addDays(data.weekStart, 6), "MMM d, yyyy")}</p>
-            {(data.today < data.weekStart || data.today > addDays(data.weekStart, 6)) && (
-              <Button variant="ghost" className="ml-auto h-11" onClick={() => showWeek()}>This week</Button>
+            {grid ? (
+              <>
+                {arrow("Previous month", ChevronLeft, () => showMonth(addMonths(month, -1)))}
+                {arrow("Next month", ChevronRight, () => showMonth(addMonths(month, 1)))}
+                <p role="status" className="px-2 font-medium">{day(`${month}-01`, "MMMM yyyy")}</p>
+                {!data.today.startsWith(month) && (
+                  <Button variant="ghost" className="ml-auto h-11" onClick={() => showMonth(data.today.slice(0, 7))}>This month</Button>
+                )}
+              </>
+            ) : (
+              <>
+                {arrow("Previous week", ChevronLeft, () => showWeek(addDays(data.weekStart, -7)))}
+                {arrow("Next week", ChevronRight, () => showWeek(addDays(data.weekStart, 7)))}
+                <p role="status" className="px-2 font-medium">{day(data.weekStart, "MMM d")} – {day(addDays(data.weekStart, 6), "MMM d, yyyy")}</p>
+                {(data.today < data.weekStart || data.today > addDays(data.weekStart, 6)) && (
+                  <Button variant="ghost" className="ml-auto h-11" onClick={() => showWeek()}>This week</Button>
+                )}
+              </>
             )}
           </div>
           <p className="mb-6 text-sm text-muted-foreground">Times are in {zoneName(data.timeZone)}.</p>
 
-          {days.length === 0 && <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No sessions this week.</p>}
-          {days.map((date) => (
-            <section key={date} className="mb-6">
-              <h2 className="mb-2 text-base font-semibold">{day(date, "EEEE, MMMM d")}{date === data.today && " (today)"}</h2>
-              <ul className="space-y-2">
-                {data.sessions.filter((s) => s.sessionDate === date).map((s) => (
-                  <SessionRow key={s.id} session={s} timeZone={data.timeZone} />
-                ))}
-              </ul>
-            </section>
-          ))}
+          {grid ? (
+            <>
+              <SessionMonth {...grid} month={month} sessions={isPlaceholderData ? undefined : data.sessions} today={data.today} chosen={chosen} onChoose={chooseDay} />
+              {isPlaceholderData ? (
+                <p role="status" className="text-muted-foreground">Loading sessions...</p>
+              ) : (
+                <section>
+                  <h2 className="mb-2 text-base font-semibold" aria-live="polite">{heading(chosen)}</h2>
+                  {data.sessions.some((s) => s.sessionDate === chosen)
+                    ? list(chosen)
+                    : <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No sessions this day.</p>}
+                </section>
+              )}
+            </>
+          ) : (
+            <>
+              {days.length === 0 && <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">No sessions this week.</p>}
+              {days.map((date) => (
+                <section key={date} className="mb-6">
+                  <h2 className="mb-2 text-base font-semibold">{heading(date)}</h2>
+                  {list(date)}
+                </section>
+              ))}
+            </>
+          )}
         </>
       )}
     </div>
