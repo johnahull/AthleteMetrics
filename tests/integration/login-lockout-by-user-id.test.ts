@@ -21,7 +21,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { AuthService } from '../../packages/api/services/auth-service';
-import { authenticator } from 'otplib';
+import { createGuardrails, generateSync } from 'otplib';
 import { PasswordResetService } from '../../packages/api/auth/password-reset';
 import { users } from '@shared/schema';
 import type { User } from '@shared/schema';
@@ -212,7 +212,7 @@ describe('Login lockout keyed on user id with an atomic counter', () => {
       expect(mid.lockedUntil).toBeNull();
       expect(mid.loginAttempts).toBe(MAX - 1);
 
-      const ok = await authService.login({ username: user.username, password: PASSWORD, mfaToken: authenticator.generate(SECRET) });
+      const ok = await authService.login({ username: user.username, password: PASSWORD, mfaToken: generateSync({ secret: SECRET, guardrails: createGuardrails({ MIN_SECRET_BYTES: 10 }) }) });
       expect(ok.success).toBe(true);
     });
 
