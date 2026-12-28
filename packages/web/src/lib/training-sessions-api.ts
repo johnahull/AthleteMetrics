@@ -12,15 +12,16 @@ import { apiClient, type ApiError } from "@/lib/api";
 export const SESSIONS = "training-sessions";
 const LOCATIONS = "session-locations";
 
-/** week: any date in it; undefined is this week. Always reloaded: other coaches change the same sessions. */
-export function useSessionWeek(organizationId: string | null, week: string | undefined) {
+/** week: any date in it; undefined is this week. weeks: that many, for the month view. Always reloaded: other coaches change the same sessions. */
+export function useSessionWeek(organizationId: string | null, week: string | undefined, weeks?: number) {
   return useQuery({
-    queryKey: [SESSIONS, organizationId, week],
-    queryFn: () => apiClient.get<CoachSessionWeek>(`/organizations/${organizationId}/sessions`, { week }),
+    queryKey: [SESSIONS, organizationId, week, weeks],
+    queryFn: () => apiClient.get<CoachSessionWeek>(`/organizations/${organizationId}/sessions`, { week, ...(weeks && { weeks }) }),
     enabled: !!organizationId,
     staleTime: 0,
-    // The week buttons keep their place and the focus; never another organization's sessions
-    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === organizationId ? previous : undefined),
+    // The week and month buttons keep their place and the focus; never another organization's sessions, or a month as a week
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === organizationId && !previousQuery.queryKey[3] === !weeks ? previous : undefined,
   });
 }
 

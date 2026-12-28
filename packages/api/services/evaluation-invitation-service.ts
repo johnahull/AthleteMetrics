@@ -81,6 +81,7 @@ export async function inviteFamily(sessionId: string, actorId: string, { relatio
     return { session, request };
   });
   const sent = await send(request.contactEmail!, {
+    organizationName: organization,
     subject: `Invitation to an evaluation: ${organization}`,
     lines: [
       `${organization} invites you to an evaluation.`,

@@ -1,11 +1,16 @@
 /** Roster, check-in and attendance history (AM-FEAT-038): React Query hooks. Coaches and admins only; others get 404. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AttendanceEntry, BookingOverride, SessionRoster } from "@shared/session-bookings";
+import type { AttendanceEntry, BookingOverride, SessionMessageResult, SessionRoster } from "@shared/session-bookings";
 import { apiClient } from "@/lib/api";
 import { SESSIONS } from "@/lib/training-sessions-api";
 
 const ATTENDANCE = "session-attendance";
+
+/** Emails the families of everyone booked. The same messageId again sends nothing new. */
+export function useMessageRoster(sessionId: string) {
+  return useMutation({ mutationFn: (body: { messageId: string; message: string }) => apiClient.post<SessionMessageResult>(`/sessions/${sessionId}/messages`, body) });
+}
 
 /** Reloaded every minute: other coaches check in too, and check-in opens while the page is open */
 export function useRoster(sessionId: string) {

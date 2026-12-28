@@ -77,6 +77,7 @@ export const footer = (organization: string) => `Sent for ${organization} by Ath
 export const whenText = (s: SessionRow) => sessionTimeText(s.startsAt, s.endsAt, s.timeZone);
 
 const confirmEmail = (organization: string, session: SessionRow, token: string): SessionEmailContent => ({
+  organizationName: organization,
   subject: `Confirm your evaluation request: ${organization}`,
   lines: [
     `Someone used this email address to request an evaluation with ${organization}.`,
@@ -89,6 +90,7 @@ const confirmEmail = (organization: string, session: SessionRow, token: string):
 });
 
 const nextStepEmail = ({ organization, session, when, next }: EvaluationRequestLinkView): SessionEmailContent => ({
+  organizationName: organization,
   subject: `Your evaluation request: ${organization}`,
   lines: [
     `${organization} has your evaluation request. It is not booked yet: the coach answers first.`,
@@ -237,6 +239,7 @@ async function tellFamilyAndCoaches(row: LinkedRequest, view: EvaluationRequestL
 /** The coaches get no name and no answer: an inbox is no place for them */
 export async function tellCoaches({ request, session, organization }: Pick<LinkedRequest, "request" | "session" | "organization">, title: string, line: string): Promise<void> {
   const content: SessionEmailContent = {
+    organizationName: organization,
     subject: `${title}: ${session.name}`,
     lines: [
       line,
@@ -310,6 +313,7 @@ async function declinedMails({ sessionId, declined }: DeclinedRequests, cancelle
   try {
     const { session, organization, settings } = await slotOf(sessionId);
     const content: SessionEmailContent = {
+      organizationName: organization,
       subject: `${cancelled ? "Evaluation cancelled" : "Your evaluation request"}: ${organization}`,
       lines: [
         cancelled ? `${organization} cancelled the evaluation you requested.` : `${organization} cannot offer you the evaluation time you requested.`,
@@ -338,6 +342,7 @@ export const requestsHeldAt = (tx: Transaction, locationId: string) =>
 export const sendPlaceChangedEmails = (requests: Awaited<ReturnType<typeof requestsHeldAt>>, version: string) =>
   sendAll(requests.map(({ id, contactEmail, session, organization }) => ({
     to: contactEmail, key: `evalreq-place:${id}:${version}`, content: {
+      organizationName: organization,
       subject: `New place for your evaluation: ${organization}`,
       lines: [
         `${organization} changed the address or the map link of the place for your evaluation. An earlier one may be wrong now.`,

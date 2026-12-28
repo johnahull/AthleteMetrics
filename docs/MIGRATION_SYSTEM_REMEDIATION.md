@@ -92,6 +92,8 @@
 > 0208 (`levels` text[] on `training_sessions` and `training_programs` instead of `age_group`: youth becomes middle and high school, adult stays adult; booking override `wrong_level`, AM-FEAT-038; idempotent; the code before it cannot read these tables, so deploy right after it; `_down` is lossy: only levels of adults alone become adult again, all others youth, and `wrong_level` is removed from the overrides; run it before a code rollback and before the other `_down` files) is provisional: renumber at merge if another branch lands 0208 first (file, `_down`, tests `0199-session-tables` and `0208-session-levels`, tracking row, this line). Needs 0199. `drizzle-kit push` does not see the changed override CHECKs, so a database that was made with an earlier push needs this file.
 >
 > 0209 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0209 first (file, `_down`, tests `0199-session-tables` and `0209-session-repeats`, tracking row, this line). Needs 0199.
+>
+> 0211 (index `training_sessions_org_date_idx` on `(organization_id, session_date)` for the coach week and month views, AM-FEAT-038; idempotent; `_down` drops the index only) is provisional: #978 holds 0210. Renumber at merge if another branch lands 0211 first (file, `_down`, tests `0199-session-tables` and `0211-session-date-index`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 

@@ -156,15 +156,15 @@ export async function getSession(id: string, tx: Transaction | typeof db = db): 
   return view;
 }
 
-/** The week (Monday to Sunday) that holds `date`, or this week in the organization's time zone */
-export async function listWeek(organizationId: string, date?: string): Promise<CoachSessionWeek> {
+/** The week (Monday to Sunday) that holds `date`, or this week in the organization's time zone; `weeks` of them from there */
+export async function listWeek(organizationId: string, date?: string, weeks = 1): Promise<CoachSessionWeek> {
   const timeZone = await organizationTimeZone(db, organizationId);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const weekStart = mondayOf(date ?? today);
   const sessions = await selectViews(db, and(
     eq(trainingSessions.organizationId, organizationId),
     gte(trainingSessions.sessionDate, weekStart),
-    lt(trainingSessions.sessionDate, addDays(weekStart, 7)),
+    lt(trainingSessions.sessionDate, addDays(weekStart, 7 * weeks)),
   ));
   return { timeZone, today, weekStart, sessions };
 }

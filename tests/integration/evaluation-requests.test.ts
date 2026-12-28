@@ -143,6 +143,7 @@ describe('submit', () => {
     const [mail] = mails();
     expect(mail.to).toBe('pat@example.com');
     expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:05 PM (Central Time)');
+    expect(mail.text).toContain(sender.mock.calls[0][1].organizationName); // the sender's name
     // The address may be someone else's: nothing about the child or the place
     expect(JSON.stringify(mail)).not.toMatch(/Sam|Secret|Pat Lee|2012-03|injury/i);
     const token = tokenIn(mail);
