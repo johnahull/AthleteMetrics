@@ -426,6 +426,16 @@ describe('the week (R1)', () => {
     ]);
   });
 
+  it('gives up to six weeks, for the month view, and nothing past them', async () => {
+    await made({ name: 'First', sessionDate: '2027-01-04' });
+    await made({ name: 'Last day', sessionDate: '2027-02-14' });
+    await made({ name: 'Past', sessionDate: '2027-02-15' });
+    const get = (query: string) => send(u.coach, 'get', `/api/organizations/${orgB}/sessions?${query}`);
+    expect((await get('week=2027-01-06&weeks=6')).body.sessions.map((s: any) => s.name)).toEqual(['First', 'Last day']);
+    expect((await get('week=2027-01-06')).body.sessions.map((s: any) => s.name)).toEqual(['First']);
+    for (const bad of ['0', '7', '1.5', 'x', '']) expect((await get(`weeks=${bad}`)).status, bad).toBe(400);
+  });
+
   it('400 for a date that is not one', async () => {
     for (const bad of ['2027-02-30', 'x', '2027-01-04&week=2027-01-11']) {
       expect((await send(u.coach, 'get', `/api/organizations/${orgB}/sessions?week=${bad}`)).status).toBe(400);

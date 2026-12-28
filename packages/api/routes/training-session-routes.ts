@@ -49,6 +49,8 @@ export const handle = (what: string, handler: (req: AuthenticatedRequest, res: R
     }
   };
 
+const weeksSchema = z.coerce.number().int().min(1).max(6).optional();
+
 export function registerTrainingSessionRoutes(app: Express) {
   app.get("/api/organizations/:id/session-locations", ofOrganization, handle("loading locations", async (req, res) => {
     res.json(await listLocations(req.params.id));
@@ -63,9 +65,9 @@ export function registerTrainingSessionRoutes(app: Express) {
     res.json(await retireLocation(req.params.id, req.session.user!.id));
   }));
 
-  // ?week= any date in the week; without it, this week
+  // ?week= any date in the week; without it, this week. ?weeks= that many from there, for the month view
   app.get("/api/organizations/:id/sessions", ofOrganization, handle("loading sessions", async (req, res) => {
-    res.json(await listWeek(req.params.id, sessionDateSchema.optional().parse(req.query.week)));
+    res.json(await listWeek(req.params.id, sessionDateSchema.optional().parse(req.query.week), weeksSchema.parse(req.query.weeks)));
   }));
   app.post("/api/organizations/:id/sessions", ofOrganization, handle("creating the session", async (req, res) => {
     res.status(201).json(await createSession(req.params.id, req.session.user!.id, sessionCreateSchema.parse(req.body)));

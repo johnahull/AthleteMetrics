@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
+import { format } from "date-fns";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CoachSessionView } from "@shared/training-sessions";
 import { coachSession } from "@/components/sessions/__tests__/coach-session";
@@ -18,10 +19,10 @@ vi.mock("@/lib/auth", () => ({
 
 const week = (sessions: CoachSessionView[]) => ({ timeZone: "America/Chicago", today: "2027-01-05", weekStart: "2027-01-04", sessions });
 let weekResponse: (date?: string) => Promise<unknown>;
-const renderPage = (sessions: CoachSessionView[]) => {
+const renderPage = (sessions: CoachSessionView[], url = "/sessions") => {
   weekResponse = async (date) => ({ ...week(sessions), weekStart: date ?? "2027-01-04" });
   api.get.mockImplementation(async (url: string, params?: { week?: string }) => (url.endsWith("/session-locations") ? [] : weekResponse(params?.week)));
-  window.history.replaceState(null, "", "/sessions");
+  window.history.replaceState(null, "", url);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const page = () => <QueryClientProvider client={client}><Sessions /></QueryClientProvider>;
   const { rerender } = render(page());
@@ -32,6 +33,7 @@ const openMenu = async (name: string) => userEvent.click(within(await row(name))
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
   auth.role = "coach";
   auth.organizationId = "o1";
   api.post.mockResolvedValue({});
@@ -101,7 +103,7 @@ describe("Sessions page", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "This week" })).toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Next week" }));
     await userEvent.click(await screen.findByRole("button", { name: "This week" }));
-    await waitFor(() => expect(window.location.search).toBe(""));
+    await waitFor(() => expect(window.location.search).toBe("?view=week"));
   });
 
   it("cancels a booked session after a confirmation; it cannot be deleted", async () => {
@@ -178,5 +180,119 @@ describe("Sessions page", () => {
     auth.role = "athlete";
     renderPage([]);
     expect(api.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("Sessions page, month view", () => {
+  const january = "/sessions?view=month&month=2027-01";
+  const dayButton = (name: RegExp) => screen.findByRole("button", { name });
+  const lastWeekParams = () => api.get.mock.calls.filter(([url]) => url === "/organizations/o1/sessions").slice(-1)[0][1];
+
+  it("asks for the weeks of the month and puts each session on its day", async () => {
+    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
+    expect(await dayButton(/^Tuesday, January 5, 1 session$/)).toHaveAttribute("aria-current", "date");
+    expect(await dayButton(/^Thursday, January 7, 1 session$/)).toBeInTheDocument();
+    expect(await dayButton(/^Friday, January 8, no sessions$/)).toBeInTheDocument();
+    expect(screen.getByText("January 2027")).toBeInTheDocument();
+    expect(lastWeekParams()).toEqual({ week: "2026-12-28", weeks: 5 });
+    expect(screen.getByRole("link", { name: /5:00 PM Speed/ })).toHaveAttribute("href", "/sessions/s2");
+  });
+
+  it("starts on today, and lists the sessions of the chosen day", async () => {
+    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
+    expect(await row("Acceleration")).toHaveTextContent("4 of 6 booked");
+    expect(await dayButton(/January 5,/)).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(await dayButton(/January 7,/));
+    expect(screen.getByRole("heading", { level: 2, name: "Thursday, January 7" })).toBeInTheDocument();
+    expect(await row("Speed")).toHaveTextContent("booked");
+    await userEvent.click(await dayButton(/January 8,/));
+    expect(screen.getByText("No sessions this day.")).toBeInTheDocument();
+  });
+
+  it("marks cancelled and draft sessions, and cuts a full day at three", async () => {
+    renderPage([
+      coachSession({ id: "a", name: "A", status: "cancelled" }),
+      coachSession({ id: "b", name: "B", status: "draft" }),
+      coachSession({ id: "c", name: "C" }),
+      coachSession({ id: "d", name: "D" }),
+    ], january);
+    expect(await screen.findByRole("link", { name: /A \(cancelled\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Draft: B/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 more on Tuesday, January 5" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /PM D$/ })).toBeNull();
+  });
+
+  it("moves between months, also across a year, and a month that starts on a Sunday has six weeks", async () => {
+    renderPage([], january);
+    await userEvent.click(await screen.findByRole("button", { name: "Previous month" }));
+    await waitFor(() => expect(lastWeekParams()).toEqual({ week: "2026-11-30", weeks: 5 }));
+    expect(await screen.findByText("December 2026")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "This month" }));
+    expect(await screen.findByText("January 2027")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "This month" })).toBeNull();
+    window.history.pushState(null, "", "/sessions?view=month&month=2027-08");
+    await waitFor(() => expect(lastWeekParams()).toEqual({ week: "2027-07-26", weeks: 6 }));
+  });
+
+  it("switches from the week to its month and back to the week of the chosen day", async () => {
+    renderPage([coachSession()], "/sessions?week=2027-01-04");
+    await row("Acceleration");
+    await userEvent.click(screen.getByRole("button", { name: "Month" }));
+    await userEvent.click(await dayButton(/January 20,/));
+    await userEvent.click(screen.getByRole("button", { name: "Week" }));
+    await waitFor(() => expect(lastWeekParams()).toEqual({ week: "2027-01-20" }));
+  });
+
+  it("opens the week of a chosen day of the month before, and switching adds no history", async () => {
+    renderPage([], january);
+    const length = window.history.length;
+    await userEvent.click(await dayButton(/December 30,/));
+    await userEvent.click(screen.getByRole("button", { name: "Week" }));
+    await waitFor(() => expect(lastWeekParams()).toEqual({ week: "2026-12-30" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Month" }));
+    expect(window.history.length).toBe(length);
+  });
+
+  it("stays in the month when a link leads back with only a week", async () => {
+    sessionStorage.setItem("sessions-view", "month");
+    renderPage([coachSession({ sessionDate: "2027-03-09" })], "/sessions?week=2027-03-09");
+    expect(await screen.findByText("March 2027")).toBeInTheDocument();
+    expect(await dayButton(/March 9,/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("does not show a day as empty while the next month loads", async () => {
+    renderPage([coachSession()], january);
+    await dayButton(/January 5, 1 session/);
+    weekResponse = () => new Promise(() => {});
+    await userEvent.click(screen.getByRole("button", { name: "Next month" }));
+    expect(await screen.findByText("Loading sessions...")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /no sessions/ })).toBeNull();
+    expect(screen.queryByText("No sessions this day.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Next month" })).toHaveFocus();
+  });
+
+  it.each(["month=2027-13", "month=abc"])("shows this month for an invalid value in the address: %s", async (bad) => {
+    renderPage([], `/sessions?view=month&${bad}`);
+    await screen.findByRole("button", { name: "Next month" });
+    expect(screen.getByText(format(new Date(), "MMMM yyyy"))).toBeInTheDocument();
+  });
+
+  it("ignores a day that does not exist", async () => {
+    renderPage([], `${january}&day=2027-02-30`);
+    expect(await dayButton(/January 5,/)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("explains a 404 and never shows another organization's sessions", async () => {
+    const { rerender } = renderPage([coachSession()], january);
+    await dayButton(/January 5, 1 session/);
+    weekResponse = () => new Promise(() => {});
+    auth.organizationId = "o2";
+    rerender();
+    expect(await screen.findByText("Loading sessions...")).toBeInTheDocument();
+    expect(screen.queryByText("Acceleration")).toBeNull();
+    weekResponse = async () => { throw Object.assign(new Error("Not found"), { status: 404 }); };
+    auth.organizationId = "o3";
+    rerender();
+    expect(await screen.findByText(/sessions is off/i)).toBeInTheDocument();
   });
 });
