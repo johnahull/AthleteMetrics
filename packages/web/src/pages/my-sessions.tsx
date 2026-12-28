@@ -1,5 +1,7 @@
 import { Link } from "wouter";
 import type { FamilyAthlete, FamilyBooking, FamilyOutcome } from "@shared/family-sessions";
+import { sessionCalendarEntry } from "@shared/session-calendar";
+import { AddToCalendar } from "@/components/sessions/AddToCalendar";
 import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
 import { MapLink } from "@/components/sessions/MapLink";
 import { useCancelSpot } from "@/components/sessions/useCancelSpot";
@@ -27,11 +29,16 @@ function BookingRow({ booking: b, athlete, past, onCancel, cancelling }: { booki
         <p className="break-words text-sm text-muted-foreground">{b.organizationName} · {past ? b.area : b.address ?? b.area}{!past && <MapLink area={b.area} url={b.mapUrl} />}</p>
         <Badge variant={b.outcome === "session_cancelled" ? "destructive" : "outline"}>{LABELS[b.outcome]}</Badge>
       </div>
-      {b.canCancel && (
-        <Button variant="outline" className="h-11" disabled={cancelling} onClick={onCancel} aria-label={`${athlete.isSelf ? "Cancel your spot" : `Cancel the spot of ${athlete.name}`} on ${date}`}>
-          Cancel spot
-        </Button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {!past && b.outcome === "upcoming" && (
+          <AddToCalendar id={b.sessionId} entry={sessionCalendarEntry(b)} label={`Add to calendar: ${b.name}, ${date}, ${athlete.name}`} />
+        )}
+        {b.canCancel && (
+          <Button variant="outline" className="h-11" disabled={cancelling} onClick={onCancel} aria-label={`${athlete.isSelf ? "Cancel your spot" : `Cancel the spot of ${athlete.name}`} on ${date}`}>
+            Cancel spot
+          </Button>
+        )}
+      </div>
     </li>
   );
 }

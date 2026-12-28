@@ -24,6 +24,7 @@ import {
 import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { isPlaceholderEmail } from "@shared/email-utils";
+import { googleCalendarUrl, sessionCalendarEntry } from "@shared/session-calendar";
 import { addDays } from "@shared/training-sessions";
 import { hashToken } from "../lib/token-hash";
 import { emailService, type SessionEmailContent } from "./email-service";
@@ -47,6 +48,8 @@ type OutboxRow = typeof sessionEmailOutbox.$inferSelect;
 type BookingRef = Pick<typeof sessionBookings.$inferSelect, "id" | "athleteId" | "sessionId">;
 
 const MAX_ATTEMPTS = 6;
+/** Above this many dates an email has one link to the app instead: Gmail cuts off long emails, with their cancel links */
+const MAX_CALENDAR_LINKS = 30;
 const HOUR = 60 * 60 * 1000;
 /** last_error of a claimed row until its result is stored */
 const INTERRUPTED = "Sending was interrupted";
@@ -208,7 +211,7 @@ async function cancelLink(bookingId: string, emailId: string): Promise<string> {
 async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null, sessionsEnabled: boolean): Promise<SessionEmailContent | null> {
   const { to, bookingIds, earlier, note } = mail.payload as Payload;
   const now = new Date();
-  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, mapUrl: sessionLocations.mapUrl, program: trainingPrograms.name })
+  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, area: sessionLocations.publicArea, address: sessionLocations.address, mapUrl: sessionLocations.mapUrl, program: trainingPrograms.name })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -238,15 +241,25 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const list = items.flatMap((i) => [i.session.name, when(i.session)]);
   const mapOf = (i: { mapUrl: string | null }) => (i.mapUrl ? [{ label: "Map", url: i.mapUrl }] : []);
   const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
-  /** Every date with its place, and its own cancel link until it starts */
+  // One-time copies in the family's calendar: none for a date that started
+  const ahead = items.filter((i) => i.session.startsAt > now);
+  const linkEach = ahead.length <= MAX_CALENDAR_LINKS;
+  const calendarOf = ({ session: s, area, address, mapUrl }: (typeof items)[number]) => (linkEach && s.startsAt > now ? [{
+    label: items.length === 1 ? "Add to Google Calendar" : `Add ${when(s).split(" to ")[0]} to Google Calendar`,
+    url: googleCalendarUrl(sessionCalendarEntry({ ...s, area, address, mapUrl })),
+  }] : []);
+  const allDates = linkEach ? [] : [{ label: "Add dates to your calendar", url: `${appUrl()}/my-sessions` }];
+  const oldEntry = ahead.length > 0 ? ["If you added an earlier time or place to your calendar, delete the old entry."] : [];
+  /** Every date with its place, and its own cancel and calendar link until it starts */
   const datesWithLinks = async () => {
     const named = !program && items.some((i) => i.session.name !== session.name); // a date of a repeat can have its own name
     const lines: SessionEmailContent["lines"] = items.some((i) => i.session.startsAt > now) ? ["Can't make a date? Cancel only that one with its link."] : [];
     for (const i of items) {
       lines.push([named && i.session.name, when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i));
       if (i.session.startsAt > now) lines.push({ label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+      lines.push(...calendarOf(i));
     }
-    return lines;
+    return [...lines, ...allDates];
   };
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
@@ -263,7 +276,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         subject: subject("Changed"),
         lines: [
           `${parent ? "Your athlete's" : "Your"} dates of ${session.name} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below, at the times and places shown.`,
-          ...(await waiverLines()), ...(await datesWithLinks()), footer,
+          ...(await waiverLines()), ...(await datesWithLinks()), ...oldEntry, footer,
         ],
       };
     case "booked":
@@ -273,7 +286,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Booked"),
         lines: [
-          parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]),
+          parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]), ...calendarOf(items[0]),
           ...(await waiverLines()),
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
@@ -282,7 +295,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Reminder"),
         lines: [
-          parent ? "Your athlete has a session tomorrow:" : "You have a session tomorrow:", ...list, ...placeOf(items[0]),
+          parent ? "Your athlete has a session tomorrow:" : "You have a session tomorrow:", ...list, ...placeOf(items[0]), ...calendarOf(items[0]),
           ...(await waiverLines("the session")), // it can be an evaluation
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
@@ -296,7 +309,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
           enrolled ? `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`
             : `The weekly times of ${program} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below. This list replaces the dates in earlier emails about the program.`,
           ...(await waiverLines()),
-          ...(await datesWithLinks()), footer,
+          ...(await datesWithLinks()), ...(enrolled ? [] : oldEntry), footer,
         ],
       };
     }
@@ -308,10 +321,11 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         subject: subject("Changed"),
         lines: [
           `${parent ? "Your athlete's" : "Your"} ${items.length === 1 ? "session has" : "sessions have"} changed. Now:`,
-          ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i)]),
+          ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i), ...calendarOf(i)]),
+          ...allDates,
           ...(before ? [`Before: ${before}`] : []),
           ...(earlier!.mapUrl && earlier!.mapUrl !== mapUrl ? [{ label: "Map before the change", url: earlier!.mapUrl }] : []),
-          footer,
+          ...oldEntry, footer,
         ],
       };
     }

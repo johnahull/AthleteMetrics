@@ -345,6 +345,8 @@ describe('emails', () => {
     expect(mails[0].text).toContain('Tuesday, January 26, 4:00 PM to 5:00 PM');
     expect(mails[0].text).not.toContain('January 12');
     expect(new Set(mails[0].links.filter((l) => l.url.includes('/cancel-booking?token=')).map((l) => l.url)).size).toBe(2);
+    expect(mails[0].links.filter((l) => l.label.endsWith('to Google Calendar'))).toHaveLength(2);
+    expect(mails[0].text).toContain('delete the old entry.');
     // The next change is another email
     await changed(all[1].id, { startTime: '15:00', endTime: '16:00' });
     expect(await deliver()).toHaveLength(1);
