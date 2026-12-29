@@ -13,7 +13,7 @@ import { eq, and } from "drizzle-orm";
 
 // NOTE: These tests use raw fetch() calls to localhost:5000 which requires a running server.
 // The service-level functionality is already tested in event-metrics.test.ts (22 tests).
-// TODO: Convert these tests to use supertest with Express app instance for proper HTTP testing.
+// Skipped: these fetch() a server on localhost:5000 that the test never starts. Convert to supertest to run them.
 describe.skip("Event Metrics Routes", () => {
   // Test data identifiers
   const timestamp = Date.now().toString();

@@ -7,7 +7,10 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { db } from "../db";
 import { storage } from "../storage";
 import { organizations, users, membershipRequests, userOrganizations } from "@shared/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
+
+const constraintRows: any = await db.execute(sql`SELECT 1 FROM pg_constraint WHERE conname = 'users_must_have_auth_method'`);
+const hasAuthMethodConstraint = (constraintRows.rows ?? constraintRows).length > 0;
 
 describe("Membership Request Routes", () => {
   // Test data identifiers
@@ -718,9 +721,8 @@ describe("Membership Request Routes", () => {
     });
   });
 
-  // Skipped: users_must_have_auth_method constraint (migration 0074) prevents creating
-  // passwordless users, making "unlinked athlete" test fixtures impossible to create.
-  describe.skip("GET /api/organizations/:id/unlinked-athletes", () => {
+  // These need a user with no auth method, which this constraint (migration 0074) forbids
+  describe.skipIf(hasAuthMethodConstraint)("GET /api/organizations/:id/unlinked-athletes", () => {
     let unlinkedAthleteId: string;
     let linkedAthleteId: string;
 
@@ -948,8 +950,7 @@ describe("Membership Request Edge Cases", () => {
   });
 
   describe("request timestamps", () => {
-    // TODO: This test is flaky due to database/local time drift - skipping until proper fix
-    it.skip("should set createdAt on creation", async () => {
+    it("should set createdAt on creation", async () => {
       // Create a fresh user for this test to avoid timing issues with existing requests
       const timestampTestUser = await db.insert(users).values({
         username: `timestamp_test_user_${Date.now()}`,
