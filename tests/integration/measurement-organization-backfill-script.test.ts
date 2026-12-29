@@ -90,10 +90,6 @@ describe('measurement organization backfill script', () => {
         await member(a, orgA);
         await onTeam(a, teamB, { isActive: false, leftAt: new Date('2026-02-01T00:00:00Z') });
       }],
-      ['when the other organization came after the row was written', async (a) => {
-        await member(a, orgA);
-        await member(a, orgB, new Date('2026-08-01T00:00:00Z'));
-      }],
     ])('%s', async (_name, setup, extra) => {
       const athlete = await makeUser();
       await setup(athlete);
@@ -114,6 +110,15 @@ describe('measurement organization backfill script', () => {
         await member(a, orgA);
         await member(a, orgB, new Date('2026-06-01T00:00:00Z'));
       }, () => ({ createdAt: new Date('2026-06-01T01:00:00Z') }), /several organizations/],
+      // Removing and re-adding restarts the start date, so a later one does not prove the tie was absent
+      ['another one recorded after the row was written (a re-inserted membership)', async (a) => {
+        await member(a, orgA);
+        await member(a, orgB, new Date('2026-08-01T00:00:00Z'));
+      }, () => ({}), /several organizations/],
+      ['another team recorded after the row was written', async (a) => {
+        await member(a, orgA);
+        await onTeam(a, teamB, { joinedAt: new Date('2026-08-01T00:00:00Z'), createdAt: new Date('2026-08-01T00:00:00Z') });
+      }, () => ({}), /several organizations/],
       ['another one left at an unknown time', async (a) => { await member(a, orgA); await onTeam(a, teamB, { isActive: false }); },
         () => ({}), /several organizations/],
       ['none on that date, one later', (a) => member(a, orgA, new Date('2026-06-01T00:00:00Z')), () => ({}), /no organization/],

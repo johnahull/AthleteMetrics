@@ -302,8 +302,10 @@ export class MeasurementService {
 
   /**
    * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
-   * admin (authorized for all), the only one the athlete belonged to by the measurement date. null when the athlete
-   * does not belong to it, when a site admin's athlete belonged to none or several, and for the submitter's own row.
+   * admin (authorized for all), the athlete's only one. "Only" counts every membership and every team not left before
+   * the measurement date, whenever recorded as starting (removing and re-adding restarts the start date); that one must
+   * also have started by the date. null when the athlete does not belong to the authorized one, when a site admin's
+   * athlete has none or several or a start after the date, and for the submitter's own row.
    */
   private async organizationWithoutTeam(
     tx: DbTransaction, athleteId: string, submittedBy: string, submitterRole: string, measurementDate: Date,
@@ -311,25 +313,39 @@ export class MeasurementService {
   ): Promise<string | null> {
     const authorized = options.authorizedOrganizationId;
     if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
+    if (authorized) {
+      const rows = await tx
+        .select({ id: userOrganizations.organizationId })
+        .from(userOrganizations)
+        .where(eq(userOrganizations.userId, athleteId))
+        .union(tx
+          .select({ id: teams.organizationId })
+          .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
+          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
+      return rows.some((r) => r.id === authorized) ? authorized : null;
+    }
+
     const day = measurementDate.toISOString().slice(0, 10);
-    const rows = await tx
-      .select({ id: userOrganizations.organizationId })
+    const ties = await tx
+      .select({
+        id: userOrganizations.organizationId,
+        started: sql<boolean>`${userOrganizations.createdAt} < (${day}::date + 2)`,
+      })
       .from(userOrganizations)
-      .where(and(
-        eq(userOrganizations.userId, athleteId),
-        // A site admin names no organization: only ties that existed by then say whose row it is
-        authorized ? undefined : sql`${userOrganizations.createdAt} < (${day}::date + 2)`
-      ))
+      .where(eq(userOrganizations.userId, athleteId))
       .union(tx
-        .select({ id: teams.organizationId })
+        .select({
+          id: teams.organizationId,
+          // Inactive without left_at: ended at an unknown time, so it proves nothing about the date
+          started: sql<boolean>`${joinedByMeasurementDay(measurementDate)}
+            AND (${userTeams.isActive} OR ${userTeams.leftAt} IS NOT NULL)`,
+        })
         .from(userTeams)
         .innerJoin(teams, eq(userTeams.teamId, teams.id))
-        .where(and(
-          eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false),
-          authorized ? undefined : joinedByMeasurementDay(measurementDate)
-        )));
-    if (authorized) return rows.some((r) => r.id === authorized) ? authorized : null;
-    return rows.length === 1 ? rows[0].id : null;
+        .where(and(eq(userTeams.userId, athleteId), or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)))));
+    if (new Set(ties.map((t) => t.id)).size !== 1) return null;
+    return ties.some((t) => t.started) ? ties[0].id : null;
   }
 
   async createMeasurement(

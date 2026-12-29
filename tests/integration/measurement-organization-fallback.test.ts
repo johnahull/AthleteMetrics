@@ -143,9 +143,30 @@ describe('organization of a measurement no single team decides', () => {
       expect((await create()).organizationId).toBeNull();
     });
 
-    it('uses the only organization of that date when another came later', async () => {
+    // Removing and re-adding restarts the start date, so a later one does not prove the tie was absent
+    it('leaves it empty when another organization is recorded as starting later', async () => {
       await member(athlete, orgA);
       await member(athlete, orgB, 'athlete', new Date('2026-12-01T00:00:00Z'));
+      expect((await create()).organizationId).toBeNull();
+    });
+
+    it('leaves it empty when a team of another organization was left after the measurement date', async () => {
+      await member(athlete, orgA);
+      await onTeam(teamB);
+      await db.update(userTeams).set({ isActive: false, leftAt: new Date('2026-08-01T00:00:00Z') }).where(eq(userTeams.userId, athlete));
+      expect((await create()).organizationId).toBeNull();
+    });
+
+    it('ignores a team left before the measurement date', async () => {
+      await member(athlete, orgA);
+      await onTeam(teamB);
+      await db.update(userTeams).set({ isActive: false, leftAt: new Date('2026-02-01T00:00:00Z') }).where(eq(userTeams.userId, athlete));
+      expect((await create()).organizationId).toBe(orgA);
+    });
+
+    it('uses the organization of a team the athlete left after the measurement date', async () => {
+      await onTeam(teamA1);
+      await db.update(userTeams).set({ isActive: false, leftAt: new Date('2026-08-01T00:00:00Z') }).where(eq(userTeams.userId, athlete));
       expect((await create()).organizationId).toBe(orgA);
     });
 

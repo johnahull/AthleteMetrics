@@ -5,14 +5,14 @@
  * Only staff-entered, verified rows are considered. Self-submitted rows are personal and stay without one.
  * A row is assigned only when the athlete belonged to exactly one organization on that date, by membership or by team,
  * and nothing points to another one:
- *   - no tie to another organization between that date and the day the row was written (older results are often
- *     imported later, by the organization the athlete joined in between);
+ *   - no tie to another organization that had not ended before that date, whenever it is recorded as starting
+ *     (removing and re-adding a member or a team restarts the start date);
  *   - the team or event on the row, when there is one, is of that organization;
  *   - whoever entered it is now coach or org admin of that organization, or a site admin.
  * Every other row is listed with the reason, for a decision by hand.
  *
- * Known limit: removing someone from an organization deletes the membership row, so a membership that ended leaves no
- * trace here unless the athlete was also on a team.
+ * Known limit: membership and team rows are deleted when someone is removed (or their teams are set again), so a tie
+ * that ended that way leaves no trace here.
  *
  * Usage, after the code change is deployed:
  *   1. DATABASE_URL="..." npx tsx scripts/backfill-measurement-organization.ts            # dry run (default)
@@ -42,12 +42,10 @@ export interface MeasurementWithoutOrganization {
  */
 const resolved = sql`
   WITH ties AS (
-    SELECT user_id, organization_id, created_at AS joined_at, created_at AS first_joined_at, NULL::timestamp AS left_at,
-      false AS end_unknown
+    SELECT user_id, organization_id, created_at AS joined_at, NULL::timestamp AS left_at, false AS end_unknown
     FROM user_organizations
     UNION ALL
-    -- rejoining a team moves joined_at, created_at keeps the first time
-    SELECT ut.user_id, t.organization_id, ut.joined_at, LEAST(ut.joined_at, ut.created_at), ut.left_at, NOT ut.is_active AND ut.left_at IS NULL
+    SELECT ut.user_id, t.organization_id, ut.joined_at, ut.left_at, NOT ut.is_active AND ut.left_at IS NULL
     FROM user_teams ut JOIN teams t ON t.id = ut.team_id
   ), candidates AS (
     SELECT m.id, m.user_id, m.date, m.submitted_by, m.event_id, NULLIF(trim(m.team_id), '') AS team_id,
@@ -58,8 +56,7 @@ const resolved = sql`
       ) AS on_date,
       ARRAY(
         SELECT DISTINCT x.organization_id FROM ties x
-        WHERE x.user_id = m.user_id
-          AND x.first_joined_at < GREATEST(m.date, m.created_at::date) + 2 AND (x.left_at IS NULL OR x.left_at >= m.date)
+        WHERE x.user_id = m.user_id AND (x.left_at IS NULL OR x.left_at >= m.date)
         ORDER BY 1
       ) AS possible
     FROM measurements m
