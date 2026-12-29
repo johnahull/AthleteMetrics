@@ -45,7 +45,7 @@ describe('TeamAthletesModal bulk operations', () => {
     vi.clearAllMocks();
     // Both list queries use fetch: /api/athletes (current team) and /api/users (available)
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ athletes, users: athletes, total: 2 })));
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.stubGlobal('confirm', vi.fn(() => true));
   });
 
   afterEach(() => {

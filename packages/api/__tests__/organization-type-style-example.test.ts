@@ -3,8 +3,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const getUser = vi.fn();
 const getOrganizations = vi.fn();
-vi.mock('../services/metric-service', () => ({ MetricService: vi.fn().mockImplementation(() => ({})) }));
-vi.mock('../services/benchmark-service', () => ({ BenchmarkService: vi.fn().mockImplementation(() => ({})) }));
+vi.mock('../services/metric-service', () => ({ MetricService: vi.fn().mockImplementation(function () { return {}; }) }));
+vi.mock('../services/benchmark-service', () => ({ BenchmarkService: vi.fn().mockImplementation(function () { return {}; }) }));
 vi.mock('../storage', () => ({
   storage: {
     getUser: (...a: unknown[]) => getUser(...a),

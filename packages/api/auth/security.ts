@@ -1,7 +1,10 @@
 import { storage } from '../storage';
 import { CreateSecurityEvent } from '@shared/enhanced-auth-schema';
 import crypto from 'crypto';
-import { authenticator } from 'otplib';
+import { createGuardrails, generateSecret, verifySync } from 'otplib';
+
+// otplib 12 issued 10-byte secrets; the otplib 13 default minimum (16) would lock those users out of MFA.
+const MFA_GUARDRAILS = createGuardrails({ MIN_SECRET_BYTES: 10 });
 
 export class AuthSecurity {
   private static readonly MAX_LOGIN_ATTEMPTS = 5;
@@ -191,7 +194,7 @@ export class AuthSecurity {
    * Generate MFA secret for TOTP
    */
   static generateMFASecret(): string {
-    return authenticator.generateSecret();
+    return generateSecret();
   }
 
   /**
@@ -199,7 +202,7 @@ export class AuthSecurity {
    */
   static verifyMFAToken(secret: string, token: string): boolean {
     try {
-      return authenticator.verify({ token, secret });
+      return verifySync({ token, secret, guardrails: MFA_GUARDRAILS }).valid;
     } catch (error) {
       console.error('MFA verification error:', error);
       return false;

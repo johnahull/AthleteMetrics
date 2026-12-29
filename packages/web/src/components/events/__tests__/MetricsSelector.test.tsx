@@ -9,7 +9,7 @@
  * form's onSubmit handler for post-creation API calls.
  */
 
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, type Mock } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -39,10 +39,11 @@ const mockSiteMetrics = [
 ];
 
 // Mock the useSiteMetrics hook
+const metricsState = vi.hoisted(() => ({ isLoading: false }));
 vi.mock('@/lib/metrics-api', () => ({
   useSiteMetrics: vi.fn(() => ({
-    data: mockSiteMetrics,
-    isLoading: false,
+    data: metricsState.isLoading ? undefined : mockSiteMetrics,
+    isLoading: metricsState.isLoading,
     error: null,
   })),
 }));
@@ -62,10 +63,11 @@ function createWrapper() {
 }
 
 describe('MetricsSelector', () => {
-  let onMetricsChange: ReturnType<typeof vi.fn>;
+  let onMetricsChange: Mock<(...args: any[]) => any>;
 
   beforeEach(() => {
     onMetricsChange = vi.fn();
+    metricsState.isLoading = false;
   });
 
   describe('Initial Rendering', () => {
@@ -449,13 +451,7 @@ describe('MetricsSelector', () => {
   describe('Loading State', () => {
     it('should show loading state when site metrics are loading', () => {
       // Override the mock for this test
-      vi.mock('@/lib/metrics-api', () => ({
-        useSiteMetrics: vi.fn(() => ({
-          data: undefined,
-          isLoading: true,
-          error: null,
-        })),
-      }));
+      metricsState.isLoading = true;
 
       render(
         <MetricsSelector

@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 
 const { anthropicSpy } = vi.hoisted(() => ({ anthropicSpy: vi.fn() }));
 vi.mock('openai', () => ({
-  default: vi.fn().mockImplementation(() => ({ chat: { completions: { create: anthropicSpy } } })),
+  default: vi.fn().mockImplementation(function () { return { chat: { completions: { create: anthropicSpy } } }; }),
 }));
 vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn().mockImplementation(() => ({ messages: { create: anthropicSpy } })),
+  default: vi.fn().mockImplementation(function () { return { messages: { create: anthropicSpy } }; }),
 }));
 
 import {

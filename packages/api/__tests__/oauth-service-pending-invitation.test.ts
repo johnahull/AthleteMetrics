@@ -18,9 +18,9 @@ import { eq, inArray } from "drizzle-orm";
 import { OAuthService } from "../services/oauth-service";
 
 vi.mock("../services/email-service", () => ({
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendAccountLinkingEmail: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 describe("OAuth Service - Pending Invitation Guard", () => {

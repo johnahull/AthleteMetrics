@@ -9,11 +9,11 @@ import { EmailService } from '../services/email-service';
 // Mock Resend
 const mockSend = vi.fn();
 vi.mock('resend', () => ({
-  Resend: vi.fn().mockImplementation(() => ({
+  Resend: vi.fn().mockImplementation(function () { return {
     emails: {
       send: mockSend
     }
-  }))
+  }; })
 }));
 
 describe('EmailService', () => {
@@ -60,6 +60,28 @@ describe('EmailService', () => {
       expect(sent.text).toContain('at 1 "Track" Rd');
       expect(sent.subject).toBe('Booked: Speed & Power');
       expect(options).toEqual({ idempotencyKey: 'key-1' });
+    });
+
+    it.each([
+      ['the organization', 'Speed Club', '"Speed Club via AthleteMetrics" <team@athletemetrics.io>'],
+      ['a hostile name', 'Evil" <x@evil.com>,\r\nBcc: all@evil.com;\u202e\\', '"Evil x evil.com Bcc all evil.com via AthleteMetrics" <team@athletemetrics.io>'],
+      ['an encoded word, which a mail program would decode', '=?utf-8?B?RXZpbA==?= ==??=', '"utf-8?B?RXZpbA= = = via AthleteMetrics" <team@athletemetrics.io>'],
+      ['a long name, cut between characters', '\u{1F3C3}'.repeat(120), `"${'\u{1F3C3}'.repeat(100)} via AthleteMetrics" <team@athletemetrics.io>`],
+      ['nothing left of the name', ' "<>@\n', 'AthleteMetrics Test <team@athletemetrics.io>'],
+    ])('the sender is %s', async (_name, organizationName, from) => {
+      mockSend.mockResolvedValueOnce({ data: { id: 'x' }, error: null });
+      await emailService.sendSessionEmail('parent@example.com', { ...mail, organizationName }, 'key-1');
+      expect((mockSend.mock.calls[0] as any[])[0].from).toBe(from);
+    });
+
+    it('replies go to the given address only; an unsafe one is refused', async () => {
+      mockSend.mockResolvedValue({ data: { id: 'x' }, error: null });
+      const content = { ...mail, organizationName: 'Speed Club' };
+      await emailService.sendSessionEmail('parent@example.com', { ...content, replyTo: 'coach@example.com' }, 'key-1');
+      await emailService.sendSessionEmail('parent@example.com', content, 'key-2');
+      expect(mockSend.mock.calls.map(([sent]) => (sent as any).replyTo)).toEqual(['coach@example.com', undefined]);
+      expect(await emailService.sendSessionEmail('parent@example.com', { ...content, replyTo: 'coach@example.com\r\nBcc: x@evil.com' }, 'key-3')).toBe(false);
+      expect(mockSend).toHaveBeenCalledTimes(2);
     });
 
     it('false when it was refused; true when an earlier try with the same key had arrived', async () => {

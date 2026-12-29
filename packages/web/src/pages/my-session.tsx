@@ -1,6 +1,8 @@
 import { Link, useLocation, useParams } from "wouter";
-import { CalendarPlus, ChevronLeft, MapPin } from "lucide-react";
+import { ChevronLeft, MapPin } from "lucide-react";
 import type { FamilyAthlete, FamilyOrganization, FamilyPlace, FamilySession } from "@shared/family-sessions";
+import { sessionCalendarEntry } from "@shared/session-calendar";
+import { AddToCalendar } from "@/components/sessions/AddToCalendar";
 import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
 import { PhoneLink } from "@/components/sessions/PhoneLink";
 import { SafetyInfoSection } from "@/components/sessions/SafetyInfoSection";
@@ -13,7 +15,6 @@ import type { ApiError } from "@/lib/api";
 import { useFamilyBookingMutations, useFamilySession } from "@/lib/family-sessions-api";
 import { useSessionInfo } from "@/lib/session-athletes-api";
 import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
-import { buildSessionICS, downloadICS } from "@/utils/event-calendar";
 import { AVAILABILITY } from "./my-sessions-schedule";
 
 /** R7: asked after booking, only of someone who may write it, until there is one */
@@ -98,10 +99,7 @@ export default function MySession() {
 
   const athlete = (athleteId: string) => data.athletes.find((a) => a.id === athleteId)!;
   const booked = session.places.filter((p) => p.bookingId);
-  const addToCalendar = () => downloadICS(session.name, buildSessionICS({
-    id: session.id, name: session.name, startsAt: session.startsAt, endsAt: session.endsAt, location: session.address ?? session.mapUrl ?? session.area,
-    description: [session.focus, session.mapUrl && `Map: ${session.mapUrl}`].filter(Boolean).join("\n"),
-  }));
+  const inCalendar = booked.length > 0 && session.availability !== "cancelled" && Date.parse(session.endsAt) > Date.now();
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
@@ -123,10 +121,11 @@ export default function MySession() {
             <Button asChild variant="outline" className="h-11">
               <a href={session.mapUrl ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.address!)}`} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 h-4 w-4" aria-hidden="true" />Map</a>
             </Button>
-            <Button variant="outline" className="h-11" onClick={addToCalendar}><CalendarPlus className="mr-2 h-4 w-4" aria-hidden="true" />Add to calendar</Button>
           </div>
         </div>
       )}
+
+      {inCalendar && <div className="mt-4"><AddToCalendar id={session.id} entry={sessionCalendarEntry(session)} /></div>}
 
       <h2 className="sr-only">Booking</h2>
       <ul className="my-4 space-y-2">

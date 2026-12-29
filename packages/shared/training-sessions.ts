@@ -72,6 +72,8 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId"> {
   organizationId: string;
   location: SessionLocationView;
   timeZone: string;
+  startsAt: string;
+  endsAt: string;
   status: (typeof trainingSessionStatusEnum)[number];
   programId: string | null;
   /** The same on every linked date of a repeat; repeatSlot: which weekly time of it */

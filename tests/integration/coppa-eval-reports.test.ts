@@ -25,10 +25,10 @@ import { purgeTestRows } from '../helpers/purge-test-rows';
 
 vi.mock('../../packages/api/services/email-service', () => ({
   emailService: {},
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendDeletionRequestConfirmation: vi.fn().mockResolvedValue(true),
     sendDeletionCompletedNotification: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

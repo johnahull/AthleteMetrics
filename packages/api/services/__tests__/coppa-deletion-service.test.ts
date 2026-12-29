@@ -53,10 +53,10 @@ const { mockSendDeletionRequestConfirmation, mockSendDeletionCompletedNotificati
   }));
 
 vi.mock('../email-service', () => ({
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendDeletionRequestConfirmation: mockSendDeletionRequestConfirmation,
     sendDeletionCompletedNotification: mockSendDeletionCompletedNotification,
-  })),
+  }; }),
   emailService: {
     sendDeletionRequestConfirmation: mockSendDeletionRequestConfirmation,
     sendDeletionCompletedNotification: mockSendDeletionCompletedNotification,

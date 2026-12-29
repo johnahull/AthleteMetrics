@@ -6,10 +6,10 @@ const { openaiList, anthropicList } = vi.hoisted(() => ({
 }));
 
 vi.mock('openai', () => ({
-  default: vi.fn().mockImplementation(() => ({ models: { list: openaiList } })),
+  default: vi.fn().mockImplementation(function () { return { models: { list: openaiList } }; }),
 }));
 vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn().mockImplementation(() => ({ models: { list: anthropicList } })),
+  default: vi.fn().mockImplementation(function () { return { models: { list: anthropicList } }; }),
 }));
 
 import OpenAI from 'openai';

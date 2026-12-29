@@ -66,15 +66,15 @@ vi.mock('../measurement-notification-service', () => ({
 }));
 
 vi.mock('../achievement-service', () => ({
-  AchievementService: vi.fn().mockImplementation(() => ({
+  AchievementService: vi.fn().mockImplementation(function () { return {
     checkAchievements: mockCheckAchievements,
-  })),
+  }; }),
 }));
 
 vi.mock('../derived-metric-calculator', () => ({
-  DerivedMetricCalculator: vi.fn().mockImplementation(() => ({
+  DerivedMetricCalculator: vi.fn().mockImplementation(function () { return {
     processNewMeasurement: mockProcessNewMeasurement,
-  })),
+  }; }),
 }));
 
 vi.mock('../../db', () => ({

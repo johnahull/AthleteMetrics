@@ -12,18 +12,18 @@ import passport from 'passport';
 const mocks = vi.hoisted(() => ({ handleAuth: vi.fn() }));
 
 vi.mock('../../services/oauth-service', () => ({
-  OAuthService: vi.fn().mockImplementation(() => ({
+  OAuthService: vi.fn().mockImplementation(function () { return {
     handleGoogleAuth: mocks.handleAuth,
     handleAppleAuth: mocks.handleAuth,
     getUserById: vi.fn().mockResolvedValue({
       id: 'user-1', username: 'u1', firstName: 'U', lastName: 'One', emails: ['u1@example.com'], isSiteAdmin: false, isActive: true,
     }),
-  })),
+  }; }),
 }));
 vi.mock('../../services/auth-service', () => ({
-  AuthService: vi.fn().mockImplementation(() => ({
+  AuthService: vi.fn().mockImplementation(function () { return {
     determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'athlete', primaryOrganizationId: 'org-1' }),
-  })),
+  }; }),
 }));
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock('../../utils/rate-limit-utils', () => ({ shouldSkipRateLimiting: () => true }));

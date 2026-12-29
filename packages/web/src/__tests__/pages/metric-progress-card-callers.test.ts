@@ -72,6 +72,13 @@ describe('MetricProgressCard callers', () => {
     ]);
   });
 
+  it.each(callers.map((f) => [path.relative(srcRoot, f), f]))('%s passes what the history panel needs', (_name, file) => {
+    for (const props of openingTagProps(fs.readFileSync(file as string, 'utf-8'))) {
+      expect(props).toMatch(/allMeasurements=/);
+      expect(props).toMatch(/showGrowthNote=/);
+    }
+  });
+
   it.each(callers.map((f) => [path.relative(srcRoot, f), f]))('%s passes metricType', (_name, file) => {
     const src = fs.readFileSync(file as string, 'utf-8');
     const tags = openingTagProps(src);

@@ -42,7 +42,7 @@ const emailMocks = vi.hoisted(() => ({
 }));
 vi.mock('../../packages/api/services/email-service', () => ({
   emailService: emailMocks,
-  EmailService: vi.fn().mockImplementation(() => emailMocks),
+  EmailService: vi.fn().mockImplementation(function () { return emailMocks; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';

@@ -111,6 +111,9 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     await shoot(pat, 'session-booked');
     const download = pat.waitForEvent('download');
     await pat.getByRole('button', { name: 'Add to calendar' }).click();
+    await expect(pat.getByRole('menuitem', { name: 'Add to Google Calendar' })).toHaveAttribute('href', /^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&/);
+    await shoot(pat, 'calendar-session');
+    await pat.getByRole('menuitem', { name: /\.ics file/ }).click();
     expect((await download).suggestedFilename()).toMatch(/\.ics$/);
     await pat.getByRole('button', { name: 'Edit emergency contact' }).click();
     await pat.getByLabel('Emergency contact name').fill('Gran');
@@ -122,6 +125,10 @@ test('a parent and an adult athlete book, see and cancel their sessions', async 
     const mine = pat.getByRole('region', { name: `Ana Fam${tag}` });
     await expect(mine).toContainText('1 Track Rd, Austin, TX');
     await shoot(pat, 'my-sessions');
+    await mine.getByRole('button', { name: /^Add to calendar: / }).click();
+    await expect(pat.getByRole('menuitem', { name: 'Add to Google Calendar' })).toBeVisible();
+    await shoot(pat, 'calendar-my-sessions');
+    await pat.keyboard.press('Escape');
     await mine.getByRole('button', { name: /Cancel the spot of Ana/ }).click();
     await expect(pat.getByRole('dialog')).toContainText('You can book again while there is room.');
     await shoot(pat, 'cancel');

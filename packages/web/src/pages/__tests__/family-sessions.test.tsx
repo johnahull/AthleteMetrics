@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
@@ -31,7 +31,7 @@ const ORG = { id: "o1", name: "Big Org", contactNumber: "512-555-0100", messageF
 const schedule = (sessions: FamilySession[], athletes = [ana]) => ({ athletes, organizations: [ORG], sessions });
 const booking = (over: Partial<FamilyBooking> = {}): FamilyBooking => ({
   bookingId: "b1", sessionId: "s1", organizationName: "Big Org", name: "Acceleration", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15",
-  timeZone: "America/Chicago", area: "Austin", address: "1 Track Rd", mapUrl: null, outcome: "upcoming", coachAssigned: false, canCancel: true, ...over,
+  timeZone: "America/Chicago", startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", focus: null, area: "Austin", address: "1 Track Rd", mapUrl: null, outcome: "upcoming", coachAssigned: false, canCancel: true, ...over,
 });
 const refused = (status: number, message: string) => Object.assign(new Error(message), { status, details: { message } });
 
@@ -47,7 +47,15 @@ const show = (path: string) => {
   );
 };
 
+// The fixtures are in January 2027: the calendar buttons are only there until a session ends
+afterEach(() => vi.useRealTimers());
+const calendar = async (item: string | RegExp, button = "Add to calendar") => {
+  await userEvent.click(screen.getByRole("button", { name: button }));
+  return screen.findByRole("menuitem", { name: item });
+};
+
 beforeEach(() => {
+  vi.setSystemTime(new Date("2026-12-27T12:00:00Z"));
   vi.clearAllMocks();
   auth.user = { id: "me", role: "parent" };
   answers = { "/athletes/a1/session-info": { organizations: [] } };
@@ -125,10 +133,10 @@ describe("Session", () => {
     expect(link).toHaveAttribute("href", mapUrl);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     if (address) expect(screen.getByText(address)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+    await userEvent.click(await calendar(/\.ics file/));
     const text = ics.downloadICS.mock.calls[0][1].replace(/\r\n /g, "");
     expect(text).toContain(`${location}\r\n`);
-    expect(text).toContain(`DESCRIPTION:First steps\\nMap: ${mapUrl}\r\n`);
+    expect(text).toContain(address ? `DESCRIPTION:First steps\\nMap: ${mapUrl}\r\n` : "DESCRIPTION:First steps\r\n");
   });
 
   it("My sessions links to the map of a coming session, not of a past one", async () => {
@@ -149,12 +157,32 @@ describe("Session", () => {
     expect(await screen.findByText(/1 Track Rd, Austin/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Map/ })).toHaveAttribute("href", "https://www.google.com/maps/search/?api=1&query=1%20Track%20Rd%2C%20Austin");
     expect(screen.getByRole("link", { name: "Sign the waiver" })).toHaveAttribute("href", "https://example.com/waiver");
-    await userEvent.click(screen.getByRole("button", { name: "Add to calendar" }));
+    await userEvent.click(await calendar(/\.ics file/));
     const [name, text] = ics.downloadICS.mock.calls[0];
     expect(name).toBe("Acceleration");
     expect(text).toContain("DTSTART:20270105T230000Z");
     expect(text).toContain("DTEND:20270106T001500Z");
     expect(text).toContain("LOCATION:1 Track Rd\\, Austin");
+  });
+
+  it("opens Google Calendar with the session filled in, also without an address or a map", async () => {
+    await show1({ places: [booked("a1")] });
+    const link = await calendar("Add to Google Calendar");
+    const url = new URL(link.getAttribute("href")!);
+    expect(url.origin).toBe("https://calendar.google.com");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ text: "Acceleration", dates: "20270105T230000Z/20270106T001500Z", ctz: "America/Chicago", location: "Austin" });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(url.href).not.toContain("Ana");
+  });
+
+  it.each<[string, Partial<FamilySession>]>([
+    ["not booked", {}],
+    ["cancelled", { availability: "cancelled", places: [booked("a1")] }],
+    ["over", { places: [booked("a1")], startsAt: "2026-12-20T23:00:00.000Z", endsAt: "2026-12-21T00:00:00.000Z" }],
+  ])("has no calendar button when the session is %s", async (_, over) => {
+    await show1(over);
+    expect(screen.queryByRole("button", { name: "Add to calendar" })).not.toBeInTheDocument();
   });
 
   it("an athlete books for themself", async () => {
@@ -249,6 +277,21 @@ describe("My sessions", () => {
     expect(within(mine).getAllByRole("button", { name: /Cancel the spot/ })).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Ben Lee" })).getByText("No sessions ahead.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Book a session" })).toHaveAttribute("href", "/my-sessions/schedule");
+  });
+
+  it("adds a coming booking to a calendar, with a name that tells the rows apart", async () => {
+    answers["/my/session-bookings"] = {
+      athletes: [
+        { ...ana, upcoming: [booking({ focus: "First steps" }), booking({ bookingId: "b2", sessionId: "s2", outcome: "session_cancelled", canCancel: false })], past: [booking({ bookingId: "b3", sessionId: "s3", outcome: "attended" })] },
+        { ...ben, upcoming: [booking({ bookingId: "b4" })], past: [] },
+      ],
+    };
+    show("/my-sessions");
+    await screen.findByRole("region", { name: "Ana Lee" });
+    expect(screen.getAllByRole("button", { name: /^Add to calendar/ }).map((b) => b.getAttribute("aria-label")))
+      .toEqual(["Add to calendar: Acceleration, January 5, Ana Lee", "Add to calendar: Acceleration, January 5, Ben Lee"]);
+    const link = await calendar("Add to Google Calendar", "Add to calendar: Acceleration, January 5, Ana Lee");
+    expect(Object.fromEntries(new URL(link.getAttribute("href")!).searchParams)).toMatchObject({ location: "1 Track Rd", details: "First steps" });
   });
 
   it("cancels a date", async () => {

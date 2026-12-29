@@ -54,10 +54,10 @@ vi.mock('../../packages/api/services/email-service', () => ({
     sendDeletionRequestConfirmation: vi.fn().mockResolvedValue(true),
     sendDeletionCompletedNotification: vi.fn().mockResolvedValue(true),
   },
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendDeletionRequestConfirmation: vi.fn().mockResolvedValue(true),
     sendDeletionCompletedNotification: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';

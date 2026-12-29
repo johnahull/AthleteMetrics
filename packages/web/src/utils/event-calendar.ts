@@ -1,3 +1,4 @@
+import { formatUtcStamp } from '@shared/session-calendar';
 import { getAllDayCalendarRange } from './date-utils';
 
 export interface IcsEventInput {
@@ -38,10 +39,6 @@ function foldIcsLine(line: string): string {
   }
   parts.push(current);
   return parts.join('\r\n');
-}
-
-function formatUtcStamp(d: Date): string {
-  return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
 /**

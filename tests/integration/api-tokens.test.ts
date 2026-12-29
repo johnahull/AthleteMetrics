@@ -42,7 +42,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
     sendWelcome: vi.fn().mockResolvedValue(true),
     sendPasswordReset: vi.fn().mockResolvedValue(true),
   },
-  EmailService: vi.fn().mockImplementation(() => ({})),
+  EmailService: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';

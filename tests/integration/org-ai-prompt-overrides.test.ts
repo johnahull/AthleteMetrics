@@ -29,7 +29,7 @@ import { purgeTestRows } from '../helpers/purge-test-rows';
 
 const { openaiSpy } = vi.hoisted(() => ({ openaiSpy: vi.fn() }));
 vi.mock('openai', () => ({
-  default: vi.fn().mockImplementation(() => ({ chat: { completions: { create: openaiSpy } } })),
+  default: vi.fn().mockImplementation(function () { return { chat: { completions: { create: openaiSpy } } }; }),
 }));
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 vi.mock('../../packages/api/services/email-service', () => ({
@@ -42,7 +42,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
     sendPasswordReset: vi.fn().mockResolvedValue(true),
     sendReportSharedNotification: vi.fn().mockResolvedValue(true),
   },
-  EmailService: vi.fn().mockImplementation(() => ({})),
+  EmailService: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 import { registerRoutes } from '../../packages/api/routes';

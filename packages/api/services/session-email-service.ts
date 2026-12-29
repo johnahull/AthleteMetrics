@@ -1,5 +1,5 @@
 /**
- * Session emails (AM-FEAT-038, requirements E1-E7, E9, M1, M7, R5).
+ * Session emails (AM-FEAT-038, requirements E1-E7, E9, E10, M1, M7, R5).
  *
  * A change queues its emails in its own transaction (queueFamilyEmails, queueCoachEmails); the job queues the day-before
  * reminders (queueReminderEmails). A row holds only ids and what cannot be read later (the earlier time and place, the
@@ -12,6 +12,9 @@
  * remembers that key (24 hours): it sends one email per key.
  *
  * Only to a verified address (verified-address.ts), checked when it is sent; anyone else gets nothing.
+ *
+ * A coach's message (E10) is free text to a child, so its rules are stricter: a minor's copy goes out only after the parent's,
+ * and the account of the athlete or of another minor, or a request the athlete made, never proves the parent address.
  */
 
 import crypto from "crypto";
@@ -24,14 +27,16 @@ import {
 import { COPPA_AGE_THRESHOLD, birthYearProvesAge, isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { isAdultOn, todayIn } from "@shared/session-athletes";
 import { isPlaceholderEmail } from "@shared/email-utils";
+import { googleCalendarUrl, sessionCalendarEntry } from "@shared/session-calendar";
 import { addDays } from "@shared/training-sessions";
 import { hashToken } from "../lib/token-hash";
+import { hasOrgRole } from "../permissions/measurement-helpers";
 import { emailService, type SessionEmailContent } from "./email-service";
 import { waiversOnFile } from "./session-athlete-service";
 import type { Transaction } from "./session-changes";
 import { firstVerifiedAddress } from "./verified-address";
 
-type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "repeat_changed" | "cancelled" | "removed" | "cancelled_by_link" | "reminder";
+type FamilyEmailKind = "booked" | "enrolled" | "times_changed" | "changed" | "repeat_changed" | "cancelled" | "removed" | "cancelled_by_link" | "reminder" | "message";
 type Recipient = "parent" | "athlete" | "coach";
 /** What a change replaced; the instants are left out when only the address or map link of a location changed */
 interface Earlier { startsAt?: string; endsAt?: string; address: string | null; mapUrl: string | null }
@@ -42,11 +47,15 @@ interface Payload {
   urgent?: boolean;
   earlier?: Earlier;
   note?: string;
+  /** The coach who wrote the message (E10) */
+  senderId?: string;
 }
 type OutboxRow = typeof sessionEmailOutbox.$inferSelect;
 type BookingRef = Pick<typeof sessionBookings.$inferSelect, "id" | "athleteId" | "sessionId">;
 
 const MAX_ATTEMPTS = 6;
+/** Above this many dates an email has one link to the app instead: Gmail cuts off long emails, with their cancel links */
+const MAX_CALENDAR_LINKS = 30;
 const HOUR = 60 * 60 * 1000;
 /** last_error of a claimed row until its result is stored */
 const INTERRUPTED = "Sending was interrupted";
@@ -91,13 +100,15 @@ export const momentText = (at: Date, timeZone: string) => new Intl.DateTimeForma
 
 const athletesOf = (executor: Transaction | typeof db, organizationId: string, ids: string[]) => executor.select({
   id: users.id, name: users.fullName, emails: users.emails, parentEmail: users.parentEmail, birthDate: users.birthDate, birthYear: users.birthYear,
-  coppaStatus: users.coppaStatus, deletedAt: users.deletedAt, coachSetGroup: sessionAthleteSettings.coachSetGroup,
+  isMinor: users.isMinor, coppaStatus: users.coppaStatus, deletedAt: users.deletedAt, coachSetGroup: sessionAthleteSettings.coachSetGroup,
 }).from(users)
   .leftJoin(sessionAthleteSettings, and(eq(sessionAthleteSettings.organizationId, organizationId), eq(sessionAthleteSettings.athleteId, users.id)))
   .where(inArray(users.id, ids)).orderBy(users.id);
 type Athlete = Awaited<ReturnType<typeof athletesOf>>[number];
 
-const isMinor = (athlete: Athlete, timeZone: string) => !isAdultOn(athlete, todayIn(timeZone));
+/** Stricter than the booking rules: a birth year or the minor flag also wins over the group the coach set */
+const isMinor = (athlete: Athlete, timeZone: string) => !isAdultOn(athlete, todayIn(timeZone))
+  || (!athlete.birthDate && (athlete.isMinor || (athlete.birthYear !== null && !birthYearProvesAge(athlete.birthYear, 18))));
 
 /** The addresses that can receive mail. Only a verified one gets any: that is checked when the email is sent. */
 const deliverable = (emails: Array<string | null> | null) => (emails ?? []).map((e) => e?.trim() ?? "").filter((e) => !isPlaceholderEmail(e));
@@ -112,6 +123,27 @@ function familyAddresses(athlete: Athlete, timeZone: string): Array<{ to: Recipi
   return [{ to: "parent" as const, emails: parent }, { to: "athlete" as const, emails: others }].filter((r) => r.emails.length > 0);
 }
 
+/** E10: the athletes who get a coach's message, themselves or, for a minor, through the parent */
+export async function reachableByMessage(tx: Transaction, organizationId: string, athleteIds: string[]): Promise<Set<string>> {
+  const [settings] = await tx.select({ timeZone: sessionSettings.timeZone }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
+  const reachable = new Set<string>();
+  if (!settings?.timeZone) return reachable;
+  for (const athlete of await athletesOf(tx, organizationId, athleteIds)) {
+    const first = isMinor(athlete, settings.timeZone) ? "parent" : "athlete";
+    const emails = familyAddresses(athlete, settings.timeZone).find((a) => a.to === first)?.emails;
+    if (emails && await firstVerifiedAddress(emails, first === "parent" ? { parentOf: athlete.id, notByAthlete: true } : { userId: athlete.id }, tx)) reachable.add(athlete.id);
+  }
+  return reachable;
+}
+
+/** Who writes a message, and the address that gets the replies. Undefined when the account is closed or has no verified address. */
+export async function messageSender(executor: Transaction | typeof db, id: string) {
+  const [user] = await executor.select({ id: users.id, name: users.fullName, emails: users.emails, isSiteAdmin: users.isSiteAdmin }).from(users)
+    .where(and(eq(users.id, id), isNull(users.deletedAt), eq(users.isActive, true)));
+  const replyTo = user && await firstVerifiedAddress(deliverable(user.emails), { userId: id }, executor);
+  return replyTo ? { ...user, replyTo } : undefined;
+}
+
 /** Coaches and org admins: either may be the one at the session */
 export async function coachAddresses(executor: Transaction | typeof db, organizationId: string): Promise<Array<{ id: string; emails: string[] }>> {
   const coaches = await executor.select({ id: users.id, emails: users.emails }).from(userOrganizations).innerJoin(users, eq(users.id, userOrganizations.userId))
@@ -124,7 +156,7 @@ export async function coachAddresses(executor: Transaction | typeof db, organiza
 /** One email per recipient and athlete, for all of the athlete's bookings given. version: when the same bookings can change again. */
 export async function queueFamilyEmails<B extends BookingRef>(
   tx: Transaction, kind: FamilyEmailKind, organizationId: string, bookings: B[],
-  { isUrgent = () => false, earlier, note, version = "" }: { isUrgent?: (booking: B) => boolean; earlier?: Earlier; note?: string; version?: string } = {},
+  { isUrgent = () => false, earlier, note, senderId, version = "" }: { isUrgent?: (booking: B) => boolean; earlier?: Earlier; note?: string; senderId?: string; version?: string } = {},
 ): Promise<void> {
   if (bookings.length === 0) return;
   const [settings] = await tx.select({ timeZone: sessionSettings.timeZone }).from(sessionSettings).where(eq(sessionSettings.organizationId, organizationId));
@@ -137,7 +169,7 @@ export async function queueFamilyEmails<B extends BookingRef>(
     const urgent = own.some(isUrgent);
     return familyAddresses(athlete, timeZone).map(({ to, emails: [email] }) => ({
       organizationId, athleteId: athlete.id, sessionId: own.length === 1 ? own[0].sessionId : null, recipientEmail: email, kind,
-      payload: { to, bookingIds: own.map((b) => b.id), urgent, earlier, note } satisfies Payload,
+      payload: { to, bookingIds: own.map((b) => b.id), urgent, earlier, note, senderId } satisfies Payload,
       sendAt: to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(now, timeZone) : now,
       dedupeKey: [kind, own[0].id, version, to].join(":"),
       createdAt: now,
@@ -205,10 +237,10 @@ async function cancelLink(bookingId: string, emailId: string): Promise<string> {
 }
 
 /** Null when it is no longer true */
-async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null, sessionsEnabled: boolean): Promise<SessionEmailContent | null> {
+async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: string, timeZone: string, waiverUrl: string | null, sessionsEnabled: boolean, senderName?: string): Promise<Pick<SessionEmailContent, "subject" | "lines"> | null> {
   const { to, bookingIds, earlier, note } = mail.payload as Payload;
   const now = new Date();
-  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, address: sessionLocations.address, mapUrl: sessionLocations.mapUrl, program: trainingPrograms.name })
+  const bookings = await db.select({ id: sessionBookings.id, status: sessionBookings.status, session: trainingSessions, area: sessionLocations.publicArea, address: sessionLocations.address, mapUrl: sessionLocations.mapUrl, program: trainingPrograms.name })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
     .innerJoin(sessionLocations, eq(sessionLocations.id, trainingSessions.locationId))
@@ -222,7 +254,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   const items = bookings.filter(({ status, session: s, address, mapUrl }) => {
     const booked = status === "active" && s.status === "published";
     if (["booked", "enrolled", "times_changed"].includes(mail.kind)) return booked && s.startsAt > now;
-    if (mail.kind === "repeat_changed") return booked && s.endsAt > now;
+    if (mail.kind === "repeat_changed" || mail.kind === "message") return booked && s.endsAt > now;
     if (mail.kind === "changed") return booked && s.endsAt > now && (timesDiffer(s) || earlier?.address !== address || earlier.mapUrl !== mapUrl);
     if (mail.kind === "reminder") return booked && s.sessionDate === addDays(localParts(now, s.timeZone).date, 1);
     return !bookedAgain.has(s.id);
@@ -231,22 +263,30 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
 
   const [{ id: bookingId, session, address, mapUrl, program }] = items;
   const when = (s: typeof session) => sessionTimeText(s.startsAt, s.endsAt, timeZone);
-  const subject = (title: string) => {
-    const date = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(session.startsAt);
-    return `${title}: ${items.length === 1 ? `${session.name}, ${date}` : `${items.length} sessions`}`;
-  };
+  const nameAndDate = `${session.name}, ${new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(session.startsAt)}`;
+  const subject = (title: string) => `${title}: ${items.length === 1 ? nameAndDate : `${items.length} sessions`}`;
   const list = items.flatMap((i) => [i.session.name, when(i.session)]);
   const mapOf = (i: { mapUrl: string | null }) => (i.mapUrl ? [{ label: "Map", url: i.mapUrl }] : []);
   const placeOf = (i: (typeof items)[number]) => [...(i.address ? [i.address] : []), ...mapOf(i)];
-  /** Every date with its place, and its own cancel link until it starts */
+  // One-time copies in the family's calendar: none for a date that started
+  const ahead = items.filter((i) => i.session.startsAt > now);
+  const linkEach = ahead.length <= MAX_CALENDAR_LINKS;
+  const calendarOf = ({ session: s, area, address, mapUrl }: (typeof items)[number]) => (linkEach && s.startsAt > now ? [{
+    label: items.length === 1 ? "Add to Google Calendar" : `Add ${when(s).split(" to ")[0]} to Google Calendar`,
+    url: googleCalendarUrl(sessionCalendarEntry({ ...s, area, address, mapUrl })),
+  }] : []);
+  const allDates = linkEach ? [] : [{ label: "Add dates to your calendar", url: `${appUrl()}/my-sessions` }];
+  const oldEntry = ahead.length > 0 ? ["If you added an earlier time or place to your calendar, delete the old entry."] : [];
+  /** Every date with its place, and its own cancel and calendar link until it starts */
   const datesWithLinks = async () => {
     const named = !program && items.some((i) => i.session.name !== session.name); // a date of a repeat can have its own name
     const lines: SessionEmailContent["lines"] = items.some((i) => i.session.startsAt > now) ? ["Can't make a date? Cancel only that one with its link."] : [];
     for (const i of items) {
       lines.push([named && i.session.name, when(i.session), i.address].filter(Boolean).join(", "), ...mapOf(i));
       if (i.session.startsAt > now) lines.push({ label: `Cancel ${when(i.session).split(" to ")[0]}`, url: await cancelLink(i.id, mail.id) });
+      lines.push(...calendarOf(i));
     }
-    return lines;
+    return [...lines, ...allDates];
   };
   const parent = to === "parent";
   const footer = `Sent for ${organizationName} by AthleteMetrics.`;
@@ -263,7 +303,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         subject: subject("Changed"),
         lines: [
           `${parent ? "Your athlete's" : "Your"} dates of ${session.name} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below, at the times and places shown.`,
-          ...(await waiverLines()), ...(await datesWithLinks()), footer,
+          ...(await waiverLines()), ...(await datesWithLinks()), ...oldEntry, footer,
         ],
       };
     case "booked":
@@ -273,7 +313,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Booked"),
         lines: [
-          parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]),
+          parent ? "Your athlete is booked:" : "You are booked:", ...list, ...placeOf(items[0]), ...calendarOf(items[0]),
           ...(await waiverLines()),
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
@@ -282,7 +322,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Reminder"),
         lines: [
-          parent ? "Your athlete has a session tomorrow:" : "You have a session tomorrow:", ...list, ...placeOf(items[0]),
+          parent ? "Your athlete has a session tomorrow:" : "You have a session tomorrow:", ...list, ...placeOf(items[0]), ...calendarOf(items[0]),
           ...(await waiverLines("the session")), // it can be an evaluation
           "Can't make it?", { label: "Cancel here", url: await cancelLink(bookingId, mail.id) }, footer,
         ],
@@ -296,7 +336,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
           enrolled ? `${parent ? "Your athlete is" : "You are"} enrolled in ${program}:`
             : `The weekly times of ${program} have changed. ${parent ? "Your athlete is" : "You are"} booked on the dates below. This list replaces the dates in earlier emails about the program.`,
           ...(await waiverLines()),
-          ...(await datesWithLinks()), footer,
+          ...(await datesWithLinks()), ...(enrolled ? [] : oldEntry), footer,
         ],
       };
     }
@@ -308,10 +348,11 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         subject: subject("Changed"),
         lines: [
           `${parent ? "Your athlete's" : "Your"} ${items.length === 1 ? "session has" : "sessions have"} changed. Now:`,
-          ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i)]),
+          ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i), ...calendarOf(i)]),
+          ...allDates,
           ...(before ? [`Before: ${before}`] : []),
           ...(earlier!.mapUrl && earlier!.mapUrl !== mapUrl ? [{ label: "Map before the change", url: earlier!.mapUrl }] : []),
-          footer,
+          ...oldEntry, footer,
         ],
       };
     }
@@ -321,6 +362,16 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return { subject: subject("No longer booked"), lines: [parent ? "Your athlete is no longer booked:" : "You are no longer booked:", ...list, footer] };
     case "cancelled_by_link":
       return { subject: subject("Spot cancelled"), lines: [`${parent ? "Your athlete's" : "Your"} spot was cancelled with the link in the email:`, ...list, footer] };
+    case "message": // E10
+      return {
+        subject: `Message about ${nameAndDate}`,
+        lines: [
+          `${senderName} sent a message to everyone booked on this session:`, ...list,
+          to === "athlete" && isMinor(athlete, timeZone) ? "Do not reply to this email. To answer, ask a parent to reply to their copy." : `Reply to this email to answer ${senderName}.`,
+          // Last and with a label, so the coach's words do not look like ours
+          "From the coach:", ...note!.split(/\s*[\r\n]+\s*/), footer,
+        ],
+      };
     case "family_cancelled":
       return { subject: subject("Cancelled by family"), lines: [`${athlete.name} is not coming today. The family cancelled:`, ...list, footer] };
     default:
@@ -345,9 +396,17 @@ const claim = () => db.transaction(async (tx): Promise<OutboxRow | undefined> =>
   return claimed;
 });
 
+/** E10: "wait" while the parent's copy of the same message may still go out, "never" when it was given up, dropped or deleted */
+async function afterParentCopy(mail: OutboxRow): Promise<"send" | "wait" | "never"> {
+  const [copy] = await db.select({ sentAt: sessionEmailOutbox.sentAt, gaveUpAt: sessionEmailOutbox.gaveUpAt, lastError: sessionEmailOutbox.lastError })
+    .from(sessionEmailOutbox).where(eq(sessionEmailOutbox.dedupeKey, mail.dedupeKey.replace(/:athlete$/, ":parent")));
+  if (copy?.sentAt) return "send";
+  return copy && (!copy.gaveUpAt || copy.lastError === INTERRUPTED) ? "wait" : "never";
+}
+
 /** What becomes of a claimed email. Null deletes the row. */
 async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
-  const { to, urgent } = mail.payload as Payload;
+  const { to, urgent, senderId } = mail.payload as Payload;
   const dropped = (lastError: string) => ({ lastError });
   // An earlier try may have arrived. created_at is before the first try, so its key is still known for an hour.
   if (mail.attempts > MAX_ATTEMPTS || (mail.attempts > 1 && Date.now() - mail.createdAt.getTime() > 23 * HOUR)) return dropped("Too late to try again");
@@ -369,17 +428,28 @@ async function deliver(mail: OutboxRow): Promise<Partial<OutboxRow> | null> {
   const emails = to === "coach" ? coach?.emails : familyAddresses(athlete, timeZone).find((a) => a.to === to)?.emails;
   if (!emails) return dropped("Not an address for this athlete any more");
   // Also a second try, or one that a stopped server left until the night
-  const sendAt = to === "athlete" && !urgent && isMinor(athlete, timeZone) ? afterNight(new Date(), timeZone) : new Date();
-  if (sendAt > new Date()) return { attempts: mail.attempts - 1, sendAt, gaveUpAt: null, lastError: null };
+  const minorsCopy = to === "athlete" && isMinor(athlete, timeZone);
+  const heldUntil = (sendAt: Date) => ({ attempts: mail.attempts - 1, sendAt, gaveUpAt: null, lastError: null });
+  const sendAt = minorsCopy && !urgent ? afterNight(new Date(), timeZone) : new Date();
+  if (sendAt > new Date()) return heldUntil(sendAt);
 
-  const email = await firstVerifiedAddress(emails, to === "parent" ? { parentOf: athlete.id } : { userId: coach?.id ?? athlete.id });
+  const isMessage = mail.kind === "message";
+  const sender = isMessage ? await messageSender(db, senderId!) : undefined;
+  if (isMessage && !(sender && await hasOrgRole(sender, mail.organizationId, "coach"))) return dropped("Not from a coach any more");
+  if (isMessage && minorsCopy) {
+    const next = await afterParentCopy(mail);
+    if (next === "wait") return heldUntil(new Date(Date.now() + 60_000));
+    if (next === "never") return dropped("The parent did not get it");
+  }
+
+  const email = await firstVerifiedAddress(emails, to === "parent" ? { parentOf: athlete.id, notByAthlete: isMessage } : { userId: coach?.id ?? athlete.id });
   if (!email) return dropped("No verified address");
   // Stored before the cancel link is made: the link works only while this address is on file
   if (email !== mail.recipientEmail) await db.update(sessionEmailOutbox).set({ recipientEmail: email }).where(eq(sessionEmailOutbox.id, mail.id));
 
-  const content = await makeContent(mail, athlete, name, timeZone, waiverUrl, organization.sessionsEnabled);
+  const content = await makeContent(mail, athlete, name, timeZone, waiverUrl, organization.sessionsEnabled, sender?.name);
   if (!content) return dropped("No longer true");
-  if (await emailService.sendSessionEmail(email, content, mail.id)) return { sentAt: new Date(), gaveUpAt: null, lastError: null };
+  if (await emailService.sendSessionEmail(email, { ...content, organizationName: name, replyTo: minorsCopy ? undefined : sender?.replyTo }, mail.id)) return { sentAt: new Date(), gaveUpAt: null, lastError: null };
   return retry(mail);
 }
 

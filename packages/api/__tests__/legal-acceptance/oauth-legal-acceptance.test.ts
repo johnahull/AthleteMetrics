@@ -14,9 +14,9 @@ import { AUDIT_ACTION_LEGAL_ACCEPTED } from '@shared/legal-acceptance';
 
 // Mock email service to avoid resend dependency
 vi.mock('../../services/email-service', () => ({
-  EmailService: vi.fn().mockImplementation(() => ({
+  EmailService: vi.fn().mockImplementation(function () { return {
     sendAccountLinkingEmail: vi.fn().mockResolvedValue(true),
-  })),
+  }; }),
 }));
 
 describe('OAuth Flow - Legal Acceptance', () => {

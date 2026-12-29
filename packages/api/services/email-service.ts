@@ -103,9 +103,15 @@ interface EmailOptions {
   text?: string;
   /** The provider sends one email per key within 24 hours, however often it is asked */
   idempotencyKey?: string;
+  /** The sender's name, in place of the default one */
+  organizationName?: string;
+  replyTo?: string;
 }
 
 export interface SessionEmailContent {
+  /** The email is sent in its name */
+  organizationName: string;
+  replyTo?: string;
   subject: string;
   lines: Array<string | { label: string; url: string }>;
 }
@@ -225,6 +231,12 @@ export class EmailService {
     }
   }
 
+  /** The name of an organization is user input: nothing that means something in a mail header stays in it */
+  private fromHeader(organizationName = ''): string {
+    const name = [...organizationName.replace(/[\p{C}"<>,;:@\\]|=\?|\?=/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, 100).join('').trim();
+    return `${name ? `"${name} via AthleteMetrics"` : this.fromName} <${this.fromEmail}>`;
+  }
+
   /**
    * Send a raw email
    */
@@ -240,6 +252,11 @@ export class EmailService {
       return false;
     }
 
+    if (options.replyTo && !isValidEmail(options.replyTo)) {
+      console.error(`❌ Rejected invalid reply address: ${label}`);
+      return false;
+    }
+
     if (!this.enabled || !this.resend) {
       console.log('📧 Email sending disabled (no API key). Would have sent:', idempotencyKey ? label : {
         to: options.to,
@@ -250,8 +267,9 @@ export class EmailService {
 
     try {
       const { data, error } = await this.resend.emails.send({
-        from: `${this.fromName} <${this.fromEmail}>`,
+        from: this.fromHeader(options.organizationName),
         to: options.to,
+        ...(options.replyTo && { replyTo: options.replyTo }),
         subject: options.subject,
         html: options.html,
         text: options.text || this.stripHtml(options.html)
@@ -456,7 +474,7 @@ export class EmailService {
    * Session schedule emails (AM-FEAT-038): plain text lines and links, escaped here. False when it was not accepted;
    * trying again with the same key never sends it twice.
    */
-  async sendSessionEmail(email: string, { subject, lines }: SessionEmailContent, idempotencyKey: string): Promise<boolean> {
+  async sendSessionEmail(email: string, { subject, lines, organizationName, replyTo }: SessionEmailContent, idempotencyKey: string): Promise<boolean> {
     const body = lines.map((line) => typeof line === 'string'
       ? `<p style="margin: 0 0 12px; color: #1a202c; font-size: 16px; line-height: 1.5;">${escapeHtml(line)}</p>`
       : `<p style="margin: 0 0 16px;"><a href="${escapeHtml(sanitizeUrl(line.url))}" style="color: #2563eb; font-size: 16px; line-height: 1.5;">${escapeHtml(line.label)}</a></p>`);
@@ -469,7 +487,7 @@ export class EmailService {
 </body></html>`;
     const text = lines.map((line) => typeof line === 'string' ? line : `${line.label}: ${sanitizeUrl(line.url)}`).join('\n\n');
 
-    return this.sendEmail({ to: email, subject, html, text, idempotencyKey });
+    return this.sendEmail({ to: email, subject, html, text, idempotencyKey, organizationName, replyTo });
   }
 
   /**

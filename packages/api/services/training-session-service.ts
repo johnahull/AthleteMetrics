@@ -139,7 +139,7 @@ export async function selectViews(tx: Transaction | typeof db, where: ReturnType
   const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
   return rows.map(({ session: s, location, bookedCount, everBooked, waitingRequests }) => ({
     id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, location: locationView(location),
-    sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, spots: s.spots,
+    sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(), spots: s.spots,
     bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, repeatId: s.repeatId, repeatSlot: s.repeatSlot, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
   }));
@@ -156,15 +156,15 @@ export async function getSession(id: string, tx: Transaction | typeof db = db): 
   return view;
 }
 
-/** The week (Monday to Sunday) that holds `date`, or this week in the organization's time zone */
-export async function listWeek(organizationId: string, date?: string): Promise<CoachSessionWeek> {
+/** The week (Monday to Sunday) that holds `date`, or this week in the organization's time zone; `weeks` of them from there */
+export async function listWeek(organizationId: string, date?: string, weeks = 1): Promise<CoachSessionWeek> {
   const timeZone = await organizationTimeZone(db, organizationId);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const weekStart = mondayOf(date ?? today);
   const sessions = await selectViews(db, and(
     eq(trainingSessions.organizationId, organizationId),
     gte(trainingSessions.sessionDate, weekStart),
-    lt(trainingSessions.sessionDate, addDays(weekStart, 7)),
+    lt(trainingSessions.sessionDate, addDays(weekStart, 7 * weeks)),
   ));
   return { timeZone, today, weekStart, sessions };
 }

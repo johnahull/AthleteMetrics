@@ -301,7 +301,7 @@ describe('create (S1, S2, S3, S4, S6, S7, M1)', () => {
     expect(res.body).toEqual([{
       id: expect.any(String), organizationId: orgB, name: 'Acceleration', focus: null, levels: ['middle_school', 'high_school'],
       location: { id: location, publicArea: 'Austin', address: '1 Track Rd', mapUrl: null, retired: false },
-      sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', spots: 4, bookingMode: 'open',
+      sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', startsAt: '2027-01-05T23:00:00.000Z', endsAt: '2027-01-06T00:00:00.000Z', spots: 4, bookingMode: 'open',
       hidden: false, status: 'draft', programId: null, repeatId: null, repeatSlot: null, bookedCount: 0, missingWaivers: 0, everBooked: false, waitingRequests: 0, ended: false, updatedAt: expect.any(String),
     }]);
     expect((await made()).status).toBe('published');
@@ -424,6 +424,16 @@ describe('the week (R1)', () => {
     expect((await week()).sessions.map((s: any) => [s.name, s.bookedCount, s.everBooked, s.status])).toEqual([
       ['A', 1, true, 'published'], ['B', 2, true, 'published'], ['C', 0, false, 'cancelled'],
     ]);
+  });
+
+  it('gives up to six weeks, for the month view, and nothing past them', async () => {
+    await made({ name: 'First', sessionDate: '2027-01-04' });
+    await made({ name: 'Last day', sessionDate: '2027-02-14' });
+    await made({ name: 'Past', sessionDate: '2027-02-15' });
+    const get = (query: string) => send(u.coach, 'get', `/api/organizations/${orgB}/sessions?${query}`);
+    expect((await get('week=2027-01-06&weeks=6')).body.sessions.map((s: any) => s.name)).toEqual(['First', 'Last day']);
+    expect((await get('week=2027-01-06')).body.sessions.map((s: any) => s.name)).toEqual(['First']);
+    for (const bad of ['0', '7', '1.5', 'x', '']) expect((await get(`weeks=${bad}`)).status, bad).toBe(400);
   });
 
   it('400 for a date that is not one', async () => {
