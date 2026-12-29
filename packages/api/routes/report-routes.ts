@@ -8,7 +8,7 @@ import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import rateLimit from "express-rate-limit";
 import { sortCodesByGroups, isGenericReport } from "@shared/metric-order";
 import { reportGrowthLine } from "@shared/result-note-copy";
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, calculateBenchmarkAchievements, groupLabelFor } from "./pdf-metric-rows";
+import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
 import { ReportService } from "../services/report-service";
 import { BIGGEST_CHANGE_PREFIX } from "../services/ai-insights-service";
 import { aboveAverageResults, belowAverageResults } from "../services/ai-insights-meaning";
@@ -4751,28 +4751,18 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
     // 3. Benchmark Achievement Summary
     if (reportData.athleteRankings && reportData.athleteRankings.length > 0) {
-      const benchmarkAchievements = calculateBenchmarkAchievements(
-        reportData.athleteRankings,
-        reportData.teamStatistics
-      );
+      const benchmarkRows = buildAchievementRows(reportData.athleteRankings);
 
-      if (benchmarkAchievements.length > 0) {
+      if (benchmarkRows.length > 0) {
         doc.setFontSize(16);
         if (isVisual) doc.setTextColor(colors.primary[0], colors.primary[1], colors.primary[2]);
         doc.text("Benchmark Achievement Summary", 14, yPos);
         doc.setTextColor(colors.text[0], colors.text[1], colors.text[2]);
         yPos += 10;
 
-        const benchmarkRows = buildAchievementRows({
-          achievements: benchmarkAchievements,
-          labels: reportData.metricLabels || {},
-          durationText,
-          metricGroups: reportData.metricGroups,
-        });
-
         autoTable(doc, {
           startY: yPos,
-          head: [["Metric", "Benchmark", "Value", "Athletes", "Percentage"]],
+          head: [["Benchmark", "Athletes", "Percentage"]],
           body: benchmarkRows,
           theme: isVisual ? "striped" : "grid",
           headStyles: { fillColor: colors.secondary },
