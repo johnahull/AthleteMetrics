@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-29
+
+### Added
+- Coaches can email a message to one session's roster; a minor's copy is sent only after the parent's (#979).
+- Month view on the coach sessions page (#980).
+- "Add to Google Calendar" for families, coaches and in session emails (#981).
+- Clicking the graph on a metric card opens its test history (#989).
+
+### Changed
+- Session emails are sent as `<Org name> via AthleteMetrics` (#979).
+- Unused packages removed; dependency updates including Vite 8, Vitest 5 and otplib 13 (#982-#988).
+
+### Security
+- `npm audit` fixes (#987, #988).
+
+### Deployment notes
+- Migration `0211_add_session_date_index`, applied by the deploy. No new environment variables.
+
 ## [0.50.0] - 2026-12-26
 
 ### Added
