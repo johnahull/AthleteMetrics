@@ -22,7 +22,7 @@ import { validateMeasurementValue, MeasurementValueValidationError } from '@shar
 import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from '@shared/fly-run-in';
 import { isMovementQualityMetric } from '@shared/peer-comparison-exclusions';
 import { db } from '../db';
-import { eq, and, gte, lte, or, isNull, sql, desc, inArray, arrayContains } from 'drizzle-orm';
+import { eq, and, gte, lte, or, isNull, sql, desc, inArray, arrayContains, exists } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { PAGINATION } from '../constants/pagination';
 import { DerivedMetricCalculator, type TriggerContext } from './derived-metric-calculator';
@@ -1828,9 +1828,22 @@ export class MeasurementService {
       conditions.push(eq(measurements.isVerified, true));
     }
 
-    // Team filtering (teamIds array)
+    // Team filtering: the athlete's CURRENT roster, not the team stamped on the row, which is
+    // empty or different for results entered on two teams or before the athlete joined
     if (filters?.teamIds && filters.teamIds.length > 0) {
-      conditions.push(inArray(measurements.teamId, filters.teamIds));
+      conditions.push(exists(
+        db.select({ id: userTeams.id })
+          .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
+          .where(and(
+            eq(userTeams.userId, measurements.userId),
+            inArray(userTeams.teamId, filters.teamIds),
+            // A team only selects its own organization's results
+            eq(teams.organizationId, measurements.organizationId),
+            eq(userTeams.isActive, true),
+            or(isNull(userTeams.leftAt), gte(userTeams.leftAt, new Date()))
+          ))
+      ));
     }
 
     // Gender filtering (applied to users table)
