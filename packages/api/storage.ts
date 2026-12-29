@@ -91,6 +91,8 @@ export interface CreateMeasurementOptions {
    * athlete's team is then taken only from that organization, like event writes, so a row can never be
    * attributed to (and auto-verified in) another organization where the caller has no such role: an athlete
    * who belongs to the authorized organization but whose only team is in another one gets no team context.
+   * When no team gives the row an organization (no team, or several), it belongs to this one if the athlete is a
+   * member of it.
    */
   authorizedOrganizationId?: string;
   /**
@@ -4439,6 +4441,14 @@ export class DatabaseStorage implements IStorage {
       }
       if (options.authorizedOrganizationId && organizationId && organizationId !== options.authorizedOrganizationId) {
         throw new Error('The team belongs to a different organization than the one this import is authorized for');
+      }
+    }
+
+    // The submitter's own row stays personal
+    if (!eventOrganizationId && !organizationId && options.authorizedOrganizationId && measurement.userId !== submittedBy) {
+      const memberships = await this.getUserOrganizations(measurement.userId);
+      if (memberships.some(m => m.organizationId === options.authorizedOrganizationId)) {
+        organizationId = options.authorizedOrganizationId;
       }
     }
 
