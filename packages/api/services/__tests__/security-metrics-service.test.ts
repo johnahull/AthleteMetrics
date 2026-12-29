@@ -17,7 +17,7 @@ async function securityEventsTableExists(): Promise<boolean> {
         WHERE table_name = 'security_events'
       ) as exists
     `);
-    return result.rows[0]?.exists === true;
+    return result[0]?.exists === true;
   } catch {
     return false;
   }

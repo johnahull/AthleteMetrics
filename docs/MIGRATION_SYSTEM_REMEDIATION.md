@@ -94,6 +94,16 @@
 > 0209 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0209 first (file, `_down`, tests `0199-session-tables` and `0209-session-repeats`, tracking row, this line). Needs 0199.
 >
 > 0211 (index `training_sessions_org_date_idx` on `(organization_id, session_date)` for the coach week and month views, AM-FEAT-038; idempotent; `_down` drops the index only) is provisional: #978 holds 0210. Renumber at merge if another branch lands 0211 first (file, `_down`, tests `0199-session-tables` and `0211-session-date-index`, tracking row, this line). Needs 0199.
+>
+> **`migrations/0000-0013` (checked 2026-12-29):** neither runner applies them (`db:migrate` reads `drizzle/migrations/`,
+> `db:migrate:manual` starts at 0014). Compared with a database built by `db:push` plus every manual migration, 0213 adds
+> the indexes that nothing else served (audit_logs x4, measurements submitted_by / verified_by / team_id,
+> user_organizations (organization_id, user_id), user_teams both orders); idempotent; `_down` drops them.
+> Left out because an existing index serves the same lookup: `teams_org_name_unique`, `organizations_is_active_idx`, the
+> partial `users(id)` / `deleted_at` indexes, `idx_measurements_date_metric`, `idx_measurements_user_date`,
+> `idx_user_organizations_user_org`. Left out on purpose: CHECKs `check_is_active_deleted_at_consistency` (0002) and
+> `audit_logs_details_length` (0003). Production does not have them by this path, and adding them could fail the deploy on
+> existing rows or start refusing writes.
 
 ## Current State (2025-10-30)
 
@@ -358,8 +368,8 @@ Update CLAUDE.md and README with new migration workflow:
 
 This project uses a **dual migration system**:
 
-1. **Drizzle migrations** (0000-0013): Applied via `npm run db:migrate`
-2. **Manual SQL migrations** (0014-0021): Applied via `npm run db:migrate:manual`
+1. **Drizzle migrations** (`drizzle/migrations/`): Applied via `npm run db:migrate`
+2. **Manual SQL migrations** (`migrations/`, 0014 and above): Applied via `npm run db:migrate:manual`
 
 To apply all migrations: `npm run db:migrate:all`
 

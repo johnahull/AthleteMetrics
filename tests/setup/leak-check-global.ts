@@ -7,9 +7,8 @@
  * names them. Ids are compared, not counts, so pre-existing rows and rows a test deletes cannot flake it.
  * The bootstrap admin user is created by the app on first start and is not a test leak.
  *
- * Scope: only the integration lane (vitest.integration.config.ts). Files under packages/api/__tests__ and
- * packages/api/routes/__tests__ run in the unit lane, so this check does NOT cover them; their cleanup is
- * verified by running each file alone against a throwaway database (see issue #539).
+ * Scope: only the integration lane (vitest.integration.config.ts), which includes the database-writing
+ * packages/api tests listed in vitest.db-tests.ts. Tests in the unit lane are not covered.
  *
  * Needs a dedicated database: any other process writing to the same database during the run (a dev server,
  * another worktree's tests) shows up as a leak. Set SKIP_LEAK_CHECK=1 to opt out when sharing a local DB.

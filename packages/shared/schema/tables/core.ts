@@ -184,4 +184,7 @@ export const userTeams = pgTable("user_teams", {
   season: text("season"), // "2024-Fall", "2025-Spring"
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ({
+  userTeamIdx: index("idx_user_teams_user_team").on(table.userId, table.teamId),
+  teamUserIdx: index("idx_user_teams_team_user").on(table.teamId, table.userId),
+}));
