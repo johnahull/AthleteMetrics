@@ -137,7 +137,7 @@ test.describe('Publish Page - Date Filter E2E', () => {
     await expect(dateToInput).toHaveValue('');
   });
 
-  test('should send ISO datetime format to API', async ({ page }) => {
+  test('should send calendar dates to API', async ({ page }) => {
     // Listen for API calls
     const apiCalls: string[] = [];
     page.on('request', request => {
@@ -161,7 +161,7 @@ test.describe('Publish Page - Date Filter E2E', () => {
     // Wait for API call to complete
     await page.waitForLoadState('networkidle');
 
-    // Check that API was called with ISO datetime format
+    // Check that the date was sent as typed
     const measurementCall = apiCalls.find(url => url.includes('dateFrom='));
     expect(measurementCall).toBeDefined();
 
@@ -170,8 +170,7 @@ test.describe('Publish Page - Date Filter E2E', () => {
       const urlObj = new URL(measurementCall);
       const dateFrom = urlObj.searchParams.get('dateFrom');
 
-      // Should be ISO datetime format (e.g., 2024-01-15T00:00:00.000Z)
-      expect(dateFrom).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(dateFrom).toBe('2024-01-15');
     }
   });
 });
