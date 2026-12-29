@@ -2129,9 +2129,27 @@ describe('POST .../resend-notifications push link', () => {
       expect(res.status).toBe(200);
       expect(sendToUser).toHaveBeenCalledWith(
         testAthlete.id,
-        expect.objectContaining({ url: 'https://app.example.com/wellness/my-requests' }),
+        expect.objectContaining({
+          url: 'https://app.example.com/wellness/my-requests',
+          title: '⏰ Reminder: Wellness Check',
+          tag: `wellness-reminder-${req.id}`,
+          data: expect.objectContaining({ requestId: req.id, templateName: 'Reminder Link Template', isReminder: true }),
+          actions: [{ action: 'open', title: 'Complete Now' }],
+        }),
         testOrg.id
       );
+      expect(res.body).toEqual({
+        message: 'Notifications resent',
+        results: { sent: 1, failed: 0, noSubscription: 0, skipped: 0, errors: [] },
+      });
+
+      const getUsersByIds = vi.spyOn(storage, 'getUsersByIds').mockRejectedValue(new Error('DB down'));
+      const failed = await request(app)
+        .post(`/api/organizations/${testOrg.id}/wellness/requests/${req.id}/resend-notifications`)
+        .set('Cookie', coachCookie);
+      getUsersByIds.mockRestore();
+      expect(failed.status).toBe(500);
+      expect(failed.body).toEqual({ message: 'Failed to resend notifications', error: 'DB down' });
     } finally {
       sendToUser.mockRestore();
     }
