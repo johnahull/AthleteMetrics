@@ -19,9 +19,17 @@ test.describe('Publish Page - multi-metric grid', () => {
       return response.json();
     };
 
-    // Reuse an organization: the whole suite shares a small limit on creating them
-    const orgs = await (await page.request.get(`${BASE_URL}/api/organizations`)).json();
-    const org = orgs[0] ?? (await post('/api/organizations', { name: `Grid ${stamp}` }));
+    // The page lists the metrics of the admin's first organization. Reuse an organization (the whole suite
+    // shares a small limit on creating them) and enable the three this test picks.
+    const get = async (path: string) => (await page.request.get(`${BASE_URL}${path}`)).json();
+    const mine = (await get('/api/auth/me/organizations'))[0];
+    const org = mine
+      ? { id: mine.organizationId }
+      : ((await get('/api/organizations'))[0] ?? (await post('/api/organizations', { name: `Grid ${stamp}` })));
+    for (const code of ['DASH_50YD', 'DASH_40YD', 'VERTICAL_JUMP']) {
+      // Refused when already enabled, which is fine
+      await page.request.post(`${BASE_URL}/api/organizations/${org.id}/metrics/${code}/enable`);
+    }
     const athlete = async (firstName: string) =>
       post('/api/athletes', { firstName, lastName: `Grid${stamp}`, birthDate: '1960-05-01', organizationId: org.id });
     const alice = await athlete('Alice');
