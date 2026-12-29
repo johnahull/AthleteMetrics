@@ -29,6 +29,7 @@ import {
 } from "../middleware/athlete-permissions";
 import { getOrgRole } from "../permissions/index";
 import { toSafeUser } from "../lib/safe-user";
+import { setUserActive } from "../lib/session-helpers";
 import { athleteQuerySchema } from "../validation/athlete-validation";
 import { ZodError } from "zod";
 import { isSiteAdmin } from "../utils/auth-helpers";
@@ -597,7 +598,7 @@ export function registerAthleteRoutes(app: Express) {
       }
 
       // Update user's active status
-      const updatedUser = await storage.updateUser(athleteId, { isActive });
+      const updatedUser = await setUserActive(athleteId, isActive);
 
       res.json({
         id: updatedUser.id,
@@ -605,9 +606,9 @@ export function registerAthleteRoutes(app: Express) {
         message: isActive ? "Athlete activated successfully" : "Athlete deactivated successfully"
       });
     } catch (error) {
-      console.error("Toggle athlete status error:", error);
-      const message = error instanceof Error ? error.message : "Failed to toggle athlete status";
-      res.status(500).json({ message });
+      // A failed revocation carries the query and its parameters: log the code only
+      console.error("Toggle athlete status error:", (error as { code?: string })?.code ?? "unknown");
+      res.status(500).json({ message: "Failed to toggle athlete status" });
     }
   });
 

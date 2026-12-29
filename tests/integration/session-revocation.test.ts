@@ -256,6 +256,32 @@ describe('every access change revokes the user\'s sessions', () => {
     expect((await me(cookie)).status).toBe(401);
   });
 
+  it('PATCH /api/athletes/:id/status: deactivation revokes, and reactivation does not revive the old session', async () => {
+    const org = await mkOrg('athstatus');
+    const b = await mkUser('athstatus');
+    await join(b.id, org, 'athlete');
+    const cookie = await login(b);
+    const actor = await login(siteAdmin);
+    const patch = (isActive: boolean) => request(app).patch(`/api/athletes/${b.id}/status`).set('Cookie', actor).send({ isActive });
+    expect((await patch(false)).status).toBe(200);
+    expect(await sessionsOf(b.id)).toEqual([]);
+    expect((await patch(true)).status).toBe(200);
+    expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('PATCH /api/athletes/:id/status: if revoking fails nothing is deactivated (500)', async () => {
+    const org = await mkOrg('athfail');
+    const b = await mkUser('athfail');
+    await join(b.id, org, 'athlete');
+    const actor = await login(siteAdmin);
+    const revoke = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('revoke failed'));
+    try {
+      expect((await request(app).patch(`/api/athletes/${b.id}/status`).set('Cookie', actor).send({ isActive: false })).status).toBe(500);
+    } finally { revoke.mockRestore(); }
+    const [row] = await db.select({ isActive: users.isActive }).from(users).where(eq(users.id, b.id));
+    expect(row.isActive).toBe(true);
+  });
+
   it('PUT /api/users/:id/status is answered by user-routes, and self-deactivation is a 400', async () => {
     const res = await request(app).put(`/api/users/${siteAdmin.id}/status`).set('Cookie', await login(siteAdmin)).send({ isActive: false });
     expect(res.body.message).toBe('Cannot deactivate your own account');
