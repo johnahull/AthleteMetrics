@@ -18,12 +18,10 @@ This document outlines the comprehensive improvements made to the AthleteMetrics
    - Deploy workflows can reuse pre-built artifacts (future enhancement)
    - Eliminates redundant builds across workflows
 
-3. **Reusable Security Audit Workflow** (`.github/workflows/security-audit.yml`)
-   - Centralized security scanning logic
-   - Can be called from multiple workflows
-   - Supports scheduled weekly scans
-   - Configurable severity thresholds
+3. **Scheduled Security Audit** (`.github/workflows/security-audit-scheduled.yml`)
+   - Weekly and manual runs of `scripts/security-audit.sh`, the same check PRs run
    - Uploads audit results as artifacts
+   - Opens or updates an issue on failure
 
 ### Reliability & Safety Improvements
 

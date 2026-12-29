@@ -109,3 +109,7 @@ E2E_*.md
 
 # Vitest artifacts
 .vitest/
+
+# Local output
+cookies.txt
+audit-results.json
