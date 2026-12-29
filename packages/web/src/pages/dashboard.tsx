@@ -6,7 +6,7 @@ import { Users, UsersRound, Clock, ArrowUp, Activity, NotebookPen } from "lucide
 import { formatFly10TimeWithSpeed } from "@/lib/speed-utils";
 import { formatValueWithUnit } from "@/lib/metrics";
 import { useAuth } from "@/lib/auth";
-import { anyOrgGrants } from "@/lib/org-roles";
+import { anyOrgGrants, getOrgRole } from "@/lib/org-roles";
 import { Button } from "@/components/ui/button";
 import { useAddNoteDialog } from "@/components/athlete/add-note-dialog-provider";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
@@ -117,6 +117,12 @@ export default function Dashboard() {
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
 
+  // Organization analytics are for coaches and org admins of THIS organization, never decided by the session role
+  const orgRole = getOrgRole(user, userOrganizations, effectiveOrganizationId);
+  const canViewOrgAnalytics = orgRole === 'site_admin' || orgRole === 'org_admin' || orgRole === 'coach';
+  // With no organization in scope there is only the session role to redirect by
+  const redirectRole = effectiveOrganizationId ? orgRole : userRole;
+
   // Dashboard scope (organization/team/athlete view) with URL state sync
   const { scope, setTeamScope, setAthleteScope, setTimeframe, resetScope, getQueryParams } = useDashboardScope(effectiveOrganizationId);
 
@@ -136,7 +142,7 @@ export default function Dashboard() {
 
   // Fetch dashboard trends with scope and timeframe filters
   const { data: trendsData, isLoading: trendsLoading } = useDashboardTrends(
-    effectiveOrganizationId,
+    canViewOrgAnalytics ? effectiveOrganizationId : null,
     filterParams.teamId,
     filterParams.athleteId,
     filterParams.timeframe,
@@ -172,7 +178,7 @@ export default function Dashboard() {
       }
       return response.json();
     },
-    enabled: !!user && !!effectiveOrganizationId // Require organization for all users
+    enabled: !!user && !!effectiveOrganizationId && canViewOrgAnalytics
   });
 
   const { data: recentMeasurements, isLoading: measurementsLoading, error: measurementsError } = useQuery({
@@ -194,7 +200,7 @@ export default function Dashboard() {
       }
       return response.json();
     },
-    enabled: !!user && !!effectiveOrganizationId // Only fetch measurements when org is selected
+    enabled: !!user && !!effectiveOrganizationId && canViewOrgAnalytics
   });
 
   // Get organization name for context indicator
@@ -283,12 +289,12 @@ export default function Dashboard() {
 
   // Redirect athletes and parents away from organization dashboard (MUST be before any early returns)
   useEffect(() => {
-    if (!isSiteAdmin && userRole === "parent") {
+    if (!isSiteAdmin && redirectRole === "parent") {
       setLocation("/parent-dashboard");
-    } else if (!isSiteAdmin && userRole === "athlete" && user?.athleteId) {
-      setLocation(`/athletes/${user.athleteId}`);
+    } else if (!isSiteAdmin && redirectRole === "athlete" && user) {
+      setLocation(`/athletes/${user.athleteId || user.id}`);
     }
-  }, [isSiteAdmin, userRole, user?.athleteId, setLocation]);
+  }, [isSiteAdmin, redirectRole, user?.athleteId, user?.id, setLocation]);
 
   if (isLoading) {
     return (
@@ -333,8 +339,8 @@ export default function Dashboard() {
     );
   }
 
-  // Don't render dashboard for athletes (after all hooks are called)
-  if (!isSiteAdmin && userRole === "athlete") {
+  // Render nothing (so no widget fetches) unless the viewer may see this organization (after all hooks are called)
+  if (effectiveOrganizationId ? !canViewOrgAnalytics : !isSiteAdmin && userRole === "athlete") {
     return null;
   }
 
