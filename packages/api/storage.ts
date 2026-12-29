@@ -3954,15 +3954,9 @@ export class DatabaseStorage implements IStorage {
       // Delete all user-organization relationships
       await tx.delete(userOrganizations).where(eq(userOrganizations.userId, id));
 
-      // Delete measurements where user is subject OR submitter
-      // Note: submittedBy is NOT NULL, so we must delete rather than set to null
-      // This covers both self-submitted measurements and measurements submitted by this user for others
-      await tx.delete(measurements).where(
-        or(
-          eq(measurements.userId, id),
-          eq(measurements.submittedBy, id)
-        )
-      );
+      // Only the rows about this user. Rows they entered for others stay: submittedBy has no foreign key
+      // (migration 0004), so the old id is left in place, as deleteUser does.
+      await tx.delete(measurements).where(eq(measurements.userId, id));
 
       // Update measurements verified by this user (verifiedBy is nullable)
       await tx.update(measurements)

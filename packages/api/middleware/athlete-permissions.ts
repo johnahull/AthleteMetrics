@@ -68,7 +68,8 @@ export async function requireAthleteManagementPermission(
  *   parent/guest member through these routes.
  * - Such an organization is a "managed" organization. One is enough for ordinary profile edits.
  * - Account-level actions (status toggle, delete, email change, birth date change) affect the whole account in
- *   every organization, so they need every organization of the target to be managed. Resubmitting an unchanged
+ *   every organization, so they need every organization of the target to be managed. Delete additionally
+ *   requires an athlete-only account (isAthleteOnlyAccount). Resubmitting an unchanged
  *   email or birth date is not a change.
  */
 export interface AthleteAuthority {
@@ -112,6 +113,20 @@ export function managesWholeAccount(authority: AthleteAuthority): boolean {
     authority.targetOrgIds.length > 0 &&
     authority.managedOrgIds.length === authority.targetOrgIds.length
   );
+}
+
+/**
+ * The athlete delete routes remove a whole account and its data, so they accept athlete accounts only:
+ * no site admin, no coach, admin or guest membership anywhere, and not a parent (parents have no membership,
+ * only parent links). Applies to site admins too. An athlete with no organization is still an athlete.
+ */
+export async function isAthleteOnlyAccount(userId: string): Promise<boolean> {
+  const [user, orgs, isParent] = await Promise.all([
+    storage.getUser(userId),
+    storage.getUserOrganizations(userId),
+    storage.isParentAccount(userId),
+  ]);
+  return !user?.isSiteAdmin && !isParent && orgs.every((org) => org.role === 'athlete');
 }
 
 /**

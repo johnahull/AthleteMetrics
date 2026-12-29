@@ -23,6 +23,7 @@ import {
   requireAthleteManagementAccess,
   getAthleteAuthority,
   managesWholeAccount,
+  isAthleteOnlyAccount,
   isClaimedAccount,
   type AthleteAuthority,
 } from "../middleware/athlete-permissions";
@@ -617,6 +618,10 @@ export function registerAthleteRoutes(app: Express) {
     try {
       const athleteId = req.params.id;
 
+      if (!(await isAthleteOnlyAccount(athleteId))) {
+        return res.status(403).json({ message: "Only athlete accounts can be deleted here" });
+      }
+
       console.log('[DELETE ATHLETE] Starting deletion for athlete:', athleteId);
       await storage.deleteAthlete(athleteId);
       console.log('[DELETE ATHLETE] Successfully deleted athlete:', athleteId);
@@ -654,6 +659,11 @@ export function registerAthleteRoutes(app: Express) {
       let deletedCount = 0;
       let failedCount = 0;
 
+      const deleteAthleteAccount = async (athleteId: string) => {
+        if (!(await isAthleteOnlyAccount(athleteId))) throw new Error("Not an athlete account");
+        return storage.deleteAthlete(athleteId);
+      };
+
       // PERFORMANCE FIX: Batch permission checks upfront to avoid N+1 queries
       if (!userIsSiteAdmin) {
         // Deleting removes the whole account, so the caller must manage the user in every organization they belong
@@ -680,7 +690,7 @@ export function registerAthleteRoutes(app: Express) {
 
         // Delete authorized athletes in parallel
         const deleteResults = await Promise.allSettled(
-          authorizedAthleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          authorizedAthleteIds.map(deleteAthleteAccount)
         );
 
         // Count successes and failures
@@ -695,7 +705,7 @@ export function registerAthleteRoutes(app: Express) {
       } else {
         // Site admin can delete all - process in parallel
         const deleteResults = await Promise.allSettled(
-          athleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          athleteIds.map(deleteAthleteAccount)
         );
 
         deleteResults.forEach((result, index) => {

@@ -29,6 +29,9 @@ vi.mock('../../packages/api/vite.js', () => ({
 
 import { registerRoutes } from '../../packages/api/routes';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { db } from '../../packages/api/db';
+import { parentAthleteLinks } from '@shared/schema';
+import { eq } from 'drizzle-orm';
 
 const PASSWORD = 'TestPass123!';
 
@@ -164,5 +167,89 @@ describe('Athlete management authorization', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.deleted).toBe(1);
+  });
+
+  // Deleting a coach used to remove every measurement that coach had entered for other people.
+  it("keeps other athletes' measurements when the person who entered them is deleted", async () => {
+    const enterer = await makeUser('coach');
+    const athlete = await makeUser('athlete');
+    const row = await storage.createMeasurement(
+      { userId: athlete.id, date: '2026-01-15', metric: 'VERTICAL_JUMP', value: 24 },
+      enterer.id,
+    );
+
+    await storage.deleteAthlete(enterer.id);
+
+    expect(await storage.getMeasurement(row.id)).toBeTruthy();
+  });
+
+  it('refuses to delete a coach through the athlete delete route', async () => {
+    const target = await makeUser('coach');
+    const agent = await agentFor(orgAdmin);
+
+    const res = await agent.delete(`/api/athletes/${target.id}`);
+
+    expect(res.status).toBe(403);
+    expect(await storage.getUser(target.id)).toBeTruthy();
+  });
+
+  it('skips a coach in bulk delete but still deletes the athlete beside them', async () => {
+    const target = await makeUser('coach');
+    const athlete = await makeUser('athlete');
+    const agent = await agentFor(orgAdmin);
+
+    const res = await agent
+      .post('/api/athletes/bulk-delete')
+      .send({ athleteIds: [target.id, athlete.id] });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ deleted: 1, failed: 1 });
+    expect(await storage.getUser(target.id)).toBeTruthy();
+  });
+
+  // Site admins skip the management middleware, so the account check is the only thing in their way.
+  describe('delete routes as a site admin', () => {
+    async function siteAdminAgent() {
+      const admin = await makeUser('athlete');
+      await storage.updateUser(admin.id, { isSiteAdmin: true });
+      return agentFor(admin);
+    }
+
+    it('refuses a coach, in single and bulk delete', async () => {
+      const target = await makeUser('coach');
+      const agent = await siteAdminAgent();
+
+      expect((await agent.delete(`/api/athletes/${target.id}`)).status).toBe(403);
+      const bulk = await agent.post('/api/athletes/bulk-delete').send({ athleteIds: [target.id] });
+      expect(bulk.body).toMatchObject({ deleted: 0, failed: 1 });
+      expect(await storage.getUser(target.id)).toBeTruthy();
+    });
+
+    it('refuses a parent, who has no organization membership', async () => {
+      const child = await makeUser('athlete');
+      const parent = await makeUser('athlete');
+      await storage.removeUserFromOrganization(parent.id, org.id);
+      await db.insert(parentAthleteLinks).values({
+        parentEmail: 'parent@test.com', parentUserId: parent.id, athleteUserId: child.id,
+      });
+      const agent = await siteAdminAgent();
+
+      const res = await agent.delete(`/api/athletes/${parent.id}`);
+
+      await db.delete(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, child.id));
+      expect(res.status).toBe(403);
+      expect(await storage.getUser(parent.id)).toBeTruthy();
+    });
+
+    it('still deletes an athlete with no organization', async () => {
+      const athlete = await makeUser('athlete');
+      await storage.removeUserFromOrganization(athlete.id, org.id);
+      const agent = await siteAdminAgent();
+
+      const res = await agent.delete(`/api/athletes/${athlete.id}`);
+
+      expect(res.status).toBe(200);
+      expect(await storage.getUser(athlete.id)).toBeFalsy();
+    });
   });
 });
