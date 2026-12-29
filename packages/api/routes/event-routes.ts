@@ -234,7 +234,10 @@ export function registerEventRoutes(app: Express) {
 
       const filters: EventFilters = {};
 
-      // Organization filter
+      // Organization filter. A repeated or bracketed parameter is not a string
+      if (req.query.organizationId && typeof req.query.organizationId !== 'string') {
+        return res.status(400).json({ message: "organizationId must be a single value" });
+      }
       if (req.query.organizationId) {
         const orgId = req.query.organizationId as string;
 
@@ -249,6 +252,8 @@ export function registerEventRoutes(app: Express) {
         }
 
         filters.organizationId = orgId;
+      } else if (!isSiteAdmin(user) && req.query.visibility !== 'public') {
+        return res.status(400).json({ message: "organizationId is required" });
       }
 
       // Status filter
@@ -259,6 +264,11 @@ export function registerEventRoutes(app: Express) {
       // Visibility filter
       if (req.query.visibility) {
         filters.visibility = req.query.visibility as EventVisibility;
+      }
+
+      // Across organizations, only published events (the visibility is already public)
+      if (!filters.organizationId && !isSiteAdmin(user)) {
+        filters.status = 'published';
       }
 
       // Date range filters with validation
