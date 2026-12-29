@@ -1180,6 +1180,64 @@ export class ReportService extends BaseService {
     return { percentiles };
   }
 
+  /** The site and custom benchmarks a report selected that this organization may see. */
+  private async loadSelectedBenchmarks(siteIds: string[] | undefined, customIds: string[] | undefined, organizationId: string) {
+    // Site benchmarks are global data, so no per-organization enablement row is required: the wizard's
+    // benchmark-set mode selects ids that have none (sets use opt-out visibility)
+    let site: Array<{ benchmark: typeof siteBenchmarks.$inferSelect }> = [];
+    if (siteIds && siteIds.length > 0) {
+      site = await db
+        .select({
+          benchmark: siteBenchmarks,
+        })
+        .from(siteBenchmarks)
+        .leftJoin(
+          organizationBenchmarks,
+          and(
+            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
+            eq(organizationBenchmarks.benchmarkType, 'site'),
+            eq(organizationBenchmarks.organizationId, organizationId)
+          )
+        )
+        .where(
+          and(
+            eq(siteBenchmarks.isActive, true),
+            inArray(siteBenchmarks.id, siteIds),
+            // No row = visible (set opt-out model); an explicit disable still hides it
+            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
+          )
+        );
+    }
+
+    // Custom benchmarks of this organization AND selected in the report
+    let custom: Array<{ benchmark: typeof customBenchmarks.$inferSelect }> = [];
+    if (customIds && customIds.length > 0) {
+      custom = await db
+        .select({
+          benchmark: customBenchmarks,
+        })
+        .from(customBenchmarks)
+        .innerJoin(
+          organizationBenchmarks,
+          and(
+            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
+            eq(organizationBenchmarks.benchmarkType, 'custom'),
+            eq(organizationBenchmarks.organizationId, organizationId),
+            eq(organizationBenchmarks.isEnabled, true)
+          )
+        )
+        .where(
+          and(
+            eq(customBenchmarks.organizationId, organizationId),
+            eq(customBenchmarks.isActive, true),
+            inArray(customBenchmarks.id, customIds)
+          )
+        );
+    }
+
+    return { site, custom };
+  }
+
   /**
    * Get benchmark comparisons for an athlete.
    * Called once per individual report (not per athlete in team reports —
@@ -1212,64 +1270,11 @@ export class ReportService extends BaseService {
       .from(reportBenchmarks)
       .where(eq(reportBenchmarks.reportId, reportId));
 
-    // Get selected site benchmark IDs from report config
-    const selectedSiteBenchmarkIds = reportConfig.benchmarks?.site || [];
-
-    // Site benchmarks are global data, so no per-organization enablement row is required: the wizard's
-    // benchmark-set mode selects ids that have none (sets use opt-out visibility)
-    let siteBenchmarksList: Array<{ benchmark: typeof siteBenchmarks.$inferSelect }> = [];
-    if (selectedSiteBenchmarkIds.length > 0) {
-      siteBenchmarksList = await db
-        .select({
-          benchmark: siteBenchmarks,
-        })
-        .from(siteBenchmarks)
-        .leftJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'site'),
-            eq(organizationBenchmarks.organizationId, organizationId)
-          )
-        )
-        .where(
-          and(
-            eq(siteBenchmarks.isActive, true),
-            inArray(siteBenchmarks.id, selectedSiteBenchmarkIds),
-            // No row = visible (set opt-out model); an explicit disable still hides it
-            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
-          )
-        );
-    }
-
-    // Get selected custom benchmark IDs from report config
-    const selectedCustomBenchmarkIds = reportConfig.benchmarks?.custom || [];
-
-    // Get custom benchmarks for this organization AND selected in the report
-    let customBenchmarksList: Array<{ benchmark: typeof customBenchmarks.$inferSelect }> = [];
-    if (selectedCustomBenchmarkIds.length > 0) {
-      customBenchmarksList = await db
-        .select({
-          benchmark: customBenchmarks,
-        })
-        .from(customBenchmarks)
-        .innerJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'custom'),
-            eq(organizationBenchmarks.organizationId, organizationId),
-            eq(organizationBenchmarks.isEnabled, true)
-          )
-        )
-        .where(
-          and(
-            eq(customBenchmarks.organizationId, organizationId),
-            eq(customBenchmarks.isActive, true),
-            inArray(customBenchmarks.id, selectedCustomBenchmarkIds)
-          )
-        );
-    }
+    const { site: siteBenchmarksList, custom: customBenchmarksList } = await this.loadSelectedBenchmarks(
+      reportConfig.benchmarks?.site,
+      reportConfig.benchmarks?.custom,
+      organizationId,
+    );
 
     // Collect all benchmarks from all sources for unified processing.
     // Tag each with _source so tier group map keys are namespaced by table,
@@ -2181,127 +2186,85 @@ export class ReportService extends BaseService {
       }
     }
 
-    // Get site benchmarks
-    if (benchmarkConfig.site && benchmarkConfig.site.length > 0) {
-      const siteBenchmarksList = await db
-        .select({
-          benchmark: siteBenchmarks,
-        })
-        .from(siteBenchmarks)
-        .leftJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'site'),
-            eq(organizationBenchmarks.organizationId, organizationId)
-          )
-        )
-        .where(
-          and(
-            eq(siteBenchmarks.isActive, true),
-            inArray(siteBenchmarks.id, benchmarkConfig.site),
-            // No row = visible (set opt-out model); an explicit disable still hides it
-            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
-          )
-        );
+    const { site: siteBenchmarksList, custom: customBenchmarksList } = await this.loadSelectedBenchmarks(
+      benchmarkConfig.site,
+      benchmarkConfig.custom,
+      organizationId,
+    );
 
-      for (const { benchmark } of siteBenchmarksList) {
-        if (!benchmarksByMetric[benchmark.metricCode]) {
-          benchmarksByMetric[benchmark.metricCode] = [];
-        }
-
-        // Handle tier groups and range benchmarks (minValue/maxValue)
-        if (benchmark.minValue != null && benchmark.maxValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.tierName || benchmark.name,
-            value: null, // No single value for range benchmarks
-            minValue: parseFloat(String(benchmark.minValue)),
-            maxValue: parseFloat(String(benchmark.maxValue)),
-            comparisonOperator: 'range',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: benchmark.coachingNote ?? null,
-          });
-        }
-        // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
-        else if (benchmark.benchmarkValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.name,
-            value: parseFloat(String(benchmark.benchmarkValue)),
-            comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: benchmark.coachingNote ?? null,
-          });
-        }
-        // Skip benchmarks with neither (invalid data)
+    // Site benchmarks
+    for (const { benchmark } of siteBenchmarksList) {
+      if (!benchmarksByMetric[benchmark.metricCode]) {
+        benchmarksByMetric[benchmark.metricCode] = [];
       }
+
+      // Handle tier groups and range benchmarks (minValue/maxValue)
+      if (benchmark.minValue != null && benchmark.maxValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.tierName || benchmark.name,
+          value: null, // No single value for range benchmarks
+          minValue: parseFloat(String(benchmark.minValue)),
+          maxValue: parseFloat(String(benchmark.maxValue)),
+          comparisonOperator: 'range',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: benchmark.coachingNote ?? null,
+        });
+      }
+      // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
+      else if (benchmark.benchmarkValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.name,
+          value: parseFloat(String(benchmark.benchmarkValue)),
+          comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: benchmark.coachingNote ?? null,
+        });
+      }
+      // Skip benchmarks with neither (invalid data)
     }
 
-    // Get custom benchmarks
-    if (benchmarkConfig.custom && benchmarkConfig.custom.length > 0) {
-      const customBenchmarksList = await db
-        .select({
-          benchmark: customBenchmarks,
-        })
-        .from(customBenchmarks)
-        .innerJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'custom'),
-            eq(organizationBenchmarks.organizationId, organizationId),
-            eq(organizationBenchmarks.isEnabled, true)
-          )
-        )
-        .where(
-          and(
-            eq(customBenchmarks.organizationId, organizationId),
-            eq(customBenchmarks.isActive, true),
-            inArray(customBenchmarks.id, benchmarkConfig.custom)
-          )
-        );
-
-      for (const { benchmark } of customBenchmarksList) {
-        if (!benchmarksByMetric[benchmark.metricCode]) {
-          benchmarksByMetric[benchmark.metricCode] = [];
-        }
-
-        // Handle tier groups and range benchmarks (minValue/maxValue)
-        if (benchmark.minValue != null && benchmark.maxValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.tierName || benchmark.name,
-            value: null, // No single value for range benchmarks
-            minValue: parseFloat(String(benchmark.minValue)),
-            maxValue: parseFloat(String(benchmark.maxValue)),
-            comparisonOperator: 'range',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            // customBenchmarks doesn't carry coaching_note (site-level only)
-            coachingNote: null,
-          });
-        }
-        // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
-        else if (benchmark.benchmarkValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.name,
-            value: parseFloat(String(benchmark.benchmarkValue)),
-            comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: null,
-          });
-        }
-        // Skip benchmarks with neither (invalid data)
+    // Custom benchmarks
+    for (const { benchmark } of customBenchmarksList) {
+      if (!benchmarksByMetric[benchmark.metricCode]) {
+        benchmarksByMetric[benchmark.metricCode] = [];
       }
+
+      // Handle tier groups and range benchmarks (minValue/maxValue)
+      if (benchmark.minValue != null && benchmark.maxValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.tierName || benchmark.name,
+          value: null, // No single value for range benchmarks
+          minValue: parseFloat(String(benchmark.minValue)),
+          maxValue: parseFloat(String(benchmark.maxValue)),
+          comparisonOperator: 'range',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          // customBenchmarks doesn't carry coaching_note (site-level only)
+          coachingNote: null,
+        });
+      }
+      // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
+      else if (benchmark.benchmarkValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.name,
+          value: parseFloat(String(benchmark.benchmarkValue)),
+          comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: null,
+        });
+      }
+      // Skip benchmarks with neither (invalid data)
     }
 
     return benchmarksByMetric;
