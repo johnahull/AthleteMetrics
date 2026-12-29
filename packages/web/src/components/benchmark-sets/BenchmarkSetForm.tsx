@@ -3,6 +3,7 @@ import type { z } from "zod";
  * BenchmarkSetForm - Create/Edit dialog for benchmark sets
  */
 
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -70,14 +71,29 @@ export function BenchmarkSetForm({
   const form = useForm<z.input<typeof insertBenchmarkSetSchema>, unknown, InsertBenchmarkSet>({
     resolver: zodResolver(insertBenchmarkSetSchema),
     defaultValues: {
-      name: benchmarkSet?.name ?? "",
-      description: benchmarkSet?.description ?? "",
-      sport: benchmarkSet?.sport ?? "",
-      level: benchmarkSet?.level ?? "",
-      gender: (benchmarkSet?.gender as 'Male' | 'Female' | 'Not Specified' | undefined) ?? undefined,
-      isTemplate: benchmarkSet?.isTemplate ?? false,
+      name: "",
+      description: "",
+      sport: "",
+      level: "",
+      gender: undefined,
+      isTemplate: false,
     },
   });
+
+  // Reset form when benchmarkSet changes (the dialog stays mounted)
+  useEffect(() => {
+    if (open) {
+      form.reset({
+        name: benchmarkSet?.name ?? "",
+        description: benchmarkSet?.description ?? "",
+        sport: benchmarkSet?.sport ?? "",
+        level: benchmarkSet?.level ?? "",
+        gender: (benchmarkSet?.gender as 'Male' | 'Female' | 'Not Specified' | undefined) ?? undefined,
+        isTemplate: benchmarkSet?.isTemplate ?? false,
+      });
+    }
+    // Keyed on the id: a refetch of the same set must not wipe what was typed
+  }, [benchmarkSet?.id, open, form]);
 
   const handleSubmit = async (data: InsertBenchmarkSet) => {
     try {
