@@ -1989,7 +1989,19 @@ export function registerWellnessRoutes(app: Express) {
             return status.score;
           }).filter((s): s is number => s !== null);
 
-          const trend = calculateTrend(currentScores, previousScores);
+          let trend = calculateTrend(currentScores, previousScores);
+
+          // 'up' means improving, so a rising score on a lower_is_better scale is 'down'
+          const trendTemplate = templateMap.get(teamResponses[0]?.templateId);
+          const validatedTrendTemplate = trendTemplate ? validateTemplate(trendTemplate) : null;
+          if (
+            validatedTrendTemplate &&
+            hasValidStatusConfig(validatedTrendTemplate) &&
+            getStatusConfig(validatedTrendTemplate)?.scaleOrientation === 'lower_is_better'
+          ) {
+            if (trend === 'up') trend = 'down';
+            else if (trend === 'down') trend = 'up';
+          }
 
           // Calculate template aggregates (per-template wellness averages)
           // Group current responses by templateId

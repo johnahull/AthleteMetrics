@@ -17,6 +17,7 @@ import type {
   StatisticalSummary,
   ChartDataPoint
 } from '@shared/analytics-types';
+import { percentileRank } from '@shared/analytics-utils';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { formatMeasurement } from '@shared/duration-format';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
@@ -212,14 +213,11 @@ export function RadarChart({
       const stats = statistics?.[metric];
       if (!stats) return 50; // Default to middle if no stats
 
-      // Use percentile rank (0-100)
       const allValues = processedData
         .map(athlete => athlete.metrics[metric])
-        .filter(val => val !== undefined)
-        .sort((a, b) => a - b);
+        .filter(val => val !== undefined);
 
-      const rank = allValues.filter(v => v < value).length;
-      return (rank / allValues.length) * 100;
+      return percentileRank(value, allValues, getMetricConfig(metric)?.lowerIsBetter);
     };
 
     // Statistics present => analytics mode (group of athletes with normalization context).
