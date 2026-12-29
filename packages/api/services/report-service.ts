@@ -3,6 +3,7 @@
  * Supports coach reports (team-level aggregations) and individual reports (athlete-level)
  */
 
+import { currentAge } from '@shared/age';
 import { db } from '../db';
 import {
   reports,
@@ -924,9 +925,7 @@ export class ReportService extends BaseService {
       userName: athlete.fullName,
       gender: athlete.gender || undefined,
       positions: athlete.positions || undefined,
-      age: athlete.birthYear
-        ? new Date().getFullYear() - athlete.birthYear
-        : undefined,
+      age: currentAge(athlete.birthDate, athlete.birthYear) ?? undefined,
       shareBlockedUnder13: isUnder13OrUnknownDob(athlete.birthDate),
       sports: athlete.sports || undefined,
       teams: teamNames.length > 0 ? teamNames : undefined,
@@ -1881,9 +1880,7 @@ export class ReportService extends BaseService {
           userName: item.user?.fullName || 'Unknown',
           gender: item.user?.gender,
           positions: item.user?.positions,
-          age: item.user?.birthYear
-            ? new Date().getFullYear() - item.user?.birthYear
-            : undefined,
+          age: currentAge(item.user?.birthDate, item.user?.birthYear) ?? undefined,
           measurements: {},
           percentiles: {},
           eventPercentiles: {}, // Will be populated if includeEventPercentiles is true
