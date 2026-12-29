@@ -1,5 +1,5 @@
 /**
- * Every audit action and resource type the API writes must be in the newest audit_logs CHECK list, or the insert
+ * Every audit resource type the API writes must be in the newest audit_logs CHECK list, or the insert
  * fails with 23514. A migration that redefines a list is picked up automatically.
  */
 import { describe, it, expect } from 'vitest';
@@ -9,15 +9,8 @@ import ts from 'typescript';
 
 const root = path.resolve(__dirname, '../..');
 
-/**
- * Writes the database rejects today. Remove an entry when it is fixed.
- * - org_sprint_fv_*: PATCH of an organization's Sprint F-V switch saves the change, then answers 500 on the audit row.
- * - waiver_submission*: neither value is allowed, and the write passes a null user_id to a NOT NULL column.
- */
-const KNOWN_UNCOVERED = {
-  action: ['org_sprint_fv_disabled', 'org_sprint_fv_enabled', 'waiver_submission_received'],
-  resourceType: ['waiver_submission'],
-};
+/** Resource types the database rejects today (waiver-service; its user_id is also null). Remove when fixed. */
+const KNOWN_UNCOVERED = ['waiver_submission'];
 
 /** Writes that hand on an object built elsewhere; that caller is what gets checked */
 const PASS_THROUGHS = [
@@ -47,7 +40,7 @@ const sourceFiles = (dir: string): string[] =>
     return e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [full] : [];
   });
 
-/** Every value written as `action` / `resourceType` to audit_logs, and the writes whose value cannot be read */
+/** Every value written as `resourceType` to audit_logs, and the writes whose value cannot be read */
 function scan() {
   const parse = (file: string) => ts.createSourceFile(file, fs.readFileSync(file, 'utf-8'), ts.ScriptTarget.Latest, true);
   const files = [...sourceFiles(path.join(root, 'packages/api')), path.join(root, 'packages/shared/legal-acceptance.ts')].map(parse);
@@ -86,7 +79,7 @@ function scan() {
     return constant === undefined ? null : [constant];
   };
 
-  const used = { action: new Set<string>(), resourceType: new Set<string>() };
+  const used = { resourceType: new Set<string>() };
   const unreadable: string[] = [];
   const visit = (n: ts.Node) => {
     if (ts.isCallExpression(n) && /(createAuditLog|assignUnaffiliatedUser|insert\(auditLogs\)\s*\.values)$/.test(n.expression.getText())) {
@@ -100,10 +93,10 @@ function scan() {
         }
         for (const p of object.properties) {
           const key = p.name?.getText();
-          if (key !== 'action' && key !== 'resourceType') continue;
+          if (key !== 'resourceType') continue;
           const values = ts.isPropertyAssignment(p) ? valuesOf(p.initializer)
             : ts.isShorthandPropertyAssignment(p) ? valuesOf(p.name) : null;
-          if (values) values.forEach((v) => used[key].add(v));
+          if (values) values.forEach((v) => used.resourceType.add(v));
           else unreadable.push(`${path.relative(root, n.getSourceFile().fileName)}: ${p.getText()}`);
         }
       }
@@ -121,12 +114,10 @@ describe('audit_logs CHECK constraints', () => {
     expect(unreadable).toEqual([]);
   });
 
-  it.each([
-    ['action', 'audit_logs_action_valid', 50],
-    ['resourceType', 'audit_logs_resource_type_valid', 10],
-  ] as const)('allows every %s the code writes', (key, constraint, atLeast) => {
-    const allowed = new Set(latestList(constraint));
-    expect(used[key].size).toBeGreaterThan(atLeast); // the scan is really finding the calls
-    expect([...used[key]].filter((v) => !allowed.has(v)).sort()).toEqual(KNOWN_UNCOVERED[key]);
+  // The action list is checked by tests/migrations/audit-action-check.test.ts
+  it('allows every resourceType the code writes', () => {
+    const allowed = new Set(latestList('audit_logs_resource_type_valid'));
+    expect(used.resourceType.size).toBeGreaterThan(10); // the scan is really finding the calls
+    expect([...used.resourceType].filter((v) => !allowed.has(v)).sort()).toEqual(KNOWN_UNCOVERED);
   });
 });
