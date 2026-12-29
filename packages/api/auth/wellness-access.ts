@@ -8,6 +8,7 @@
 import crypto from 'crypto';
 import { storage } from '../storage';
 import { getRequestTargetAthleteIds } from '../lib/wellness-org-scope';
+import { appUrl } from '../utils/url-utils';
 
 export class WellnessAccessService {
   /**
@@ -60,11 +61,7 @@ export class WellnessAccessService {
     }
 
     // Construct magic link URL
-    const baseUrl = process.env.BASE_URL;
-    if (!baseUrl) {
-      throw new Error('BASE_URL environment variable is required for magic link generation');
-    }
-    const magicLink = `${baseUrl}/wellness/submit/${request.publicToken}`;
+    const magicLink = `${appUrl()}/wellness/submit/${request.publicToken}`;
 
     return magicLink;
   }

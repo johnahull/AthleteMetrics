@@ -73,6 +73,7 @@ import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calenda
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
 import type { BenchmarkComparison } from "@shared/benchmark-types";
 import { mergePromptOverrides } from "../services/ai-prompt-overrides-service";
+import { appUrl } from "../utils/url-utils";
 
 const REPORT_NOT_FOUND = { message: "Report not found" };
 
@@ -2378,14 +2379,13 @@ export function registerReportRoutes(app: Express) {
             // Send email notification if enabled
             if (emailEnabled && emailReportShared && athlete.emails && athlete.emails.length > 0) {
               try {
-                const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
                 emailSent = await emailService.sendReportSharedNotification(athlete.emails[0], {
                   athleteName: athlete.fullName || `${athlete.firstName} ${athlete.lastName}`,
                   coachName: coach?.fullName || 'Your coach',
                   organizationName: organization?.name || 'Your organization',
                   reportName: report.name,
                   message: message || undefined,
-                  viewUrl: `${appUrl}/my-reports`,
+                  viewUrl: `${appUrl()}/my-reports`,
                 });
               } catch (emailError) {
                 console.error(
@@ -2737,7 +2737,6 @@ export function registerReportRoutes(app: Express) {
                 .limit(1)
                 .then((rows) => rows[0]);
 
-              const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
               // Batch fetch notification preferences for all athletes to avoid N+1 query
               const uniqueAthleteIds = sharesToInsert.map((s) => s.athleteId);
@@ -2774,7 +2773,7 @@ export function registerReportRoutes(app: Express) {
                           organizationName: organization?.name || 'Your organization',
                           reportName: report.name,
                           message: share.message || undefined,
-                          viewUrl: `${appUrl}/my-reports`,
+                          viewUrl: `${appUrl()}/my-reports`,
                         });
                       } catch (emailError) {
                         console.error(
@@ -3167,7 +3166,6 @@ export function registerReportRoutes(app: Express) {
               .where(inArray(notificationPreferences.userId, uniqueAthleteIds));
             const prefsMap = new Map(prefsRecords.map(p => [p.userId, p]));
 
-            const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
             Promise.all(
               sharesToInsert.map(async (share) => {
@@ -3195,7 +3193,7 @@ export function registerReportRoutes(app: Express) {
                         organizationName,
                         reportName: reportInfo.reportName,
                         message: share.message || undefined,
-                        viewUrl: `${appUrl}/my-reports`,
+                        viewUrl: `${appUrl()}/my-reports`,
                       });
                     } catch (emailError) {
                       console.error(

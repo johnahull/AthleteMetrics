@@ -59,6 +59,7 @@ import {
   getRequestTargetAthleteIds,
 } from "../lib/wellness-org-scope";
 import { getOrgRole } from "../permissions/measurement-helpers";
+import { appUrl } from "../utils/url-utils";
 
 // Helper function to check if rate limiting should be bypassed
 const shouldBypassRateLimit = (): boolean => {
@@ -873,9 +874,7 @@ export function registerWellnessRoutes(app: Express) {
           const athletes = await storage.getUsersByIds(athleteIds);
           const athleteMap = new Map(athletes.map(a => [a.id, a]));
 
-          // Same base-URL chain as password reset and email links; BASE_URL is the magic-link base
-          const appUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
-          const athleteAccountUrl = `${appUrl}/wellness/my-requests`;
+          const athleteAccountUrl = `${appUrl()}/wellness/my-requests`;
 
           // Send push notification to each targeted athlete
           for (const athleteId of athleteIds) {
