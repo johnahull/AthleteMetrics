@@ -32,6 +32,7 @@ import { useAuth } from "@/lib/auth";
 import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 import { groupMetricCodes } from "@shared/metric-order";
 import { MetricGrid, buildGridRows, sortGridRows, exportGridPdf, GRID_LEGEND, type GridColumn } from "@/components/publish/metric-grid";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // More columns than this do not fit a landscape PDF page
 const MAX_GRID_METRICS = 8;
@@ -173,7 +174,7 @@ export default function Publish() {
         description: data.message,
       });
       // Refresh measurements
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       // Clear selection and close dialog
       setSelectedMeasurements(new Set());
       setDeleteDialogOpen(false);
