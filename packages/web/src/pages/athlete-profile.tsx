@@ -44,6 +44,7 @@ import {
   metricsNewestFirst,
 } from "@/utils/athlete-dashboard-utils";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
+import { isUnderAgeOrUnknownDob } from "@shared/coppa-utils";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { toCalendarDate } from "@/utils/date-utils";
 
@@ -214,15 +215,9 @@ export default function AthleteProfile() {
   );
 
   // Group measurements by metric for progress cards
-  interface GroupedMeasurement {
-    value: string | number;
-    date: string;
-    metric: string;
-  }
-
   const measurementsByMetric = useMemo(() => {
-    const grouped: Record<string, GroupedMeasurement[]> = {};
-    measurements.forEach((m: GroupedMeasurement) => {
+    const grouped: Record<string, Measurement[]> = {};
+    measurements.forEach((m) => {
       if (!grouped[m.metric]) {
         grouped[m.metric] = [];
       }
@@ -452,6 +447,8 @@ export default function AthleteProfile() {
                 units={getUnit(metric)}
                 personalRecord={personalRecords.find(pr => pr.metric === metric)}
                 metricType={metricConfigs.find(m => m.code === metric)?.metricType}
+                allMeasurements={measurements}
+                showGrowthNote={!!athlete && isUnderAgeOrUnknownDob(athlete.birthDate, 14)}
               />
             )}
           />

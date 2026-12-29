@@ -238,6 +238,8 @@ export default function MyDashboardPage() {
         isYouth={isYouth}
         standing={standings[metric]}
         ageConfirmed={!!athlete}
+        allMeasurements={dashboardData.measurements}
+        showGrowthNote={!!athlete && isYouth}
       />
     );
   };

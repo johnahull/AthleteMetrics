@@ -13,6 +13,8 @@ import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { useAthleteDashboardData } from "@/hooks/useAthleteDashboardData";
+import { useAthleteProfile } from '@/hooks/useAthleteProfile';
+import { isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
 import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
 import { metricsNewestFirst } from "@/utils/athlete-dashboard-utils";
@@ -225,6 +227,8 @@ export default function Dashboard() {
   });
 
   // Fetch athlete-specific data when in athlete view
+  // Birth date for the history panel's youth wording (same cached query the dashboard data hook uses)
+  const { data: scopedAthlete } = useAthleteProfile(scope.athleteId || '', { enabled: scope.view === 'athlete' && !!scope.athleteId });
   const { data: athleteDashboardData } = useAthleteDashboardData(
     scope.athleteId || '',
     { enabled: scope.view === 'athlete' && !!scope.athleteId }
@@ -602,6 +606,8 @@ export default function Dashboard() {
                 personalRecord={athleteDashboardData.personalRecords.find(pr => pr.metric === metric)}
                 showConfetti={false}
                 metricType={availableMetrics.find(m => m.code === metric)?.metricType}
+                allMeasurements={athleteDashboardData.measurements}
+                showGrowthNote={!!scopedAthlete && isUnderAgeOrUnknownDob(scopedAthlete.birthDate, 14)}
               />
             )}
           />

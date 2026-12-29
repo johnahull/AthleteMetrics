@@ -10,7 +10,7 @@
  * - Where the best result stands (tier, peer percentile, or above/below average under 14) and "Set as goal"
  */
 
-import React, { useMemo, useEffect, useRef } from 'react';
+import React, { useMemo, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardFooter } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { TrendingUp, TrendingDown, Minus, Trophy } from 'lucide-react';
@@ -32,25 +32,19 @@ import { Link } from 'wouter';
 import { format, subMonths } from 'date-fns';
 import { MetricContextTooltip } from './MetricContextTooltip';
 import { AthleteMetricExplanation } from './AthleteMetricExplanation';
+import { MetricHistoryDialog } from './MetricHistoryDialog';
+import type { HistoryRow } from '@/utils/metric-history';
 import { isLowerBetter } from '@/constants/metrics';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { toCalendarDate } from '@/utils/date-utils';
-import { formatValueWithUnit } from '@/lib/metrics';
+import { formatMetricValue, formatValueWithUnit } from '@/lib/metrics';
 import type { MetricExplanation } from '@shared/metric-explanations';
 import { formatMeasurement } from '@shared/duration-format';
 
 // Chart.js is already registered globally in App.tsx via chart-setup.ts
 
-interface Measurement {
-  value: string | number;
-  date: string;
-  // Paired-input metric fields (optional — undefined for non-paired metrics)
-  auxiliaryValue?: string | number | null;
-  isCalculated?: boolean;
-  calculationMetadata?: {
-    sourceValues?: Record<string, number>;
-  } | null;
-}
+/** HistoryRow carries the extra fields (paired inputs, notes, event) the history panel reads */
+type Measurement = HistoryRow;
 
 interface PersonalRecord {
   metric: string;
@@ -83,6 +77,10 @@ interface MetricProgressCardProps {
   standing?: MetricStanding;
   /** The athlete profile has loaded, so isYouth is real. The growth-spurt sentence waits for it. */
   ageConfirmed?: boolean;
+  /** Every metric's rows, for the history panel's "Also tested this day" */
+  allMeasurements?: HistoryRow[];
+  /** History panel only: the athlete is under 14 or has no birth date (coach pages do not pass isYouth) */
+  showGrowthNote?: boolean;
 }
 
 export function MetricProgressCard({
@@ -100,7 +98,10 @@ export function MetricProgressCard({
   isYouth = false,
   standing,
   ageConfirmed = false,
+  allMeasurements,
+  showGrowthNote = false,
 }: MetricProgressCardProps) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const confettiTriggered = useRef(false);
   const { getLabel: getMetricLabel, formats } = useMetricLabels();
   const durationFormat = formats[metric];
@@ -352,11 +353,7 @@ export function MetricProgressCard({
                 data-testid="current-value"
                 className="text-2xl sm:text-3xl font-bold text-gray-900"
               >
-                {durationFormat && currentValue != null
-                  ? formatMeasurement(currentValue, durationFormat)
-                  : currentValue == null
-                    ? undefined
-                    : formatValueWithUnit(currentValue.toFixed(2), units)}
+                {currentValue == null ? undefined : formatMetricValue(currentValue, units, durationFormat)}
               </span>
             </MetricContextTooltip>
             {/* Platform-wide convention: small "est." chip on every isCalculated measurement.
@@ -422,9 +419,7 @@ export function MetricProgressCard({
                 data-testid="pr-value"
                 className="text-xl font-semibold text-yellow-700"
               >
-                {durationFormat && (personalRecord?.value ?? bestValue) != null
-                  ? formatMeasurement((personalRecord?.value ?? bestValue)!, durationFormat)
-                  : formatValueWithUnit(personalRecord?.value?.toFixed(2) ?? bestValue?.toFixed(2) ?? '', units)}
+                {formatMetricValue((personalRecord?.value ?? bestValue)!, units, durationFormat)}
               </span>
             </MetricContextTooltip>
             {personalRecord && toCalendarDate(personalRecord.date) && (
@@ -452,14 +447,33 @@ export function MetricProgressCard({
         </div>
 
         {/* Sparkline Chart */}
-        <div
-          data-testid="sparkline-container"
-          className="h-24 mb-3"
-          role="img"
-          aria-label={`Sparkline chart showing last ${sparklineData.length} ${displayName} measurements`}
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          aria-label={`View ${displayName} history`}
+          className="mb-3 block w-full rounded-md border border-transparent p-1 text-sm text-blue-700 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Line data={chartData} options={chartOptions} />
-        </div>
+          <span data-testid="sparkline-container" className="block h-24" aria-hidden="true">
+            <Line data={chartData} options={chartOptions} />
+          </span>
+          View history →
+        </button>
+        {historyOpen && (
+          <MetricHistoryDialog
+            open
+            onOpenChange={setHistoryOpen}
+            metric={metric}
+            displayName={displayName}
+            units={units}
+            metricType={metricType}
+            measurements={measurements}
+            allMeasurements={allMeasurements}
+            currentValue={currentValue}
+            prValue={isTracking ? null : personalRecord?.value ?? bestValue}
+            prDate={personalRecord?.date}
+            showGrowthNote={showGrowthNote}
+          />
+        )}
 
         {/* Comparison Text */}
         {trendData && (
