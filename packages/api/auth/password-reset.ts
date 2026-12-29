@@ -7,6 +7,7 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { verifyUserPassword } from './pending-password';
 import { globalAthleteService } from '../services/global-athlete-service';
 import { emailService } from '../services/email-service';
+import { appUrl } from '../utils/url-utils';
 
 export class PasswordResetService {
   private static readonly RESET_TOKEN_EXPIRY = 60 * 60 * 1000; // 1 hour
@@ -76,7 +77,7 @@ export class PasswordResetService {
 
       // Send the reset link. The raw token is only ever transmitted here (never
       // logged or stored) — the database holds only its hash.
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const resetLink = `${baseUrl}/reset-password?token=${token}`;
       const recipient = user.emails?.[0];
       if (recipient) {
@@ -219,7 +220,7 @@ export class PasswordResetService {
       // Send the verification link. The raw token is only ever transmitted here
       // (never logged) — the database holds only its hash.
       const user = await storage.getUser(userId);
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const verificationLink = `${baseUrl}/verify-email?token=${token}`;
       await emailService.sendEmailVerification(email, {
         userName: user?.firstName || 'there',
