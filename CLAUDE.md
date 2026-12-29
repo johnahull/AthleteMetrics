@@ -569,6 +569,12 @@ A staff-entered row that no single team decides (no team, or several) still gets
 entry, the athlete's only organization by the measurement date. The submitter's own rows get no such fallback. Older rows:
 `scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
 
+**Organization analytics count only the organization's own rows:** use `verifiedInOrg(orgId)`
+(`packages/api/utils/measurement-scope.ts`) for dashboard, leaderboard, trends, most-improved, at-risk, team stats and
+chart analytics, never the athlete's memberships or teams; a row without an organization is in no organization view. An
+athlete's view of their own data stays cross-organization (own stats, and an individual analysis of themself in
+`POST /api/analytics/dashboard`). Tests: `tests/integration/org-scoped-analytics.test.ts`.
+
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.
 
 ### Database Schema Architecture

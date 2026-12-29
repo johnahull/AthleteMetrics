@@ -173,6 +173,7 @@ describe('Dashboard Filtering - Backend Integration', () => {
         units: 's',
         isVerified: true,
         submittedBy: coachUserId,
+        organizationId: orgId,
       },
       {
         userId: athlete2Id,
@@ -184,6 +185,7 @@ describe('Dashboard Filtering - Backend Integration', () => {
         units: 'in',
         isVerified: true,
         submittedBy: coachUserId,
+        organizationId: orgId,
       },
       // Team B measurements
       {
@@ -196,6 +198,7 @@ describe('Dashboard Filtering - Backend Integration', () => {
         units: 's',
         isVerified: true,
         submittedBy: coachUserId,
+        organizationId: orgId,
       },
     ]);
 

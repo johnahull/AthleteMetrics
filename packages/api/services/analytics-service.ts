@@ -8,6 +8,7 @@ import { measurements, teams, organizations, users, userTeams, siteMetrics, orga
 import { isPeerComparisonExcludedMetric, isRankableMetric, PeerComparisonExcludedMetricError } from '@shared/peer-comparison-exclusions';
 import { eq, and, gte, lte, lt, ne, desc, inArray, sql } from 'drizzle-orm';
 import { getAthleteIdsForScope } from '../utils/athlete-filters';
+import { verifiedInOrg } from '../utils/measurement-scope';
 
 /**
  * Dashboard statistics time window
@@ -196,7 +197,7 @@ export class AnalyticsService {
         .where(
           and(
             inArray(measurements.teamId, allTeamIds),
-            eq(measurements.isVerified, true)
+            verifiedInOrg(organizationId)
           )
         )
         .orderBy(desc(measurements.date))
@@ -356,7 +357,7 @@ export class AnalyticsService {
     const measurementConditions = [
       gte(measurements.date, windowStartDate.toISOString()),
       lte(measurements.date, windowEndDate.toISOString()),
-      eq(measurements.isVerified, true),
+      organizationId ? verifiedInOrg(organizationId) : eq(measurements.isVerified, true),
     ];
 
     // Filter by organization through team membership
@@ -573,7 +574,7 @@ export class AnalyticsService {
           gte(measurements.date, dateFrom.toISOString()),
           inArray(measurements.userId, uniqueAthleteIds),
           inArray(measurements.metric, metrics),
-          eq(measurements.isVerified, true)
+          verifiedInOrg(organizationId)
         )
       )
       .groupBy(
@@ -627,11 +628,9 @@ export class AnalyticsService {
       startDate?: Date;
       endDate?: Date;
       limit?: number;
-      /** Rank only rows recorded in this organization (a multi-organization athlete's other results do not count) */
-      onlyOrganizationRows?: boolean;
     }
   ): Promise<LeaderboardResponse> {
-    const { teamId, startDate, endDate, limit = 10, onlyOrganizationRows = false } = options || {};
+    const { teamId, startDate, endDate, limit = 10 } = options || {};
 
     // MQ ordinal scores are excluded from leaderboards in v1 (AM-FEAT-015 D7)
     if (isPeerComparisonExcludedMetric(metric)) {
@@ -697,8 +696,7 @@ export class AnalyticsService {
         and(
           inArray(measurements.userId, athleteIds),
           eq(measurements.metric, metric),
-          eq(measurements.isVerified, true),
-          ...(onlyOrganizationRows ? [eq(measurements.organizationId, organizationId)] : []),
+          verifiedInOrg(organizationId),
           ...dateConditions
         )
       )
@@ -738,7 +736,7 @@ export class AnalyticsService {
       }
     });
 
-    // Get all-time personal bests to check if current best is a PR
+    // Get all-time personal bests in this organization to check if current best is a PR
     const allTimeBests = await db
       .select({
         athleteId: measurements.userId,
@@ -751,7 +749,7 @@ export class AnalyticsService {
         and(
           inArray(measurements.userId, sorted.slice(0, limit).map(s => s.athleteId)),
           eq(measurements.metric, metric),
-          eq(measurements.isVerified, true)
+          verifiedInOrg(organizationId)
         )
       )
       .groupBy(measurements.userId);
@@ -874,7 +872,7 @@ export class AnalyticsService {
         FROM measurements
         WHERE user_id = ANY(${sql.raw(`ARRAY[${athleteIds.map(id => `'${id}'`).join(',')}]::text[]`)})
           AND metric = ${metric}
-          AND is_verified = true
+          AND ${verifiedInOrg(organizationId)}
           ${startDateStr ? sql`AND date >= ${startDateStr}` : sql``}
           ${endDateStr ? sql`AND date < ${endDateStr}` : sql``}
       ),
@@ -948,7 +946,8 @@ export class AnalyticsService {
       .where(
         and(
           inArray(userTeams.userId, topAthleteIds),
-          eq(userTeams.isActive, true)
+          eq(userTeams.isActive, true),
+          ...(teamId ? [eq(userTeams.teamId, teamId)] : [eq(teams.organizationId, organizationId)])
         )
       );
 
@@ -959,7 +958,7 @@ export class AnalyticsService {
       }
     });
 
-    // Get all-time personal bests to check if current best is a PR
+    // Get all-time personal bests in this organization to check if current best is a PR
     const allTimeBests = await db
       .select({
         athleteId: measurements.userId,
@@ -972,7 +971,7 @@ export class AnalyticsService {
         and(
           inArray(measurements.userId, topAthleteIds),
           eq(measurements.metric, metric),
-          eq(measurements.isVerified, true)
+          verifiedInOrg(organizationId)
         )
       )
       .groupBy(measurements.userId);
@@ -1021,7 +1020,7 @@ export class AnalyticsService {
    * - Handle higher_is_better metrics (improvement = UP, decline = DOWN)
    *
    * Inactivity Detection:
-   * - Athletes with no measurements in the last N days
+   * - Athletes with no measurements in this organization in the last N days
    */
   async getAtRiskAthletes(
     organizationId: string,
@@ -1100,11 +1099,10 @@ export class AnalyticsService {
           m.value,
           m.date,
           COALESCE(COALESCE(sm.metric_type, com.metric_type) = 'lower_is_better', false) as lower_is_better
-        FROM measurements m
+        FROM (SELECT * FROM measurements WHERE ${verifiedInOrg(organizationId)}) m
         LEFT JOIN site_metrics sm ON sm.code = m.metric
         LEFT JOIN custom_org_metrics com ON com.code = m.metric AND com.organization_id = m.organization_id
         WHERE m.user_id IN (${athleteIdList})
-          AND m.is_verified = true
       ),
       daily_best AS (
         -- Several runs on one date count once: that date's best
@@ -1190,7 +1188,7 @@ export class AnalyticsService {
           (CURRENT_DATE - MAX(date))::int as days_since
         FROM measurements
         WHERE user_id IN (${athleteIdList})
-          AND is_verified = true
+          AND ${verifiedInOrg(organizationId)}
         GROUP BY user_id
       )
       SELECT
@@ -1244,7 +1242,8 @@ export class AnalyticsService {
       .where(
         and(
           inArray(userTeams.userId, allAtRiskAthleteIds),
-          eq(userTeams.isActive, true)
+          eq(userTeams.isActive, true),
+          ...(teamId ? [eq(userTeams.teamId, teamId)] : [eq(teams.organizationId, organizationId)])
         )
       );
 
