@@ -155,12 +155,12 @@ function isTeamReportConfig(config: unknown): config is TeamReportConfig {
 }
 
 // Zod validation schemas for report sharing
-const shareReportSchema = z.object({
+export const shareReportSchema = z.object({
   athleteId: z.string().uuid(),
   message: z.string().max(1000, "Message cannot exceed 1000 characters").optional(),
 });
 
-const bulkShareReportSchema = z.object({
+export const bulkShareReportSchema = z.object({
   athleteIds: z.array(z.string().uuid()).optional(),
   message: z.string().max(1000, "Message cannot exceed 1000 characters").optional(),
 });

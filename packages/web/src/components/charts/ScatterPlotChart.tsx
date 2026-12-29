@@ -108,7 +108,7 @@ ChartJS.register(
 );
 
 // Regression calculation helper function
-function calculateRegression(points: ScatterPoint[]): RegressionResult | null {
+export function calculateRegression(points: ScatterPoint[]): RegressionResult | null {
   if (points.length < 2) return null;
 
   // Validate points have valid x and y values
