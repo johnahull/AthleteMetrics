@@ -4555,6 +4555,25 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
     return yPos;
   };
 
+  // What the verified-only rule left out. Older snapshots lack both fields: nothing is drawn.
+  const drawMetricsWithoutResults = (startY: number): number => {
+    const missing: string[] = reportData.metricsWithoutResults ?? [];
+    const notes: string[] = [];
+    if (missing.length > 0) {
+      notes.push(`No verified results for: ${missing.map((code) => reportData.metricLabels?.[code] || code).join(', ')}`);
+    }
+    if (reportData.fvProfileUnverified) notes.push('No force-velocity profile from verified results');
+    if (notes.length === 0) return startY;
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    const lines = notes.flatMap((note) => doc.splitTextToSize(note, 182));
+    const y = startY + lines.length * 4 > 280 ? (doc.addPage(), 20) : startY;
+    doc.text(lines, 14, y);
+    doc.setTextColor(colors.text[0], colors.text[1], colors.text[2]);
+    doc.setFontSize(10);
+    return y + lines.length * 4 + 6;
+  };
+
   // --- Cover page for individual reports ---
   if (reportData.reportType === 'individual') {
     const athlete = reportData.athlete;
@@ -4742,6 +4761,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
       yPos = (doc as any).lastAutoTable.finalY + 15;
     }
+    yPos = drawMetricsWithoutResults(yPos);
 
     // Check if we need a new page
     if (yPos > 250) {
@@ -5071,6 +5091,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
         doc.setFontSize(10);
       }
     }
+    yPos = drawMetricsWithoutResults(yPos);
 
     // Benchmark comparisons
     if (athlete.benchmarkComparisons) {

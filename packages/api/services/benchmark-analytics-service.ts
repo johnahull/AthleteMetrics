@@ -191,6 +191,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   inArray(measurements.metric, metricCodes)
                 )
               )
@@ -547,6 +548,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   eq(measurements.metric, benchmark.metricCode),
                   gte(measurements.date, startDate.toISOString()),
                   lte(measurements.date, endDate.toISOString())
@@ -700,6 +702,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   eq(measurements.metric, benchmark.metricCode)
                 )
               )
