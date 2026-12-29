@@ -28,10 +28,12 @@ vi.mock('../../packages/api/vite.js', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { isAthleteOnlyAccount } from '../../packages/api/middleware/athlete-permissions';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { db } from '../../packages/api/db';
 import { parentAthleteLinks } from '@shared/schema';
 import { eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 
 const PASSWORD = 'TestPass123!';
 
@@ -205,6 +207,10 @@ describe('Athlete management authorization', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ deleted: 1, failed: 1 });
     expect(await storage.getUser(target.id)).toBeTruthy();
+  });
+
+  it('does not treat an id without an account as an athlete account', async () => {
+    expect(await isAthleteOnlyAccount(randomUUID())).toBe(false);
   });
 
   // Site admins skip the management middleware, so the account check is the only thing in their way.

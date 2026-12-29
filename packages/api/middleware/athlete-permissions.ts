@@ -126,7 +126,7 @@ export async function isAthleteOnlyAccount(userId: string): Promise<boolean> {
     storage.getUserOrganizations(userId),
     storage.isParentAccount(userId),
   ]);
-  return !user?.isSiteAdmin && !isParent && orgs.every((org) => org.role === 'athlete');
+  return !!user && !user.isSiteAdmin && !isParent && orgs.every((org) => org.role === 'athlete');
 }
 
 /**
