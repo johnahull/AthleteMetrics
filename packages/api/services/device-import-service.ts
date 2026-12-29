@@ -353,14 +353,15 @@ export class DeviceImportService {
     // team. Read before the transaction: a change to the athlete's teams during the import is not seen.
     const measurementService = new MeasurementService();
     const teamFields = new Map<string, { teamId: string; teamNameSnapshot: string; season: string | null; teamContextAuto: true }>();
-    await Promise.all([...allAthleteIds].map(async (athleteId) => {
+    // One at a time: a large file must not take every pool connection
+    for (const athleteId of allAthleteIds) {
       const own = (await measurementService.getAthleteActiveTeamsAtDate(athleteId, new Date(sessionDate)))
         .filter((t) => t.organizationId === organizationId);
       if (own.length === 1) {
         const [{ teamId, teamName, season }] = own;
         teamFields.set(athleteId, { teamId, teamNameSnapshot: teamName, season, teamContextAuto: true });
       }
-    }));
+    }
 
     let created = 0;
     let runsCreated = 0;
