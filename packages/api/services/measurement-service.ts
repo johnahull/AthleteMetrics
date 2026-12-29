@@ -191,6 +191,11 @@ export interface MeasurementFilters {
    * Required for filterMode queries unless allowCrossOrganization (site admin).
    */
   personalOwnerId?: string;
+  /**
+   * Who is asking, when not a site admin: rows of organizations in readerOrgIds (coach / org admin there), and in
+   * any other organization only the viewer's own rows.
+   */
+  viewer?: { userId: string; readerOrgIds: string[] };
 }
 
 export interface PaginatedMeasurements {
@@ -1811,6 +1816,16 @@ export class MeasurementService {
 
     if (filters?.metric) {
       conditions.push(eq(measurements.metric, filters.metric));
+    }
+
+    // SECURITY: ANDed with every other filter, so no query parameter can widen it
+    if (filters?.viewer) {
+      conditions.push(
+        or(
+          eq(measurements.userId, filters.viewer.userId),
+          inArray(measurements.organizationId, filters.viewer.readerOrgIds)
+        )!
+      );
     }
 
     // CROSS-ORG MEASUREMENT QUERIES (filterMode parameter)
