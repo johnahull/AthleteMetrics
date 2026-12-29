@@ -1,15 +1,9 @@
-// Site Admin Components
+// Benchmark management: list, card and form take a `scope`, "site" (site admin only) or "organization"
 export { BenchmarkList } from "./BenchmarkList";
 export { BenchmarkCard } from "./BenchmarkCard";
 export { BenchmarkForm } from "./BenchmarkForm";
 export { BenchmarkDeleteDialog } from "./BenchmarkDeleteDialog";
 export { TierGroupWizard } from "./TierGroupWizard";
-
-// Custom Benchmark Components
-export { CustomBenchmarkList } from "./CustomBenchmarkList";
-export { CustomBenchmarkCard } from "./CustomBenchmarkCard";
-export { CustomBenchmarkForm } from "./CustomBenchmarkForm";
-export { CustomBenchmarkDeleteDialog } from "./CustomBenchmarkDeleteDialog";
 
 // Enablement Components
 export { OrganizationBenchmarksList } from "./OrganizationBenchmarksList";
