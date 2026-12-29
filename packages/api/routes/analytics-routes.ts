@@ -15,6 +15,8 @@ import {
   canAccessLeaderboard,
   canAccessMostImproved,
   canAccessAtRiskData,
+  getOrgRole,
+  hasOrgRole,
 } from "../permissions/index";
 import { hasOrganizationAccess, validateOrganizationAccess } from "../helpers/org-access";
 import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
@@ -33,6 +35,7 @@ import {
   getPresetDateRange,
   type TimeframePreset
 } from "@shared/dashboard-timeframe";
+import type { AnalyticsRequest } from "@shared/analytics-types";
 import { PeerComparisonExcludedMetricError } from "@shared/peer-comparison-exclusions";
 
 // Rate limiting for analytics endpoints
@@ -120,8 +123,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId is required" });
       }
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
+      // Organization-wide analytics are for that organization's coaches and admins
+      const hasAccess = await hasOrgRole(user, organizationId, 'coach');
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
@@ -160,6 +163,11 @@ export function registerAnalyticsRoutes(app: Express) {
       const organizationId = orgAccessResult.effectiveOrgId;
       if (!organizationId && !isSiteAdmin(user)) {
         return res.status(400).json({ message: "organizationId is required" });
+      }
+
+      // Organization-wide analytics are for that organization's coaches and admins
+      if (organizationId && !(await hasOrgRole(user, organizationId, 'coach'))) {
+        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
 
       // Parse optional filter parameters
@@ -290,14 +298,15 @@ export function registerAnalyticsRoutes(app: Express) {
         });
       }
 
-      const request = validation.data;
+      const request = validation.data as AnalyticsRequest;
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      if (request.filters.organizationId) {
-        const hasAccess = await hasOrganizationAccess(user, request.filters.organizationId);
-        if (!hasAccess) {
-          return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
-        }
+      // Coaches and admins of the organization see everyone; an athlete sees only their own data, whatever
+      // they asked for; nobody else gets anything
+      const role = await getOrgRole(user, request.filters.organizationId);
+      if (role === 'athlete') {
+        request.filters.athleteIds = [user.id];
+      } else if (!(await hasOrgRole(user, request.filters.organizationId, 'coach'))) {
+        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
 
       // Call the advanced analytics service
@@ -363,8 +372,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId is required" });
       }
 
-      // SECURITY: Validate user has access to requested organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, organizationId);
+      // Organization-wide analytics are for that organization's coaches and admins
+      const hasAccess = await hasOrgRole(user, organizationId, 'coach');
       if (!hasAccess) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
