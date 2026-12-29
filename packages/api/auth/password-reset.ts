@@ -159,18 +159,10 @@ export class PasswordResetService {
       // Hash new password
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
       
-      // Update password and mark token as used
-      await storage.updateUserPassword(userId, hashedPassword);
-      await storage.markPasswordResetTokenUsed(token);
-      
-      // Update password changed timestamp
-      await storage.updatePasswordChangedAt(userId);
-
-      // A reset proves control of the account: clear any active login lock
-      await storage.resetLoginAttempts(userId);
-      
-      // Revoke all existing sessions for security
-      await AuthSecurity.revokeAllSessions(userId);
+      // One transaction: claims the token, sets the password, clears the lock, revokes sessions and API tokens
+      if (!await storage.changeUserPassword(userId, hashedPassword, { resetToken: token })) {
+        return { success: false, message: 'Reset token has already been used.' };
+      }
       
       // Log successful password reset
       await AuthSecurity.logSecurityEvent({
