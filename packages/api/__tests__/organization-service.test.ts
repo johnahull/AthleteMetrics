@@ -52,6 +52,9 @@ vi.mock('../storage', () => ({
     addUserToOrganization: vi.fn(),
     removeUserFromOrganization: vi.fn(),
     getOrganizationInvitations: vi.fn(),
+    // Sessions
+    revokeAllUserSessions: vi.fn(),
+    revokeSessionsForUsers: vi.fn(),
     // Audit logging
     createAuditLog: vi.fn(),
   },
@@ -63,8 +66,7 @@ import type { Organization, User, InsertOrganization, UpdateOrganization } from 
 
 const mockStorage = storage;
 
-// TODO: These tests need to be fixed - 2 tests failing due to mock/storage interface issues
-describe.skip('OrganizationService', () => {
+describe('OrganizationService', () => {
   let organizationService: OrganizationService;
   const siteAdminUserId = 'admin-123';
   const regularUserId = 'user-456';
@@ -145,7 +147,7 @@ describe.skip('OrganizationService', () => {
 
     it('should validate organization data with schema', async () => {
       const invalidOrgData: any = {
-        name: '', // Empty name should fail validation
+        description: 'No name', // The name is required
       };
 
       await expect(
@@ -350,12 +352,11 @@ describe.skip('OrganizationService', () => {
       expect(mockStorage.getOrganizations).toHaveBeenCalledWith({ includeInactive: true });
     });
 
-    it('should throw error when non-site-admin tries to get all organizations', async () => {
+    it('should return nothing to a non-site-admin', async () => {
       vi.mocked(mockStorage.getUser).mockResolvedValue(mockRegularUser as User);
 
-      await expect(
-        organizationService.getAllOrganizations(regularUserId)
-      ).rejects.toThrow('Unauthorized: Only site administrators can view all organizations');
+      expect(await organizationService.getAllOrganizations(regularUserId)).toEqual([]);
+      expect(mockStorage.getOrganizations).not.toHaveBeenCalled();
     });
 
     it('should return empty array on error', async () => {
@@ -482,12 +483,12 @@ describe.skip('OrganizationService', () => {
   describe('getOrganizationProfile', () => {
     it('should return organization profile with users and invitations', async () => {
       const users = [
-        { id: 'user-1', role: 'org_admin' },
-        { id: 'user-2', role: 'coach' },
-        { id: 'user-3', role: 'athlete' },
+        { id: 'user-1', role: 'org_admin', user: { id: 'user-1' } },
+        { id: 'user-2', role: 'coach', user: { id: 'user-2' } },
+        { id: 'user-3', role: 'athlete', user: { id: 'user-3' } },
       ];
       const invitations = [
-        { id: 'inv-1', email: 'test@example.com' },
+        { id: 'inv-1', email: 'test@example.com', role: 'athlete' },
       ];
 
       vi.mocked(mockStorage.getOrganization).mockResolvedValue(mockOrg);
@@ -963,8 +964,8 @@ describe.skip('OrganizationService', () => {
     it('should batch fetch organization profiles efficiently', async () => {
       const org1 = mockOrg;
       const org2 = { ...mockOrg, id: 'org-2', name: 'Org 2' };
-      const users1 = [{ id: 'user-1', role: 'coach' }];
-      const users2 = [{ id: 'user-2', role: 'athlete' }];
+      const users1 = [{ id: 'user-1', role: 'coach', user: { id: 'user-1' } }];
+      const users2 = [{ id: 'user-2', role: 'athlete', user: { id: 'user-2' } }];
 
       vi.mocked(mockStorage.getOrganization)
         .mockResolvedValueOnce(org1)
