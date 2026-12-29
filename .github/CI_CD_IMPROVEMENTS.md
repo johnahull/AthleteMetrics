@@ -58,7 +58,7 @@ This document outlines the comprehensive improvements made to the AthleteMetrics
 #### PR Checks (`.github/workflows/pr-checks.yml`)
 - All 5 jobs now use composite action
 - Cached dependencies across jobs
-- Security audit uses reusable workflow
+- Security audit runs `scripts/security-audit.sh`
 - Build artifacts uploaded for potential reuse
 
 **Before:**
@@ -93,7 +93,7 @@ This document outlines the comprehensive improvements made to the AthleteMetrics
 #### Production Deploy (`.github/workflows/production-deploy.yml`)
 - Uses composite action for setup
 - Ephemeral PostgreSQL for tests
-- Security audit uses reusable workflow
+- Security audit runs `scripts/security-audit.sh`
 - Consolidated migration step
 - **Automated rollback on failure**
 - Enhanced deployment comments with rollback status
