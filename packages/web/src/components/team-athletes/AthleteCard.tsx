@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { UserMinus, Eye, UserCheck } from "lucide-react";
 import type { User } from "@shared/schema";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
+import { initials } from '@/utils/initials';
 
 interface UserWithTeamMemberships extends User {
   teamMemberships?: Array<{
@@ -82,7 +83,7 @@ export function AthleteCard({
             aria-hidden="true"
           >
             <span className="text-white font-medium text-sm">
-              {athlete.firstName.charAt(0)}{athlete.lastName.charAt(0)}
+              {initials(athlete.firstName, athlete.lastName)}
             </span>
           </div>
 

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Users, Plus, AlertCircle, RefreshCw } from "lucide-react";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { format } from "date-fns";
+import { initials } from '@/utils/initials';
 
 interface RecentAthlete {
   id: string;
@@ -150,8 +151,7 @@ export default function RecentAthletesWidget({
                 ) : (
                   <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
                     <span className="text-sm font-medium text-blue-700">
-                      {athlete.firstName.charAt(0)}
-                      {athlete.lastName.charAt(0)}
+                      {initials(athlete.firstName, athlete.lastName)}
                     </span>
                   </div>
                 )}
