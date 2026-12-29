@@ -424,10 +424,7 @@ export interface IStorage {
   getRecentPasswordResets(email: string, timeWindow: number): Promise<any[]>;
   createPasswordResetToken(token: any): Promise<void>;
   findPasswordResetToken(token: string): Promise<any>;
-  markPasswordResetTokenUsed(token: string): Promise<void>;
-  updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
-  updatePasswordChangedAt(userId: string): Promise<void>;
-  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
@@ -5018,38 +5015,43 @@ export class DatabaseStorage implements IStorage {
     return row ?? null;
   }
 
-  async markPasswordResetTokenUsed(token: string): Promise<void> {
-    await db
-      .update(passwordResetTokens)
-      .set({ isUsed: true })
-      .where(eq(passwordResetTokens.tokenHash, hashToken(token)));
-  }
-
-  async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    // One transaction: the password write takes the users row lock first, so a token being created against the old
-    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
-    await db.transaction(async (tx) => {
-      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
-      await revokeAllApiTokensForUser(userId, tx);
-    });
-  }
-
   /**
    * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
    * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   * The password write takes the users row lock first, so an API token being created against the old password waits,
+   * then sees the new hash and is refused.
+   * With resetToken, the token is claimed first in the same transaction (false, nothing written, if it is used or
+   * expired) and any login lock is cleared.
    */
-  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
-    await db.transaction(async (tx: any) => {
-      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean> {
+    return db.transaction(async (tx: any) => {
+      // One password change per user at a time, so two reset links cannot deadlock on each other below
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
+      if (options?.resetToken) {
+        // Conditional update: a concurrent reset waits on the row lock, then matches nothing
+        const claimed = await tx.update(passwordResetTokens).set({ isUsed: true })
+          .where(and(
+            eq(passwordResetTokens.tokenHash, hashToken(options.resetToken)),
+            eq(passwordResetTokens.userId, userId),
+            eq(passwordResetTokens.isUsed, false),
+            gt(passwordResetTokens.expiresAt, new Date()),
+          ))
+          .returning({ id: passwordResetTokens.id });
+        if (claimed.length === 0) return false;
+      }
+      await tx.update(users).set({
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        // A reset proves control of the account: clear any active login lock
+        ...(options?.resetToken ? { loginAttempts: 0, lockedUntil: null } : {}),
+      }).where(eq(users.id, userId));
+      // A new password ends every reset link already sent
+      await tx.update(passwordResetTokens).set({ isUsed: true })
+        .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.isUsed, false)));
       await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
       await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+      return true;
     });
-  }
-
-  async updatePasswordChangedAt(userId: string): Promise<void> {
-    await db.update(users)
-      .set({ passwordChangedAt: new Date() })
-      .where(eq(users.id, userId));
   }
 
   async updateUserRole(userId: string, organizationId: string, role: string): Promise<boolean> {

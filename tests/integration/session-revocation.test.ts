@@ -191,16 +191,6 @@ describe('storage revoke queries', () => {
     expect(merge.summary.sessionsInvalidated).toBe(1);
     expect(await sessionsOf(src.id)).toEqual([]);
   });
-
-  it('updatePasswordChangedAt writes passwordChangedAt, not lastLoginAt', async () => {
-    const a = await mkUser('pwdat');
-    const before = Date.now();
-    await storage.updatePasswordChangedAt(a.id);
-    const [row] = await db.select().from(users).where(eq(users.id, a.id));
-    expect(row.passwordChangedAt).toBeTruthy();
-    expect(row.passwordChangedAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
-    expect(row.lastLoginAt).toBeNull();
-  });
 });
 
 describe('every access change revokes the user\'s sessions', () => {
