@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
   enabled: {} as Record<string, boolean>,
   trendsOrg: undefined as string | null | undefined,
   setLocation: vi.fn(),
+  memberships: undefined as null | undefined,
+  organizationsError: false,
+  organizationsLoading: false,
+  refetch: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-query', async (orig) => ({
@@ -28,10 +32,13 @@ vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     user: state.user,
     organizationContext: 'org-2',
-    userOrganizations: [
+    userOrganizations: state.memberships === null ? null : [
       { organizationId: 'org-1', role: state.user.role },
-      { organizationId: 'org-2', role: state.orgRole },
+      ...(state.orgRole ? [{ organizationId: 'org-2', role: state.orgRole }] : []),
     ],
+    organizationsError: state.organizationsError,
+    organizationsLoading: state.organizationsLoading,
+    refetchOrganizations: state.refetch,
   }),
 }));
 vi.mock('@/components/athlete/add-note-dialog-provider', () => ({ useAddNoteDialog: () => ({ openAddNote: vi.fn() }) }));
@@ -72,6 +79,10 @@ describe('Dashboard organization role gate', () => {
     state.enabled = {};
     state.trendsOrg = undefined;
     state.setLocation.mockClear();
+    state.refetch.mockClear();
+    state.memberships = undefined;
+    state.organizationsError = false;
+    state.organizationsLoading = false;
   });
 
   it('asks for no organization analytics when a coach elsewhere is an athlete here', () => {
@@ -95,11 +106,58 @@ describe('Dashboard organization role gate', () => {
     expect(screen.getByText('Dashboard Overview')).toBeInTheDocument();
   });
 
-  it('sends a parent of this organization to the parent dashboard', () => {
-    state.user = { id: 'u1', role: 'coach', isSiteAdmin: false };
+  it('sends a parent of this organization who can use parent pages to the parent dashboard', () => {
+    state.user = { id: 'u1', role: 'coach', isSiteAdmin: false, hasLinkedChildren: true };
     state.orgRole = 'parent';
     render(<Dashboard />);
     expect(state.enabled['/api/analytics/dashboard']).toBe(false);
     expect(state.setLocation).toHaveBeenCalledWith('/parent-dashboard');
+  });
+
+  it('does not loop a parent without parent pages: shows no access instead', () => {
+    state.user = { id: 'u1', role: 'coach', isSiteAdmin: false };
+    state.orgRole = 'parent';
+    render(<Dashboard />);
+    expect(state.setLocation).not.toHaveBeenCalled();
+    expect(screen.getByText(/no access to this organization/i)).toBeInTheDocument();
+  });
+
+  it('lets a guest of this organization view', () => {
+    state.user = { id: 'u1', role: 'athlete', isSiteAdmin: false };
+    state.orgRole = 'guest';
+    render(<Dashboard />);
+    expect(state.enabled['/api/analytics/dashboard']).toBe(true);
+    expect(state.setLocation).not.toHaveBeenCalled();
+    expect(screen.getByText('Dashboard Overview')).toBeInTheDocument();
+  });
+
+  it('says there is no access to an organization the user is not a member of', () => {
+    state.user = { id: 'u1', role: 'coach', isSiteAdmin: false };
+    state.orgRole = '';
+    render(<Dashboard />);
+    expect(state.enabled['/api/analytics/dashboard']).toBe(false);
+    expect(state.enabled['/api/measurements']).toBe(false);
+    expect(screen.getByText(/no access to this organization/i)).toBeInTheDocument();
+  });
+
+  it('shows a skeleton, without redirecting, while memberships load', () => {
+    state.user = { id: 'u1', role: 'athlete', isSiteAdmin: false };
+    state.memberships = null;
+    state.organizationsLoading = true;
+    render(<Dashboard />);
+    expect(screen.getByTestId('dashboard-skeleton')).toBeInTheDocument();
+    expect(state.enabled['/api/analytics/dashboard']).toBe(false);
+    expect(state.setLocation).not.toHaveBeenCalled();
+  });
+
+  it('shows an error with retry when memberships fail to load', () => {
+    state.user = { id: 'u1', role: 'athlete', isSiteAdmin: false };
+    state.memberships = null;
+    state.organizationsError = true;
+    render(<Dashboard />);
+    expect(state.enabled['/api/measurements']).toBe(false);
+    expect(state.setLocation).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: /try again/i }).click();
+    expect(state.refetch).toHaveBeenCalledTimes(1);
   });
 });

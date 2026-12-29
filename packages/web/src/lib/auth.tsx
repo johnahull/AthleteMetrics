@@ -80,7 +80,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (user && user.isSiteAdmin) {
       checkImpersonationStatus();
     }
-    if (user && !user.isSiteAdmin) {
+    // Everyone: after impersonation starts or stops the new user's own memberships must load
+    if (user) {
       fetchUserOrganizations();
     }
   }, [user]);
@@ -168,6 +169,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const startImpersonation = async (userId: string): Promise<{ success: boolean; message?: string }> => {
     try {
       const data = await apiClient.post<{ user: EnhancedUser; impersonationStatus: ImpersonationStatus; message: string }>(`/admin/impersonate/${userId}`, {});
+      // The previous user's organization and memberships must not apply to the next one
+      setOrganizationContext(null);
+      setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
       return { success: true, message: data.message };
@@ -180,6 +184,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const stopImpersonation = async (): Promise<{ success: boolean; message?: string }> => {
     try {
       const data = await apiClient.post<{ user: EnhancedUser; impersonationStatus: ImpersonationStatus; message: string }>('/admin/stop-impersonation', {});
+      // The previous user's organization and memberships must not apply to the next one
+      setOrganizationContext(null);
+      setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
       return { success: true, message: data.message };
