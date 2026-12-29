@@ -413,6 +413,8 @@ export class DeviceImportService {
           .where(and(
             inArray(measurements.userId, [...affectedAthleteIds]),
             inArray(measurements.date, [...affectedDates]),
+            // An athlete can be in several organizations: another one's rows are never a duplicate
+            eq(measurements.organizationId, organizationId),
             batch.eventId
               ? eq(measurements.eventId, batch.eventId)
               : isNull(measurements.eventId),
