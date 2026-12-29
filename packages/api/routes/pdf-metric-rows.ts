@@ -157,6 +157,37 @@ export function buildStatsRows(args: {
   return out;
 }
 
+/**
+ * Target values of the screen's "Performance Snapshot" (one column per benchmark name), split into
+ * tables of six benchmarks so the columns stay readable within the page width.
+ */
+export function buildSnapshotTargetTables(args: {
+  stats: Array<{ metric: string; units?: string; benchmarks?: Array<{ name: string; value: number | null; minValue?: number | null; maxValue?: number | null }> }>;
+  labels: Record<string, string>;
+  durationText: DurationText;
+  metricGroups?: MetricGroup[];
+}): Array<{ head: string[]; body: PdfRow[] }> {
+  const { stats, labels, durationText, metricGroups } = args;
+  const names = [...new Set(stats.flatMap((s) => s.benchmarks?.map((b) => b.name) ?? []))];
+  const data = Object.fromEntries(stats.map((s) => [s.metric, s]));
+  const tables: Array<{ head: string[]; body: PdfRow[] }> = [];
+  for (let i = 0; i < names.length; i += 6) {
+    const chunk = names.slice(i, i + 6);
+    const body: PdfRow[] = [];
+    groupedRows(data, metricGroups, chunk.length + 1, (metric, s) => {
+      const fmt = (v: number) => durationText(metric, v) ?? `${v.toFixed(2)}${s.units ? ` ${s.units}` : ''}`;
+      const cells = chunk.map((name) => {
+        const b = s.benchmarks?.find((x) => x.name === name);
+        if (b?.minValue != null && b.maxValue != null) return `${fmt(b.minValue)} - ${fmt(b.maxValue)}`;
+        return b?.value != null ? fmt(b.value) : '-';
+      });
+      return cells.every((c) => c === '-') ? [] : [[labels[metric] || metric, ...cells]];
+    }, (rows, heading) => body.push(...(heading ? [heading] : []), ...rows));
+    tables.push({ head: ['Metric', ...chunk], body });
+  }
+  return tables;
+}
+
 /** Team "Benchmark Achievement Summary" rows, counted exactly as on screen: per benchmark name across metrics. */
 export function buildAchievementRows(athleteRankings: RankedAthlete[]): PdfRow[] {
   return calculateBenchmarkAchievements(athleteRankings).map((a) => [a.tier, a.count.toString(), `${a.percentage.toFixed(0)}%`]);

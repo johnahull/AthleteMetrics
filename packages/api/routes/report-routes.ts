@@ -8,7 +8,7 @@ import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import rateLimit from "express-rate-limit";
 import { sortCodesByGroups, isGenericReport } from "@shared/metric-order";
 import { reportGrowthLine } from "@shared/result-note-copy";
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
+import { buildMeasurementRows, buildBenchmarkRows, buildSnapshotTargetTables, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
 import { ReportService } from "../services/report-service";
 import { BIGGEST_CHANGE_PREFIX } from "../services/ai-insights-service";
 import { aboveAverageResults, belowAverageResults } from "../services/ai-insights-meaning";
@@ -4741,6 +4741,35 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
       });
 
       yPos = (doc as any).lastAutoTable.finalY + 15;
+
+      const targetTables = buildSnapshotTargetTables({
+        stats: reportData.teamStatistics,
+        labels: reportData.metricLabels || {},
+        durationText,
+        metricGroups: reportData.metricGroups,
+      });
+      if (targetTables.length > 0) {
+        yPos -= 8;
+        if (yPos > 250) {
+          doc.addPage();
+          yPos = 20;
+        }
+        doc.setFontSize(12);
+        doc.text("Benchmark Targets", 14, yPos);
+        yPos += 4;
+        for (const { head, body } of targetTables) {
+          autoTable(doc, {
+            startY: yPos,
+            head: [head],
+            body,
+            theme: isVisual ? "striped" : "grid",
+            headStyles: { fillColor: colors.primary },
+            styles: { fontSize: 8 },
+          });
+          yPos = (doc as any).lastAutoTable.finalY + 6;
+        }
+        yPos += 9;
+      }
     }
 
     // Check if we need a new page
