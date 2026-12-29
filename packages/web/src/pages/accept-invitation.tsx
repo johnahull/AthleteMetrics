@@ -264,6 +264,8 @@ export default function AcceptInvitation() {
 
 
       const response = await fetch(`/api/users/check-username?username=${encodeURIComponent(username)}${excludeParam}`);
+      // A failed check (429, 5xx) says nothing about the name; accept checks it again
+      if (!response.ok) return;
       const data = await response.json();
 
 

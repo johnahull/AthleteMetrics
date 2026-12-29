@@ -411,6 +411,16 @@ describe('profile completion gate', () => {
     expect((await agent.get('/api/auth/me')).body.user.missingProfileFields).toEqual([]);
   });
 
+  it('re-checks a cached complete session after PUT /api/profile makes it incomplete', async () => {
+    const u = await makeUser('g-recache', { birthDate: adultDob });
+    const agent = await login(u.username);
+    expect((await agent.get(API)).body?.code).not.toBe('profile_incomplete'); // caches "complete"
+    expect((await agent.put('/api/profile').send({ emails: [] })).status).toBe(200);
+    const after = await agent.get(API);
+    expect(after.status).toBe(403);
+    expect(after.body.code).toBe('profile_incomplete');
+  });
+
   it('re-checks while incomplete: an outside fix unblocks without a new login', async () => {
     const u = await makeUser('g-fix');
     const agent = await login(u.username);
