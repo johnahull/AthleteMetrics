@@ -66,7 +66,6 @@ const SECRET = 'SECRET-FORM-REVIEW-SUMMARY';
 const uid = () => crypto.randomBytes(4).toString('hex');
 const vid = () => crypto.randomBytes(9).toString('base64url').slice(0, 11).replace(/[^A-Za-z0-9_-]/g, 'a').padEnd(11, 'a');
 const ytUrl = (id: string) => `https://youtu.be/${id}`;
-const ts = Date.now();
 
 let app: Express;
 const fx = testFixtures(PREFIX, () => app);

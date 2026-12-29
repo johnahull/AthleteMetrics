@@ -54,7 +54,6 @@ import { registerRoutes } from '../../packages/api/routes';
 const PREFIX = 'ant_';
 const SECRET = 'SECRET-ATHLETE-NOTE-BODY';
 const uid = () => crypto.randomBytes(4).toString('hex');
-const ts = Date.now();
 
 let app: Express;
 const fx = testFixtures(PREFIX, () => app);
