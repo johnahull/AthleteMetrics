@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
 import type { Organization, User, Report } from '@shared/schema';
+import { updateReportSchema } from '@shared/schema';
 
 /**
  * Integration tests for Report Organization Filtering
@@ -357,31 +358,10 @@ describe.skip('Report Organization Filtering - Integration Tests', () => {
       expect(retrieved?.organizationId).not.toBe(org2.id);
     });
 
-    it('should maintain organizationId integrity through updates', async () => {
-      const report = await storage.createReport({
-        name: 'Update Test Report',
-        reportType: 'team',
-        organizationId: org1.id,
-        createdBy: orgAdmin1.id,
-        config: {
-          timeframe: { type: 'preset', preset: 'season' },
-          metrics: ['FLY10_TIME'],
-        },
-      });
-
-      createdReportIds.push(report.id);
-
-      // Update report
-      const updated = await storage.updateReport(report.id, {
-        name: 'Updated Report Name',
-      });
-
-      expect(updated.organizationId).toBe(org1.id);
-      expect(updated.name).toBe('Updated Report Name');
-
-      // Verify organizationId didn't change
-      const retrieved = await storage.getReportById(report.id);
-      expect(retrieved?.organizationId).toBe(org1.id);
+    it('should not accept organizationId in a report update', () => {
+      // PATCH /api/reports/:id writes only what this schema accepts
+      const parsed = updateReportSchema.parse({ name: 'Updated Report Name', organizationId: org2.id });
+      expect(parsed).not.toHaveProperty('organizationId');
     });
   });
 });

@@ -16,8 +16,14 @@ process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
+import { db } from '../../packages/api/db';
+import { auditLogs } from '@shared/schema';
+import { and, eq } from 'drizzle-orm';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User, Team } from '@shared/schema';
+
+const auditLogsFor = (userId: string, action: string) =>
+  db.select().from(auditLogs).where(and(eq(auditLogs.userId, userId), eq(auditLogs.action, action)));
 
 describe.skip('Organization Deletion and Deactivation', () => {
   let testOrg: Organization;
@@ -363,10 +369,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await organizationService.deactivateOrganization(org.id, siteAdminUser.id);
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_deactivated',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_deactivated');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
@@ -392,10 +395,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await organizationService.reactivateOrganization(org.id, siteAdminUser.id);
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_reactivated',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_reactivated');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
@@ -658,10 +658,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       );
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_deleted',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_deleted');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
