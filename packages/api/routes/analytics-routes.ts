@@ -194,7 +194,8 @@ export function registerAnalyticsRoutes(app: Express) {
           .where(
             and(
               eq(userTeams.userId, athleteId),
-              eq(teams.organizationId, organizationId)
+              eq(teams.organizationId, organizationId),
+              eq(userTeams.isActive, true)
             )
           )
           .limit(1);
@@ -418,7 +419,8 @@ export function registerAnalyticsRoutes(app: Express) {
           .where(
             and(
               eq(userTeams.userId, athleteId),
-              eq(teams.organizationId, organizationId)
+              eq(teams.organizationId, organizationId),
+              eq(userTeams.isActive, true)
             )
           )
           .limit(1);
