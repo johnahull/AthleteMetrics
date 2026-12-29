@@ -47,6 +47,7 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { isUnderAgeOrUnknownDob } from "@shared/coppa-utils";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { toCalendarDate } from "@/utils/date-utils";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Edit measurement form schema
 const editMeasurementSchema = z.object({
@@ -149,8 +150,7 @@ export default function AthleteProfile() {
   const updateMeasurementMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements", { athleteId }] });
-      queryClient.invalidateQueries({ queryKey: ["/api/athletes", athleteId] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement updated successfully" });
       setShowEditDialog(false);
       setEditingMeasurement(null);
@@ -167,8 +167,7 @@ export default function AthleteProfile() {
   const deleteMeasurementMutation = useMutation({
     mutationFn: mutations.deleteMeasurement,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements", { athleteId }] });
-      queryClient.invalidateQueries({ queryKey: ["/api/athletes", athleteId] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement deleted successfully" });
       setDeleteConfirmId(null);
     },

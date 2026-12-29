@@ -28,6 +28,7 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 export default function Publish() {
   const labels = useContextualLabels();
@@ -166,7 +167,7 @@ export default function Publish() {
         description: data.message,
       });
       // Refresh measurements
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       // Clear selection and close dialog
       setSelectedMeasurements(new Set());
       setDeleteDialogOpen(false);
