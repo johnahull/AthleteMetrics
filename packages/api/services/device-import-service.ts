@@ -24,6 +24,7 @@ import { eq, and, inArray, isNull, sql, desc, ne, or, gt, count } from 'drizzle-
 import { findBestAthleteMatch, type MatchingCriteria } from '../athlete-matching';
 import { DashrCsvParser } from './parsers/dashr-csv-parser';
 import { DerivedMetricCalculator } from './derived-metric-calculator';
+import { MeasurementService } from './measurement-service';
 import { groupEarlierRuns, decideDuplicate } from './device-import-duplicates';
 import { MetricType } from '@shared/schema/constants';
 import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
@@ -348,6 +349,19 @@ export class DeviceImportService {
       return measurementAge(birthDate, dateStr);
     };
 
+    // The athlete's only team in this organization on the session date, as for a typed result; none or several: no
+    // team. Read before the transaction: a change to the athlete's teams during the import is not seen.
+    const measurementService = new MeasurementService();
+    const teamFields = new Map<string, { teamId: string; teamNameSnapshot: string; season: string | null; teamContextAuto: true }>();
+    await Promise.all([...allAthleteIds].map(async (athleteId) => {
+      const own = (await measurementService.getAthleteActiveTeamsAtDate(athleteId, new Date(sessionDate)))
+        .filter((t) => t.organizationId === organizationId);
+      if (own.length === 1) {
+        const [{ teamId, teamName, season }] = own;
+        teamFields.set(athleteId, { teamId, teamNameSnapshot: teamName, season, teamContextAuto: true });
+      }
+    }));
+
     let created = 0;
     let runsCreated = 0;
     let skipped = 0;
@@ -484,6 +498,7 @@ export class DeviceImportService {
             isCalculated: false,
             isVerified: true, // Device imports committed by coach/admin are considered verified (same policy as manual coach entry)
             teamContextAuto: false,
+            ...teamFields.get(athleteId),
             calculationMetadata: {
               formula: 'direct_import',
               runId,
@@ -525,6 +540,7 @@ export class DeviceImportService {
                 isCalculated: false,
                 isVerified: true, // Device imports committed by coach/admin are considered verified (same policy as manual coach entry)
                 teamContextAuto: false,
+                ...teamFields.get(athleteId),
                 calculationMetadata: {
                   formula: DIRECT_IMPORT_SPLIT_FORMULA,
                   parentMetric: drill.metric,

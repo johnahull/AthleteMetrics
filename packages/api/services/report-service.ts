@@ -4,6 +4,7 @@
  */
 
 import { db } from '../db';
+import { countsForTeams } from '../utils/current-roster';
 import {
   reports,
   reportSnapshots,
@@ -1697,9 +1698,7 @@ export class ReportService extends BaseService {
 
     // Apply team filter
     if (filters?.teamIds && filters.teamIds.length > 0) {
-      whereConditions.push(
-        inArray(measurements.teamId, filters.teamIds)
-      );
+      whereConditions.push(countsForTeams(organizationId, filters.teamIds));
     }
 
     // Get measurements with user data for filtering

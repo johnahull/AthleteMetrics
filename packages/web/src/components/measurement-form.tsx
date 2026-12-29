@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { insertMeasurementSchema, insertAthleteSchema, Gender, type InsertMeasurement, type InsertAthlete, type Team } from "@shared/schema";
 import { Save, Calculator, AlertCircle } from "lucide-react";
-import { useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
+import { teamIsOptional, useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
 import { AthleteSelector } from "@/components/ui/athlete-selector";
 import { useAuth } from "@/lib/auth";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
@@ -602,7 +602,9 @@ export default function MeasurementForm() {
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-blue-800">
-                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - please select {labels.team.toLowerCase()} context:
+                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - {teamIsOptional(activeTeams, selectedAthlete.id === user?.id)
+                    ? `${labels.team.toLowerCase()} context is optional:`
+                    : `please select ${labels.team.toLowerCase()} context:`}
                 </p>
                 <FormField
                   control={form.control}
