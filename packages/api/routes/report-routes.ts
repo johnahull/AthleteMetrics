@@ -66,7 +66,8 @@ import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
 import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
-import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
+import { isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
+import { configuredAthlete, isShareableWith, shareIsForItsAthlete } from "../services/report-share-scope";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
@@ -2276,6 +2277,10 @@ export function registerReportRoutes(app: Express) {
           return res.status(403).json({ message: "Only coaches and administrators can do this for a report" });
         }
 
+        if (!isShareableWith(report, athleteId)) {
+          return res.status(400).json({ message: "An individual report can only be shared with its own athlete" });
+        }
+
         // Verify athlete exists and is in same organization
         const athleteOrgMemberships = await db
           .select()
@@ -2652,6 +2657,12 @@ export function registerReportRoutes(app: Express) {
 
         for (const athleteId of targetAthleteIds) {
           const athleteName = athleteMap.get(athleteId) || 'Unknown Athlete';
+
+          if (!isShareableWith(report, athleteId)) {
+            results.push({ athleteId, athleteName, status: 'skipped', reason: "Another athlete's individual report" });
+            skipped++;
+            continue;
+          }
 
           // Skip if already shared
           if (alreadySharedSet.has(athleteId)) {
@@ -3609,7 +3620,8 @@ export function registerReportRoutes(app: Express) {
             eq(reportShares.athleteId, user.id),
             isNull(reportShares.dismissedAt),
             // Only while the athlete is still a member of the report's organization (opening it needs that too)
-            shareAthleteIsMember
+            shareAthleteIsMember,
+            shareIsForItsAthlete
           )
         )
         .orderBy(desc(reportShares.createdAt));
@@ -3668,7 +3680,8 @@ export function registerReportRoutes(app: Express) {
               eq(reportShares.athleteId, user.id),
               isNull(reportShares.viewedAt),
               isNull(reportShares.dismissedAt),
-              shareAthleteIsMember
+              shareAthleteIsMember,
+              shareIsForItsAthlete
             )
           );
 
@@ -3733,7 +3746,9 @@ export function registerReportRoutes(app: Express) {
           .where(
             and(
               eq(reportShares.id, shareId),
-              eq(reportShares.athleteId, user.id)
+              eq(reportShares.athleteId, user.id),
+              shareAthleteIsMember,
+              shareIsForItsAthlete
             )
           );
 

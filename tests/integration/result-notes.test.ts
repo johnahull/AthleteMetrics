@@ -313,10 +313,8 @@ describe('who reads the stored notes', () => {
     await db.insert(reportShares).values({ reportId: r.id, athleteId: u.athlete2.id, sharedBy: u.coach.id, organizationId: orgB });
     for (const code of ['FLY10_TIME', 'WEIGHT_LBS']) await patch(u.coach, r.id, { [code]: { text: 'Private words' } });
     expect((await dataFor(u.coach, r.id)).body.athlete.resultNotes.FLY10_TIME.note).toBe('Private words');
-    const read = await dataFor(u.athlete2, r.id); // pinned to athlete2 whatever athleteId is sent
-    expect(read.status, JSON.stringify(read.body)).toBe(200);
-    expect(read.body.athlete.userId).toBe(u.athlete2.id);
-    expect(read.body.athlete.resultNotes.FLY10_TIME.band).toBe('ahead');
+    const read = await dataFor(u.athlete2, r.id); // a share of another athlete's report gives nothing
+    expect(read.status, JSON.stringify(read.body)).toBe(404);
     expect(JSON.stringify(read.body)).not.toContain('Private words');
   });
 

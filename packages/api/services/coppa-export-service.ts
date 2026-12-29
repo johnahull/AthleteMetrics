@@ -31,6 +31,7 @@ import { eventRegistrations } from '@shared/schema/tables/events';
 import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
+import { shareIsForItsAthlete } from './report-share-scope';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
@@ -457,7 +458,8 @@ export class CoppaExportService extends BaseService {
     // report metadata to an unauthorized parent (a COPPA violation).
     const sharedReportIds = await db.select({ reportId: reportShares.reportId })
       .from(reportShares)
-      .where(eq(reportShares.athleteId, athleteUserId));
+      .innerJoin(reports, eq(reportShares.reportId, reports.id))
+      .where(and(eq(reportShares.athleteId, athleteUserId), shareIsForItsAthlete));
 
     if (sharedReportIds.length > 0) {
       athleteReportSnapshots = await db.select({
