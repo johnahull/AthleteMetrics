@@ -503,6 +503,16 @@ describe('AchievementService', () => {
     });
   });
 
+  describe('RISING_STAR at exactly 10%', () => {
+    it.each([['FLY10_TIME', 1.2, 1.08], ['VERTICAL_JUMP', 0.7, 0.77]])(
+      'awards it for %s from %s to %s despite float error', async (metric, from, to) => {
+        const at = (value: number, date: Date) => ({ metric, value: String(value), date: date.toISOString() }) as any;
+        const result = await service.checkImprovementBadges(mockUserId, mockOrgId, metric,
+          [at(from, subMonths(new Date(), 4)), at(to, new Date())]);
+        expect(result.map(a => a.code)).toContain('RISING_STAR');
+      });
+  });
+
   describe('history is scoped to the measurement row organization', () => {
     // ORG_RUN is lower-is-better in mockOrgId and higher-is-better in otherOrg; the athlete has rows in both
     const otherOrg = 'org-other';

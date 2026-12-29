@@ -155,7 +155,7 @@ export class GlobalAthleteService extends BaseService {
       } catch (error: any) {
         // Handle race condition: another process created the global athlete
         const pgError = getPgError(error);
-        if (pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint?.includes('primary_email')) {
+        if (pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint_name?.includes('primary_email')) {
           // Unique violation on primary_email - fetch the newly created global athlete
           const existing = await this.findByVerifiedEmail(email);
           if (existing && existing.allowCrossOrgLinking) {

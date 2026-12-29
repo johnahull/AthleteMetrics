@@ -233,7 +233,7 @@ export interface IStorage {
     role: string;
     invitedBy: string;
     playerId?: string;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation>;
   getInvitation(token: string): Promise<Invitation | undefined>;
   getInvitationById(id: string): Promise<Invitation | undefined>;
@@ -1973,11 +1973,10 @@ export class DatabaseStorage implements IStorage {
     playerId?: string;
     birthDate?: string | null;
     parentEmail?: string | null;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation> {
     const token = crypto.randomUUID();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // Expires in 7 days
+    const expiresAt = data.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const [invitation] = await db.insert(invitations).values({
       email: data.email,
@@ -2004,6 +2003,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(invitations.token, hashToken(token)),
         eq(invitations.isUsed, false),
+        sql`${invitations.status} IS DISTINCT FROM 'cancelled'`,
         gte(invitations.expiresAt, new Date())
       ));
     return invitation || undefined;
@@ -2095,6 +2095,7 @@ export class DatabaseStorage implements IStorage {
         .where(and(
           eq(invitations.token, hashToken(token)),
           eq(invitations.isUsed, false),
+          sql`${invitations.status} IS DISTINCT FROM 'cancelled'`, // cancelled after the route's check
           gte(invitations.expiresAt, new Date())
         ))
         .for('update');
