@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { format } from "date-fns";
 import { toCalendarDate } from "@/utils/date-utils";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Download, RotateCcw, Trash2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
+import { Download, RotateCcw, Trash2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { formatValueWithUnit } from "@/lib/metrics";
 import { Gender } from "@shared/schema";
 import { isLowerBetterType } from "@shared/analytics-types";
@@ -28,10 +28,36 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
+import { useAuth } from "@/lib/auth";
+import { groupMetricCodes } from "@shared/metric-order";
+import { MetricGrid, buildGridRows, sortGridRows, exportGridPdf, GRID_LEGEND, type GridColumn } from "@/components/publish/metric-grid";
+
+// More columns than this do not fit a landscape PDF page
+const MAX_GRID_METRICS = 8;
+// The server never returns more rows than this for one request, newest first
+const ROW_LIMIT = 1000;
+
+const isYear = (value: string) => parseInt(value) >= 1900 && parseInt(value) <= 2100;
+// A date input reports years such as 0002 while the year is being typed
+const isDate = (value: string) => value >= DATE_CONSTANTS.MIN_MEASUREMENT_DATE;
+
+async function fetchMeasurements(params: string): Promise<any[]> {
+  const response = await fetch(`/api/measurements?${params}`, {
+    credentials: 'include',
+    headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+  });
+  // A gateway error page is not JSON
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) throw new Error(body?.message || 'Failed to load measurements');
+  return body;
+}
 
 export default function Publish() {
   const labels = useContextualLabels();
   const queryClient = useQueryClient();
+  const { user, organizationContext, userOrganizations } = useAuth();
+  // Same rule as the dashboard: a site admin without a chosen organization sees all of them
+  const organizationId = organizationContext || (user?.isSiteAdmin ? undefined : userOrganizations?.[0]?.organizationId);
   const { toast } = useToast();
   const { getLabel: getMetricLabel, formats: metricFormats, types: metricTypes } = useMetricLabels();
 
@@ -50,6 +76,10 @@ export default function Publish() {
     gender: "all",  // Default to show all genders, user can filter as needed
   });
 
+  // Metrics shown next to filters.metric; any entry switches the results to one row per athlete
+  const [extraMetrics, setExtraMetrics] = useState<string[]>([]);
+  const isGrid = extraMetrics.length > 0;
+
   const [selectedMeasurements, setSelectedMeasurements] = useState<Set<string>>(new Set());
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [showView, setShowView] = useState<"best_by_athlete" | "best_by_measurement" | "all">("best_by_athlete");
@@ -61,72 +91,46 @@ export default function Publish() {
     () => (localStorage.getItem('distributionMode') as DistributionMode) || 'quartiles'
   );
 
-  const { data: teams = [] } = useQuery({
-    queryKey: ["/api/teams"],
-  }) as { data: any[] };
+  const { data: teams = [], isError: teamsFailed } = useQuery<any[]>({
+    queryKey: organizationId ? ["/api/teams", organizationId] : ["/api/teams"],
+    // With no organization chosen, the app's default query function reads the key as the URL
+    ...(organizationId && {
+      queryFn: async () => {
+        const response = await fetch(`/api/teams?organizationId=${organizationId}`, { credentials: 'include' });
+        if (!response.ok) throw new Error('Could not load teams');
+        return response.json();
+      },
+    }),
+  });
 
-  const { data: measurements } = useQuery({
-    queryKey: ["/api/measurements", filters],
-    queryFn: async () => {
-      // Don't fetch if metric is not selected
-      if (!filters.metric) return [];
+  const paramsFor = (metric: string) => {
+    const params = new URLSearchParams({ metric });
+    if (organizationId) params.append('organizationId', organizationId);
+    if (filters.teamIds.length > 0) params.append('teamIds', filters.teamIds.join(','));
+    if (isYear(filters.birthYearFrom)) params.append('birthYearFrom', filters.birthYearFrom);
+    if (isYear(filters.birthYearTo)) params.append('birthYearTo', filters.birthYearTo);
+    if (filters.sport && filters.sport !== "all") params.append('sport', filters.sport);
+    // Calendar dates go as typed: converting local midnight to UTC moved them by a day
+    if (isDate(filters.dateFrom)) params.append('dateFrom', filters.dateFrom);
+    if (isDate(filters.dateTo)) params.append('dateTo', filters.dateTo);
+    if (filters.gender && filters.gender !== "all") params.append('gender', filters.gender);
+    return params.toString();
+  };
 
-      const params = new URLSearchParams();
-      if (filters.teamIds.length > 0) params.append('teamIds', filters.teamIds.join(','));
+  const combine = useCallback((results: UseQueryResult<any[]>[]) => {
+    const isCapped = results.some((r) => (r.data?.length ?? 0) >= ROW_LIMIT);
+    const error = results.find((r) => r.error)?.error as Error | undefined;
+    const isLoading = results.some((r) => r.isLoading);
+    const measurements = isCapped || error || isLoading ? [] : results.flatMap((r) => r.data ?? []);
+    return { isCapped, error, isLoading, measurements };
+  }, []);
 
-      // Only include birth year filters if they're valid 4-digit years
-      const birthYearFromNum = parseInt(filters.birthYearFrom);
-      const birthYearToNum = parseInt(filters.birthYearTo);
-      if (filters.birthYearFrom && birthYearFromNum >= 1900 && birthYearFromNum <= 2100) {
-        params.append('birthYearFrom', filters.birthYearFrom);
-      }
-      if (filters.birthYearTo && birthYearToNum >= 1900 && birthYearToNum <= 2100) {
-        params.append('birthYearTo', filters.birthYearTo);
-      }
-
-      if (filters.metric) params.append('metric', filters.metric);
-      if (filters.sport && filters.sport !== "all") params.append('sport', filters.sport);
-
-      // Convert date strings (YYYY-MM-DD) to ISO datetime format for backend validation
-      // IMPORTANT TIMEZONE HANDLING:
-      // HTML5 date inputs are timezone-agnostic (YYYY-MM-DD format only).
-      // We interpret them in the user's LOCAL timezone to match their calendar selection.
-      // The backend then extracts the date-only portion (YYYY-MM-DD) for comparison
-      // with PostgreSQL DATE columns, which are also timezone-agnostic.
-      //
-      // Why local timezone is correct:
-      // - User selects "2024-03-15" in their local timezone
-      // - We create a Date object representing midnight local time
-      // - Convert to ISO (UTC) for transmission
-      // - Backend extracts "2024-03-15" for database query
-      // - Result: User gets measurements from their selected calendar date
-      //
-      // Edge cases:
-      // - DST transitions: Date selection still represents the calendar date
-      // - Extreme timezones (UTC+/-12): Backend date extraction handles correctly
-      if (filters.dateFrom) {
-        const [year, month, day] = filters.dateFrom.split('-').map(Number);
-        const dateFromLocal = new Date(year, month - 1, day, 0, 0, 0);
-        params.append('dateFrom', dateFromLocal.toISOString());
-      }
-      if (filters.dateTo) {
-        const [year, month, day] = filters.dateTo.split('-').map(Number);
-        const dateToLocal = new Date(year, month - 1, day, 23, 59, 59, 999);
-        params.append('dateTo', dateToLocal.toISOString());
-      }
-
-      if (filters.gender && filters.gender !== "all") params.append('gender', filters.gender);
-
-      const response = await fetch(`/api/measurements?${params}`, {
-        credentials: 'include',
-        headers: {
-          'Cache-Control': 'no-cache',
-          'Pragma': 'no-cache'
-        }
-      });
-      return response.json();
-    },
-    enabled: !!filters.metric,
+  const { measurements, isCapped, error: loadError, isLoading } = useQueries({
+    queries: (filters.metric ? [filters.metric, ...extraMetrics] : []).map((metric) => {
+      const params = paramsFor(metric);
+      return { queryKey: ["/api/measurements", params], queryFn: () => fetchMeasurements(params) };
+    }),
+    combine,
   });
 
   // Bulk delete mutation
@@ -184,6 +188,39 @@ export default function Publish() {
   useEffect(() => {
     setCurrentPage(1);
   }, [filters, showView, sortColumn, sortDirection]);
+
+  // Selected rows may not be in the new results, and Delete would still remove them
+  useEffect(() => {
+    setSelectedMeasurements(new Set());
+  }, [filters, organizationId]);
+
+  const addMetric = (code: string) => {
+    // Sort keys and row selection belong to one layout
+    if (!isGrid) setSortColumn(null);
+    setSelectedMeasurements(new Set());
+    setExtraMetrics([...extraMetrics, code]);
+  };
+
+  const removeMetric = (code: string) => {
+    if (extraMetrics.length === 1 || sortColumn === code) setSortColumn(null);
+    setExtraMetrics(extraMetrics.filter((c) => c !== code));
+  };
+
+  const gridCodes = isGrid ? [filters.metric, ...extraMetrics] : [];
+  const gridColumns: GridColumn[] = groupMetricCodes(
+    gridCodes,
+    Object.fromEntries(availableMetrics.map((m) => [m.code, m.category])),
+  )
+    .flatMap((g) => g.codes)
+    .map((code) => ({
+      code,
+      label: getMetricLabel(code),
+      lowerIsBetter: isLowerBetterType(code, metricTypes[code]),
+      format: metricFormats[code],
+    }));
+  const gridRows = isGrid
+    ? sortGridRows(buildGridRows(measurements, gridColumns), gridColumns, sortColumn, sortDirection)
+    : [];
 
   // PERFORMANCE: Memoize expensive calculation to prevent recomputation on every render
   // Get each athlete's best performance for the selected metric
@@ -328,6 +365,8 @@ export default function Publish() {
     });
   }, [baseMeasurements, sortColumn, sortDirection]);
 
+  const resultCount = isGrid ? gridRows.length : sortedMeasurements.length;
+
   // Pagination logic
   const totalPages = itemsPerPage === -1 ? 1 : Math.ceil(sortedMeasurements.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -345,6 +384,8 @@ export default function Publish() {
       dateTo: "",
       gender: "all",  // Keep default to show all genders
     });
+    setExtraMetrics([]);
+    setSortColumn(null);
   };
 
   // Selection handlers (works with current page only)
@@ -375,9 +416,42 @@ export default function Publish() {
   const isAllSelected = currentPageIds.length > 0 && currentPageIds.every(id => selectedMeasurements.has(id));
   const isSomeSelected = currentPageIds.some(id => selectedMeasurements.has(id)) && !isAllSelected;
 
+  const filterLines = () => {
+    // Only what was sent to the server: a half-typed year or date filtered nothing
+    const day = (value: string) => (isDate(value) ? toCalendarDate(value)?.toLocaleDateString() : "Any");
+    const year = (value: string) => (isYear(value) ? value : "Any");
+    const lines: string[] = [];
+    if (isDate(filters.dateFrom) || isDate(filters.dateTo)) lines.push(`Date Range: ${day(filters.dateFrom)} - ${day(filters.dateTo)}`);
+    if (filters.teamIds.length > 0) {
+      lines.push(`Teams: ${teams.filter((t: any) => filters.teamIds.includes(t.id)).map((t: any) => t.name).join(", ")}`);
+    }
+    if (isYear(filters.birthYearFrom) || isYear(filters.birthYearTo)) {
+      lines.push(`Birth Years: ${year(filters.birthYearFrom)} - ${year(filters.birthYearTo)}`);
+    }
+    if (filters.sport && filters.sport !== "all") lines.push(`Sport: ${filters.sport}`);
+    if (filters.gender !== "all") lines.push(`Gender: ${filters.gender}`);
+    return lines;
+  };
+
+  const isOneDay = !!filters.dateFrom && filters.dateFrom === filters.dateTo;
+  const gridNote = `${isOneDay ? "Best of the day" : "Best in date range"} for each metric. Sprint times are measured from the start. Bests may come from different runs, so do not add or subtract columns.`;
+
   const exportToPDF = () => {
-    if (!sortedMeasurements || sortedMeasurements.length === 0) {
+    if (resultCount === 0) {
       alert("No data to export");
+      return;
+    }
+
+    if (isGrid) {
+      const lines = filterLines();
+      if (!isDate(filters.dateFrom) && !isDate(filters.dateTo)) lines.unshift("All dates");
+      const sorted = sortColumn === "athlete" ? "Athlete" : sortColumn === "team" ? labels.teams
+        : gridColumns.find((c) => c.code === sortColumn)?.label;
+      const isText = sortColumn === "athlete" || sortColumn === "team";
+      const order = isText ? (sortDirection === "asc" ? "A-Z" : "Z-A") : sortDirection === "asc" ? "best first" : "worst first";
+      if (sorted) lines.push(`Sorted by ${sorted}, ${order}`);
+      lines.push(gridNote, GRID_LEGEND);
+      exportGridPdf(gridRows, gridColumns, labels.teams, lines, `Results_${isDate(filters.dateFrom) ? filters.dateFrom : format(new Date(), 'yyyy-MM-dd')}.pdf`);
       return;
     }
 
@@ -392,18 +466,8 @@ export default function Publish() {
     // Date and filters info
     pdf.setFontSize(10);
     let yPos = 35;
-    if (filters.dateFrom || filters.dateTo) {
-      const dateRange = `Date Range: ${filters.dateFrom ? toCalendarDate(filters.dateFrom)?.toLocaleDateString() : 'Any'} - ${filters.dateTo ? toCalendarDate(filters.dateTo)?.toLocaleDateString() : 'Any'}`;
-      pdf.text(dateRange, 20, yPos);
-      yPos += 10;
-    }
-    if (filters.teamIds.length > 0) {
-      const teamNames = teams?.filter((t: any) => filters.teamIds.includes(t.id)).map((t: any) => t.name).join(", ");
-      pdf.text(`Teams: ${teamNames}`, 20, yPos);
-      yPos += 10;
-    }
-    if (filters.birthYearFrom || filters.birthYearTo) {
-      pdf.text(`Birth Years: ${filters.birthYearFrom || "Any"} - ${filters.birthYearTo || "Any"}`, 20, yPos);
+    for (const line of filterLines()) {
+      pdf.text(line, 20, yPos);
       yPos += 10;
     }
 
@@ -457,8 +521,13 @@ export default function Publish() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+          <p className="text-sm text-muted-foreground">
+            {filters.teamIds.length > 0 ? "Current roster, verified results" : "Verified results only"}
+          </p>
+        </div>
         <div className="flex items-center gap-3">
           <Button 
             onClick={resetFilters}
@@ -471,7 +540,7 @@ export default function Publish() {
           </Button>
           <Button 
             onClick={exportToPDF}
-            disabled={!sortedMeasurements || sortedMeasurements.length === 0}
+            disabled={resultCount === 0}
             className="flex items-center gap-2"
             data-testid="export-pdf-button"
           >
@@ -493,7 +562,11 @@ export default function Publish() {
               </label>
               <Select
                 value={filters.metric}
-                onValueChange={(value) => setFilters(prev => ({ ...prev, metric: value }))}
+                onValueChange={(value) => {
+                  if (sortColumn === filters.metric) setSortColumn(null);
+                  setExtraMetrics(extraMetrics.filter((c) => c !== value));
+                  setFilters(prev => ({ ...prev, metric: value }));
+                }}
               >
                 <SelectTrigger data-testid="select-metric">
                   <SelectValue placeholder="Select metric..." />
@@ -512,6 +585,22 @@ export default function Publish() {
                   )}
                 </SelectContent>
               </Select>
+              {filters.metric && extraMetrics.length < MAX_GRID_METRICS - 1 && (
+                <Select value="" onValueChange={addMetric}>
+                  <SelectTrigger className="mt-2" data-testid="select-add-metric" aria-label="Add another metric">
+                    <SelectValue placeholder="Add metric..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableMetrics
+                      .filter((m) => m.code !== filters.metric && !extraMetrics.includes(m.code))
+                      .map((m) => (
+                        <SelectItem key={m.code} value={m.code}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             {/* Date From */}
@@ -560,6 +649,8 @@ export default function Publish() {
                   ))}
                 </SelectContent>
               </Select>
+              {/* The server refuses a site admin who has no organization selected; that is not a failure to report */}
+              {teamsFailed && (organizationId || !user?.isSiteAdmin) && <p role="alert" className="mt-1 text-xs text-red-600">Could not load teams</p>}
             </div>
 
             {/* Birth Year From */}
@@ -651,11 +742,27 @@ export default function Publish() {
               </Select>
             </div>
           </div>
+          {isGrid && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {extraMetrics.map((code) => (
+                <Button
+                  key={code}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => removeMetric(code)}
+                  aria-label={`Remove ${getMetricLabel(code)}`}
+                >
+                  {getMetricLabel(code)}
+                  <X className="ml-1 h-3 w-3" aria-hidden />
+                </Button>
+              ))}
+            </div>
+          )}
         </CardContent>
       </Card>
 
       {/* Statistics Summary */}
-      {filters.metric && sortedMeasurements && sortedMeasurements.length > 0 && (
+      {!isGrid && filters.metric && sortedMeasurements && sortedMeasurements.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <label className="text-sm font-medium text-muted-foreground">Distribution:</label>
@@ -723,9 +830,12 @@ export default function Publish() {
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
               <h3 className="text-lg font-semibold text-gray-900">
-                Results {filters.metric ? `- ${getMetricLabel(filters.metric)}` : ""}
+                Results {filters.metric && !isGrid ? `- ${getMetricLabel(filters.metric)}` : ""}
               </h3>
-              {filters.metric && (
+              {isGrid && (
+                <span className="text-sm text-gray-500">For one session, set both dates to that day.</span>
+              )}
+              {filters.metric && !isGrid && (
                 <Select
                   value={showView}
                   onValueChange={(value: "best_by_athlete" | "best_by_measurement" | "all") => {
@@ -745,7 +855,12 @@ export default function Publish() {
               )}
             </div>
             <div className="flex items-center gap-3">
-              {sortedMeasurements && sortedMeasurements.length > 0 && (
+              {isGrid && (
+                <span className="text-sm text-gray-500">
+                  {resultCount} athlete{resultCount !== 1 ? 's' : ''}
+                </span>
+              )}
+              {!isGrid && sortedMeasurements && sortedMeasurements.length > 0 && (
                 <>
                   <Select
                     value={itemsPerPage.toString()}
@@ -778,7 +893,27 @@ export default function Publish() {
             <div className="text-center py-8 text-gray-500">
               <p>Please select a metric to view results.</p>
             </div>
-          ) : sortedMeasurements && sortedMeasurements.length > 0 ? (
+          ) : loadError ? (
+            <div role="alert" className="text-center py-8 text-red-600">{loadError.message}</div>
+          ) : isLoading ? (
+            <div className="text-center py-8 text-gray-500">Loading results...</div>
+          ) : isCapped ? (
+            <div role="alert" className="text-center py-8 text-gray-700">
+              Too many results, narrow the dates.
+            </div>
+          ) : isGrid && resultCount > 0 ? (
+            <>
+            <p className="mb-3 text-sm text-gray-600">{gridNote} {GRID_LEGEND}</p>
+            <MetricGrid
+              rows={gridRows}
+              columns={gridColumns}
+              teamsLabel={labels.teams}
+              sortColumn={sortColumn}
+              sortDirection={sortDirection}
+              onSort={handleSort}
+            />
+            </>
+          ) : !isGrid && sortedMeasurements && sortedMeasurements.length > 0 ? (
             <>
               <div className="overflow-x-auto">
                 <table className="min-w-full border-collapse">
@@ -1020,7 +1155,7 @@ export default function Publish() {
               Delete {selectedMeasurements.size} Measurement{selectedMeasurements.size !== 1 ? 's' : ''}?
             </DialogTitle>
             <DialogDescription className="space-y-3">
-              <p>This action cannot be undone. The following measurements will be permanently deleted:</p>
+              <p>This action cannot be undone. The following measurements will be permanently deleted everywhere, not only from this list:</p>
 
               <div className="bg-gray-50 rounded-md p-3 max-h-60 overflow-y-auto">
                 <ul className="space-y-2 text-sm">
@@ -1028,7 +1163,12 @@ export default function Publish() {
                     .filter((m: any) => selectedMeasurements.has(m.id))
                     .map((m: any) => (
                       <li key={m.id} className="flex items-center justify-between py-1 border-b border-gray-200 last:border-0">
-                        <span className="font-medium text-gray-900">{m.user.fullName}</span>
+                        <span className="text-left">
+                          <span className="block font-medium text-gray-900">{m.user.fullName}</span>
+                          <span className="block text-xs text-gray-600">
+                            {m.teamNameSnapshot ? `Recorded for: ${m.teamNameSnapshot}` : "No team recorded"}
+                          </span>
+                        </span>
                         <span className="text-gray-600">
                           {metricFormats[filters.metric]
                             ? formatMeasurement(parseFloat(m.value), metricFormats[filters.metric])
