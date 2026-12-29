@@ -24,34 +24,9 @@ import { BaseService } from "./base-service";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { quantileRank, mean, quantile } from "simple-statistics";
 import crypto from "crypto";
+import type { PeerFilterCriteria, PercentileLabel, PercentileResult } from "@shared/peer-comparison-types";
 
-/**
- * Filter criteria for peer pool selection
- */
-export interface PeerFilterCriteria {
-  ageRange?: [number, number];
-  gender?: 'Male' | 'Female';
-  orgTypes?: string[];
-  sports?: string[];
-  teamIds?: string[];  // Filter to specific teams (for "My Team(s)" scope)
-}
-
-/**
- * Percentile result for a single metric
- */
-export interface PercentileResult {
-  metric: string;
-  athleteValue: number;
-  percentile: number;
-  sampleSize: number;
-  label: string;
-  message: string;
-  distribution: {
-    p25: number | null;
-    p50: number | null;
-    p75: number | null;
-  };
-}
+export type { PeerFilterCriteria, PercentileResult };
 
 /**
  * Distribution data from cache or computation
@@ -68,15 +43,6 @@ export interface DistributionData {
   mean: number | null;
   computedAt: Date;
   expiresAt: Date;
-}
-
-/**
- * Percentile label configuration
- */
-interface PercentileLabel {
-  label: string;
-  message: string;
-  colorClass: string;
 }
 
 // Minimum sample size for statistically meaningful comparisons

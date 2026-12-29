@@ -13,6 +13,7 @@
  * - Report configuration extraction
  */
 
+import { metricFallbackLabel } from '@shared/metric-fallback-label';
 import { format } from 'date-fns';
 import { toCalendarDate } from '@/utils/date-utils';
 import type { TimeframeConfig, AthleteRanking } from '@/types/report-types';
@@ -60,32 +61,6 @@ export function getQuartileBadge(
 // ============================================================================
 // Metric Label Resolution
 // ============================================================================
-
-/**
- * Last-resort metric display name when the caller didn't supply a labels map
- * AND the code isn't one of the known built-ins. Underscore-split fallback
- * keeps unknown codes legible (e.g. CUSTOM_DEADLIFT_1RM → "CUSTOM DEADLIFT
- * 1RM"), matching the same shape used by `resolveTimelineLabel` in
- * `measurements-timeline.tsx` and the local helper in
- * `athlete-dashboard-utils.ts`.
- *
- * Exported callers should normally pass `metricLabels` from
- * `useMetricLabels().labels`; this private helper is only the safety net.
- */
-function resolveFallbackLabel(metric: string): string {
-  const displayNames: Record<string, string> = {
-    FLY10_TIME: '10-Yard Fly Time',
-    VERTICAL_JUMP: 'Vertical Jump',
-    DASH_40YD: '40-Yard Dash',
-    AGILITY_505_M: '5-0-5 Agility (m)',
-    AGILITY_505_YD: '5-0-5 Agility (yd)',
-    AGILITY_5105: '5-10-5 Agility',
-    T_TEST: 'T-Test Agility',
-    TOP_SPEED: 'Top Speed',
-    RSI: 'Reactive Strength Index',
-  };
-  return displayNames[metric] ?? metric.replace(/_/g, ' ');
-}
 
 // ============================================================================
 // Report Data Formatting
@@ -165,7 +140,7 @@ export function getMetricsList(
   }
 
   return teamStatistics
-    .map((stat) => metricLabels?.[stat.metric] ?? resolveFallbackLabel(stat.metric))
+    .map((stat) => metricLabels?.[stat.metric] ?? metricFallbackLabel(stat.metric))
     .join(', ');
 }
 
@@ -192,7 +167,7 @@ export function getCompositeIndexDescription(
 
   const weightDescriptions = counted
     .map(([metricCode, weight]) => {
-      const metricName = metricLabels?.[metricCode] ?? resolveFallbackLabel(metricCode);
+      const metricName = metricLabels?.[metricCode] ?? metricFallbackLabel(metricCode);
       const percentage = ((weight / totalWeight) * 100).toFixed(0);
       return `${metricName} (${percentage}%)`;
     })

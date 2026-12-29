@@ -8,6 +8,7 @@ import { EmailService } from './email-service';
 import { isPasswordPending } from '../auth/pending-password';
 import type { User, InsertOAuthUser } from '@shared/schema';
 import { getLegalAcceptanceTimestamp, AUDIT_ACTION_LEGAL_ACCEPTED } from '@shared/legal-acceptance';
+import { EMAIL_SHAPE_REGEX } from '@shared/email-validation';
 
 export interface OAuthProfile {
   provider: 'google' | 'apple';
@@ -104,8 +105,7 @@ export class OAuthService extends BaseService {
   private async authenticateWithOAuth(profile: OAuthProfile): Promise<OAuthResult> {
     try {
       // Validate email format
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(profile.email)) {
+      if (!EMAIL_SHAPE_REGEX.test(profile.email)) {
         console.error('[OAuth Security] Invalid email format from OAuth provider:', { provider: profile.provider });
         return { success: false, error: 'Authentication failed. Please try again or contact support.' };
       }
