@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SprintPhase } from "@shared/athlete-form-reviews";
+import { request } from "@/lib/request";
 
 export interface FormReviewRow {
   id: string;
@@ -55,21 +56,6 @@ export interface FormReviewFields {
   sessionDate?: string | null;
   runId?: string | null;
   includeOnReports?: boolean;
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "include",
-    ...init,
-    // A FormData body sets its own multipart content type (with the boundary)
-    headers: typeof init?.body === "string" ? { "Content-Type": "application/json" } : undefined,
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    // The status lets the dialog tell a duplicate video (409) from other failures
-    throw Object.assign(new Error(error.message || "Request failed"), { status: response.status });
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
 }
 
 export const formReviewsKey = (athleteId: string) => ["/api/athletes", athleteId, "form-reviews"] as const;
