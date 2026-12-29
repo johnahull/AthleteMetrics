@@ -88,7 +88,8 @@ describe('rows stored by the CSV and photo imports', () => {
   const importOne = async (row: Row, cookie = coachCookie) => {
     const res = await importCsv([row], cookie);
     expect(res.body.errors, JSON.stringify(res.body)).toEqual([]);
-    const rows = await saved();
+    // The database may have derived metrics of its own (top speed)
+    const rows = (await saved()).filter((m) => !m.isCalculated);
     expect(rows).toHaveLength(1);
     return rows[0];
   };
@@ -144,9 +145,8 @@ describe('rows stored by the CSV and photo imports', () => {
         // The season of a named team is not copied
         teamId, teamNameSnapshot: teamName, organizationId: orgId, season: null, teamContextAuto: false,
         isCalculated: false, calculationMetadata: null, calculatedFromMeasurementIds: null, importSource: null,
-        eventId: null, eventNameSnapshot: null, eventDateSnapshot: null,
+        eventId: null, eventNameSnapshot: null, eventDateSnapshot: null, flyInDistance: '20.000',
       });
-      expect(Number((await saved())[0].flyInDistance)).toBe(20);
     });
 
     it('takes the only team of the athlete, also for results older than the team membership', async () => {

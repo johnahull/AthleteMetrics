@@ -24,12 +24,15 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll as vit
 import { db } from '../db';
 import { storage } from '../storage';
 import { MeasurementService } from '../services/measurement-service';
+import type { InsertMeasurement } from '@shared/schema';
 import { users } from '@shared/schema';
 import type { User, Organization, Team } from '@shared/schema';
 import bcrypt from 'bcrypt';
 import { purgeTestRows } from "../../../tests/helpers/purge-test-rows";
 
-const measurementService = new MeasurementService();
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'org_admin', undefined, { tx }));
 
 describe('Multi-Tenant Data Isolation', () => {
   let orgA: Organization;
@@ -144,23 +147,23 @@ describe('Multi-Tenant Data Isolation', () => {
     await storage.addUserToTeam(athleteB.id, teamB.id);
 
     // Create measurements for athletes
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: athleteA.id,
       teamId: teamA.id,
       metric: 'FLY10_TIME',
       value: 1.25,
       date: new Date().toISOString().split('T')[0], // YYYY-MM-DD format
       notes: 'Volleyball athlete measurement',
-    }, adminA.id, 'org_admin', undefined, { suppressSideEffects: true });
+    }, adminA.id);
 
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: athleteB.id,
       teamId: teamB.id,
       metric: 'FLY10_TIME',
       value: 1.30,
       date: new Date().toISOString().split('T')[0], // YYYY-MM-DD format
       notes: 'Soccer athlete measurement',
-    }, adminB.id, 'org_admin', undefined, { suppressSideEffects: true });
+    }, adminB.id);
   });
 
   afterAll(async () => {

@@ -17,11 +17,15 @@ import request from "supertest";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "../../storage";
+import { db } from "../../db";
 import { MeasurementService } from "../../services/measurement-service";
+import type { InsertMeasurement } from "@shared/schema";
 import { registerAthleteRoutes } from "../athlete-routes";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
 
-const measurementService = new MeasurementService();
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'coach', undefined, { tx }));
 
 // Mock session data for testing
 let mockSessionUser: any = null;
@@ -213,64 +217,64 @@ describe("GET /api/athletes/recent", () => {
     fiveDaysAgo.setDate(fiveDaysAgo.getDate() - 5);
 
     // Athlete 1 - Most recent (today)
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete1Id,
       date: today.toISOString().split('T')[0],
       metric: "FLY10_TIME",
       value: 1.25,
       teamId: testTeamId1,
       organizationId: testOrgId1,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
 
     // Athlete 2 - Yesterday
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete2Id,
       date: yesterday.toISOString().split('T')[0],
       metric: "VERTICAL_JUMP",
       value: 24.5,
       teamId: testTeamId1,
       organizationId: testOrgId1,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
 
     // Athlete 3 - Two days ago
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete3Id,
       date: twoDaysAgo.toISOString().split('T')[0],
       metric: "DASH_40YD",
       value: 4.85,
       teamId: testTeamId1,
       organizationId: testOrgId1,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
 
     // Athlete 4 - Three days ago
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete4Id,
       date: threeDaysAgo.toISOString().split('T')[0],
       metric: "T_TEST",
       value: 9.2,
       teamId: testTeamId1,
       organizationId: testOrgId1,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
 
     // Athlete 5 - Four days ago
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete5Id,
       date: fourDaysAgo.toISOString().split('T')[0],
       metric: "AGILITY_505_YD",
       value: 2.5,
       teamId: testTeamId1,
       organizationId: testOrgId1,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
 
     // Athlete 6 (different org) - Five days ago
-    await measurementService.createMeasurement({
+    await createMeasurement({
       userId: testAthlete6Id,
       date: fiveDaysAgo.toISOString().split('T')[0],
       metric: "FLY10_TIME",
       value: 1.30,
       teamId: testTeamId2,
       organizationId: testOrgId2,
-    }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+    }, testCoachId);
   });
 
   afterAll(async () => {

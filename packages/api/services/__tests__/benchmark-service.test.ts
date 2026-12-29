@@ -2,11 +2,14 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import { BenchmarkService } from '../benchmark-service';
 import { storage } from '../../storage';
 import { MeasurementService } from '../measurement-service';
+import type { InsertMeasurement } from '@shared/schema';
 import { db } from '../../db';
 import { siteBenchmarks, customBenchmarks, siteMetrics, organizations, users, auditLogs, measurements } from '@shared/schema';
 import { eq, desc } from 'drizzle-orm';
 
-const measurementService = new MeasurementService();
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'site_admin', undefined, { tx }));
 
 describe('Benchmark Service', () => {
   let benchmarkService: BenchmarkService;
@@ -789,12 +792,12 @@ describe('Benchmark Service', () => {
       await storage.addUserToOrganization(athlete.id, testOrgId, 'athlete');
 
       // Create measurement that meets benchmark (0.95 <= 1.00)
-      const measurement = await measurementService.createMeasurement({
+      const measurement = await createMeasurement({
         userId: athlete.id,
         date: new Date().toISOString().split('T')[0], // YYYY-MM-DD format
         metric: testMetricCode,
         value: 0.95,
-      }, siteAdminUserId, 'site_admin', undefined, { suppressSideEffects: true });
+      }, siteAdminUserId);
 
       const status = await benchmarkService.getAthleteBenchmarkStatus(athlete.id, testOrgId);
 
@@ -841,12 +844,12 @@ describe('Benchmark Service', () => {
       await storage.addUserToOrganization(athlete.id, testOrgId, 'athlete');
 
       // Create measurement that does NOT meet benchmark (1.00 > 0.85)
-      const measurement = await measurementService.createMeasurement({
+      const measurement = await createMeasurement({
         userId: athlete.id,
         date: new Date().toISOString().split('T')[0], // YYYY-MM-DD format
         metric: testMetricCode,
         value: 1.00,
-      }, siteAdminUserId, 'site_admin', undefined, { suppressSideEffects: true });
+      }, siteAdminUserId);
 
       const status = await benchmarkService.getAthleteBenchmarkStatus(athlete.id, testOrgId);
 
@@ -1145,12 +1148,12 @@ describe('Benchmark Service', () => {
       await storage.addUserToOrganization(athlete.id, testOrgId, 'athlete');
 
       // Create measurement within range (27 inches)
-      const measurement = await measurementService.createMeasurement({
+      const measurement = await createMeasurement({
         userId: athlete.id,
         date: new Date().toISOString().split('T')[0],
         metric: 'VERTICAL_JUMP',
         value: 27,
-      }, siteAdminUserId, 'site_admin', undefined, { suppressSideEffects: true });
+      }, siteAdminUserId);
 
       const status = await benchmarkService.getAthleteBenchmarkStatus(athlete.id, testOrgId);
 
@@ -1198,12 +1201,12 @@ describe('Benchmark Service', () => {
       await storage.addUserToOrganization(athlete.id, testOrgId, 'athlete');
 
       // Create measurement below range (20 inches)
-      const measurement = await measurementService.createMeasurement({
+      const measurement = await createMeasurement({
         userId: athlete.id,
         date: new Date().toISOString().split('T')[0],
         metric: 'VERTICAL_JUMP',
         value: 20,
-      }, siteAdminUserId, 'site_admin', undefined, { suppressSideEffects: true });
+      }, siteAdminUserId);
 
       const status = await benchmarkService.getAthleteBenchmarkStatus(athlete.id, testOrgId);
 
@@ -1251,12 +1254,12 @@ describe('Benchmark Service', () => {
       await storage.addUserToOrganization(athlete.id, testOrgId, 'athlete');
 
       // Create measurement above range (35 inches)
-      const measurement = await measurementService.createMeasurement({
+      const measurement = await createMeasurement({
         userId: athlete.id,
         date: new Date().toISOString().split('T')[0],
         metric: 'VERTICAL_JUMP',
         value: 35,
-      }, siteAdminUserId, 'site_admin', undefined, { suppressSideEffects: true });
+      }, siteAdminUserId);
 
       const status = await benchmarkService.getAthleteBenchmarkStatus(athlete.id, testOrgId);
 

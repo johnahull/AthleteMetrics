@@ -16,11 +16,15 @@ import request from "supertest";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "../../storage";
+import { db } from "../../db";
 import { MeasurementService } from "../../services/measurement-service";
+import type { InsertMeasurement } from "@shared/schema";
 import { registerDashboardTrendsRoutes } from "../dashboard-trends";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
 
-const measurementService = new MeasurementService();
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'coach', undefined, { tx }));
 
 // Mock session data for testing
 let mockSessionUser: any = null;
@@ -104,42 +108,42 @@ describe("GET /api/dashboard/trends - Timeframe Filter", () => {
     for (let i = 1; i <= 5; i++) {
       const date = new Date(today);
       date.setDate(date.getDate() - i);
-      await measurementService.createMeasurement({
+      await createMeasurement({
         userId: testAthleteId,
         date: date.toISOString().split('T')[0],
         metric: "FLY10_TIME",
         value: 1.25 + i * 0.01,
         teamId: testTeamId,
         organizationId: testOrgId,
-      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+      }, testCoachId);
     }
 
     // Last 30 days (but not in last 7): 10 measurements
     for (let i = 8; i <= 17; i++) {
       const date = new Date(today);
       date.setDate(date.getDate() - i);
-      await measurementService.createMeasurement({
+      await createMeasurement({
         userId: testAthleteId,
         date: date.toISOString().split('T')[0],
         metric: "VERTICAL_JUMP",
         value: 24.5 + i * 0.1,
         teamId: testTeamId,
         organizationId: testOrgId,
-      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+      }, testCoachId);
     }
 
     // Last 90 days (but not in last 30): 15 measurements
     for (let i = 31; i <= 45; i++) {
       const date = new Date(today);
       date.setDate(date.getDate() - i);
-      await measurementService.createMeasurement({
+      await createMeasurement({
         userId: testAthleteId,
         date: date.toISOString().split('T')[0],
         metric: "DASH_40YD",
         value: 4.8 + i * 0.01,
         teamId: testTeamId,
         organizationId: testOrgId,
-      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
+      }, testCoachId);
     }
 
     // Create athlete created dates (for athlete trend testing)
