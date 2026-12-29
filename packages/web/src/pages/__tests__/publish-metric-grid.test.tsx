@@ -196,16 +196,11 @@ describe('Publish page multi-metric grid', () => {
     expect(requests).toHaveLength(before);
   });
 
-  it('filters teams on the athlete, keeping rows that carry no team id', async () => {
-    data = rows.map((r) =>
-      r.user.id === 'a' ? { ...r, teamId: null, user: { ...r.user, teams: [{ id: 't1', name: 'Varsity' }] } } : r,
-    );
+  it('asks the server for the selected team in every metric request', async () => {
     await sessionGrid();
     await pick('select-team', 'Varsity');
 
-    await waitFor(() => expect(bodyRows()).toHaveLength(1));
-    expect(bodyRows()[0][0]).toContain('Alice');
-    expect(requests.every((r) => !r.has('teamIds'))).toBe(true);
+    await waitFor(() => expect(requests.filter((r) => r.get('teamIds') === 't1')).toHaveLength(2));
   });
 
   it('shows an error instead of a partial grid, and disables the PDF', async () => {
@@ -261,12 +256,14 @@ describe('Publish page multi-metric grid', () => {
   });
 
   // The server refuses a team list without an organization for a site admin
-  it('does not ask for teams when a site admin has no organization selected', async () => {
+  it('reports no team error when a site admin has no organization selected', async () => {
     auth.organizationContext = null;
+    failing = 'teams';
     renderPage();
     await pick('select-metric', '30-Yard Dash');
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect(teamRequests).toHaveLength(0);
+    await waitFor(() => expect(teamRequests).toHaveLength(1));
+    expect(screen.queryByText('Could not load teams')).not.toBeInTheDocument();
   });
 
   it('keeps three decimals for times under a second', async () => {

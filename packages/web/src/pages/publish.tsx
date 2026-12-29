@@ -93,8 +93,6 @@ export default function Publish() {
 
   const { data: teams = [], isError: teamsFailed } = useQuery<any[]>({
     queryKey: ["/api/teams", organizationId],
-    // A site admin must name an organization to list teams
-    enabled: !!organizationId || !user?.isSiteAdmin,
     queryFn: async () => {
       const response = await fetch(organizationId ? `/api/teams?organizationId=${organizationId}` : "/api/teams", {
         credentials: 'include',
@@ -107,6 +105,7 @@ export default function Publish() {
   const paramsFor = (metric: string) => {
     const params = new URLSearchParams({ metric });
     if (organizationId) params.append('organizationId', organizationId);
+    if (filters.teamIds.length > 0) params.append('teamIds', filters.teamIds.join(','));
     if (isYear(filters.birthYearFrom)) params.append('birthYearFrom', filters.birthYearFrom);
     if (isYear(filters.birthYearTo)) params.append('birthYearTo', filters.birthYearTo);
     if (filters.sport && filters.sport !== "all") params.append('sport', filters.sport);
@@ -117,21 +116,13 @@ export default function Publish() {
     return params.toString();
   };
 
-  // Teams are filtered here, on the athlete's current teams: imported rows carry no team id
   const combine = useCallback((results: UseQueryResult<any[]>[]) => {
     const isCapped = results.some((r) => (r.data?.length ?? 0) >= ROW_LIMIT);
     const error = results.find((r) => r.error)?.error as Error | undefined;
     const isLoading = results.some((r) => r.isLoading);
-    const rows = isCapped || error || isLoading ? [] : results.flatMap((r) => r.data ?? []);
-    return {
-      isCapped,
-      error,
-      isLoading,
-      measurements: filters.teamIds.length === 0
-        ? rows
-        : rows.filter((m: any) => m.user.teams?.some((t: any) => filters.teamIds.includes(t.id))),
-    };
-  }, [filters.teamIds]);
+    const measurements = isCapped || error || isLoading ? [] : results.flatMap((r) => r.data ?? []);
+    return { isCapped, error, isLoading, measurements };
+  }, []);
 
   const { measurements, isCapped, error: loadError, isLoading } = useQueries({
     queries: (filters.metric ? [filters.metric, ...extraMetrics] : []).map((metric) => {
@@ -197,7 +188,7 @@ export default function Publish() {
     setCurrentPage(1);
   }, [filters, showView, sortColumn, sortDirection]);
 
-  // Never keep a selection of rows that a filter change may have hidden from the delete dialog
+  // Selected rows may not be in the new results, and Delete would still remove them
   useEffect(() => {
     setSelectedMeasurements(new Set());
   }, [filters, organizationId]);
@@ -529,8 +520,13 @@ export default function Publish() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+          <p className="text-sm text-muted-foreground">
+            {filters.teamIds.length > 0 ? "Current roster, verified results" : "Verified results only"}
+          </p>
+        </div>
         <div className="flex items-center gap-3">
           <Button 
             onClick={resetFilters}
@@ -652,7 +648,8 @@ export default function Publish() {
                   ))}
                 </SelectContent>
               </Select>
-              {teamsFailed && <p role="alert" className="mt-1 text-xs text-red-600">Could not load teams</p>}
+              {/* The server refuses a site admin who has no organization selected; that is not a failure to report */}
+              {teamsFailed && (organizationId || !user?.isSiteAdmin) && <p role="alert" className="mt-1 text-xs text-red-600">Could not load teams</p>}
             </div>
 
             {/* Birth Year From */}
@@ -901,7 +898,7 @@ export default function Publish() {
             <div className="text-center py-8 text-gray-500">Loading results...</div>
           ) : isCapped ? (
             <div role="alert" className="text-center py-8 text-gray-700">
-              Too many results. Narrow the dates, sport, gender or birth year (the team filter does not reduce them).
+              Too many results, narrow the dates.
             </div>
           ) : isGrid && resultCount > 0 ? (
             <>
@@ -1157,7 +1154,7 @@ export default function Publish() {
               Delete {selectedMeasurements.size} Measurement{selectedMeasurements.size !== 1 ? 's' : ''}?
             </DialogTitle>
             <DialogDescription className="space-y-3">
-              <p>This action cannot be undone. The following measurements will be permanently deleted:</p>
+              <p>This action cannot be undone. The following measurements will be permanently deleted everywhere, not only from this list:</p>
 
               <div className="bg-gray-50 rounded-md p-3 max-h-60 overflow-y-auto">
                 <ul className="space-y-2 text-sm">
@@ -1165,7 +1162,12 @@ export default function Publish() {
                     .filter((m: any) => selectedMeasurements.has(m.id))
                     .map((m: any) => (
                       <li key={m.id} className="flex items-center justify-between py-1 border-b border-gray-200 last:border-0">
-                        <span className="font-medium text-gray-900">{m.user.fullName}</span>
+                        <span className="text-left">
+                          <span className="block font-medium text-gray-900">{m.user.fullName}</span>
+                          <span className="block text-xs text-gray-600">
+                            {m.teamNameSnapshot ? `Recorded for: ${m.teamNameSnapshot}` : "No team recorded"}
+                          </span>
+                        </span>
                         <span className="text-gray-600">
                           {metricFormats[filters.metric]
                             ? formatMeasurement(parseFloat(m.value), metricFormats[filters.metric])
