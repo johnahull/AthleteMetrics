@@ -28,6 +28,7 @@ import {
   requireOrganizationAccess,
   requireWellnessAccess,
   requireWellnessEnabled,
+  checkWellnessEnabled,
 } from "../middleware";
 import {
   createWellnessTemplateSchema,
@@ -54,7 +55,6 @@ import { sendWellnessRequestNotifications } from "../services/wellness-notificat
 import {
   isTemplateUsableBy,
   getOrganizationMemberIds,
-  filterTargetsToOrganization,
   targetsBelongToOrganization,
   getRequestTargetAthleteIds,
 } from "../lib/wellness-org-scope";
@@ -79,7 +79,16 @@ const createErrorResponse = (message: string, error?: Error) => {
   return response;
 };
 
-// The team a response is stamped with: an active membership in the template's organization, preferring a team
+// For routes that learn the organization from a row: answers 403 and returns true when wellness is off there
+async function refuseIfWellnessDisabled(res: Response, organizationId: string): Promise<boolean> {
+  const { enabled, message, disabledBy } = await checkWellnessEnabled(organizationId);
+  if (!enabled) {
+    res.status(403).json({ message, featureDisabled: true, disabledBy });
+  }
+  return !enabled;
+}
+
+// The team a response is stamped with: an active membership in the response's organization, preferring a team
 // the request targets
 async function pickResponseTeam(athleteId: string, organizationId: string | null, targetTeamIds?: string[] | null) {
   const memberships = (await storage.getUserTeams(athleteId))
@@ -323,6 +332,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
@@ -367,6 +377,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
@@ -404,6 +415,7 @@ export function registerWellnessRoutes(app: Express) {
     highVolumeLimiter,
     requireAuth,
     requireOrganizationAccess(),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -509,6 +521,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -593,6 +606,7 @@ export function registerWellnessRoutes(app: Express) {
     highVolumeLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -619,6 +633,7 @@ export function registerWellnessRoutes(app: Express) {
     highVolumeLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
@@ -653,6 +668,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!request) {
           return res.status(404).json({ message: "Wellness request not found" });
         }
+        if (await refuseIfWellnessDisabled(res, request.organizationId)) return;
 
         // Check if expired
         if (request.expiresAt && new Date(request.expiresAt) < new Date()) {
@@ -684,6 +700,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!request) {
           return res.status(404).json({ message: "Wellness request not found" });
         }
+        if (await refuseIfWellnessDisabled(res, request.organizationId)) return;
 
         // Check if expired
         if (request.expiresAt && new Date(request.expiresAt) < new Date()) {
@@ -730,6 +747,7 @@ export function registerWellnessRoutes(app: Express) {
         if (!request) {
           return res.status(404).json({ message: "Wellness request not found" });
         }
+        if (await refuseIfWellnessDisabled(res, request.organizationId)) return;
 
         // Check if expired
         if (request.expiresAt && new Date(request.expiresAt) < new Date()) {
@@ -774,6 +792,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
@@ -804,6 +823,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId, id } = req.params;
@@ -845,10 +865,10 @@ export function registerWellnessRoutes(app: Express) {
           }
 
           // Get athlete IDs
-          // Magic links are already limited to the organization; direct targets are limited here
+          // Direct targets and members of targeted teams, limited to the organization (as the magic links are)
           const athleteIds = magicLinks
             ? Array.from(magicLinks.keys())
-            : (await filterTargetsToOrganization(organizationId, request.targetAthleteIds || [])).athleteIds;
+            : await getRequestTargetAthleteIds(request);
 
           const athletes = await storage.getUsersByIds(athleteIds);
           const athleteMap = new Map(athletes.map(a => [a.id, a]));
@@ -944,6 +964,7 @@ export function registerWellnessRoutes(app: Express) {
     batchLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { id } = req.params;
@@ -1028,10 +1049,14 @@ export function registerWellnessRoutes(app: Express) {
           return res.status(404).json({ message: "Template not found" });
         }
 
+        // A system template has no organization: the response then belongs to the organization of the request
+        const request = data.requestId ? await storage.getWellnessRequest(data.requestId) : undefined;
+        const organizationId = request?.organizationId ?? template.organizationId;
+
         // For authenticated users (not magic link access), verify organization membership
         if ((req.user as any).accessMethod === 'authenticated' || !(req.user as any).accessMethod) {
           const userOrgs = await storage.getUserOrganizations(req.user!.id);
-          const hasAccess = userOrgs.some(uo => uo.organizationId === template.organizationId);
+          const hasAccess = userOrgs.some(uo => uo.organizationId === organizationId);
 
           // Site admins can access any organization
           const user = await storage.getUser(req.user!.id);
@@ -1044,15 +1069,16 @@ export function registerWellnessRoutes(app: Express) {
           }
         }
 
+        if (organizationId && await refuseIfWellnessDisabled(res, organizationId)) return;
+
         // Validate requestId belongs to same organization as template (prevents cross-org data leakage)
-        const request = data.requestId ? await storage.getWellnessRequest(data.requestId) : undefined;
         if (data.requestId) {
           if (!request) {
             return res.status(404).json({ message: "Request not found" });
           }
 
-          // Verify request belongs to same organization as template
-          if (request.organizationId !== template.organizationId) {
+          // Verify the template is a system template or one of the request's organization
+          if (!isTemplateUsableBy(template, request.organizationId)) {
             return res.status(400).json({
               message: "Request and template must belong to the same organization"
             });
@@ -1079,6 +1105,11 @@ export function registerWellnessRoutes(app: Express) {
             // NOTE: Authorization check (athlete is targeted) is already performed in requireWellnessAccess middleware
             // No need to duplicate the check here
           }
+        }
+
+        // The answers are validated against data.templateId, so it must be the request's own template
+        if (request && request.templateId !== data.templateId) {
+          return res.status(400).json({ message: "Template does not match this request" });
         }
 
         // Validate responses match template questions
@@ -1114,11 +1145,6 @@ export function registerWellnessRoutes(app: Express) {
 
         // Standing (anytime) requests: signed-in, targeted athletes only, while active, for a day near today
         if (request?.isStanding) {
-          // The answers were validated against data.templateId, so it must be the request's own template
-          if (request.templateId !== data.templateId) {
-            return res.status(400).json({ message: "Template does not match this check-in" });
-          }
-
           // SECURITY: a magic link can name any targeted athlete, so it must never write to a standing request
           if ((req.user as { accessMethod?: string }).accessMethod !== 'authenticated') {
             return res.status(403).json({ message: "Please sign in to submit this check-in" });
@@ -1146,42 +1172,34 @@ export function registerWellnessRoutes(app: Express) {
         let teamNameSnapshot: string | undefined;
 
         if ((req.user as any).accessMethod === 'magic_link') {
-          const selectedAthleteId = req.body.selectedAthleteId;
+          // The athlete picked from the list, or else the one the middleware checked
+          const selectedAthleteId = data.selectedAthleteId ?? req.user!.id;
 
-          if (selectedAthleteId) {
-            // Athlete selected from dropdown - use real user ID
-            // SECURITY: Verify athlete is in targeted list
-            // Fetched above whenever a requestId was sent (an unknown one already answered 404)
-            if (!request) {
-              return res.status(400).json({ message: "requestId is required when selecting an athlete" });
-            }
-
-            const isTargeted = await verifyAthleteIsTargeted(request, selectedAthleteId);
-
-            if (!isTargeted) {
-              return res.status(403).json({
-                message: "Selected athlete is not authorized for this request"
-              });
-            }
-
-            const user = await storage.getUser(selectedAthleteId);
-            if (!user) {
-              return res.status(404).json({ message: "Selected athlete not found" });
-            }
-
-            const primaryTeam = await pickResponseTeam(selectedAthleteId, template.organizationId, request.targetTeamIds);
-
-            userId = user.id;
-            userFullName = user.fullName;
-            teamId = primaryTeam?.id;
-            teamNameSnapshot = primaryTeam?.name;
-          } else {
-            // Manual entry fallback - current behavior
-            userId = 'magic-link-submission';
-            userFullName = (req.body.athleteName as string) || 'Anonymous Athlete';
-            teamId = undefined;
-            teamNameSnapshot = undefined;
+          // SECURITY: Verify athlete is in targeted list
+          // Fetched above whenever a requestId was sent (an unknown one already answered 404)
+          if (!request) {
+            return res.status(400).json({ message: "requestId is required when selecting an athlete" });
           }
+
+          const isTargeted = await verifyAthleteIsTargeted(request, selectedAthleteId);
+
+          if (!isTargeted) {
+            return res.status(403).json({
+              message: "Selected athlete is not authorized for this request"
+            });
+          }
+
+          const user = await storage.getUser(selectedAthleteId);
+          if (!user) {
+            return res.status(404).json({ message: "Selected athlete not found" });
+          }
+
+          const primaryTeam = await pickResponseTeam(selectedAthleteId, organizationId, request.targetTeamIds);
+
+          userId = user.id;
+          userFullName = user.fullName;
+          teamId = primaryTeam?.id;
+          teamNameSnapshot = primaryTeam?.name;
         } else {
           // Authenticated submission: get user from database
           const user = await storage.getUser(req.user!.id);
@@ -1190,7 +1208,7 @@ export function registerWellnessRoutes(app: Express) {
           }
 
           // Get team details if user belongs to teams
-          const primaryTeam = await pickResponseTeam(req.user!.id, template.organizationId, request?.targetTeamIds);
+          const primaryTeam = await pickResponseTeam(req.user!.id, organizationId, request?.targetTeamIds);
 
           userId = user.id;
           userFullName = user.fullName;
@@ -1201,7 +1219,7 @@ export function registerWellnessRoutes(app: Express) {
         // Create response
         const responseData = {
           requestId: data.requestId,
-          organizationId: template.organizationId || '',
+          organizationId: organizationId || '',
           templateId: data.templateId,
           userId,
           userFullName,
@@ -1262,6 +1280,9 @@ export function registerWellnessRoutes(app: Express) {
           if (!hasOrgAccess && !req.user!.isSiteAdmin) {
             return res.status(403).json({ message: "Access denied" });
           }
+
+          // Athletes keep access to their own answers
+          if (await refuseIfWellnessDisabled(res, response.organizationId)) return;
         }
 
         res.json(response);
@@ -1297,7 +1318,8 @@ export function registerWellnessRoutes(app: Express) {
 
         // Get user's organizations to scope requests
         const userOrgs = await storage.getUserOrganizations(userId);
-        const orgIds = userOrgs.map(uo => uo.organizationId);
+        const wellnessOn = await Promise.all(userOrgs.map(uo => checkWellnessEnabled(uo.organizationId)));
+        const orgIds = userOrgs.map(uo => uo.organizationId).filter((_, i) => wellnessOn[i].enabled);
 
         // Get all active requests for user's organizations (batch query to avoid N+1)
         const allRequests = await storage.getWellnessRequestsByOrganizations(orgIds, { status: 'active' });
@@ -1511,6 +1533,7 @@ export function registerWellnessRoutes(app: Express) {
     highVolumeLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -1634,6 +1657,7 @@ export function registerWellnessRoutes(app: Express) {
     analyticsLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -1673,6 +1697,7 @@ export function registerWellnessRoutes(app: Express) {
     analyticsLimiter,
     requireAuth,
     requireOrganizationAccess(),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { athleteId, organizationId } = req.params;
@@ -1720,6 +1745,7 @@ export function registerWellnessRoutes(app: Express) {
     analyticsLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
@@ -1765,6 +1791,7 @@ export function registerWellnessRoutes(app: Express) {
     highVolumeLimiter,
     requireAuth,
     requireOrganizationAccess("coach"),
+    requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
         const { organizationId } = req.params;
