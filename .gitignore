@@ -109,3 +109,6 @@ E2E_*.md
 
 # Vitest artifacts
 .vitest/
+
+# tesseract.js language data: downloaded into the working directory on first OCR run
+/*.traineddata
