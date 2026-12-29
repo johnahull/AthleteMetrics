@@ -22,7 +22,7 @@ import { formatMeasurement } from '@shared/duration-format';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { AthleteSelector } from './components/AthleteSelector';
 import { useAthleteSelection } from '@/hooks/useAthleteSelection';
-import { getAthleteColor } from '@/utils/chart-constants';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 
 // Register Chart.js components
 
@@ -253,15 +253,12 @@ export function RadarChart({
       processedData.filter(athlete => athlete.athleteId === highlightAthlete) :
       processedData.filter(athlete => effectiveSelectedAthleteIds.includes(athlete.athleteId));
 
-    const colors = [
-      { bg: 'rgba(59, 130, 246, 0.3)', border: 'rgba(59, 130, 246, 1)' },
-      { bg: 'rgba(16, 185, 129, 0.3)', border: 'rgba(16, 185, 129, 1)' },
-      { bg: 'rgba(239, 68, 68, 0.3)', border: 'rgba(239, 68, 68, 1)' },
-      { bg: 'rgba(245, 158, 11, 0.3)', border: 'rgba(245, 158, 11, 1)' },
-      { bg: 'rgba(139, 92, 246, 0.3)', border: 'rgba(139, 92, 246, 1)' }
-    ];
+    const colorIndexes = getAthleteColorIndexes(
+      availableAthletes.map(a => a.id),
+      athletesToShow.map(a => a.athleteId)
+    );
 
-    athletesToShow.forEach((athlete, index) => {
+    athletesToShow.forEach(athlete => {
       const athleteValues = metrics.map(metric => {
         if (hasStatistics) {
           // Analytics path — unchanged group-rank normalization.
@@ -273,7 +270,8 @@ export function RadarChart({
       });
 
       const isHighlighted = highlightAthlete === athlete.athleteId;
-      const color = colors[index % colors.length];
+      const border = getAthleteColor(colorIndexes.get(athlete.athleteId) ?? 0);
+      const color = { bg: border.replace('1)', '0.3)'), border };
 
       datasets.push({
         label: athlete.athleteName,
@@ -295,6 +293,7 @@ export function RadarChart({
     return {
       labels,
       datasets,
+      colorIndexes,
       metrics,
       groupAverages,
       data: processedData // Added for context in the tooltip logic
@@ -470,7 +469,7 @@ export function RadarChart({
       {/* Athlete Selector - only show for multi-athlete scenarios */}
       {availableAthletes.length > 1 && !highlightAthlete && (
         <AthleteSelector
-          athletes={availableAthletes}
+          athletes={availableAthletes.map(a => ({ ...a, color: radarData?.colorIndexes.get(a.id) ?? a.color }))}
           athleteToggles={athleteToggles}
           onToggleAthlete={handleToggleAthlete}
           onSelectAll={handleSelectAll}

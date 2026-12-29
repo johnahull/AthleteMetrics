@@ -30,6 +30,7 @@ import type {
 } from '@shared/analytics-types';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { CHART_CONFIG } from '@/constants/chart-config';
+import { getGroupColor } from '@/utils/chart-colors';
 import { safeNumber, convertAthleteMetricValue } from '@shared/utils/number-conversion';
 import { generateDeterministicJitter } from './utils/boxPlotStatistics';
 import { resolveLabelsWithSpatialIndex, type LabelPosition } from '@/utils/spatial-index';
@@ -216,9 +217,10 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
           // Center groups and spread them edge to edge
           const xPos = baseX + (groupIndex - (numGroups - 1) / 2) * groupSpacing;
 
-          // Group colors
-          const groupColors = CHART_CONFIG.COLORS.SERIES;
-          const groupColor = groupColors[groupIndex % groupColors.length];
+          // Same colour as this group has in the group selector
+          const selectedIndex = selectedGroups.findIndex(g => g.name === groupName);
+          const groupColor = selectedGroups[selectedIndex]?.color
+            || getGroupColor(selectedIndex >= 0 ? selectedIndex : groupIndex);
           const groupColorLight = groupColor + '40';
           
           // Calculate percentiles from existing stats
@@ -538,9 +540,8 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
           // Center groups and spread them edge to edge
           const xPos = baseX + (groupIndex - (numGroups - 1) / 2) * groupSpacing;
 
-          // Group colors - use the SERIES array from chart config
-          const groupColors = CHART_CONFIG.COLORS.SERIES;
-          const groupColor = groupColors[groupIndex % groupColors.length];
+          // Same colour as this group has in the group selector
+          const groupColor = group.color || getGroupColor(groupIndex);
           const groupColorLight = groupColor + '40'; // Add transparency
 
           // Box rectangle (Q1 to Q3)
@@ -1496,7 +1497,7 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
         group,
         stats: groupStats,
         count: groupDataCount || groupStats.count || groupStats.groupSize || 0,
-        color: group.color || CHART_CONFIG.COLORS.SERIES[index % CHART_CONFIG.COLORS.SERIES.length]
+        color: group.color || getGroupColor(index)
       };
     }).filter((item): item is NonNullable<typeof item> => item !== null && item.stats !== undefined);
 
