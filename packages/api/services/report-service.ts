@@ -31,6 +31,7 @@ import { nanoid } from 'nanoid';
 import { quantileRank, median, mean, min, max, standardDeviation } from 'simple-statistics';
 import { BaseService } from './base-service';
 import { evaluateTierBenchmark as evaluateTierBenchmarkPure } from './benchmark-tiers';
+import { meetsTarget } from '@shared/benchmark-utils';
 import { getMetricType, getMetricTypes } from '../utils/metric-type';
 import { type MetricExplanation } from '@shared/metric-explanations';
 import { isPeerComparisonExcludedMetric, isRankableMetric } from '@shared/peer-comparison-exclusions';
@@ -1336,7 +1337,7 @@ export class ReportService extends BaseService {
 
       for (const benchmark of allBenchmarks) {
         if (benchmark.metricCode !== metricCode) continue;
-        // Note: we intentionally do NOT filter by benchmarkMatchesAthlete() here.
+        // Note: we intentionally do NOT filter by benchmarkApplies() here.
         // This applies to ALL benchmarks (both tier and single-value).
         // These benchmarks were explicitly selected by the user for this report,
         // so they should always appear regardless of athlete attribute filters
@@ -2017,9 +2018,11 @@ export class ReportService extends BaseService {
             comparisons.push({
               benchmarkName: benchmark.name,
               benchmarkValue: benchmark.value,
-              meetsOrExceeds: metricInfo.lowerIsBetter
-                ? value <= benchmark.value
-                : value >= benchmark.value,
+              meetsOrExceeds: meetsTarget(
+                value,
+                benchmark.value,
+                benchmark.comparisonOperator === 'eq' ? 'eq' : metricInfo.lowerIsBetter ? 'lte' : 'gte'
+              ),
               percentageDiff: benchmark.value !== 0
                 ? ((value - benchmark.value) / benchmark.value) * 100
                 : 0,
@@ -2054,57 +2057,14 @@ export class ReportService extends BaseService {
     return athletes;
   }
 
-  private benchmarkMatchesAthlete(
-    benchmark: any,
-    athlete: any,
-    athleteAge: number | undefined
-  ): boolean {
-    // Check gender filter
-    if (benchmark.gender && benchmark.gender !== athlete.gender) {
-      return false;
-    }
-
-    // Check age filter
-    if (athleteAge !== undefined) {
-      if (benchmark.ageMin && athleteAge < benchmark.ageMin) {
-        return false;
-      }
-      if (benchmark.ageMax && athleteAge > benchmark.ageMax) {
-        return false;
-      }
-    }
-
-    // Check position filter
-    if (
-      benchmark.position &&
-      athlete.positions &&
-      !athlete.positions.includes(benchmark.position)
-    ) {
-      return false;
-    }
-
-    return true;
-  }
-
   private createBenchmarkComparison(
     name: string,
     benchmarkValue: number,
     athleteValue: number,
     comparisonOperator: string
   ): BenchmarkComparison {
-    let meetsTarget = false;
-
-    switch (comparisonOperator) {
-      case 'lte':
-        meetsTarget = athleteValue <= benchmarkValue;
-        break;
-      case 'gte':
-        meetsTarget = athleteValue >= benchmarkValue;
-        break;
-      case 'eq':
-        meetsTarget = Math.abs(athleteValue - benchmarkValue) < 0.01;
-        break;
-    }
+    const op = comparisonOperator;
+    const meets = (op === 'lte' || op === 'gte' || op === 'eq') && meetsTarget(athleteValue, benchmarkValue, op);
 
     const percentageDiff =
       benchmarkValue !== 0
@@ -2115,7 +2075,7 @@ export class ReportService extends BaseService {
       benchmarkName: name,
       benchmarkValue,
       athleteValue,
-      meetsOrExceeds: meetsTarget,
+      meetsOrExceeds: meets,
       percentageDiff,
       comparisonOperator,
     };
