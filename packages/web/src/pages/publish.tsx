@@ -28,6 +28,8 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
+import { useAuth } from "@/lib/auth";
+import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 
 export default function Publish() {
   const labels = useContextualLabels();
@@ -65,8 +67,11 @@ export default function Publish() {
     queryKey: ["/api/teams"],
   }) as { data: any[] };
 
+  const { user, organizationContext, userOrganizations } = useAuth();
+  const organizationId = selectedMeasurementOrg(user, organizationContext, userOrganizations);
+
   const { data: measurements } = useQuery({
-    queryKey: ["/api/measurements", filters],
+    queryKey: ["/api/measurements", filters, organizationId],
     queryFn: async () => {
       // Don't fetch if metric is not selected
       if (!filters.metric) return [];
@@ -116,6 +121,7 @@ export default function Publish() {
       }
 
       if (filters.gender && filters.gender !== "all") params.append('gender', filters.gender);
+      if (organizationId) params.append('organizationId', organizationId);
 
       const response = await fetch(`/api/measurements?${params}`, {
         credentials: 'include',
