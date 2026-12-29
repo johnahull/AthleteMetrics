@@ -18,7 +18,8 @@ import {
 } from '@shared/schema';
 import { omitOrgAiTextUnless } from './ai-style-example';
 import { db } from '../db';
-import { eq, and, asc, ne, sql } from 'drizzle-orm';
+import { eq, and, asc, desc, ne, sql } from 'drizzle-orm';
+import { joinTeam, lockUserForTeams } from '../lib/team-membership';
 
 /** An expected, client-safe failure (not found / access denied); its message may be shown to the caller. */
 export class TeamServiceError extends Error {
@@ -350,19 +351,31 @@ export class TeamService {
         }
       }
 
-      const [updated] = await tx
-        .update(userTeams)
-        .set({
-          leftAt: membershipData.leftAt ?? null,
-          season: membershipData.season,
-          isActive: membershipData.leftAt ? false : true,
-        })
+      // The active row, else the latest stint. Older stints are history and are never touched.
+      const [current] = await tx
+        .select()
+        .from(userTeams)
         .where(and(eq(userTeams.teamId, teamId), eq(userTeams.userId, userId)))
-        .returning();
+        .orderBy(desc(userTeams.isActive), desc(userTeams.joinedAt))
+        .limit(1)
+        .for('update');
 
-      if (!updated) {
+      if (!current) {
         throw new Error('Team membership not found');
       }
+
+      // Only the fields sent. A closed row is never reopened: rejoining goes through addUserToTeam.
+      const changes = {
+        ...(membershipData.season !== undefined && { season: membershipData.season }),
+        ...(membershipData.leftAt && { leftAt: membershipData.leftAt, isActive: false }),
+      };
+      if (Object.keys(changes).length === 0) return current;
+
+      const [updated] = await tx
+        .update(userTeams)
+        .set(changes)
+        .where(eq(userTeams.id, current.id))
+        .returning();
 
       return updated;
     });
@@ -370,8 +383,8 @@ export class TeamService {
 
   /**
    * Add a user to a team
-   * Handles: existing active memberships, reactivation of inactive memberships,
-   * and creating new memberships while preserving historical data
+   * Handles: existing active memberships, and new memberships.
+   * A rejoin adds a row, so earlier stints stay as history
    *
    * Security: When expectedOrganizationId is provided, validates inside transaction
    * to prevent TOCTOU race conditions where user/team could be transferred between
@@ -399,6 +412,9 @@ export class TeamService {
     // Use transaction with row-level locking to prevent race conditions
     return await db.transaction(async (tx) => {
       try {
+        // Before the team and membership locks: see lib/team-membership
+        await lockUserForTeams(tx, userId);
+
         // Defense-in-depth: Validate organization membership INSIDE transaction
         // This prevents TOCTOU vulnerability where user could be transferred
         // between route-level check and service execution
@@ -443,63 +459,8 @@ export class TeamService {
           }
         }
 
-        // Check if user has an active membership in this team (with row-level lock)
-        const existingActiveAssignment = await tx
-          .select()
-          .from(userTeams)
-          .where(
-            and(
-              eq(userTeams.userId, userId),
-              eq(userTeams.teamId, teamId),
-              eq(userTeams.isActive, true)
-            )
-          )
-          .for('update'); // Row-level lock prevents concurrent modifications
-
-        if (existingActiveAssignment.length > 0) {
-          // User already has active assignment to team
-          return existingActiveAssignment[0];
-        }
-
-        // Check if user has an inactive membership that can be reactivated
-        const existingInactiveAssignment = await tx
-          .select()
-          .from(userTeams)
-          .where(
-            and(
-              eq(userTeams.userId, userId),
-              eq(userTeams.teamId, teamId),
-              eq(userTeams.isActive, false)
-            )
-          );
-
-        if (existingInactiveAssignment.length > 0) {
-          // Reactivate the membership
-          const [reactivated] = await tx
-            .update(userTeams)
-            .set({
-              isActive: true,
-              leftAt: null,
-              joinedAt: new Date(), // Update join date for new active period
-            })
-            .where(eq(userTeams.id, existingInactiveAssignment[0].id))
-            .returning();
-
-          // Reactivated inactive team membership
-          return reactivated;
-        }
-
-        // No existing membership - create new one
-        const [newAssignment] = await tx
-          .insert(userTeams)
-          .values({
-            userId,
-            teamId,
-            isActive: true,
-          })
-          .returning();
-
-        return newAssignment;
+        // A rejoin adds a row; the closed one stays as history
+        return await joinTeam(tx, userId, teamId);
       } catch (error) {
         console.error('Error adding user to team:', error);
         throw error;
