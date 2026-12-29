@@ -3,10 +3,11 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Publish from '../publish';
 
+const auth = vi.hoisted(() => ({ organizationContext: 'org-1' as string | null }));
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     user: { id: 'u', username: 'u', isSiteAdmin: true },
-    organizationContext: 'org-1',
+    organizationContext: auth.organizationContext,
     userOrganizations: [],
     isAuthenticated: true,
   }),
@@ -71,6 +72,7 @@ function renderPage() {
     const { pathname, searchParams } = new URL(url, 'http://x');
     if (pathname === '/api/teams') {
       teamRequests.push(searchParams);
+      if (failing === 'teams') return { ok: false, json: async () => ({}) };
       return { ok: true, json: async () => [{ id: 't1', name: 'Varsity' }] };
     }
     if (pathname !== '/api/measurements') return { ok: true, json: async () => [] };
@@ -113,6 +115,7 @@ describe('Publish page multi-metric grid', () => {
     failing = '';
     requests = [];
     teamRequests = [];
+    auth.organizationContext = 'org-1';
     autoTable.mockClear();
     pdfText.mockClear();
     pdfSave.mockClear();
@@ -249,6 +252,21 @@ describe('Publish page multi-metric grid', () => {
   it('loads the teams of the selected organization', async () => {
     renderPage();
     await waitFor(() => expect(teamRequests[0]?.get('organizationId')).toBe('org-1'));
+  });
+
+  it('says so when the teams cannot be loaded', async () => {
+    failing = 'teams';
+    renderPage();
+    expect(await screen.findByText('Could not load teams')).toBeInTheDocument();
+  });
+
+  // The server refuses a team list without an organization for a site admin
+  it('does not ask for teams when a site admin has no organization selected', async () => {
+    auth.organizationContext = null;
+    renderPage();
+    await pick('select-metric', '30-Yard Dash');
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(teamRequests).toHaveLength(0);
   });
 
   it('keeps three decimals for times under a second', async () => {

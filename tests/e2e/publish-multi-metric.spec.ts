@@ -5,7 +5,7 @@ const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://l
 
 /**
  * Publish Results with several metrics from one session: one row per athlete, best value per metric.
- * Signs in as a site admin, creates its own organization and athletes, and filters to a date no other data uses.
+ * Signs in as a site admin, creates its own athletes, and filters to a date no other data uses.
  */
 test.describe('Publish Page - multi-metric grid', () => {
   test('shows the best value of each metric and exports a PDF', async ({ page }) => {
@@ -19,7 +19,9 @@ test.describe('Publish Page - multi-metric grid', () => {
       return response.json();
     };
 
-    const org = await post('/api/organizations', { name: `Grid ${stamp}` });
+    // Reuse an organization: the whole suite shares a small limit on creating them
+    const orgs = await (await page.request.get(`${BASE_URL}/api/organizations`)).json();
+    const org = orgs[0] ?? (await post('/api/organizations', { name: `Grid ${stamp}` }));
     const athlete = async (firstName: string) =>
       post('/api/athletes', { firstName, lastName: `Grid${stamp}`, birthDate: '1960-05-01', organizationId: org.id });
     const alice = await athlete('Alice');

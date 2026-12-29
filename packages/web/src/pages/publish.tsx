@@ -91,13 +91,16 @@ export default function Publish() {
     () => (localStorage.getItem('distributionMode') as DistributionMode) || 'quartiles'
   );
 
-  const { data: teams = [] } = useQuery<any[]>({
+  const { data: teams = [], isError: teamsFailed } = useQuery<any[]>({
     queryKey: ["/api/teams", organizationId],
+    // A site admin must name an organization to list teams
+    enabled: !!organizationId || !user?.isSiteAdmin,
     queryFn: async () => {
       const response = await fetch(organizationId ? `/api/teams?organizationId=${organizationId}` : "/api/teams", {
         credentials: 'include',
       });
-      return response.ok ? response.json() : [];
+      if (!response.ok) throw new Error('Could not load teams');
+      return response.json();
     },
   });
 
@@ -649,6 +652,7 @@ export default function Publish() {
                   ))}
                 </SelectContent>
               </Select>
+              {teamsFailed && <p role="alert" className="mt-1 text-xs text-red-600">Could not load teams</p>}
             </div>
 
             {/* Birth Year From */}
