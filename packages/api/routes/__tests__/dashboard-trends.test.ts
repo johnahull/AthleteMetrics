@@ -18,8 +18,11 @@ import request from "supertest";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "../../storage";
+import { MeasurementService } from "../../services/measurement-service";
 import { registerDashboardTrendsRoutes } from "../dashboard-trends";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
+
+const measurementService = new MeasurementService();
 
 // These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
 vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
@@ -185,55 +188,55 @@ describe("GET /api/dashboard/trends", () => {
 
     // Create 10 measurements in prior period for 2 athletes
     for (let i = 0; i < 5; i++) {
-      await storage.createMeasurement({
+      await measurementService.createMeasurement({
         userId: testAthlete1Id,
         date: new Date(priorPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "FLY10_TIME",
         value: 1.25 + i * 0.01,
         teamId: testTeamId1,
         organizationId: testOrgId1,
-      }, testCoachId);
+      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
 
-      await storage.createMeasurement({
+      await measurementService.createMeasurement({
         userId: testAthlete2Id,
         date: new Date(priorPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "VERTICAL_JUMP",
         value: 24.5 + i * 0.1,
         teamId: testTeamId1,
         organizationId: testOrgId1,
-      }, testCoachId);
+      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
     }
 
     // Current period: last 30 days (3 athletes, 15 measurements)
     const currentPeriodStart = now - (15 * 86400000); // 15 days ago
 
     for (let i = 0; i < 5; i++) {
-      await storage.createMeasurement({
+      await measurementService.createMeasurement({
         userId: testAthlete1Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "FLY10_TIME",
         value: 1.20 + i * 0.01,
         teamId: testTeamId1,
         organizationId: testOrgId1,
-      }, testCoachId);
+      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
 
-      await storage.createMeasurement({
+      await measurementService.createMeasurement({
         userId: testAthlete2Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "VERTICAL_JUMP",
         value: 25.0 + i * 0.1,
         teamId: testTeamId1,
         organizationId: testOrgId1,
-      }, testCoachId);
+      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
 
-      await storage.createMeasurement({
+      await measurementService.createMeasurement({
         userId: testAthlete3Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "DASH_40YD",
         value: 4.8 + i * 0.01,
         teamId: testTeamId1,
         organizationId: testOrgId1,
-      }, testCoachId);
+      }, testCoachId, 'coach', undefined, { suppressSideEffects: true });
     }
   });
 

@@ -28,8 +28,7 @@ import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { and, eq, inArray } from "drizzle-orm";
 import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, type SiteMetric, type User } from "@shared/schema";
-import { DerivedMetricCalculator } from "../services/derived-metric-calculator";
-import { assertCanEnterMetric, MovementQualityPermissionError } from "../services/measurement-service";
+import { assertCanEnterMetric, MeasurementService, MovementQualityPermissionError } from "../services/measurement-service";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { db } from "../db";
 
@@ -275,6 +274,8 @@ const imageUpload = multer({
   }
 });
 
+const measurementService = new MeasurementService();
+
 const OCR_505_NEUTRAL_METRIC = 'AGILITY_505_UNRESOLVED';
 
 export function registerImportExportRoutes(app: Express) {
@@ -395,7 +396,6 @@ export function registerImportExportRoutes(app: Express) {
             .filter((m): m is string => typeof m === 'string' && m !== '')
         ),
       ]);
-      const photoSubmitter = (await storage.getActiveUserById(currentUser.id)) ?? null;
 
       // Convert extracted data to the same format as CSV import
       const processedData: any[] = [];
@@ -520,29 +520,17 @@ export function registerImportExportRoutes(app: Express) {
           };
 
           // Create the measurement
-          const measurement = await storage.createMeasurement(measurementData, currentUser.id, undefined, {
-            submitterRole: photoRole,
+          const measurement = await measurementService.createMeasurement(measurementData, currentUser.id, photoRole, undefined, {
+            imported: true,
             authorizedOrganizationId: photoOrganizationId,
             metricConfig: photoMetricConfigs.get(extracted.metric as string),
-            submitter: photoSubmitter,
+            suppressSideEffects: true,
           });
 
           // The athlete auto-created for this row now has its measurement: keep it and report it
           if (rowAutoCreated) {
             createdAthletes.push(rowAutoCreated);
             rowAutoCreated = null;
-          }
-
-          // DERIVED METRICS: Trigger automatic calculation of derived metrics
-          try {
-            const calculator = new DerivedMetricCalculator(db);
-            await calculator.processNewMeasurement(measurement, {
-              event: 'bulk_import',
-              userId: currentUser.id,
-              sourceMeasurementId: measurement.id,
-            });
-          } catch (derivedError) {
-            console.warn(`[OCR IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
           }
 
           // PROFILE SYNC: Update user profile weight/height when physical metrics are imported
@@ -1246,12 +1234,11 @@ export function registerImportExportRoutes(app: Express) {
         }
 
         // Looked up once per import instead of once per row (issue #527): the site_metrics rows of every distinct
-        // metric in the file (one query), the submitting user, and the caller's primary organization (the
+        // metric in the file (one query), and the caller's primary organization (the
         // fallback for a row whose team name matches none of their teams).
         const importMetricConfigs = await storage.getMetricWriteConfigs([
           ...new Set(csvData.map((r: any) => r?.metric).filter((m: unknown): m is string => typeof m === 'string' && m !== '')),
         ]);
-        const importSubmitter = (await storage.getActiveUserById(measurementImportUser.id)) ?? null;
         let primaryOrganizationLookup: Promise<string | undefined> | undefined;
         const primaryOrganizationId = () =>
           (primaryOrganizationLookup ??= storage
@@ -1482,18 +1469,18 @@ export function registerImportExportRoutes(app: Express) {
               age: age && !isNaN(parseInt(age)) ? parseInt(age) : undefined,
               metric,
               value: csvValue,
-              units: units || getDefaultUnit(metric, validationContext.metrics),
               flyInDistance: parseFlyInInput(metric, flyInDistance),
               notes: notes || undefined,
               teamId: teamId || undefined, // Pass teamId from CSV teamName lookup
               isVerified: "false"
             };
 
-            const measurement = await storage.createMeasurement(measurementData, req.session.user!.id, undefined, {
-              submitterRole: rowRole,
+            const measurement = await measurementService.createMeasurement(measurementData, req.session.user!.id, rowRole, undefined, {
+              imported: true,
               authorizedOrganizationId: organizationId,
+              units: units || getDefaultUnit(metric, validationContext.metrics),
               metricConfig: importMetricConfigs.get(metric),
-              submitter: importSubmitter,
+              suppressSideEffects: true,
             });
 
             // The athlete auto-created for this row now has its measurement: keep it and report it
@@ -1501,20 +1488,6 @@ export function registerImportExportRoutes(app: Express) {
               createdAthletes.push({ id: rowAutoCreated.id, name: rowAutoCreated.name });
               warnings.push(`Row ${rowNum}: Created new athlete ${rowAutoCreated.name}`);
               rowAutoCreated = null;
-            }
-
-            // DERIVED METRICS: Trigger automatic calculation of derived metrics
-            // This ensures metrics like BLOCK_REACH (=BLOCK_JUMP + STANDING_REACH) get calculated on import
-            try {
-              const calculator = new DerivedMetricCalculator(db);
-              await calculator.processNewMeasurement(measurement, {
-                event: 'bulk_import',
-                userId: req.session.user!.id,
-                sourceMeasurementId: measurement.id,
-              });
-            } catch (derivedError) {
-              // Log but don't fail the import if derived metric calculation fails
-              console.warn(`[CSV IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
             }
 
             // PROFILE SYNC: Update user profile weight/height when physical metrics are imported

@@ -568,6 +568,9 @@ A staff-entered row that no single team decides (no team, or several) still gets
 `authorizedOrganizationId` (batch, CSV and photo import do), used only when the athlete belongs to it; for a site admin's
 entry, the athlete's only organization by the measurement date. The submitter's own rows get no such fallback. Older rows:
 `scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
+`MeasurementService.createMeasurement` is the only writer of entered measurements (there is no storage writer). CSV and photo
+rows pass `imported: true` (what differs is documented on `MeasurementWriteOptions`) with `suppressSideEffects: true`.
+Tests: `tests/integration/import-stored-rows.test.ts`.
 
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.
 

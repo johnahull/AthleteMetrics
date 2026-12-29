@@ -124,7 +124,9 @@ describe('rows stored by the CSV and photo imports', () => {
     vi.mocked(notifyNewMeasurement).mockClear();
     lastName = `ath${crypto.randomBytes(4).toString('hex')}`;
     athleteId = await makeUser(lastName);
-    await db.insert(userOrganizations).values({ userId: athleteId, organizationId: orgId, role: 'athlete' });
+    await db.insert(userOrganizations).values({
+      userId: athleteId, organizationId: orgId, role: 'athlete', createdAt: new Date('2020-01-01'),
+    });
   });
 
   afterAll(async () => {

@@ -16,8 +16,11 @@ process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User, Team } from '@shared/schema';
+
+const measurementService = new MeasurementService();
 
 describe.skip('Organization Deletion and Deactivation', () => {
   let testOrg: Organization;
@@ -533,12 +536,12 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await storage.addUserToOrganization(user.id, org.id, 'athlete');
 
       // Create measurement for user
-      const measurement = await storage.createMeasurement({
+      const measurement = await measurementService.createMeasurement({
         userId: user.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',
         value: 30,
-      }, user.id);
+      }, user.id, 'athlete', undefined, { suppressSideEffects: true });
 
       // Try to delete organization
       await expect(async () => {
@@ -698,12 +701,12 @@ describe.skip('Organization Deletion and Deactivation', () => {
         level: 'Club',
       });
 
-      const measurement = await storage.createMeasurement({
+      const measurement = await measurementService.createMeasurement({
         userId: user1.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',
         value: 30,
-      }, user1.id);
+      }, user1.id, 'athlete', undefined, { suppressSideEffects: true });
 
       // Get dependency counts
       const counts = await organizationService.getOrganizationDependencyCounts(

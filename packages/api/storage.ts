@@ -40,9 +40,7 @@ import { endFutureBookings, lockUsersAndMemberships } from "./services/session-b
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
-import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
-import { isMovementQualityMetric } from "@shared/peer-comparison-exclusions";
-import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
+import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
@@ -52,7 +50,7 @@ import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
 import { isPlaceholderEmail } from "@shared/email-utils";
 import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
-import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
+import { recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
@@ -72,37 +70,8 @@ function whereUserNotDeleted(): SQL {
   return sql`${users.deletedAt} IS NULL`;
 }
 
-/** InsertMeasurement omits `units`; import callers may supply it to override the metric's configured unit. */
 /** What the unauthenticated public directory may show about an organization (the join-organization page's fields). */
 export type PublicOrganization = Pick<Organization, 'id' | 'name' | 'description' | 'location' | 'orgType'> & { memberCount: number };
-
-export type CreateMeasurementInput = InsertMeasurement & { units?: string | null };
-
-/** Optional behavior of storage.createMeasurement (the storage-based import paths). */
-export interface CreateMeasurementOptions {
-  /**
-   * The submitter's role in the organization the caller authorized the import against (an import route has
-   * already checked it). When given it decides auto-verification instead of a lookup on the row's organization.
-   */
-  submitterRole?: string;
-  /**
-   * The organization the caller authorized this import against (their role there is `submitterRole`). The
-   * athlete's team is then taken only from that organization, like event writes, so a row can never be
-   * attributed to (and auto-verified in) another organization where the caller has no such role: an athlete
-   * who belongs to the authorized organization but whose only team is in another one gets no team context.
-   * When no team gives the row an organization (no team, or several), it belongs to this one if the athlete is a
-   * member of it.
-   */
-  authorizedOrganizationId?: string;
-  /**
-   * The site_metrics row of measurement.metric, fetched ONCE by a bulk import (getMetricWriteConfigs) instead of
-   * once per row (issue #527). null means "looked up, no such metric"; undefined means "not prefetched", and the
-   * row is looked up here as before.
-   */
-  metricConfig?: MetricWriteConfig | null;
-  /** The submitting user, fetched once by a bulk import (null: looked up, not found); undefined: look it up here. */
-  submitter?: User | null;
-}
 
 /** The part of a site_metrics row that a measurement write needs (validation range, precision, unit, derived flag). */
 export type MetricWriteConfig = Pick<
@@ -369,10 +338,7 @@ export interface IStorage {
     verifiedBy?: User;
   })[]>;
   getMeasurement(id: string): Promise<Measurement | undefined>;
-  createMeasurement(measurement: CreateMeasurementInput, submittedBy: string, eventContext?: { eventId: string; eventNameSnapshot: string; eventDateSnapshot: string; organizationId?: string | null; }, options?: CreateMeasurementOptions): Promise<Measurement>;
-  getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null>;
   getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>>;
-  getActiveUserById(id: string): Promise<User | undefined>;
   updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement>;
   deleteMeasurement(id: string): Promise<void>;
   verifyMeasurement(id: string, verifiedBy: string): Promise<Measurement>;
@@ -4350,45 +4316,11 @@ export class DatabaseStorage implements IStorage {
     return measurement || undefined;
   }
 
-  async getAthleteActiveTeamsAtDate(userId: string, measurementDate: Date): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    season: string | null;
-    organizationId: string;
-    organizationName: string;
-  }>> {
-    const activeTeams = await db.select({
-      teamId: teams.id,
-      teamName: teams.name,
-      season: teams.season,
-      organizationId: teams.organizationId,
-      organizationName: organizations.name,
-    })
-    .from(userTeams)
-    .innerJoin(teams, eq(userTeams.teamId, teams.id))
-    .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-    .where(and(
-      eq(userTeams.userId, userId),
-      or(
-        isNull(userTeams.leftAt),
-        gte(userTeams.leftAt, measurementDate)
-      ),
-      eq(userTeams.isActive, true),
-      eq(teams.isArchived, false) // Only include non-archived teams
-    ));
-
-    return activeTeams;
-  }
-
-  /** The site_metrics columns a measurement write needs, for one metric code (null: no such metric). */
-  async getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null> {
-    return (await this.getMetricWriteConfigs([code])).get(code) ?? null;
-  }
-
   /**
-   * The same for many codes in ONE query (a bulk import calls this once, not once per row).
+   * The site_metrics columns a measurement write needs, for many codes in ONE query (a bulk import calls this once,
+   * not once per row).
    * The map has an entry for EVERY requested code: the config, or null when no such metric exists. So
-   * `map.get(code) === undefined` can only mean "this code was never requested", and createMeasurement then
+   * `map.get(code) === undefined` can only mean "this code was never requested", and MeasurementService then
    * looks the metric up itself; a caller must pass `map.get(code)` as is, never turn undefined into null.
    */
   async getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>> {
@@ -4409,180 +4341,6 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(siteMetrics.code, unique));
     for (const { code, ...config } of rows) found.set(code, config);
     return found;
-  }
-
-  /** A user that exists and is not soft-deleted (the submitter of a measurement). */
-  async getActiveUserById(id: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt)));
-    return user;
-  }
-
-  async createMeasurement(
-    measurement: CreateMeasurementInput,
-    submittedBy: string,
-    eventContext?: {
-      eventId: string;
-      eventNameSnapshot: string;
-      eventDateSnapshot: string;  // String in 'YYYY-MM-DD' format for Drizzle's date() type
-      // The event's organization: an event measurement always belongs to it, and
-      // team context is only taken from the athlete's teams in that organization.
-      organizationId?: string | null;
-    },
-    options: CreateMeasurementOptions = {}
-  ): Promise<Measurement> {
-    // Trust boundary: this method validates values only and performs NO role
-    // check. Callers must enforce who may enter a metric (Movement Quality is
-    // coach/admin-only) before calling: today the only callers are the CSV/OCR
-    // import routes, which call assertCanEnterMetric per row (other
-    // writes go through MeasurementService, which enforces it itself).
-    //
-    // Value validation (CSV/OCR imports and other callers write through here
-    // without the service), same rule as MeasurementService: positive, or the
-    // configured range for MQ scores. Paired-input metrics validate their own inputs.
-    // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
-    const metricConfig = options.metricConfig !== undefined
-      ? options.metricConfig
-      : await this.getMetricWriteConfig(measurement.metric);
-    // MQ totals (MQI_TOTAL, MQ_TRANSITION_TOTAL) are only ever calculated from
-    // the base scores; a manual entry would shadow the calculated total.
-    if (metricConfig?.isDerived && isMovementQualityMetric(measurement.metric)) {
-      throw new MeasurementValueValidationError(
-        `${measurement.metric} is calculated automatically and cannot be entered manually`
-      );
-    }
-    if (!Number.isFinite(Number(measurement.value))) {
-      throw new MeasurementValueValidationError('Value must be a finite number');
-    }
-    if (!metricConfig?.auxiliaryInputConfig) {
-      const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
-      if (valueError) throw new MeasurementValueValidationError(valueError);
-    }
-
-    assertFlyInDistanceMatches(measurement.metric, measurement.flyInDistance);
-
-    // Calculate age and units based on metric
-    const user = await this.getUser(measurement.userId);
-    if (!user) throw new Error("User not found");
-
-    const measurementDate = new Date(measurement.date);
-    const age = measurementAge(user.birthDate, measurement.date);
-
-    // Units: caller-supplied (non-empty) > site_metrics.unit (non-empty) > legacy hard-coded mapping.
-    // Exception: an MQ score always takes its configured unit ('score'); import
-    // callers fill a missing unit with a non-MQ default (e.g. 's' on review approval).
-    const callerUnits = measurement.units?.trim() ? measurement.units : "";
-    const configuredUnit = metricConfig?.unit || "";
-    const units =
-      (isMovementQualityMetric(measurement.metric) && configuredUnit) ||
-      callerUnits ||
-      configuredUnit ||
-      (measurement.metric === "FLY10_TIME" || measurement.metric === "T_TEST" || measurement.metric === "DASH_40YD" ? "s" :
-       measurement.metric === "RSI" ? "ratio" : "in");
-
-    // Auto-populate team context if not explicitly provided
-    let teamId = measurement.teamId;
-    let season = measurement.season;
-    let teamContextAuto = true;
-    let teamNameSnapshot: string | null = null;
-    let organizationId: string | null = null;
-    const eventOrganizationId = eventContext?.organizationId ?? null;
-
-    if (!teamId || teamId.trim() === "") {
-      // Get athlete's active teams at measurement date (only the event's org for event writes)
-      const activeTeams = (await this.getAthleteActiveTeamsAtDate(measurement.userId, measurementDate))
-        .filter(t => !eventOrganizationId || t.organizationId === eventOrganizationId)
-        .filter(t => !options.authorizedOrganizationId || t.organizationId === options.authorizedOrganizationId);
-
-      if (activeTeams.length === 1) {
-        // Single team - auto-assign
-        teamId = activeTeams[0].teamId;
-        season = activeTeams[0].season || undefined;
-        teamContextAuto = true;
-
-        // Fetch team details for snapshot
-        const team = await this.getTeam(teamId);
-        if (team) {
-          teamNameSnapshot = team.name;
-          organizationId = team.organizationId;
-        }
-
-        console.log(`Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})`);
-      } else if (activeTeams.length > 1) {
-        // Multiple teams - cannot auto-assign, will need manual selection
-        console.log(`Athlete is on ${activeTeams.length} teams - team context not auto-assigned`);
-        teamContextAuto = false;
-      } else {
-        // No active teams - measurement without team context
-        console.log('Athlete has no active teams - measurement created without team context');
-        teamContextAuto = false;
-      }
-    } else {
-      // Team was explicitly provided - fetch team details for snapshot
-      teamContextAuto = false;
-      const team = await this.getTeam(teamId);
-      if (team) {
-        teamNameSnapshot = team.name;
-        organizationId = team.organizationId;
-      }
-      if (options.authorizedOrganizationId && organizationId && organizationId !== options.authorizedOrganizationId) {
-        throw new Error('The team belongs to a different organization than the one this import is authorized for');
-      }
-    }
-
-    // The submitter's own row stays personal
-    if (!eventOrganizationId && !organizationId && options.authorizedOrganizationId && measurement.userId !== submittedBy) {
-      const memberships = await this.getUserOrganizations(measurement.userId);
-      if (memberships.some(m => m.organizationId === options.authorizedOrganizationId)) {
-        organizationId = options.authorizedOrganizationId;
-      }
-    }
-
-    // Get submitter info to determine if auto-verify
-    const submitter = options.submitter !== undefined
-      ? options.submitter ?? undefined
-      : await this.getActiveUserById(submittedBy);
-
-    // Auto-verify (issue #514). Being a coach in some OTHER organization must not verify a row: a user who
-    // coaches in one organization and is only an athlete in another would otherwise get verified rows in both.
-    const rowOrganizationId = eventOrganizationId || organizationId || null;
-    let isCoach = submitter?.isSiteAdmin === true;
-    if (!isCoach && options.submitterRole !== undefined) {
-      // The caller (an import route) already established the submitter's role in the organization it matched
-      // the athlete in. The row's own organization can still be null (an athlete on no team), so that role,
-      // not a lookup on the row, decides.
-      isCoach = ['site_admin', 'coach', 'org_admin'].includes(options.submitterRole);
-    } else if (!isCoach && submitter && rowOrganizationId) {
-      // Otherwise: coach / org_admin in the organization the row belongs to. A row with no organization has no
-      // role to check, so only a site admin verifies it.
-      const submitterRoles = await this.getUserRoles(submitter.id, rowOrganizationId);
-      isCoach = submitterRoles.includes("coach") || submitterRoles.includes("org_admin");
-    }
-
-    const [newMeasurement] = await db.insert(measurements).values({
-      userId: measurement.userId,
-      submittedBy: submittedBy,
-      date: measurement.date,
-      metric: measurement.metric,
-      value: measurement.value.toString(),
-      notes: measurement.notes,
-      mediaUrl: measurement.mediaUrl ?? null,
-      flyInDistance: measurement.flyInDistance?.toString(),
-      age,
-      units,
-      isVerified: isCoach ? true : false,
-      verifiedBy: isCoach ? submittedBy : undefined,
-      teamId: teamId || null,
-      teamNameSnapshot: teamNameSnapshot || null,
-      organizationId: rowOrganizationId,
-      season: season || null,
-      teamContextAuto: teamContextAuto,
-      // Event context (for measurements taken at events), passed by EventMeasurementsService
-      eventId: eventContext?.eventId ?? null,
-      eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
-      eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,
-    }).returning();
-
-    return newMeasurement;
   }
 
   async updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement> {
