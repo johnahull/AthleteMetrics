@@ -23,6 +23,7 @@ import {
   hasValidStatusConfig,
   getStatusConfig,
 } from "../lib/wellness-type-guards";
+import { scoreTeam } from "../lib/wellness-team-score";
 import {
   requireAuth,
   requireOrganizationAccess,
@@ -1897,68 +1898,6 @@ export function registerWellnessRoutes(app: Express) {
           const yellowCount = athleteStatuses.filter(a => a.status === 'yellow').length;
           const greenCount = athleteStatuses.filter(a => a.status === 'green').length;
 
-          // Calculate team status based on average of athlete scores
-          let teamStatus: 'red' | 'yellow' | 'green' = 'green';
-          let teamAverageScore: number | null = null;
-          let scaleMax = 10; // Default scale max
-
-          const athleteScores = athleteStatuses
-            .map(a => a.score)
-            .filter((s): s is number => s !== null);
-
-          if (athleteScores.length > 0) {
-            teamAverageScore = athleteScores.reduce((sum, score) => sum + score, 0) / athleteScores.length;
-
-            // Get first template's status config to determine team status
-            const firstTemplate = templateMap.values().next().value;
-            const validatedFirstTemplate = firstTemplate ? validateTemplate(firstTemplate) : null;
-            if (validatedFirstTemplate && hasValidStatusConfig(validatedFirstTemplate)) {
-              const config = getStatusConfig(validatedFirstTemplate);
-
-              if (config) {
-                // Extract scaleMax from template's scale questions
-                const scaleQuestions = validatedFirstTemplate.config.questions.filter(q => q.type === 'scale');
-                if (scaleQuestions.length > 0) {
-                  const firstScale = scaleQuestions[0];
-                  if ('scaleMax' in firstScale) {
-                    const calculationMethod = config.calculationMethod || 'average';
-                    if (calculationMethod === 'sum') {
-                      // For sum method, max is scaleMax * number of questions
-                      scaleMax = firstScale.scaleMax * scaleQuestions.length;
-                    } else {
-                      // For average method, use single question's scaleMax
-                      scaleMax = firstScale.scaleMax;
-                    }
-                  }
-                }
-              }
-
-              if (config) {
-                const scaleOrientation = config.scaleOrientation;
-
-                if (scaleOrientation === 'higher_is_better') {
-                  // Higher scores are better
-                  if (teamAverageScore <= config.redThreshold) {
-                    teamStatus = 'red';
-                  } else if (teamAverageScore <= config.yellowThreshold) {
-                    teamStatus = 'yellow';
-                  } else {
-                    teamStatus = 'green';
-                  }
-                } else {
-                  // Lower scores are better
-                  if (teamAverageScore >= config.redThreshold) {
-                    teamStatus = 'red';
-                  } else if (teamAverageScore >= config.yellowThreshold) {
-                    teamStatus = 'yellow';
-                  } else {
-                    teamStatus = 'green';
-                  }
-                }
-              }
-            }
-          }
-
           // Calculate completion rate
           const completionRate = athleteIds.length > 0
             ? Math.round((athleteStatuses.length / athleteIds.length) * 100)
@@ -1967,41 +1906,27 @@ export function registerWellnessRoutes(app: Express) {
           // Get common injuries
           const commonInjuries = getCommonInjuries(athleteStatuses);
 
-          // Calculate trend (compare to previous day) - using batched data
+          // Team status, average and trend (compared to previous day) - using batched data
           const teamPreviousResponses = previousDateResponses.filter(r => athleteIds.includes(r.userId));
 
-          const currentScores = athleteStatuses
-            .map(a => a.score)
-            .filter((s): s is number => s !== null);
+          const currentEntries = athleteStatuses.flatMap(({ id, score }) => {
+            const response = teamResponses.find(r => r.userId === id)!;
+            return score === null ? [] : [{ score, template: validateTemplate(templateMap.get(response.templateId))! }];
+          });
 
-          const previousScores = teamPreviousResponses.map(r => {
+          const previousEntries = teamPreviousResponses.flatMap(r => {
             const template = templateMap.get(r.templateId);
-            if (!template) return null;
+            if (!template) return [];
 
             // Validate template using type guard (replaces unsafe any cast)
             const validatedTemplate = validateTemplate(template);
-            if (!validatedTemplate) {
-              return null;
-            }
+            if (!validatedTemplate) return [];
 
-            const typedResponse = r as WellnessResponse;
-            const status = calculateAthleteStatus(typedResponse, validatedTemplate);
-            return status.score;
-          }).filter((s): s is number => s !== null);
+            const { score } = calculateAthleteStatus(r as WellnessResponse, validatedTemplate);
+            return score === null ? [] : [{ score, template: validatedTemplate }];
+          });
 
-          let trend = calculateTrend(currentScores, previousScores);
-
-          // 'up' means improving, so a rising score on a lower_is_better scale is 'down'
-          const trendTemplate = templateMap.get(teamResponses[0]?.templateId);
-          const validatedTrendTemplate = trendTemplate ? validateTemplate(trendTemplate) : null;
-          if (
-            validatedTrendTemplate &&
-            hasValidStatusConfig(validatedTrendTemplate) &&
-            getStatusConfig(validatedTrendTemplate)?.scaleOrientation === 'lower_is_better'
-          ) {
-            if (trend === 'up') trend = 'down';
-            else if (trend === 'down') trend = 'up';
-          }
+          const { teamStatus, teamAverageScore, scaleMax, trend } = scoreTeam(currentEntries, previousEntries);
 
           // Calculate template aggregates (per-template wellness averages)
           // Group current responses by templateId

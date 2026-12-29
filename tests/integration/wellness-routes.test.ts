@@ -35,7 +35,7 @@ import {
   wellnessResponses,
   siteSettings
 } from '@shared/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import crypto from 'crypto';
 import type { WellnessTemplateConfig } from '@shared/wellness-types';
 import { emailService } from '../../packages/api/services/email-service';
@@ -960,6 +960,64 @@ describe('Standing (anytime) Wellness Requests', () => {
     } finally {
       await db.delete(wellnessResponses).where(eq(wellnessResponses.templateId, template.id));
       await purgeTestRows({ teamIds: [team.id] });
+    }
+  });
+
+  it('GET .../wellness/dashboard - a team is scored with the templates its own athletes answered', async () => {
+    const createTemplate = async (name: string, statusConfig: any) => {
+      const template = await storage.createWellnessTemplate({
+        organizationId: testOrg.id,
+        name,
+        config: {
+          questions: [{ id: 'q', type: 'scale', label: name, scaleMin: 1, scaleMax: 10, required: true }],
+          statusConfig: { injuryQuestionIds: [], ...statusConfig },
+        },
+        createdBy: testUser.id,
+      });
+      createdTemplateIds.push(template.id);
+      return template;
+    };
+    const energy = await createTemplate('Energy', { scaleOrientation: 'higher_is_better', redThreshold: 3, yellowThreshold: 7 });
+    const fatigue = await createTemplate('Fatigue', { scaleOrientation: 'lower_is_better', redThreshold: 8, yellowThreshold: 5 });
+    const stamp = Date.now();
+    const other = await storage.createUser({ username: `mixed-${stamp}`, password: 'TestPassword123!', firstName: 'Mixed', lastName: 'Athlete', emails: [`mixed-${stamp}@example.com`] } as any);
+    const [energyTeam, fatigueTeam, mixedTeam] = await db.insert(teams)
+      .values(['Energy', 'Fatigue', 'Mixed'].map(name => ({ organizationId: testOrg.id, name: `${name} Team ${stamp}` })))
+      .returning();
+    await storage.addUserToOrganization(other.id, testOrg.id, 'athlete');
+    await storage.addUserToTeam(testAthlete.id, energyTeam.id);
+    await storage.addUserToTeam(other.id, fatigueTeam.id);
+    await storage.addUserToTeam(testAthlete.id, mixedTeam.id);
+    await storage.addUserToTeam(other.id, mixedTeam.id);
+    const row = (athlete: any, templateId: string, day: number, value: number) => ({
+      organizationId: testOrg.id,
+      templateId,
+      userId: athlete.id,
+      userFullName: athlete.fullName,
+      submittedAt: new Date(),
+      date: utcDay(day),
+      responses: { q: { value, label: 'Q' } },
+    });
+
+    try {
+      // Both athletes go from the worst answer to the best one
+      await db.insert(wellnessResponses).values([
+        row(testAthlete, energy.id, -1, 1), row(testAthlete, energy.id, 0, 10),
+        row(other, fatigue.id, -1, 10), row(other, fatigue.id, 0, 1),
+      ]);
+
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/dashboard?teamIds=${energyTeam.id},${fatigueTeam.id},${mixedTeam.id}&date=${utcDay(0)}`)
+        .set('Cookie', coachCookie);
+
+      expect(res.status).toBe(200);
+      const byTeam = Object.fromEntries(res.body.map((t: any) => [t.teamId, t]));
+      expect(byTeam[energyTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 10, scaleMax: 10, trend: 'up' });
+      expect(byTeam[fatigueTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 1, scaleMax: 10, trend: 'up' });
+      expect(byTeam[mixedTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 10, scaleMax: 10, trend: 'up' });
+    } finally {
+      await db.delete(wellnessResponses).where(inArray(wellnessResponses.templateId, [energy.id, fatigue.id]));
+      await purgeTestRows({ userIds: [other.id], teamIds: [energyTeam.id, fatigueTeam.id, mixedTeam.id] });
     }
   });
 
