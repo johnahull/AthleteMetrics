@@ -35,6 +35,8 @@ vi.mock('@/hooks/use-metric-labels', () => ({ useMetricLabels: () => {
   } }));
 vi.mock('@/hooks/useContextualLabels', () => ({ useContextualLabels: () => ({ athlete: 'Athlete', athletes: 'Athletes' }) }));
 vi.mock('@/hooks/use-teams', () => ({ useTeams: () => ({ data: [] }) }));
+vi.mock('@/hooks/use-organization-details', () => ({ useOrganizationDetails: () => ({ data: undefined }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'a1', role: 'athlete' }, userOrganizations: [] }) }));
 
 const report = (reportType: string): Report =>
   ({
