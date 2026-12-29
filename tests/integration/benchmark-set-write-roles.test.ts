@@ -139,3 +139,26 @@ describe('site set visibility toggle', () => {
     expect([200, 201]).toContain((await send('patch', path(), who, { isEnabled: false })).status);
   });
 });
+
+describe('the role in the route\'s organization decides, not the primary one', () => {
+  // The other organization sorts first by name ("BSet Org" > "BSet Aaa"), so it is the session's primary one
+  it.each([['athlete', 'coach', 201], ['coach', 'athlete', 403]] as const)(
+    '%s in the primary organization and %s here gets %i',
+    async (primaryRole, roleHere, status) => {
+      await db.update(organizations).set({ name: `BSet Aaa ${stamp}` }).where(eq(organizations.id, otherOrgId));
+      const username = `bset-mixed-${roleHere}-${stamp}`;
+      const [u] = await db.insert(users).values({
+        birthDate: '1990-01-01', username, emails: [`${username}@test.com`], password: await bcrypt.hash(PASSWORD, 4),
+        firstName: 'BSet', lastName: 'mixed', fullName: 'BSet mixed', isActive: true,
+      } as any).returning();
+      userIds.push(u.id);
+      await db.insert(userOrganizations).values([
+        { userId: u.id, organizationId: otherOrgId, role: primaryRole },
+        { userId: u.id, organizationId: orgId, role: roleHere },
+      ] as any);
+      const res = await request(app).post(`${base()}/benchmark-sets`)
+        .set('Cookie', await login(username, PASSWORD)).send({ name: `Mixed Set ${roleHere} ${stamp}` });
+      expect(res.status).toBe(status);
+    }
+  );
+});
