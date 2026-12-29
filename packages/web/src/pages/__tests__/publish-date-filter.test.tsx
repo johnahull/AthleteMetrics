@@ -166,19 +166,15 @@ describe('Publish Page - Date Filter', () => {
         if (dateFrom || dateTo) {
           filteredMeasurements = measurements.filter((m: any) => {
             // Measurement dates are stored as YYYY-MM-DD strings
-            // API sends ISO datetime, so extract date part for comparison
+            // API sends calendar dates (YYYY-MM-DD)
             const measurementDateStr = m.date; // Already YYYY-MM-DD
 
             if (dateFrom) {
-              // Extract date part from ISO datetime (YYYY-MM-DDTHH:MM:SS.SSSZ -> YYYY-MM-DD)
-              const fromDateStr = dateFrom.split('T')[0];
-              if (measurementDateStr < fromDateStr) return false;
+              if (measurementDateStr < dateFrom) return false;
             }
 
             if (dateTo) {
-              // Extract date part from ISO datetime
-              const toDateStr = dateTo.split('T')[0];
-              if (measurementDateStr > toDateStr) return false;
+              if (measurementDateStr > dateTo) return false;
             }
 
             return true;
@@ -420,125 +416,22 @@ describe('Publish Page - Date Filter', () => {
       expect(screen.getByText('Mike Smith')).toBeInTheDocument(); // Jan 15
     });
 
-    it('should send correct ISO datetime parameters to API', async () => {
+    // Converting local midnight to UTC moved the calendar date by a day west or east of UTC
+    it('should send the calendar dates as typed', async () => {
       const user = userEvent.setup();
       setupFetchMocks(mockMeasurementsWithDates);
       renderWithProviders(<Publish />);
 
       await selectMetric();
-
-      // Set date range
-      const dateFromInput = screen.getByTestId('input-date-from');
-      const dateToInput = screen.getByTestId('input-date-to');
-
-      await user.clear(dateFromInput);
-      await user.type(dateFromInput, '2024-01-01');
-
-      await user.clear(dateToInput);
-      await user.type(dateToInput, '2024-02-01');
+      await user.type(screen.getByTestId('input-date-from'), '2024-01-01');
+      await user.type(screen.getByTestId('input-date-to'), '2024-02-01');
 
       await waitFor(() => {
-        // Check that fetch was called with ISO datetime parameters
-        const calls = fetchMock.mock.calls;
-        const measurementCalls = calls.filter((call: any) =>
-          call[0].includes('/api/measurements')
-        );
-
-        // Find the call with date parameters
-        const callWithDates = measurementCalls.find((call: any) => {
-          const url = call[0];
-          return url.includes('dateFrom=') && url.includes('dateTo=');
-        });
-
-        expect(callWithDates).toBeTruthy();
-
-        // Verify ISO datetime format (contains 'T' and 'Z')
-        const url = callWithDates[0];
-        const urlObj = new URL(url, 'http://localhost');
-        const dateFrom = urlObj.searchParams.get('dateFrom');
-        const dateTo = urlObj.searchParams.get('dateTo');
-
-        // Should be ISO datetime format (e.g., 2024-01-01T00:00:00.000Z)
-        expect(dateFrom).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-        expect(dateTo).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-      });
-    });
-
-    it('should set dateFrom to start of day in local timezone', async () => {
-      const user = userEvent.setup();
-      setupFetchMocks(mockMeasurementsWithDates);
-      renderWithProviders(<Publish />);
-
-      await selectMetric();
-
-      const dateFromInput = screen.getByTestId('input-date-from');
-      await user.clear(dateFromInput);
-      await user.type(dateFromInput, '2024-01-15');
-
-      await waitFor(() => {
-        const calls = fetchMock.mock.calls;
-        const callWithDates = calls.find((call: any) =>
-          call[0].includes('dateFrom=') && call[0].includes('/api/measurements')
-        );
-        expect(callWithDates).toBeTruthy();
-
-        // Verify it's ISO datetime and has correct date
-        const url = callWithDates[0];
-        const urlObj = new URL(url, 'http://localhost');
-        const dateFrom = urlObj.searchParams.get('dateFrom');
-
-        // Should be ISO datetime format
-        expect(dateFrom).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-
-        // Date part should be 2024-01-15
-        expect(dateFrom?.split('T')[0]).toBe('2024-01-15');
-
-        // Time part should be start of day (00:00:00.000) in local timezone
-        // Parse the ISO string and check it's midnight in local time
-        const parsedDate = new Date(dateFrom!);
-        expect(parsedDate.getHours()).toBe(0);
-        expect(parsedDate.getMinutes()).toBe(0);
-        expect(parsedDate.getSeconds()).toBe(0);
-        expect(parsedDate.getMilliseconds()).toBe(0);
-      });
-    });
-
-    it('should set dateTo to end of day in local timezone', async () => {
-      const user = userEvent.setup();
-      setupFetchMocks(mockMeasurementsWithDates);
-      renderWithProviders(<Publish />);
-
-      await selectMetric();
-
-      const dateToInput = screen.getByTestId('input-date-to');
-      await user.clear(dateToInput);
-      await user.type(dateToInput, '2024-02-01');
-
-      await waitFor(() => {
-        const calls = fetchMock.mock.calls;
-        const callWithDates = calls.find((call: any) =>
-          call[0].includes('dateTo=') && call[0].includes('/api/measurements')
-        );
-        expect(callWithDates).toBeTruthy();
-
-        // Verify it's ISO datetime and has correct date
-        const url = callWithDates[0];
-        const urlObj = new URL(url, 'http://localhost');
-        const dateTo = urlObj.searchParams.get('dateTo');
-
-        // Should be ISO datetime format
-        expect(dateTo).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-
-        // Parse the ISO string and verify it's end of day in LOCAL timezone
-        // (not UTC timezone which may differ due to timezone offset)
-        const parsedDate = new Date(dateTo!);
-        expect(parsedDate.getFullYear()).toBe(2024);
-        expect(parsedDate.getMonth()).toBe(1); // 0-indexed, so 1 = February
-        expect(parsedDate.getDate()).toBe(1);
-        expect(parsedDate.getHours()).toBe(23);
-        expect(parsedDate.getMinutes()).toBe(59);
-        expect(parsedDate.getSeconds()).toBe(59);
-        expect(parsedDate.getMilliseconds()).toBe(999);
+        const params = fetchMock.mock.calls
+          .filter((call: any) => call[0].includes('/api/measurements'))
+          .map((call: any) => new URL(call[0], 'http://localhost').searchParams);
+        expect(params.some((p: URLSearchParams) =>
+          p.get('dateFrom') === '2024-01-01' && p.get('dateTo') === '2024-02-01')).toBe(true);
       });
     });
   });
