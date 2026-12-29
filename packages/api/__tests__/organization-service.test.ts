@@ -19,8 +19,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Mock the database module before imports
+const mockTx = vi.hoisted(() => ({}));
 vi.mock('../db', () => ({
-  db: {},
+  db: { transaction: (run: (tx: unknown) => unknown) => run(mockTx) },
   pgClient: {},
   sessionPool: {},
   closeDatabase: vi.fn(),
@@ -778,6 +779,14 @@ describe.skip('OrganizationService', () => {
   });
 
   describe('addUserToOrganization', () => {
+    const validUser = {
+      username: 'newuser',
+      password: 'TestPass123!',
+      emails: ['newuser@test.com'],
+      firstName: 'New',
+      lastName: 'User',
+    };
+
     it('should add user to organization with role', async () => {
       const newUser = {
         id: 'new-user-id',
@@ -785,13 +794,7 @@ describe.skip('OrganizationService', () => {
         firstName: 'New',
         lastName: 'User',
       };
-      const userData = {
-        username: 'newuser',
-        password: 'password123',
-        firstName: 'New',
-        lastName: 'User',
-        role: 'athlete',
-      };
+      const userData = { ...validUser, role: 'athlete' };
 
       vi.mocked(mockStorage.getUserOrganizations).mockResolvedValue([
         { userId: regularUserId, organizationId: orgId, role: 'coach', organization: mockOrg } as any,
@@ -803,13 +806,13 @@ describe.skip('OrganizationService', () => {
       const result = await organizationService.addUserToOrganization(orgId, userData, regularUserId);
 
       expect(result).toEqual(newUser);
-      expect(mockStorage.createUser).toHaveBeenCalledWith(userData);
-      expect(mockStorage.addUserToOrganization).toHaveBeenCalledWith(newUser.id, orgId, 'athlete');
+      expect(mockStorage.createUser).toHaveBeenCalledWith(validUser, mockTx);
+      expect(mockStorage.addUserToOrganization).toHaveBeenCalledWith(newUser.id, orgId, 'athlete', mockTx);
     });
 
     it('should default to athlete role if not specified', async () => {
       const newUser = { id: 'new-user-id', username: 'newuser' };
-      const userData = { username: 'newuser', password: 'password123', firstName: 'New', lastName: 'User' };
+      const userData = validUser;
 
       vi.mocked(mockStorage.getUserOrganizations).mockResolvedValue([
         { userId: regularUserId, organizationId: orgId, role: 'coach', organization: mockOrg } as any,
@@ -820,12 +823,12 @@ describe.skip('OrganizationService', () => {
 
       await organizationService.addUserToOrganization(orgId, userData, regularUserId);
 
-      expect(mockStorage.addUserToOrganization).toHaveBeenCalledWith(newUser.id, orgId, 'athlete');
+      expect(mockStorage.addUserToOrganization).toHaveBeenCalledWith(newUser.id, orgId, 'athlete', mockTx);
     });
 
     it('should throw error when username already exists (prevent enumeration)', async () => {
       const existingUser = { id: 'existing-user', username: 'existinguser' };
-      const userData = { username: 'existinguser', password: 'password123' };
+      const userData = { ...validUser, username: 'existinguser' };
 
       vi.mocked(mockStorage.getUserOrganizations).mockResolvedValue([
         { userId: regularUserId, organizationId: orgId, role: 'coach', organization: mockOrg } as any,
@@ -862,8 +865,8 @@ describe.skip('OrganizationService', () => {
 
       const start = Date.now();
       await expect(
-        organizationService.addUserToOrganization(orgId, { username: 'test' }, regularUserId)
-      ).rejects.toThrow();
+        organizationService.addUserToOrganization(orgId, validUser, regularUserId)
+      ).rejects.toThrow('Database error');
       const elapsed = Date.now() - start;
 
       // Should take at least 100ms even on database error
