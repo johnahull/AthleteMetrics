@@ -15,6 +15,7 @@ describe('measurement teamIds filter', () => {
   let orgId: string;
   let teamId: string;
   let otherTeamId: string;
+  let unrequestedTeamId: string;
   const ids: Record<string, string> = {};
 
   beforeAll(async () => {
@@ -24,13 +25,16 @@ describe('measurement teamIds filter', () => {
       { name: `Other ${stamp}`, organizationId: orgId },
     ]).returning();
 
+    [{ id: unrequestedTeamId }] = await db.insert(teams).values({ name: `Unrequested ${stamp}`, organizationId: orgId }).returning();
+
     // who, membership of the filtered team, team stamped on the result
     const cases = [
       ['unstamped', {}, () => null],
-      ['otherStamp', {}, () => otherTeamId],
+      ['otherStamp', {}, () => unrequestedTeamId],
       ['left', { leftAt: new Date('2020-01-01') }, () => teamId],
       ['inactive', { isActive: false }, () => teamId],
       ['leavesLater', { leftAt: new Date('2999-01-01') }, () => null],
+      // null = no membership row: the stamp alone must not match
       ['neverMember', null, () => teamId],
     ] as const;
     for (const [name, membership, stampedTeam] of cases) {
