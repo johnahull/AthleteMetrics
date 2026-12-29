@@ -511,7 +511,7 @@ export class MeasurementService {
             teamContextAuto = true;
             // Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})
           } else if (activeTeams.length > 1) {
-            // Multiple teams - cannot auto-assign
+            // Multiple teams - cannot auto-assign a team; the organization is set when they share one
             // Athlete is on ${activeTeams.length} teams - team context not auto-assigned
             teamContextAuto = false;
             organizationId = soleOrganizationId(activeTeams);
