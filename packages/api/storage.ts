@@ -4435,10 +4435,8 @@ export class DatabaseStorage implements IStorage {
     // writes go through MeasurementService, which enforces it itself).
     //
     // Value validation (CSV/OCR imports and other callers write through here
-    // without the service). Every metric must be a finite number. The
-    // metric-aware range rule (0-3 scores) applies to MQ metrics only: this path
-    // did no range/zero validation before AM-FEAT-015, so other metrics keep
-    // accepting 0 and negative values. Paired-input metrics validate their own inputs.
+    // without the service), same rule as MeasurementService: positive, or the
+    // configured range for MQ scores. Paired-input metrics validate their own inputs.
     // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
     const metricConfig = options.metricConfig !== undefined
       ? options.metricConfig
@@ -4453,7 +4451,7 @@ export class DatabaseStorage implements IStorage {
     if (!Number.isFinite(Number(measurement.value))) {
       throw new MeasurementValueValidationError('Value must be a finite number');
     }
-    if (isMovementQualityMetric(measurement.metric) && !metricConfig?.auxiliaryInputConfig) {
+    if (!metricConfig?.auxiliaryInputConfig) {
       const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
       if (valueError) throw new MeasurementValueValidationError(valueError);
     }
