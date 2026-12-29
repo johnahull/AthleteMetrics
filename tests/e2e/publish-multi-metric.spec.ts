@@ -35,6 +35,8 @@ test.describe('Publish Page - multi-metric grid', () => {
     const alice = await athlete('Alice');
     const bob = await athlete('Bob');
 
+    // A result takes its organization from its team; without one it is outside the organization's list
+    const team = await post('/api/teams', { name: `Grid ${stamp}`, organizationId: org.id });
     for (const [userId, metric, value] of [
       [alice.id, 'DASH_50YD', 6.5],
       [alice.id, 'DASH_50YD', 6.4],
@@ -43,7 +45,7 @@ test.describe('Publish Page - multi-metric grid', () => {
       [bob.id, 'DASH_40YD', 5.05],
       [alice.id, 'VERTICAL_JUMP', 24],
     ] as const) {
-      await post('/api/measurements', { userId, metric, value, date: day });
+      await post('/api/measurements', { userId, metric, value, date: day, teamId: team.id });
     }
 
     await page.goto(`${BASE_URL}/publish`);
