@@ -664,7 +664,7 @@ export class PushNotificationService {
     const teamMembers = await this.db
       .select({ userId: userTeams.userId })
       .from(userTeams)
-      .where(eq(userTeams.teamId, teamId));
+      .where(and(eq(userTeams.teamId, teamId), eq(userTeams.isActive, true)));
 
     return this.sendToMembers(teamMembers, notification, orgId);
   }
