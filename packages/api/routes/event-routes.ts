@@ -12,6 +12,7 @@ import type { Express, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { EventService, type CreateEventData, type UpdateEventData, type EventFilters, type IEventStorage } from "../services/event-service";
 import { requireAuth } from "../middleware";
+import { verifyLiveSession } from "../auth/live-session";
 import { insertEventSchema, type EventVisibility, type EventStatus } from "@shared/schema";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import { ZodError } from "zod";
@@ -139,7 +140,9 @@ export function registerEventRoutes(app: Express) {
 
       const event = await eventService.getEventByCode(eventCode);
 
-      if (!event) {
+      // No sign-in needed, but a draft is found only by people of its organization
+      const userId = event?.status === 'draft' && await verifyLiveSession(req) ? req.session.user?.id : undefined;
+      if (!event || (event.status === 'draft' && !(userId && await eventService.isInsider(event, userId)))) {
         return res.status(404).json({ message: "Event not found" });
       }
 
