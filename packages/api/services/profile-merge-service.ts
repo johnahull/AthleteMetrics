@@ -18,6 +18,7 @@ import { recalculateMeasurementAges } from '../lib/measurement-age';
 import { BaseService } from "./base-service";
 import { db } from "../db";
 import { eq, and, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
+import { mergeTeamMemberships } from "../lib/team-membership";
 import { z } from "zod";
 import {
   users,
@@ -342,28 +343,8 @@ export class ProfileMergeService extends BaseService {
       summary.measurementsTransferred = measurementsResult.length;
       await recalculateMeasurementAges(tx, eq(measurements.userId, targetUserId), { keepWhenUnknown: true });
 
-      // 2. Transfer team memberships (handle duplicates)
-      const targetTeamMemberships = await tx.select({ teamId: userTeams.teamId })
-        .from(userTeams)
-        .where(eq(userTeams.userId, targetUserId));
-      const targetTeamIds = new Set(targetTeamMemberships.map(m => m.teamId));
-
-      const sourceTeamMemberships = await tx.select()
-        .from(userTeams)
-        .where(eq(userTeams.userId, sourceUserId));
-
-      for (const membership of sourceTeamMemberships) {
-        if (targetTeamIds.has(membership.teamId)) {
-          // Delete duplicate membership
-          await tx.delete(userTeams).where(eq(userTeams.id, membership.id));
-        } else {
-          // Transfer membership to target
-          await tx.update(userTeams)
-            .set({ userId: targetUserId })
-            .where(eq(userTeams.id, membership.id));
-          summary.teamMembershipsTransferred++;
-        }
-      }
+      // 2. Transfer team memberships, past stints included
+      summary.teamMembershipsTransferred = await mergeTeamMemberships(tx, sourceUserId, targetUserId);
 
       // 3. Transfer goals (skip duplicate metrics)
       const targetGoals = await tx.select({ metric: goals.metric })
