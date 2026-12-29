@@ -19,7 +19,8 @@ import type { Express, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { EventRegistrationService, EventRegistrationConflictError, EventNotFoundError, type RegisterOptions, type RegistrationFilters, type IRegistrationStorage } from "../services/event-registration-service";
 import { requireAuth } from "../middleware";
-import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { type SessionUser } from "../utils/auth-helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import { storage } from "../storage";
 import { z } from "zod";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
@@ -41,22 +42,6 @@ const registrationMutationLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 });
-
-/**
- * Check if user has permission to manage event registrations
- */
-async function canManageEventRegistrations(user: SessionUser, organizationId: string | null): Promise<boolean> {
-  if (isSiteAdmin(user)) {
-    return true;
-  }
-
-  if (!organizationId) {
-    return false;
-  }
-
-  const roles = await storage.getUserRoles(user.id, organizationId);
-  return roles.includes('org_admin') || roles.includes('coach');
-}
 
 const bulkAddSchema = z.object({
   userIds: z.array(z.string().uuid()).min(1).max(200),
@@ -219,7 +204,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       }
 
       // Permission check: must be able to manage event registrations
-      const canManage = await canManageEventRegistrations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to view registrations"
@@ -271,7 +256,7 @@ export function registerEventRegistrationRoutes(app: Express) {
         return res.status(404).json({ message: "Event not found" });
       }
 
-      const canManage = await canManageEventRegistrations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to add athletes"
@@ -330,7 +315,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventRegistrations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to approve registrations"
@@ -375,7 +360,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventRegistrations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to decline registrations"
@@ -419,7 +404,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventRegistrations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to check in athletes"
@@ -470,7 +455,7 @@ export function registerEventRegistrationRoutes(app: Express) {
 
       // Permission check - admin can cancel any registration, or user can cancel their own
       if (userId !== user.id) {
-        const canManage = await canManageEventRegistrations(user, event.organizationId);
+        const canManage = await canManageEvent(user, event, 'coach', storage);
         if (!canManage) {
           return res.status(403).json({
             message: "Access denied - you can only cancel your own registration"
