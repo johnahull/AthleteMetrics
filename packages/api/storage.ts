@@ -413,7 +413,6 @@ export interface IStorage {
   createLoginSession(session: any): Promise<void>;
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
-  revokeLoginSession(token: string): Promise<void>;
   revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
   revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
@@ -4865,11 +4864,6 @@ export class DatabaseStorage implements IStorage {
   async updateSessionActivity(sessionId: string): Promise<void> {
     // Would need loginSessions table implementation
     console.log('Updating session activity:', sessionId);
-  }
-
-  async revokeLoginSession(token: string): Promise<void> {
-    // Would need loginSessions table implementation
-    console.log('Revoking login session:', token);
   }
 
   async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
