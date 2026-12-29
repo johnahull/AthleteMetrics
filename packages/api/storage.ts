@@ -5772,6 +5772,9 @@ export class DatabaseStorage implements IStorage {
     if (benchmark.tierName !== undefined && benchmark.tierName !== null) {
       insertValues.tierName = benchmark.tierName;
     }
+    if (benchmark.coachingNote) {
+      insertValues.coachingNote = benchmark.coachingNote;
+    }
     if (benchmark.tierColor !== undefined && benchmark.tierColor !== null) {
       insertValues.tierColor = benchmark.tierColor;
     }

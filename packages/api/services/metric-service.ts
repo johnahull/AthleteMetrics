@@ -257,6 +257,17 @@ export class MetricService extends BaseService {
       // Validate input
       const validatedData = updateSiteMetricSchema.parse(metricData);
 
+      // Paired-input and derived are exclusive; the schema only sees this patch
+      if (validatedData.auxiliaryInputConfig || validatedData.isDerived === true) {
+        const stored = await this.storage.getSiteMetric(code);
+        const paired = validatedData.auxiliaryInputConfig !== undefined
+          ? validatedData.auxiliaryInputConfig
+          : stored?.auxiliaryInputConfig;
+        if (paired && (validatedData.isDerived ?? stored?.isDerived)) {
+          throw new Error('A derived metric cannot have a paired-input config');
+        }
+      }
+
       // DERIVED METRIC VALIDATION
       // If metric is being marked as derived, validate formula requirements
       if (validatedData.isDerived === true) {
