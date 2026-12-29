@@ -53,7 +53,6 @@ import { isLowerBetter, sortAthletesByMetric, getBenchmarkLabel, tierLegendRows,
 import { getMetricTypes } from "../utils/metric-type";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { calculateTierDistributions } from "@shared/benchmark-utils";
-import { requireRole } from "../permissions/middleware";
 import { emailService } from "../services/email-service";
 import { getPushNotificationService, type NotificationPayload } from "../services/push-notification-service";
 import { notificationPreferences } from "@shared/schema";
@@ -1669,7 +1668,7 @@ export function registerReportRoutes(app: Express) {
    *
    * Requires: Coach or above role, AI enabled for organization (both flags)
    */
-  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireRole('coach'), requireAIEnabled, async (req: AuthenticatedRequest, res) => {
+  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireAIEnabled, async (req: AuthenticatedRequest, res) => {
     try {
       const reportId = req.params.id;
       const user = req.session?.user || req.user;
@@ -2230,7 +2229,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2467,7 +2465,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to report's organization
    * - Athlete access: Validates all athletes belong to the same organization as report
    *
@@ -2501,7 +2499,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share-bulk",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2873,7 +2870,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    * - Report validation: Only sends reports with valid athleteId (IndividualReportConfig)
    *
@@ -2906,7 +2903,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-distribute",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3015,6 +3011,13 @@ export function registerReportRoutes(app: Express) {
 
         const athleteMap = new Map(athletes.map((a) => [a.id, a]));
 
+        // "athleteId:organizationId" of every current athlete membership
+        const memberships = await db
+          .select({ userId: userOrganizations.userId, organizationId: userOrganizations.organizationId })
+          .from(userOrganizations)
+          .where(and(inArray(userOrganizations.userId, athleteIds), eq(userOrganizations.role, 'athlete')));
+        const athleteMemberSet = new Set(memberships.map((m) => `${m.userId}:${m.organizationId}`));
+
         // Check which report-athlete pairs already have shares
         const reportIdsToCheck = [...reportAthleteMap.keys()];
         const existingShares = await db
@@ -3074,6 +3077,18 @@ export function registerReportRoutes(app: Express) {
               athleteName,
               status: 'skipped',
               reason: 'Athlete not found',
+            });
+            continue;
+          }
+
+          if (!athleteMemberSet.has(`${reportInfo.athleteId}:${reportInfo.organizationId}`)) {
+            results.push({
+              reportId,
+              reportName: reportInfo.reportName,
+              athleteId: reportInfo.athleteId,
+              athleteName,
+              status: 'skipped',
+              reason: 'No longer an athlete of this organization',
             });
             continue;
           }
@@ -3290,7 +3305,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3307,7 +3322,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-archive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3396,7 +3410,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3412,7 +3426,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-unarchive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3495,7 +3508,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-delete",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3913,7 +3925,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares/:shareId",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3988,7 +3999,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
