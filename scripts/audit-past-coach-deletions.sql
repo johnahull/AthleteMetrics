@@ -14,9 +14,9 @@ SELECT count(*) FILTER (WHERE details LIKE '%"operation":"user_merged"%') AS mer
        count(*) FILTER (WHERE details IS NULL OR details NOT LIKE '%"operation":"user_merged"%') AS other
 FROM audit_logs WHERE action = 'user_deleted';
 
-\echo '1b. Staff who accepted an invitation and whose account was deleted since, either way (compare with 1c)'
+\echo '1b. Audit rows, not people: accepted staff invitations whose account was deleted since, either way (compare with 1c)'
 SELECT CASE WHEN details LIKE '%"role":"coach"%' THEN 'coach' ELSE 'org_admin' END AS role,
-       count(*) AS accounts_deleted, min(created_at)::date AS first_accepted, max(created_at)::date AS last_accepted
+       count(*) AS audit_rows, min(created_at)::date AS first_accepted, max(created_at)::date AS last_accepted
 FROM audit_logs
 WHERE action = 'invitation_accepted' AND user_id IS NULL
   AND (details LIKE '%"role":"coach"%' OR details LIKE '%"role":"org_admin"%')

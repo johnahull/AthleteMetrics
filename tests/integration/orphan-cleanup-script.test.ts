@@ -8,14 +8,15 @@ process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-
 
 import { describe, it, expect } from 'vitest';
 import crypto from 'crypto';
+import { spawnSync } from 'child_process';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  auditLogs, eventRegistrations, events, measurements, notificationPreferences, organizations, reports, reportSnapshots,
+  auditLogs, eventRegistrations, events, globalAthleteAuditLog, measurements, notificationPreferences, organizations, reports, reportSnapshots,
   sprintFvProfiles, users, waiverRecords, wellnessResponses,
 } from '@shared/schema';
 import { coppaAuditLog, parentalConsents } from '@shared/schema/tables/coppa';
-import { cleanOrphans, userColumns } from '../../scripts/clean-orphan-rows';
+import { cleanOrphans, describeError, userColumns } from '../../scripts/clean-orphan-rows';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -61,11 +62,12 @@ describe('orphan cleanup script', () => {
 
   it('keeps waivers, consents, audit trails, measurements and every row that only names who did something', () => {
     const deleted = userColumns().filter((c) => c.keep === undefined).map((c) => c.name);
-    expect(deleted.filter((name) => /^(waiver_|parental_consents|coppa_|audit_logs|security_events|data_|measurements|invitations)/.test(name))).toEqual([]);
+    expect(deleted.filter((name) => /^(waiver_|parental_consents|coppa_|audit_logs|global_athlete_audit_log|security_events|data_|measurements|invitations)/.test(name))).toEqual([]);
     expect(deleted.filter((name) => /_by$|author_id|actor_id/.test(name))).toEqual([]);
-    expect(deleted).toEqual(expect.arrayContaining([
-      'wellness_responses.user_id', 'event_registrations.user_id', 'sprint_fv_profiles.user_id', 'user_organizations.user_id',
-    ]));
+    expect(deleted).toContain('user_organizations.user_id');
+    for (const history of ['wellness_responses.user_id', 'event_registrations.user_id', 'sprint_fv_profiles.user_id']) {
+      expect(deleted).not.toContain(history);
+    }
   });
 
   it('changes nothing by default', async () => {
@@ -79,7 +81,7 @@ describe('orphan cleanup script', () => {
     });
   });
 
-  it('deletes data about a missing person and leaves living people, placeholders and kept records alone', async () => {
+  it('keeps history, placeholders and retained records of a missing person', async () => {
     await sandbox(async (tx, { org, live, gone }) => {
       const [event] = await tx.insert(events).values({
         organizationId: org, name: 'e', eventCode: crypto.randomUUID().slice(0, 8), startDate: new Date(), endDate: new Date(),
@@ -90,7 +92,7 @@ describe('orphan cleanup script', () => {
       await tx.insert(sprintFvProfiles).values([[gone, live], [live, gone]].map(([userId, submittedBy]) => ({
         userId, submittedBy, date: '2026-01-01', bodyMassKg: '60', distanceUnit: 'yards', splitTimesJson: {} as never, sourceMeasurementIds: [],
       })));
-      await tx.insert(notificationPreferences).values([{ userId: gone }, { userId: live }]);
+      await tx.insert(globalAthleteAuditLog).values({ globalAthleteId: gone, action: 'x', actorType: 'system' });
       await tx.insert(measurements).values([measurement(gone, live, org), measurement(live, gone, org)]);
       await tx.insert(auditLogs).values({ userId: gone, action: 'user_updated' });
       await tx.insert(coppaAuditLog).values({ athleteUserId: gone, action: 'x', retainUntil: new Date() });
@@ -101,19 +103,30 @@ describe('orphan cleanup script', () => {
 
       const left = async (table: any, column: any) =>
         (await tx.select({ id: column }).from(table).where(inArray(column, [gone, live, placeholder]))).map((r: any) => r.id).sort();
-      expect(await left(wellnessResponses, wellnessResponses.userId)).toEqual([live, placeholder].sort());
-      expect(await left(eventRegistrations, eventRegistrations.userId)).toEqual([live]);
-      expect(await left(sprintFvProfiles, sprintFvProfiles.userId)).toEqual([live]); // also the one a missing coach entered
-      expect(await left(notificationPreferences, notificationPreferences.userId)).toEqual([live]);
+      expect(await left(wellnessResponses, wellnessResponses.userId)).toEqual([gone, live, placeholder].sort());
+      expect(await left(eventRegistrations, eventRegistrations.userId)).toEqual([gone, live].sort());
+      expect(await left(sprintFvProfiles, sprintFvProfiles.userId)).toEqual([gone, live].sort());
       expect(await left(measurements, measurements.userId)).toEqual([gone, live].sort());
       for (const [table, column] of [
         [auditLogs, auditLogs.userId], [coppaAuditLog, coppaAuditLog.athleteUserId],
         [parentalConsents, parentalConsents.athleteUserId], [waiverRecords, waiverRecords.athleteId],
+        [globalAthleteAuditLog, globalAthleteAuditLog.globalAthleteId],
       ]) expect(await left(table, column)).toEqual([gone]);
 
-      expect(rows.find((r) => r.name === 'wellness_responses.user_id')).toMatchObject({ changed: expect.any(Number), placeholders: expect.any(Number) });
+      expect(orphansOf(rows, 'wellness_responses.user_id')).toBeGreaterThan(0); // counted and shown, not deleted
       expect(rows.filter((r) => r.keep !== undefined && r.changed > 0)).toEqual([]);
-      expect((await cleanOrphans(tx, true)).filter((r) => r.changed > 0)).toEqual([]); // a second run finds nothing
+    });
+  });
+
+  it('refuses to apply, changing nothing, when a column with a foreign key has orphans', async () => {
+    await sandbox(async (tx, { org, gone }) => {
+      const [evalGone] = await tx.insert(reports).values(report(org, 'eval', gone)).returning();
+      await tx.insert(notificationPreferences).values({ userId: gone });
+
+      await expect(cleanOrphans(tx, true)).rejects.toThrow(/notification_preferences\.user_id \(1\)/);
+
+      expect(await tx.select().from(reports).where(eq(reports.id, evalGone.id))).toHaveLength(1);
+      expect(await tx.select().from(notificationPreferences).where(eq(notificationPreferences.userId, gone))).toHaveLength(1);
     });
   });
 
@@ -137,5 +150,31 @@ describe('orphan cleanup script', () => {
       const snapshots = await tx.select().from(reportSnapshots).where(inArray(reportSnapshots.reportId, all.map((r) => r.id)));
       expect(snapshots.map((s) => s.reportId)).toEqual([individualLive.id]);
     });
+  });
+});
+
+describe('orphan cleanup command line', () => {
+  const url = new URL(process.env.DATABASE_URL!);
+  const cli = (...args: string[]) => spawnSync('npx', ['tsx', 'scripts/clean-orphan-rows.ts', ...args], { encoding: 'utf8' });
+
+  it('names the database and host, never the credentials', () => {
+    const { status, stdout } = cli();
+    expect(status).toBe(0);
+    expect(stdout).toContain(`Database ${url.pathname.slice(1)} on ${url.hostname}`);
+    if (url.password) expect(stdout).not.toContain(url.password);
+  }, 60_000);
+
+  it.each(['--apply', '--apply=', '--apply=some_other_database'])('refuses %s', (arg) => {
+    const { status, stdout, stderr } = cli(arg);
+    expect(status).toBe(1);
+    expect(stderr).toContain('--apply');
+    expect(stdout).not.toContain('Cleaned:');
+  }, 60_000);
+
+  it('prints only the pg code and constraint of an error', () => {
+    const pg = Object.assign(new Error('Key (email)=(a@b.com) exists'), { code: '23505', constraint_name: 'users_key' });
+    expect(describeError(Object.assign(new Error('Failed query with params a@b.com'), { cause: pg }))).toBe('23505 users_key');
+    expect(describeError(Object.assign(new Error('secret'), { code: '42501' }))).toBe('42501');
+    expect(describeError(new Error('Unknown argument: -x'))).toBe('Unknown argument: -x');
   });
 });
