@@ -185,6 +185,11 @@ export default function Publish() {
     setCurrentPage(1);
   }, [filters, showView, sortColumn, sortDirection]);
 
+  // Selected rows may not be in the new results, and Delete would still remove them
+  useEffect(() => {
+    setSelectedMeasurements(new Set());
+  }, [filters]);
+
   // PERFORMANCE: Memoize expensive calculation to prevent recomputation on every render
   // Get each athlete's best performance for the selected metric
   const bestMeasurements = useMemo(() => {
@@ -457,8 +462,13 @@ export default function Publish() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Publish Results</h1>
+          <p className="text-sm text-muted-foreground">
+            {filters.teamIds.length > 0 ? "Current roster, verified results" : "Verified results only"}
+          </p>
+        </div>
         <div className="flex items-center gap-3">
           <Button 
             onClick={resetFilters}
@@ -1020,7 +1030,7 @@ export default function Publish() {
               Delete {selectedMeasurements.size} Measurement{selectedMeasurements.size !== 1 ? 's' : ''}?
             </DialogTitle>
             <DialogDescription className="space-y-3">
-              <p>This action cannot be undone. The following measurements will be permanently deleted:</p>
+              <p>This action cannot be undone. The following measurements will be permanently deleted everywhere, not only from this list:</p>
 
               <div className="bg-gray-50 rounded-md p-3 max-h-60 overflow-y-auto">
                 <ul className="space-y-2 text-sm">
@@ -1028,7 +1038,12 @@ export default function Publish() {
                     .filter((m: any) => selectedMeasurements.has(m.id))
                     .map((m: any) => (
                       <li key={m.id} className="flex items-center justify-between py-1 border-b border-gray-200 last:border-0">
-                        <span className="font-medium text-gray-900">{m.user.fullName}</span>
+                        <span className="text-left">
+                          <span className="block font-medium text-gray-900">{m.user.fullName}</span>
+                          <span className="block text-xs text-gray-600">
+                            {m.teamNameSnapshot ? `Recorded for: ${m.teamNameSnapshot}` : "No team recorded"}
+                          </span>
+                        </span>
                         <span className="text-gray-600">
                           {metricFormats[filters.metric]
                             ? formatMeasurement(parseFloat(m.value), metricFormats[filters.metric])
