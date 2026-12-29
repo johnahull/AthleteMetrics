@@ -9,6 +9,7 @@ import {
   measurements,
   teams,
   organizations,
+  userOrganizations,
   users,
   userTeams,
   siteMetrics,
@@ -22,7 +23,7 @@ import { validateMeasurementValue, MeasurementValueValidationError } from '@shar
 import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from '@shared/fly-run-in';
 import { isMovementQualityMetric } from '@shared/peer-comparison-exclusions';
 import { db } from '../db';
-import { eq, and, gte, lte, or, isNull, sql, desc, inArray, arrayContains } from 'drizzle-orm';
+import { eq, and, gte, lte, or, isNull, sql, desc, inArray, arrayContains, exists } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { PAGINATION } from '../constants/pagination';
 import { DerivedMetricCalculator, type TriggerContext } from './derived-metric-calculator';
@@ -139,6 +140,12 @@ export interface MeasurementWriteOptions {
    * transaction (the athlete's teams changing in between, a backdated date resolving to another team).
    */
   expectedOrganizationId?: string | null;
+  /**
+   * The organization the caller is authorized to write in, for a write that does not name a team. Team context is then
+   * taken only from that organization, and a row that gets no team (none, or several) belongs to it when the athlete
+   * does. As CreateMeasurementOptions.authorizedOrganizationId in storage.
+   */
+  authorizedOrganizationId?: string;
   /** Store the row unverified even for a coach / org admin submitter (AI-pushed rows wait for a coach to verify them) */
   forceUnverified?: boolean;
   /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
@@ -265,7 +272,7 @@ export class MeasurementService {
   /**
    * The organization a new measurement would belong to, using the same rules createMeasurement applies:
    * an explicit team gives that team's organization; otherwise the single team the athlete was active on at
-   * the measurement date; several teams, or none, give null (createMeasurement then stores no organization).
+   * the measurement date; several teams, or none, give null (createMeasurement then uses organizationWithoutTeam).
    * Routes use this to authorize a write against the row's real organization before creating it (issue #514).
    */
   async resolveMeasurementOrganization(
@@ -296,6 +303,54 @@ export class MeasurementService {
 
     if (activeTeams.length === 1) return { organizationId: activeTeams[0].organizationId, ambiguous: false };
     return { organizationId: null, ambiguous: activeTeams.length > 1 };
+  }
+
+  /**
+   * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
+   * admin (authorized for all), the athlete's only one. "Only" counts every membership and every team not left before
+   * the measurement date, whenever recorded as starting (removing and re-adding restarts the start date); that one must
+   * also have started by the date. null when the athlete does not belong to the authorized one, when a site admin's
+   * athlete has none or several or a start after the date, and for the submitter's own row.
+   */
+  private async organizationWithoutTeam(
+    tx: DbTransaction, athleteId: string, submittedBy: string, submitterRole: string, measurementDate: Date,
+    options: MeasurementWriteOptions
+  ): Promise<string | null> {
+    const authorized = options.authorizedOrganizationId;
+    if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
+    if (authorized) {
+      const rows = await tx
+        .select({ id: userOrganizations.organizationId })
+        .from(userOrganizations)
+        .where(eq(userOrganizations.userId, athleteId))
+        .union(tx
+          .select({ id: teams.organizationId })
+          .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
+          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
+      return rows.some((r) => r.id === authorized) ? authorized : null;
+    }
+
+    const day = measurementDate.toISOString().slice(0, 10);
+    const ties = await tx
+      .select({
+        id: userOrganizations.organizationId,
+        started: sql<boolean>`${userOrganizations.createdAt} < (${day}::date + 2)`,
+      })
+      .from(userOrganizations)
+      .where(eq(userOrganizations.userId, athleteId))
+      .union(tx
+        .select({
+          id: teams.organizationId,
+          // Inactive without left_at: ended at an unknown time, so it proves nothing about the date
+          started: sql<boolean>`${joinedByMeasurementDay(measurementDate)}
+            AND (${userTeams.isActive} OR ${userTeams.leftAt} IS NOT NULL)`,
+        })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(eq(userTeams.userId, athleteId), or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)))));
+    if (new Set(ties.map((t) => t.id)).size !== 1) return null;
+    return ties.some((t) => t.started) ? ties[0].id : null;
   }
 
   async createMeasurement(
@@ -409,6 +464,9 @@ export class MeasurementService {
       let teamNameSnapshot: string | null = null;
       let organizationId: string | null = null;
 
+      // Team context comes only from the organization this write is for, when one is given
+      const teamOrganizationId = eventContext?.organizationId || options.authorizedOrganizationId;
+
       // Check if this is athlete self-entry (personal measurement)
       const isAthleteSelfEntry = submitterRole === 'athlete' && measurement.userId === submittedBy;
 
@@ -439,8 +497,7 @@ export class MeasurementService {
                 or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)),
                 eq(userTeams.isActive, true),
                 eq(teams.isArchived, false),
-                // Event writes take team context only from the event's organization
-                eventContext?.organizationId ? eq(teams.organizationId, eventContext.organizationId) : undefined
+                teamOrganizationId ? eq(teams.organizationId, teamOrganizationId) : undefined
               )
             )
             .for('update'); // Prevent race condition with row-level lock
@@ -480,6 +537,12 @@ export class MeasurementService {
           // Use undefined for optional fields per TypeScript schema
           season = season ?? team.teams.season ?? undefined;
         }
+      }
+
+      if (!eventContext?.organizationId && !organizationId && !isAthleteSelfEntry) {
+        organizationId = await this.organizationWithoutTeam(
+          tx, measurement.userId, submittedBy, submitterRole, measurementDate, options
+        );
       }
 
       // The caller authorized this write against one organization (issue #514): the organization the row
@@ -859,7 +922,9 @@ export class MeasurementService {
       }
 
       try {
-        await this.createMeasurement(measurements[i], user.id, user.role);
+        await this.createMeasurement(measurements[i], user.id, user.role, undefined, {
+          authorizedOrganizationId: isSiteAdmin ? undefined : user.primaryOrganizationId,
+        });
         created++;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error';
@@ -1843,9 +1908,22 @@ export class MeasurementService {
       conditions.push(eq(measurements.isVerified, true));
     }
 
-    // Team filtering (teamIds array)
+    // Team filtering: the athlete's CURRENT roster, not the team stamped on the row, which is
+    // empty or different for results entered on two teams or before the athlete joined
     if (filters?.teamIds && filters.teamIds.length > 0) {
-      conditions.push(inArray(measurements.teamId, filters.teamIds));
+      conditions.push(exists(
+        db.select({ id: userTeams.id })
+          .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
+          .where(and(
+            eq(userTeams.userId, measurements.userId),
+            inArray(userTeams.teamId, filters.teamIds),
+            // A team only selects its own organization's results
+            eq(teams.organizationId, measurements.organizationId),
+            eq(userTeams.isActive, true),
+            or(isNull(userTeams.leftAt), gte(userTeams.leftAt, new Date()))
+          ))
+      ));
     }
 
     // Gender filtering (applied to users table)

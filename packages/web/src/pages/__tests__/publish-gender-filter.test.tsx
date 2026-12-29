@@ -379,8 +379,8 @@ describe('Publish Page - Gender Filter', () => {
       expect(measurementUrl()).toContain('organizationId=b');
     });
 
-    it('does not narrow a site admin', async () => {
-      auth.value = { ...siteAdmin, organizationContext: 'a' };
+    it('does not narrow a site admin who chose no organization', async () => {
+      auth.value = { ...siteAdmin, organizationContext: null, userOrganizations: [{ organizationId: 'a', role: 'coach' }] };
       setupFetchMocks(mockMeasurementsWithGender);
       renderWithProviders(<Publish />);
       await selectMetric();
