@@ -214,9 +214,7 @@ describe('CSV import and export security', () => {
       }
     });
 
-    // PRODUCT BUG: utils/csv-utils.ts treats anything starting "-<digit>" as a negative number, so "-1+1" (or
-    // "-1+cmd|' /C calc'!A0") is stored and exported unquoted. Drop `.fails` once it is fixed.
-    it.fails('stores an imported formula that starts with "-<digit>" with a leading quote', async () => {
+    it('stores an imported formula that starts with "-<digit>" with a leading quote', async () => {
       expect((await upload('/api/import/athletes', 'coach', athletesCsv('-1+1'))).status).toBe(200);
       expect(await namesInDb()).toContain("'-1+1");
     });
@@ -238,8 +236,7 @@ describe('CSV import and export security', () => {
       }
     });
 
-    // PRODUCT BUG: GET /api/export/teams escapes but never calls sanitizeCSVValue. Drop `.fails` once it does.
-    it.fails('quotes formulas in the teams export', async () => {
+    it('quotes formulas in the teams export', async () => {
       const [team] = await db.insert(teams)
         .values({ name: `=1+1 ${suffix}`, organizationId: orgA, level: 'Club' }).returning();
       const res = await request(app).get(`/api/export/teams?organizationId=${orgA}`).set('Cookie', cookies.coach);
