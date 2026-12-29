@@ -703,7 +703,7 @@ export class MeasurementService {
           throw error;
         }
         // Generic database error - preserve original message for debugging
-        throw new Error(`Failed to create measurement: ${error.message}`);
+        throw Object.assign(new Error(`Failed to create measurement: ${error.message}`), { cause: error });
       }
       // Unknown error type - wrap with context
       throw new Error(`Failed to create measurement due to unexpected error: ${String(error)}`);
