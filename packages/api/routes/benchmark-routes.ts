@@ -10,6 +10,7 @@ import { BenchmarkService } from "../services/benchmark-service";
 import { peerComparisonService, type PeerFilterCriteria } from "../services/peer-comparison-service";
 import { requireAuth, requireSiteAdmin, requireOrganizationAccess, requireAthleteAccess } from "../middleware";
 import { validateOrgTypeQuery, type OrganizationTypeRequest } from "../middleware/organization-type-middleware";
+import { createErrorSanitizer } from "../lib/sanitize-error";
 import { z } from "zod";
 import {
   insertSiteBenchmarkSchema,
@@ -30,17 +31,22 @@ const peerFilterSchema = z.object({
   teamIds: z.array(z.string()).optional(),
 }).strict();
 
-function sanitizeError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) return fallback;
-
-  const isProduction = process.env.NODE_ENV === 'production';
-  const safeErrors = ['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'not allowed', 'not enabled'];
-
-  if (isProduction) {
-    return safeErrors.some(safe => error.message.includes(safe)) ? error.message : fallback;
+/** The optional `filters` query parameter (JSON), or null after answering 400 */
+function parsePeerFilters(req: Request, res: Response): PeerFilterCriteria | null {
+  if (!req.query.filters) return {};
+  try {
+    return peerFilterSchema.parse(JSON.parse(req.query.filters as string));
+  } catch (parseError) {
+    if (parseError instanceof z.ZodError) {
+      res.status(400).json({ message: "Invalid filters format", errors: parseError.issues });
+    } else {
+      res.status(400).json({ message: "Invalid filters JSON" });
+    }
+    return null;
   }
-  return error.message;
 }
+
+const sanitizeError = createErrorSanitizer(['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'not allowed', 'not enabled']);
 
 /**
  * Standardized error handler for benchmark routes
@@ -625,19 +631,8 @@ export function registerBenchmarkRoutes(app: Express) {
         }
         const metrics = metricsParam.split(',').map(m => m.trim()).filter(m => m);
 
-        // Parse and validate optional filters
-        let filters: PeerFilterCriteria = {};
-        if (req.query.filters) {
-          try {
-            const parsed = JSON.parse(req.query.filters as string);
-            filters = peerFilterSchema.parse(parsed);
-          } catch (parseError) {
-            if (parseError instanceof z.ZodError) {
-              return res.status(400).json({ message: "Invalid filters format", errors: parseError.issues });
-            }
-            return res.status(400).json({ message: "Invalid filters JSON" });
-          }
-        }
+        const filters = parsePeerFilters(req, res);
+        if (!filters) return;
 
         const percentiles = await peerComparisonService.getAthletePercentiles(
           athleteId,
@@ -670,19 +665,8 @@ export function registerBenchmarkRoutes(app: Express) {
       try {
         const { metric } = req.params;
 
-        // Parse and validate optional filters
-        let filters: PeerFilterCriteria = {};
-        if (req.query.filters) {
-          try {
-            const parsed = JSON.parse(req.query.filters as string);
-            filters = peerFilterSchema.parse(parsed);
-          } catch (parseError) {
-            if (parseError instanceof z.ZodError) {
-              return res.status(400).json({ message: "Invalid filters format", errors: parseError.issues });
-            }
-            return res.status(400).json({ message: "Invalid filters JSON" });
-          }
-        }
+        const filters = parsePeerFilters(req, res);
+        if (!filters) return;
 
         const distribution = await peerComparisonService.getDistribution(metric, filters);
 

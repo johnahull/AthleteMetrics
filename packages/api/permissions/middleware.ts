@@ -30,6 +30,31 @@ import { Role, Permission, Resource, Action, PERMISSIONS, RESOURCE_PERMISSIONS }
 import { isSiteAdmin, getRoleLevel, hasMinRoleLevel, canPerformAction } from './helpers';
 
 /**
+ * The user's role in the route's organization (:organizationId / :orgId), or in the session's primary one without a
+ * route param. Answers 400 without an organization, 403 without a role there, and returns null.
+ */
+async function resolveOrgRole(
+  req: Request,
+  res: Response,
+  user: { id: string; primaryOrganizationId?: string },
+  noRoleMessage = 'You do not have access to this organization',
+) {
+  const organizationId = req.params.organizationId || req.params.orgId || user.primaryOrganizationId;
+  if (!organizationId) {
+    res.status(400).json({ message: 'Organization context required' });
+    return null;
+  }
+
+  const userRole = await storage.getUserRole(user.id, organizationId);
+  if (!userRole) {
+    res.status(403).json({ message: noRoleMessage });
+    return null;
+  }
+
+  return { organizationId, userRole };
+}
+
+/**
  * Require a specific permission (legacy PERMISSIONS constant).
  *
  * This middleware checks if the user's role has the specified permission
@@ -57,22 +82,9 @@ export function requirePermission(permission: Permission) {
       return next();
     }
 
-    // Get organization context
-    const organizationId = req.params.organizationId || req.params.orgId || user.primaryOrganizationId;
-
-    if (!organizationId) {
-      return res.status(400).json({ message: 'Organization context required' });
-    }
-
-    // Get user's role in this organization
-    const userRole = await storage.getUserRole(user.id, organizationId);
-
-    // Explicitly check for falsy values (null, undefined, empty string)
-    if (!userRole || userRole === '') {
-      return res.status(403).json({
-        message: 'You do not have access to this organization',
-      });
-    }
+    const context = await resolveOrgRole(req, res, user);
+    if (!context) return;
+    const { organizationId, userRole } = context;
 
     // Check if role has permission
     const allowedRoles = PERMISSIONS[permission];
@@ -116,22 +128,9 @@ export function requireRole(minRole: Role) {
       return next();
     }
 
-    // Get organization context
-    const organizationId = req.params.organizationId || req.params.orgId || user.primaryOrganizationId;
-
-    if (!organizationId) {
-      return res.status(400).json({ message: 'Organization context required' });
-    }
-
-    // Get user's role in this organization
-    const userRole = await storage.getUserRole(user.id, organizationId);
-
-    // Explicitly check for falsy values (null, undefined, empty string)
-    if (!userRole || userRole === '') {
-      return res.status(403).json({
-        message: 'Insufficient permissions for this action',
-      });
-    }
+    const context = await resolveOrgRole(req, res, user, 'Insufficient permissions for this action');
+    if (!context) return;
+    const { organizationId, userRole } = context;
 
     // Compare role levels (>= for same-level access)
     if (!hasMinRoleLevel(userRole as Role, minRole)) {
@@ -252,22 +251,9 @@ export function requireResourceAccess(resource: Resource, action: Action) {
       return next();
     }
 
-    // Get organization context
-    const organizationId = req.params.organizationId || req.params.orgId || user.primaryOrganizationId;
-
-    if (!organizationId) {
-      return res.status(400).json({ message: 'Organization context required' });
-    }
-
-    // Get user's role in this organization
-    const userRole = await storage.getUserRole(user.id, organizationId);
-
-    // Explicitly check for falsy values (null, undefined, empty string)
-    if (!userRole || userRole === '') {
-      return res.status(403).json({
-        message: 'You do not have access to this organization',
-      });
-    }
+    const context = await resolveOrgRole(req, res, user);
+    if (!context) return;
+    const { organizationId, userRole } = context;
 
     // Check resource-action permission
     if (!canPerformAction(userRole as Role, resource, action)) {

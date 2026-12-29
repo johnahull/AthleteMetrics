@@ -192,12 +192,6 @@ export interface IStorage {
   reactivateOrganization(id: string): Promise<void>;
   getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number }>;
   getOrganizationUsers(organizationId: string): Promise<(UserOrganization & { user: User })[]>;
-  getOrganizationProfile(organizationId: string): Promise<Organization & {
-    coaches: Array<{ user: User, role: string }>,
-    athletes: (User & { teams: (Team & { organization: Organization })[] })[],
-    invitations: Invitation[]
-  } | null>;
-  getOrganizationsWithUsers(): Promise<(Organization & { users: (UserOrganization & { user: User })[] })[]>;
 
   // Teams
   getTeams(organizationId?: string): Promise<(Team & { organization: Organization })[]>;
@@ -205,9 +199,6 @@ export interface IStorage {
   createTeam(team: InsertTeam): Promise<Team>;
   updateTeam(id: string, team: Partial<InsertTeam>): Promise<Team>;
   deleteTeam(id: string): Promise<void>;
-  archiveTeam(id: string, archiveDate: Date, season: string): Promise<Team>;
-  unarchiveTeam(id: string): Promise<Team>;
-  updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any>;
 
   // User Management
   addUserToOrganization(userId: string, organizationId: string, role: string, executor?: any): Promise<UserOrganization>;
@@ -373,39 +364,8 @@ export interface IStorage {
   getActiveUserById(id: string): Promise<User | undefined>;
   updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement>;
   deleteMeasurement(id: string): Promise<void>;
-  verifyMeasurement(id: string, verifiedBy: string): Promise<Measurement>;
-
-  // Analytics
-  getUserStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }>;
-  getTeamStats(organizationId?: string): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    organizationName: string;
-    athleteCount: number;
-    bestFly10?: number;
-    bestVertical?: number;
-    latestTest?: string;
-  }>>;
-  getDashboardStats(organizationId?: string): Promise<{
-    totalAthletes: number;
-    activeAthletes: number;
-    totalTeams: number;
-    bestFLY10_TIMELast30Days?: { value: number; userName: string };
-    bestVERTICAL_JUMPLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_MLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_YDLast30Days?: { value: number; userName: string };
-    bestAGILITY_5105Last30Days?: { value: number; userName: string };
-    bestT_TESTLast30Days?: { value: number; userName: string };
-    bestDASH_40YDLast30Days?: { value: number; userName: string };
-    bestRSILast30Days?: { value: number; userName: string };
-  }>;
 
   // Enhanced Authentication Methods
-  findUserById(userId: string): Promise<User | null>;
   resetLoginAttempts(userId: string): Promise<void>;
   registerLoginAttempt(userId: string, maxAttempts: number, lockoutMs: number): Promise<LoginAttemptReservation>;
   releaseLoginAttempt(userId: string, maxAttempts: number): Promise<void>;
@@ -463,7 +423,6 @@ export interface IStorage {
   getSiteBenchmarks(filters?: { includeInactive?: boolean; orgType?: OrganizationType }): Promise<SiteBenchmark[]>;
   getSiteBenchmark(id: string): Promise<SiteBenchmark | undefined>;
   getSiteBenchmarksByIds(ids: string[]): Promise<SiteBenchmark[]>;
-  getSiteBenchmarksByTierGroup(tierGroupId: string): Promise<SiteBenchmark[]>;
   createSiteBenchmark(benchmark: InsertSiteBenchmark, createdBy: string, tx?: any): Promise<SiteBenchmark>;
   updateSiteBenchmark(id: string, benchmark: Partial<UpdateSiteBenchmark>): Promise<SiteBenchmark>;
   toggleSiteBenchmarkStatus(id: string, isActive: boolean): Promise<SiteBenchmark>;
@@ -472,14 +431,12 @@ export interface IStorage {
   // Custom Benchmarks (Org-specific benchmarks)
   getCustomBenchmarksForOrg(organizationId: string, filters?: { includeInactive?: boolean }): Promise<CustomBenchmark[]>;
   getCustomBenchmark(id: string): Promise<CustomBenchmark | undefined>;
-  getCustomBenchmarksByTierGroup(organizationId: string, tierGroupId: string): Promise<CustomBenchmark[]>;
   createCustomBenchmark(benchmark: InsertCustomBenchmark, createdBy: string): Promise<CustomBenchmark>;
   updateCustomBenchmark(organizationId: string, benchmarkId: string, benchmark: Partial<UpdateCustomBenchmark>): Promise<CustomBenchmark>;
   deleteCustomBenchmark(organizationId: string, benchmarkId: string): Promise<void>;
 
   // Tier Groups (for form dropdowns)
   getSiteTierGroups(metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>>;
-  getCustomTierGroups(organizationId: string, metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>>;
 
   // Organization Benchmarks (Org-level benchmark enablement)
   getOrganizationBenchmarks(organizationId: string, filters?: { includeInactive?: boolean }): Promise<OrganizationBenchmark[]>;
@@ -1470,121 +1427,6 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getOrganizationProfile(organizationId: string): Promise<Organization & {
-    coaches: Array<{ user: User, role: string }>,
-    athletes: (User & { teams: (Team & { organization: Organization })[] })[],
-    invitations: Invitation[]
-  } | null> {
-    const [organization] = await db.select().from(organizations).where(eq(organizations.id, organizationId));
-    if (!organization) return null;
-
-    // Get users with their single role (each user has only one role per organization)
-    const allUsers = await this.getOrganizationUsers(organizationId);
-
-    // Map users to include their single role
-    const userRoleMap = new Map<string, { user: User, role: string }>();
-
-    for (const userOrg of allUsers) {
-      const userId = userOrg.user.id;
-      // Each user should only have one role per organization
-      if (!userRoleMap.has(userId)) {
-        userRoleMap.set(userId, {
-          user: userOrg.user,
-          role: userOrg.role
-        });
-      }
-    }
-
-    // Filter coaches (users with coach or org_admin roles, excluding pure athletes)
-    const coaches = Array.from(userRoleMap.values()).filter(
-      userWithRole => userWithRole.role === 'coach' || userWithRole.role === 'org_admin'
-    );
-
-    // Get athletes via organization filter
-    const athletes = await this.getAthletes({ organizationId });
-
-    // Get pending invitations for this organization
-    let organizationInvitations: Invitation[] = [];
-    try {
-      organizationInvitations = await db.select()
-        .from(invitations)
-        .where(and(
-          eq(invitations.organizationId, organizationId),
-          eq(invitations.isUsed, false),
-          gte(invitations.expiresAt, new Date())
-        ));
-    } catch (error) {
-      console.error("Error fetching organization invitations:", error);
-      organizationInvitations = [];
-    }
-
-    return {
-      ...organization,
-      coaches,
-      athletes: athletes as any,
-      invitations: organizationInvitations
-    };
-  }
-
-  async getOrganizationsWithUsers(): Promise<(Organization & { users: (UserOrganization & { user: User })[], invitations: Invitation[] })[]> {
-    const organizations = await this.getOrganizations();
-
-    const orgsWithUsers = await Promise.all(
-      organizations.map(async (org) => {
-        try {
-          const users = await this.getOrganizationUsers(org.id);
-          const invitations = await this.getOrganizationInvitations(org.id);
-          return {
-            ...org,
-            users,
-            invitations
-          };
-        } catch (error) {
-          console.error(`Error processing organization ${org.id}:`, error);
-          return {
-            ...org,
-            users: [],
-            invitations: []
-          };
-        }
-      })
-    );
-
-    return orgsWithUsers;
-  }
-
-  async getOrganizationsWithUsersForUser(userId: string): Promise<(Organization & { users: (UserOrganization & { user: User })[], invitations: Invitation[] })[]> {
-    // Get organizations where the user is a member
-    const userOrgs = await db.select()
-      .from(userOrganizations)
-      .where(eq(userOrganizations.userId, userId));
-
-    const orgIds = userOrgs.map((uo: UserOrganization) => uo.organizationId);
-
-    if (orgIds.length === 0) {
-      return [];
-    }
-
-    // Get organizations data
-    const orgsData = await db.select()
-      .from(organizations)
-      .where(inArray(organizations.id, orgIds));
-
-    const orgsWithUsers = await Promise.all(
-      orgsData.map(async (org: Organization) => {
-        const users = await this.getOrganizationUsers(org.id);
-        const invitations = await this.getOrganizationInvitations(org.id);
-        return {
-          ...org,
-          users,
-          invitations
-        };
-      })
-    );
-
-    return orgsWithUsers;
-  }
-
   async getOrganizationInvitations(organizationId: string): Promise<Invitation[]> {
     try {
       const result = await db.select()
@@ -1694,83 +1536,6 @@ export class DatabaseStorage implements IStorage {
     
     // Now delete the team
     await db.delete(teams).where(eq(teams.id, id));
-  }
-
-  /**
-   * Archives a team and marks all current team memberships as inactive
-   * @param id Team ID to archive
-   * @param archiveDate Date when the team was archived (affects measurement context)
-   * @param season Final season designation for the team (e.g., "2024-Fall Soccer")
-   * @returns Promise<Team> The archived team object
-   * @throws Error if team not found or archive operation fails
-   */
-  async archiveTeam(id: string, archiveDate: Date, season: string): Promise<Team> {
-    // Use transaction to ensure atomicity of archive operations
-    return await db.transaction(async (tx: any) => {
-      const [archived] = await tx.update(teams)
-        .set({
-          isArchived: true,
-          archivedAt: archiveDate,
-          season: season
-        })
-        .where(eq(teams.id, id))
-        .returning();
-
-      // Mark all current team memberships as inactive
-      await tx.update(userTeams)
-        .set({
-          isActive: false,
-          leftAt: archiveDate,
-          season: season
-        })
-        .where(and(
-          eq(userTeams.teamId, id),
-          eq(userTeams.isActive, true)
-        ));
-      
-      return archived;
-    });
-  }
-
-  /**
-   * Unarchives a team by setting isArchived to false and clearing archivedAt
-   * Note: This does NOT automatically reactivate team memberships - 
-   * users must be explicitly re-added to prevent old measurements from 
-   * affecting current analytics
-   * @param id Team ID to unarchive
-   * @returns Promise<Team> The unarchived team object
-   * @throws Error if team not found or unarchive operation fails
-   */
-  async unarchiveTeam(id: string): Promise<Team> {
-    const [unarchived] = await db.update(teams)
-      .set({
-        isArchived: false,
-        archivedAt: null
-      })
-      .where(eq(teams.id, id))
-      .returning();
-    
-    // Note: We don't automatically reactivate team memberships when unarchiving
-    // This is intentional - users should be explicitly re-added to teams
-    // to prevent accidentally including old measurements in current analytics
-    
-    return unarchived;
-  }
-
-  async updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any> {
-    const [updated] = await db.update(userTeams)
-      .set({
-        leftAt: membershipData.leftAt,
-        season: membershipData.season,
-        isActive: membershipData.leftAt ? false : true
-      })
-      .where(and(
-        eq(userTeams.teamId, teamId),
-        eq(userTeams.userId, userId)
-      ))
-      .returning();
-    
-    return updated;
   }
 
   // User Management
@@ -1960,7 +1725,6 @@ export class DatabaseStorage implements IStorage {
         eq(userTeams.isActive, true)
       ));
   }
-
   // Invitations
   async createInvitation(data: {
     email: string;
@@ -3998,24 +3762,6 @@ export class DatabaseStorage implements IStorage {
     return deleted;
   }
 
-  async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {
-    const [user] = await db.select().from(users)
-      .where(and(
-        eq(users.firstName, firstName),
-        eq(users.lastName, lastName),
-        sql`EXTRACT(YEAR FROM ${users.birthDate}) = ${birthYear}`,
-        isNull(users.deletedAt)
-      ));
-
-    if (!user) return undefined;
-
-    return {
-      ...user,
-      fullName: `${user.firstName} ${user.lastName}`,
-      birthYear: user.birthDate ? new Date(user.birthDate).getFullYear() : 0
-    } as any;
-  }
-
   // Athlete Teams (now using userTeams)
   async getAthleteTeams(athleteId: string): Promise<(Team & { organization: Organization })[]> {
     const result = await db.select()
@@ -4029,14 +3775,6 @@ export class DatabaseStorage implements IStorage {
       // Nested copies of the org never carry the admin-only style example
       organization: omitOrgAiTextUnless(organizations, false)
     }));
-  }
-
-  async addAthleteToTeam(athleteId: string, teamId: string): Promise<UserTeam> {
-    return await this.addUserToTeam(athleteId, teamId);
-  }
-
-  async removeAthleteFromTeam(athleteId: string, teamId: string): Promise<void> {
-    return await this.removeUserFromTeam(athleteId, teamId);
   }
 
   async setAthleteTeams(athleteId: string, teamIds: string[], scopeOrgIds?: string[]): Promise<void> {
@@ -4613,181 +4351,6 @@ export class DatabaseStorage implements IStorage {
 
   async deleteMeasurement(id: string): Promise<void> {
     await db.delete(measurements).where(eq(measurements.id, id));
-  }
-
-  async verifyMeasurement(id: string, verifiedBy: string): Promise<Measurement> {
-    const [updated] = await db.update(measurements)
-      .set({
-        isVerified: true,
-        verifiedBy
-      })
-      .where(eq(measurements.id, id))
-      .returning();
-    return updated;
-  }
-
-  // Analytics
-  async getUserStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }> {
-    return this.getAthleteStats(userId);
-  }
-
-  async getAthleteStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }> {
-    const measurements = await this.getMeasurements({ userId, includeUnverified: false });
-
-    const fly10Times = measurements
-      .filter(m => m.metric === "FLY10_TIME")
-      .map(m => parseFloat(m.value));
-    const verticalJumps = measurements
-      .filter(m => m.metric === "VERTICAL_JUMP")
-      .map(m => parseFloat(m.value));
-
-    return {
-      bestFly10: fly10Times.length > 0 ? Math.min(...fly10Times) : undefined,
-      bestVertical: verticalJumps.length > 0 ? Math.max(...verticalJumps) : undefined,
-      measurementCount: measurements.length
-    };
-  }
-
-  async getTeamStats(organizationId?: string): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    organizationName: string;
-    athleteCount: number;
-    bestFly10?: number;
-    bestVertical?: number;
-    latestTest?: string;
-  }>> {
-    // Always require organization context for team stats to prevent cross-org data leakage
-    if (!organizationId) {
-      return [];
-    }
-
-    const teams = await this.getTeams(organizationId);
-
-    const teamStats = await Promise.all(
-      teams.map(async (team) => {
-        // Ensure athletes are filtered by organization as well
-        const athletes = await this.getAthletes({ teamId: team.id, organizationId: team.organizationId });
-        const measurements = await this.getMeasurements({ 
-          teamIds: [team.id], 
-          organizationId: team.organizationId,
-          includeUnverified: false 
-        });
-
-        const fly10Times = measurements
-          .filter(m => m.metric === "FLY10_TIME")
-          .map(m => parseFloat(m.value));
-        const verticalJumps = measurements
-          .filter(m => m.metric === "VERTICAL_JUMP")
-          .map(m => parseFloat(m.value));
-
-        const latestMeasurement = measurements[0]; // Already ordered by date desc
-
-        return {
-          teamId: team.id,
-          teamName: team.name,
-          organizationName: team.organization.name,
-          athleteCount: athletes.length,
-          bestFly10: fly10Times.length > 0 ? Math.min(...fly10Times) : undefined,
-          bestVertical: verticalJumps.length > 0 ? Math.max(...verticalJumps) : undefined,
-          latestTest: latestMeasurement ? latestMeasurement.date : undefined
-        };
-      })
-    );
-
-    return teamStats;
-  }
-
-  async getDashboardStats(organizationId?: string): Promise<{
-    totalAthletes: number;
-    activeAthletes: number;
-    totalTeams: number;
-    bestFLY10_TIMELast30Days?: { value: number; userName: string };
-    bestVERTICAL_JUMPLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_MLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_YDLast30Days?: { value: number; userName: string };
-    bestAGILITY_5105Last30Days?: { value: number; userName: string };
-    bestT_TESTLast30Days?: { value: number; userName: string };
-    bestDASH_40YDLast30Days?: { value: number; userName: string };
-    bestRSILast30Days?: { value: number; userName: string };
-  }> {
-    const athletes = await this.getAthletes({ organizationId });
-    const teams = await this.getTeams(organizationId);
-
-    // Count athletes in the organization
-    const totalAthletes = athletes.length;
-
-    // Active athletes are those with active user accounts (not just invitation pending)
-    const activeAthletes = athletes.filter(athlete =>
-      athlete.isActive === true && athlete.password !== "INVITATION_PENDING"
-    ).length;
-
-    // Get measurements from last 30 days instead of just today
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const today = new Date().toISOString().split('T')[0];
-    const recentMeasurements = await this.getMeasurements({
-      dateFrom: thirtyDaysAgo,
-      dateTo: today,
-      organizationId,
-      includeUnverified: false
-    });
-
-    // Define all available metrics and whether lower is better
-    const metrics = [
-      { key: 'FLY10_TIME', lowerIsBetter: true },
-      { key: 'VERTICAL_JUMP', lowerIsBetter: false },
-      { key: 'AGILITY_505_M', lowerIsBetter: true },
-      { key: 'AGILITY_505_YD', lowerIsBetter: true },
-      { key: 'AGILITY_5105', lowerIsBetter: true },
-      { key: 'T_TEST', lowerIsBetter: true },
-      { key: 'DASH_40YD', lowerIsBetter: true },
-      { key: 'RSI', lowerIsBetter: false }
-    ];
-
-    // Count only active (non-archived) teams
-    const activeTeams = teams.filter(team => team.isArchived !== true);
-
-    // Calculate best for each metric
-    const bestMetrics: any = {
-      totalAthletes,
-      activeAthletes,
-      totalTeams: activeTeams.length
-    };
-
-    metrics.forEach(({ key, lowerIsBetter }) => {
-      const metricMeasurements = recentMeasurements
-        .filter(m => m.metric === key)
-        .map(m => ({ value: parseFloat(m.value), userName: m.user.fullName }));
-
-      if (metricMeasurements.length > 0) {
-        const bestResult = lowerIsBetter 
-          ? metricMeasurements.reduce((best, current) => current.value < best.value ? current : best)
-          : metricMeasurements.reduce((best, current) => current.value > best.value ? current : best);
-        
-        bestMetrics[`best${key}Last30Days`] = bestResult;
-      }
-    });
-
-    return bestMetrics;
-  }
-
-  // Enhanced Authentication Methods Implementation
-  async findUserById(userId: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        eq(users.id, userId),
-        isNull(users.deletedAt)
-      )
-    );
-    return user || null;
   }
 
   async resetLoginAttempts(userId: string): Promise<void> {
@@ -5731,16 +5294,6 @@ export class DatabaseStorage implements IStorage {
     return benchmarks;
   }
 
-  async getSiteBenchmarksByTierGroup(tierGroupId: string): Promise<SiteBenchmark[]> {
-    const benchmarks = await db
-      .select()
-      .from(siteBenchmarks)
-      .where(eq(siteBenchmarks.tierGroupId, tierGroupId))
-      .orderBy(siteBenchmarks.tierOrder);
-
-    return benchmarks;
-  }
-
   async createSiteBenchmark(benchmark: InsertSiteBenchmark, createdBy: string, tx?: any): Promise<SiteBenchmark> {
     const dbInstance = tx || db;
 
@@ -5935,21 +5488,6 @@ export class DatabaseStorage implements IStorage {
     return result[0];
   }
 
-  async getCustomBenchmarksByTierGroup(organizationId: string, tierGroupId: string): Promise<CustomBenchmark[]> {
-    const benchmarks = await db
-      .select()
-      .from(customBenchmarks)
-      .where(
-        and(
-          eq(customBenchmarks.organizationId, organizationId),
-          eq(customBenchmarks.tierGroupId, tierGroupId)
-        )
-      )
-      .orderBy(customBenchmarks.tierOrder);
-
-    return benchmarks;
-  }
-
   async createCustomBenchmark(benchmark: InsertCustomBenchmark, createdBy: string): Promise<CustomBenchmark> {
     const [created] = await db
       .insert(customBenchmarks)
@@ -6029,33 +5567,6 @@ export class DatabaseStorage implements IStorage {
       .from(siteBenchmarks)
       .where(and(...conditions))
       .groupBy(siteBenchmarks.tierGroupId, siteBenchmarks.metricCode);
-
-    return results.map(r => ({
-      tierGroupId: r.tierGroupId!,
-      metricCode: r.metricCode,
-      tierCount: Number(r.tierCount),
-    }));
-  }
-
-  async getCustomTierGroups(organizationId: string, metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>> {
-    const conditions = [
-      eq(customBenchmarks.organizationId, organizationId),
-      isNotNull(customBenchmarks.tierGroupId),
-    ];
-
-    if (metricCode) {
-      conditions.push(eq(customBenchmarks.metricCode, metricCode));
-    }
-
-    const results = await db
-      .select({
-        tierGroupId: customBenchmarks.tierGroupId,
-        metricCode: customBenchmarks.metricCode,
-        tierCount: sql<number>`count(*)`.as('tier_count'),
-      })
-      .from(customBenchmarks)
-      .where(and(...conditions))
-      .groupBy(customBenchmarks.tierGroupId, customBenchmarks.metricCode);
 
     return results.map(r => ({
       tierGroupId: r.tierGroupId!,
