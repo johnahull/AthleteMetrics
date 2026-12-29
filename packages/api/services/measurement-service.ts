@@ -1834,9 +1834,12 @@ export class MeasurementService {
       conditions.push(exists(
         db.select({ id: userTeams.id })
           .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
           .where(and(
             eq(userTeams.userId, measurements.userId),
             inArray(userTeams.teamId, filters.teamIds),
+            // A team only selects its own organization's results
+            eq(teams.organizationId, measurements.organizationId),
             eq(userTeams.isActive, true),
             or(isNull(userTeams.leftAt), gte(userTeams.leftAt, new Date()))
           ))

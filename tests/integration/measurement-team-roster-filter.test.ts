@@ -67,4 +67,17 @@ describe('measurement teamIds filter', () => {
     expect(result.measurements.map((m) => m.userId).sort()).toEqual([ids.unstamped, ids.otherStamp, ids.leavesLater].sort());
     expect(result.total).toBe(3);
   });
+
+  it('ignores a team of another organization, even for athletes on it', async () => {
+    const [other] = await db.insert(organizations).values({ name: `Roster filter other ${stamp}` }).returning();
+    const [foreign] = await db.insert(teams).values({ name: `Foreign ${stamp}`, organizationId: other.id }).returning();
+    await db.insert(userTeams).values({ userId: ids.unstamped, teamId: foreign.id });
+
+    const result = await new MeasurementService().getMeasurements({ organizationId: orgId, teamIds: [foreign.id] });
+
+    await db.delete(userTeams).where(eq(userTeams.teamId, foreign.id));
+    await db.delete(teams).where(eq(teams.id, foreign.id));
+    await db.delete(organizations).where(eq(organizations.id, other.id));
+    expect(result.total).toBe(0);
+  });
 });
