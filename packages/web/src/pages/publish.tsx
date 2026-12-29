@@ -92,14 +92,15 @@ export default function Publish() {
   );
 
   const { data: teams = [], isError: teamsFailed } = useQuery<any[]>({
-    queryKey: ["/api/teams", organizationId],
-    queryFn: async () => {
-      const response = await fetch(organizationId ? `/api/teams?organizationId=${organizationId}` : "/api/teams", {
-        credentials: 'include',
-      });
-      if (!response.ok) throw new Error('Could not load teams');
-      return response.json();
-    },
+    queryKey: organizationId ? ["/api/teams", organizationId] : ["/api/teams"],
+    // With no organization chosen, the app's default query function reads the key as the URL
+    ...(organizationId && {
+      queryFn: async () => {
+        const response = await fetch(`/api/teams?organizationId=${organizationId}`, { credentials: 'include' });
+        if (!response.ok) throw new Error('Could not load teams');
+        return response.json();
+      },
+    }),
   });
 
   const paramsFor = (metric: string) => {

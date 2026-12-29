@@ -82,7 +82,20 @@ function renderPage() {
     return { ok: true, json: async () => data.filter((r) => r.metric === metric) };
   }) as any;
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: false,
+            queryFn: async ({ queryKey }) => {
+              const response = await fetch(String(queryKey[0]));
+              if (!response.ok) throw new Error('Request failed');
+              return response.json();
+            },
+          },
+        },
+      })}
+    >
       <Publish />
     </QueryClientProvider>,
   );
