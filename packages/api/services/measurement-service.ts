@@ -9,6 +9,7 @@ import {
   measurements,
   teams,
   organizations,
+  userOrganizations,
   users,
   userTeams,
   siteMetrics,
@@ -139,6 +140,12 @@ export interface MeasurementWriteOptions {
    * transaction (the athlete's teams changing in between, a backdated date resolving to another team).
    */
   expectedOrganizationId?: string | null;
+  /**
+   * The organization the caller is authorized to write in, for a write that does not name a team. Team context is then
+   * taken only from that organization, and a row that gets no team (none, or several) belongs to it when the athlete
+   * does. As CreateMeasurementOptions.authorizedOrganizationId in storage.
+   */
+  authorizedOrganizationId?: string;
   /** Store the row unverified even for a coach / org admin submitter (AI-pushed rows wait for a coach to verify them) */
   forceUnverified?: boolean;
   /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
@@ -260,7 +267,7 @@ export class MeasurementService {
   /**
    * The organization a new measurement would belong to, using the same rules createMeasurement applies:
    * an explicit team gives that team's organization; otherwise the single team the athlete was active on at
-   * the measurement date; several teams, or none, give null (createMeasurement then stores no organization).
+   * the measurement date; several teams, or none, give null (createMeasurement then uses organizationWithoutTeam).
    * Routes use this to authorize a write against the row's real organization before creating it (issue #514).
    */
   async resolveMeasurementOrganization(
@@ -291,6 +298,38 @@ export class MeasurementService {
 
     if (activeTeams.length === 1) return { organizationId: activeTeams[0].organizationId, ambiguous: false };
     return { organizationId: null, ambiguous: activeTeams.length > 1 };
+  }
+
+  /**
+   * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
+   * admin (authorized for all), the only one the athlete belonged to by the measurement date. null when the athlete
+   * does not belong to it, when a site admin's athlete belonged to none or several, and for the submitter's own row.
+   */
+  private async organizationWithoutTeam(
+    tx: DbTransaction, athleteId: string, submittedBy: string, submitterRole: string, measurementDate: Date,
+    options: MeasurementWriteOptions
+  ): Promise<string | null> {
+    const authorized = options.authorizedOrganizationId;
+    if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
+    const day = measurementDate.toISOString().slice(0, 10);
+    const rows = await tx
+      .select({ id: userOrganizations.organizationId })
+      .from(userOrganizations)
+      .where(and(
+        eq(userOrganizations.userId, athleteId),
+        // A site admin names no organization: only ties that existed by then say whose row it is
+        authorized ? undefined : sql`${userOrganizations.createdAt} < (${day}::date + 2)`
+      ))
+      .union(tx
+        .select({ id: teams.organizationId })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(
+          eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false),
+          authorized ? undefined : joinedByMeasurementDay(measurementDate)
+        )));
+    if (authorized) return rows.some((r) => r.id === authorized) ? authorized : null;
+    return rows.length === 1 ? rows[0].id : null;
   }
 
   async createMeasurement(
@@ -404,6 +443,9 @@ export class MeasurementService {
       let teamNameSnapshot: string | null = null;
       let organizationId: string | null = null;
 
+      // Team context comes only from the organization this write is for, when one is given
+      const teamOrganizationId = eventContext?.organizationId || options.authorizedOrganizationId;
+
       // Check if this is athlete self-entry (personal measurement)
       const isAthleteSelfEntry = submitterRole === 'athlete' && measurement.userId === submittedBy;
 
@@ -434,8 +476,7 @@ export class MeasurementService {
                 or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)),
                 eq(userTeams.isActive, true),
                 eq(teams.isArchived, false),
-                // Event writes take team context only from the event's organization
-                eventContext?.organizationId ? eq(teams.organizationId, eventContext.organizationId) : undefined
+                teamOrganizationId ? eq(teams.organizationId, teamOrganizationId) : undefined
               )
             )
             .for('update'); // Prevent race condition with row-level lock
@@ -475,6 +516,12 @@ export class MeasurementService {
           // Use undefined for optional fields per TypeScript schema
           season = season ?? team.teams.season ?? undefined;
         }
+      }
+
+      if (!eventContext?.organizationId && !organizationId && !isAthleteSelfEntry) {
+        organizationId = await this.organizationWithoutTeam(
+          tx, measurement.userId, submittedBy, submitterRole, measurementDate, options
+        );
       }
 
       // The caller authorized this write against one organization (issue #514): the organization the row
@@ -854,7 +901,9 @@ export class MeasurementService {
       }
 
       try {
-        await this.createMeasurement(measurements[i], user.id, user.role);
+        await this.createMeasurement(measurements[i], user.id, user.role, undefined, {
+          authorizedOrganizationId: isSiteAdmin ? undefined : user.primaryOrganizationId,
+        });
         created++;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error';
