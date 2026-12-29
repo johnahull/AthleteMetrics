@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { base } from './playwright.base.config';
 
 /**
  * Local Development Playwright Configuration
@@ -7,11 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
  * Uses admin/DevPassword123! for authentication
  */
 export default defineConfig({
-  testDir: './tests/e2e',
-  // Scaffolding templates under tests/e2e/templates/ contain literal [entity]/[ENTITY]
-  // placeholders and are meant to be copied, not executed. Exclude them so they
-  // don't register as failing specs.
-  testIgnore: '**/templates/**',
+  ...base,
 
   // Maximum time one test can run
   timeout: 30 * 1000,
@@ -38,17 +35,13 @@ export default defineConfig({
 
   // Shared settings for all the projects below
   use: {
+    ...base.use,
+
     // Base URL for all page.goto() calls
     baseURL: 'http://localhost:5000',
 
     // Collect trace on failure
     trace: 'on-first-retry',
-
-    // Screenshot on failure
-    screenshot: 'only-on-failure',
-
-    // Video on failure
-    video: 'retain-on-failure',
   },
 
   // Configure projects for different browsers
