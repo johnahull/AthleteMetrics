@@ -1337,7 +1337,7 @@ export class ReportService extends BaseService {
 
       for (const benchmark of allBenchmarks) {
         if (benchmark.metricCode !== metricCode) continue;
-        // Note: we intentionally do NOT filter by benchmarkApplies() here.
+        // Note: we intentionally do NOT filter by athlete attributes here.
         // This applies to ALL benchmarks (both tier and single-value).
         // These benchmarks were explicitly selected by the user for this report,
         // so they should always appear regardless of athlete attribute filters
