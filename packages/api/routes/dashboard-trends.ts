@@ -19,6 +19,7 @@ import {
   calculateComparisonPeriods,
   type TimeframePreset
 } from "@shared/dashboard-timeframe";
+import { getAthleteIdsForScope } from "../utils/athlete-filters";
 
 // Rate limiting for dashboard endpoints
 const dashboardLimiter = rateLimit({
@@ -258,27 +259,10 @@ export function registerDashboardTrendsRoutes(app: Express) {
           return res.status(400).json({ message: "Team not found in organization" });
         }
 
-        // Filter to athletes in specific team
-        const teamAthleteIds = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .where(
-            and(
-              eq(userTeams.teamId, teamId),
-              eq(userTeams.isActive, true)
-            )
-          )
-          .groupBy(userTeams.userId);
-        athleteIds = [...new Set(teamAthleteIds.map(a => a.userId))];
+        // Same athlete set as the stat cards: active team memberships only
+        athleteIds = await getAthleteIdsForScope(organizationId, teamId);
       } else {
-        // Get all athlete IDs for organization
-        const orgAthleteIds = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(eq(teams.organizationId, organizationId))
-          .groupBy(userTeams.userId);
-        athleteIds = [...new Set(orgAthleteIds.map(a => a.userId))];
+        athleteIds = await getAthleteIdsForScope(organizationId);
       }
 
       // Defensive check: if no athletes found, return early with empty data
