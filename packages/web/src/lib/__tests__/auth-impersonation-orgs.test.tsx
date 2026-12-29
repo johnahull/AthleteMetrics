@@ -23,14 +23,20 @@ vi.mock('../api', () => ({
 }));
 
 import { AuthProvider, useAuth } from '../auth';
+import { queryClient } from '../queryClient';
 
 const Probe = () => {
-  const { userOrganizations, organizationContext, startImpersonation, stopImpersonation } = useAuth();
+  const {
+    userOrganizations, organizationContext, setOrganizationContext, refetchOrganizations,
+    startImpersonation, stopImpersonation,
+  } = useAuth();
   return (
     <>
       <output>{`${organizationContext}|${userOrganizations?.map((o) => o.organizationId).join()}`}</output>
       <button onClick={() => startImpersonation('target')}>start</button>
       <button onClick={() => stopImpersonation()}>stop</button>
+      <button onClick={() => setOrganizationContext(null)}>clear</button>
+      <button onClick={() => refetchOrganizations()}>refetch</button>
     </>
   );
 };
@@ -41,22 +47,38 @@ afterEach(() => {
 });
 
 describe('impersonation organization state', () => {
-  it("applies each user's own memberships after start and stop", async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  const state = () => screen.getByRole('status').textContent;
+  const renderProvider = () => {
+    const fetchMock = vi.fn(async (url: string) => {
       if (url === '/api/auth/me') return Response.json({ user: users[session.userId] });
       if (url === '/api/auth/me/organizations') {
         return Response.json([{ organizationId: `org-${session.userId}`, role: 'coach' }]);
       }
       return Response.json({});
-    }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
     render(<AuthProvider><Probe /></AuthProvider>);
-    const state = () => screen.getByRole('status').textContent;
+    return fetchMock;
+  };
+
+  it("gives the target its memberships and returns the admin to a fresh-login state", async () => {
+    const reset = vi.spyOn(queryClient, 'resetQueries');
+    renderProvider();
     await waitFor(() => expect(state()).toBe('org-admin|org-admin'));
 
     fireEvent.click(screen.getByText('start'));
-    await waitFor(() => expect(state()).toBe('null|org-target'));
+    await waitFor(() => expect(state()).toBe('org-target|org-target'));
+    expect(reset).toHaveBeenCalledTimes(1);
+
+    // Only the initial load selects the single organization, never a refetch
+    fireEvent.click(screen.getByText('clear'));
+    fireEvent.click(screen.getByText('refetch'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state()).toBe('null|org-target');
 
     fireEvent.click(screen.getByText('stop'));
-    await waitFor(() => expect(state()).toBe('null|org-admin'));
+    // A site admin's memberships are not fetched after a login, so none here either
+    await waitFor(() => expect(state()).toBe('null|undefined'));
+    expect(reset).toHaveBeenCalledTimes(2);
   });
 });

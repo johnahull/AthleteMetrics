@@ -80,13 +80,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (user && user.isSiteAdmin) {
       checkImpersonationStatus();
     }
-    // Everyone: after impersonation starts or stops the new user's own memberships must load
-    if (user) {
-      fetchUserOrganizations();
-    }
+    if (!user || user.isSiteAdmin) return;
+    let active = true; // false once the user changes: a late answer must not pick their organization
+    fetchUserOrganizations().then((organizations) => {
+      if (active && organizations?.length === 1) {
+        setOrganizationContext((current) => current ?? organizations[0].organizationId);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [user]);
 
-  const fetchUserOrganizations = async () => {
+  const fetchUserOrganizations = async (): Promise<UserOrganization[] | undefined> => {
     setOrganizationsLoading(true);
     setOrganizationsError(false);
     try {
@@ -96,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (response.ok) {
         const data = await response.json();
         setUserOrganizations(data);
+        return data;
       } else {
         setUserOrganizations(null);
         setOrganizationsError(true);
@@ -174,6 +181,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
+      // Cached responses belong to the previous user
+      queryClient.resetQueries();
       return { success: true, message: data.message };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Network error occurred';
@@ -189,6 +198,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
+      // Cached responses belong to the previous user
+      queryClient.resetQueries();
       return { success: true, message: data.message };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Network error occurred';
@@ -274,7 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userOrganizations,
       organizationsLoading,
       organizationsError,
-      refetchOrganizations: fetchUserOrganizations,
+      refetchOrganizations: async () => { await fetchUserOrganizations(); },
       setOrganizationContext,
       impersonationStatus,
       startImpersonation,
