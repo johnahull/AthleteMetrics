@@ -2,12 +2,12 @@
  * Pure rules of the metric history panel (the drill-down behind a metric card's graph).
  * The daily value and PR come from filterBestPerDate, the same rule the card uses, so the two cannot disagree.
  */
-import { format } from 'date-fns';
 import { groupMetricCodes } from '@shared/metric-order';
 import type { MeasurementFormat } from '@shared/duration-format';
 import type { MetricType } from '@shared/analytics-types';
-import { compareToPrevious, describeChange, filterBestPerDate, noiseBand } from './athlete-dashboard-utils';
-import { toCalendarDate } from './date-utils';
+import {
+  compareToPrevious, dayOf, describeChange, filterBestPerDate, formatTestDay, noiseBand,
+} from './athlete-dashboard-utils';
 import { isLowerBetter } from '@/constants/metrics';
 
 /** A measurement as the panel reads it. A full Measurement row from the API is assignable. */
@@ -33,12 +33,7 @@ export interface HistoryRow {
   } | null;
 }
 
-export const dayKey = (date: string) => String(date).slice(0, 10);
-
-export const fullDay = (date: string) => {
-  const day = toCalendarDate(dayKey(date));
-  return day ? format(day, 'MMM d, yyyy') : dayKey(date);
-};
+export const fullDay = (date: string) => formatTestDay(date, 'MMM d, yyyy');
 
 /** Device imports write their file name into notes: not something the athlete or coach typed. */
 export function athleteNote(notes: string | null | undefined): string | null {
@@ -78,7 +73,7 @@ export function otherMetricsThatDay<T extends HistoryRow>(
 ): T[] {
   const byCode = new Map<string, T[]>();
   for (const r of rows) {
-    if (!r.metric || r.metric === metric || dayKey(r.date) !== day) continue;
+    if (!r.metric || r.metric === metric || dayOf(r.date) !== day) continue;
     if (types[r.metric] === 'tracking' || r.metric.includes('COD_DEFICIT')) continue;
     byCode.set(r.metric, [...(byCode.get(r.metric) ?? []), r]);
   }

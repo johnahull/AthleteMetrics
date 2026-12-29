@@ -16,12 +16,12 @@ import { useAvailableMetrics } from '@/hooks/use-available-metrics';
 import { MetricDirectionLabel } from './AthleteMetricExplanation';
 import { formatMeasurement } from '@shared/duration-format';
 import { formatFlyInDistance } from '@shared/fly-run-in';
-import { formatValueWithUnit } from '@/lib/metrics';
+import { formatMetricValue } from '@/lib/metrics';
 import { isLowerBetter } from '@/constants/metrics';
-import { filterBestPerDate, GROWTH_NOTE, SNAPSHOT_NOTE } from '@/utils/athlete-dashboard-utils';
+import { dayOf, filterBestPerDate, GROWTH_NOTE, SNAPSHOT_NOTE } from '@/utils/athlete-dashboard-utils';
 import { toCalendarDate } from '@/utils/date-utils';
 import {
-  athleteNote, changeLine, chartRange, dayKey, fullDay, isCalculatedRow, otherMetricsThatDay, sortAttempts,
+  athleteNote, changeLine, chartRange, fullDay, isCalculatedRow, otherMetricsThatDay, sortAttempts,
   type HistoryRow,
 } from '@/utils/metric-history';
 
@@ -61,15 +61,12 @@ export function MetricHistoryDialog({
   // A metric the organization has not configured has no unit; its rows do (and "faster" depends on it)
   const units = configuredUnits || measurements.find((r) => r.units)?.units || '';
 
-  const text = (value: number, code = metric, unit = units) => {
-    const durationFormat = formats[code];
-    return durationFormat ? formatMeasurement(value, durationFormat) : formatValueWithUnit(value.toFixed(2), unit);
-  };
+  const text = (value: number, code = metric, unit = units) => formatMetricValue(value, unit, formats[code]);
 
   // One point per test day, oldest first
   const days = useMemo(
     () => filterBestPerDate(measurements, lowerIsBetter)
-      .map((r) => ({ date: dayKey(r.date), value: Number(r.value) }))
+      .map((r) => ({ date: dayOf(r.date), value: Number(r.value) }))
       .sort((a, b) => a.date.localeCompare(b.date)),
     [measurements, lowerIsBetter],
   );
@@ -81,14 +78,14 @@ export function MetricHistoryDialog({
   const previous = days[index - 1];
   // A tied PR is dated like the card: its record's date, else the newest day with that value
   const prMatches = isTracking || prValue == null ? [] : days.filter((d) => d.value === prValue);
-  const prDay = prMatches.find((d) => prDate && d.date === dayKey(prDate)) ?? prMatches[prMatches.length - 1];
+  const prDay = prMatches.find((d) => prDate && d.date === dayOf(prDate)) ?? prMatches[prMatches.length - 1];
   const select = (i: number) => {
     setSelectedDate(days[i]?.date ?? null);
     setShowAllOthers(false);
   };
 
   const attempts = useMemo(
-    () => sortAttempts(measurements.filter((r) => dayKey(r.date) === selected?.date)),
+    () => sortAttempts(measurements.filter((r) => dayOf(r.date) === selected?.date)),
     [measurements, selected?.date],
   );
   const counted = attempts.filter((r) => !isCalculatedRow(r));
@@ -115,10 +112,10 @@ export function MetricHistoryDialog({
 
   // All attempts, newest day first, run order inside a day; the PR star goes on one row only
   const tableRows = useMemo(
-    () => [...days].reverse().flatMap((d) => sortAttempts(measurements.filter((r) => dayKey(r.date) === d.date))),
+    () => [...days].reverse().flatMap((d) => sortAttempts(measurements.filter((r) => dayOf(r.date) === d.date))),
     [days, measurements],
   );
-  const prRow = prDay && tableRows.find((r) => dayKey(r.date) === prDay.date && Number(r.value) === prDay.value);
+  const prRow = prDay && tableRows.find((r) => dayOf(r.date) === prDay.date && Number(r.value) === prDay.value);
   const showOrganization = new Set(measurements.map((r) => r.organizationName).filter(Boolean)).size > 1;
 
   const range = days.length ? chartRange(days.map((d) => d.value), metric, units) : undefined;
@@ -174,7 +171,7 @@ export function MetricHistoryDialog({
             <p data-testid="history-summary" className="text-sm text-gray-700">{summary}</p>
             <MetricDirectionLabel metricType={metricType} />
             {allMeasurements.length >= ROW_LIMIT && (
-              <p className="text-xs text-amber-700">Showing recent results only</p>
+              <p className="text-xs text-amber-700">Some older results may not be shown</p>
             )}
           </div>
 
@@ -262,7 +259,7 @@ export function MetricHistoryDialog({
             </TableHeader>
             <TableBody>
               {tableRows.map((r, i) => (
-                <TableRow key={r.id ?? i} className={dayKey(r.date) === selected?.date ? 'bg-blue-50' : undefined} aria-current={dayKey(r.date) === selected?.date ? 'date' : undefined}>
+                <TableRow key={r.id ?? i} className={dayOf(r.date) === selected?.date ? 'bg-blue-50' : undefined} aria-current={dayOf(r.date) === selected?.date ? 'date' : undefined}>
                   <TableCell>{fullDay(r.date)}</TableCell>
                   <TableCell>
                     {text(Number(r.value), metric, r.units ?? units)}

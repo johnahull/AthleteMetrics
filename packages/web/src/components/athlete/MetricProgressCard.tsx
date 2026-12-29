@@ -37,7 +37,7 @@ import type { HistoryRow } from '@/utils/metric-history';
 import { isLowerBetter } from '@/constants/metrics';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { toCalendarDate } from '@/utils/date-utils';
-import { formatValueWithUnit } from '@/lib/metrics';
+import { formatMetricValue, formatValueWithUnit } from '@/lib/metrics';
 import type { MetricExplanation } from '@shared/metric-explanations';
 import { formatMeasurement } from '@shared/duration-format';
 
@@ -353,11 +353,7 @@ export function MetricProgressCard({
                 data-testid="current-value"
                 className="text-2xl sm:text-3xl font-bold text-gray-900"
               >
-                {durationFormat && currentValue != null
-                  ? formatMeasurement(currentValue, durationFormat)
-                  : currentValue == null
-                    ? undefined
-                    : formatValueWithUnit(currentValue.toFixed(2), units)}
+                {currentValue == null ? undefined : formatMetricValue(currentValue, units, durationFormat)}
               </span>
             </MetricContextTooltip>
             {/* Platform-wide convention: small "est." chip on every isCalculated measurement.
@@ -423,9 +419,7 @@ export function MetricProgressCard({
                 data-testid="pr-value"
                 className="text-xl font-semibold text-yellow-700"
               >
-                {durationFormat && (personalRecord?.value ?? bestValue) != null
-                  ? formatMeasurement((personalRecord?.value ?? bestValue)!, durationFormat)
-                  : formatValueWithUnit(personalRecord?.value?.toFixed(2) ?? bestValue?.toFixed(2) ?? '', units)}
+                {formatMetricValue((personalRecord?.value ?? bestValue)!, units, durationFormat)}
               </span>
             </MetricContextTooltip>
             {personalRecord && toCalendarDate(personalRecord.date) && (

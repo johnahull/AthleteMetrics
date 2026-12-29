@@ -174,7 +174,7 @@ describe('MetricHistoryDialog', () => {
       allMeasurements: many,
       measurements: [row('2026-10-01', '1.1', { organizationName: 'North' }), row('2026-10-02', '1.2', { organizationName: 'South' })],
     });
-    expect(screen.getByText('Showing recent results only')).toBeInTheDocument();
+    expect(screen.getByText('Some older results may not be shown')).toBeInTheDocument();
     expect(within(screen.getByRole('table')).getByText('South')).toBeInTheDocument();
   });
 });

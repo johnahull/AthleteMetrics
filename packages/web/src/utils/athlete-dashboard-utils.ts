@@ -229,7 +229,7 @@ function getMetricDisplayName(metric: string): string {
 // =============================================================================
 
 /** The calendar day ('YYYY-MM-DD') of a stored measurement date. */
-function dayOf(date: string): string {
+export function dayOf(date: string): string {
   return String(date).slice(0, 10);
 }
 
@@ -300,10 +300,10 @@ export const SNAPSHOT_NOTE = 'One test is one snapshot: tired, sore or a new sur
 /** Added for athletes under 14 (or with no birth date). */
 export const GROWTH_NOTE = 'Growth spurts can slow you down for a while. This is normal.';
 
-/** A test day label such as "Nov 20". */
-export function formatTestDay(date: string): string {
+/** A test day label such as "Nov 20"; pass a pattern to add the year. */
+export function formatTestDay(date: string, pattern = 'MMM d'): string {
   const day = toCalendarDate(dayOf(date));
-  return day ? format(day, 'MMM d') : dayOf(date);
+  return day ? format(day, pattern) : dayOf(date);
 }
 
 /**
