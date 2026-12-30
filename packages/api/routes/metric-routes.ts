@@ -48,7 +48,8 @@ async function validateSportAssociations(sportCodes: string[] | null | undefined
   }
 }
 
-const sanitizeError = createErrorSanitizer(['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'Cannot disable', 'not active', 'Invalid sport codes', DURATION_UNIT_ERROR]);
+const sanitizeError = createErrorSanitizer(['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'Cannot disable', 'not active', 'Invalid sport codes', DURATION_UNIT_ERROR,
+  'Invalid computeFormula', 'validationMin cannot be greater than validationMax', 'A derived metric cannot have a paired-input config']);
 
 // Rate limiters
 const metricCreateLimiter = rateLimit({

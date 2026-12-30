@@ -44,11 +44,12 @@ insertReportSnapshotSchema [strip] expiresAt,isActive,reportId,snapshotData
 insertReportSnapshotSchema.snapshotData [strip] dataSnapshot,generatedAt,generatedBy,reportConfig
 insertReportSnapshotSchema.snapshotData.dataSnapshot <any>
 insertReportSnapshotSchema.snapshotData.reportConfig <any>
-insertSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkSource,benchmarkValue,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,metricCode,minValue,name,peerFilterCriteria,peerPercentileTarget,position,sport,tierColor,tierGroupId,tierName,tierOrder
+insertSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkSource,benchmarkValue,coachingNote,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,metricCode,minValue,name,peerFilterCriteria,peerPercentileTarget,position,sport,tierColor,tierGroupId,tierName,tierOrder
 insertSiteBenchmarkSchema.peerFilterCriteria|1 <record>
 insertSiteBenchmarkSchema.peerFilterCriteria|1.* <any>
 insertSiteBenchmarkSchema.peerFilterCriteria|2[] <any>
-insertSiteMetricSchema [strip] availableOrgTypes,calculationConfig,category,code,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+insertSiteMetricSchema [strip] auxiliaryInputConfig,availableOrgTypes,calculationConfig,category,code,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+insertSiteMetricSchema.auxiliaryInputConfig [strict] computeFormula,label,primaryInputLabel,primaryInputUnit,required,unit,validationMax,validationMin
 insertSiteMetricSchema.calculationConfig [strip] alternativeSources,anchorMetric,dateMatchStrategy,maxDateDifference,missingSourceBehavior,sameRunInputs,sourceSelection
 insertSiteMetricSchema.calculationConfig.alternativeSources <record>
 insertSitePositionSchema [strip] code,color,description,displayOrder,isActive,name,shortName,sportId
@@ -92,8 +93,9 @@ updateReportSchema.config.compositeIndex [strip] enabled,weights
 updateReportSchema.config.compositeIndex.weights <record>
 updateReportSchema.config.filters [strip] gender,positions,teamIds
 updateReportSchema.config.timeframe [strip] customEnd,customStart,preset,type
-updateSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkValue,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,minValue,name,position,sport,tierColor,tierGroupId,tierName,tierOrder
-updateSiteMetricSchema [strip] availableOrgTypes,calculationConfig,category,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+updateSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkValue,coachingNote,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,minValue,name,position,sport,tierColor,tierGroupId,tierName,tierOrder
+updateSiteMetricSchema [strip] auxiliaryInputConfig,availableOrgTypes,calculationConfig,category,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+updateSiteMetricSchema.auxiliaryInputConfig [strict] computeFormula,label,primaryInputLabel,primaryInputUnit,required,unit,validationMax,validationMin
 updateSiteMetricSchema.calculationConfig [strip] alternativeSources,anchorMetric,dateMatchStrategy,maxDateDifference,missingSourceBehavior,sameRunInputs,sourceSelection
 updateSiteMetricSchema.calculationConfig.alternativeSources <record>
 updateSitePositionSchema [strip] color,description,displayOrder,isActive,name,shortName

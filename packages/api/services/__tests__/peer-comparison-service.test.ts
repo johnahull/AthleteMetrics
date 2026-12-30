@@ -7,8 +7,6 @@
  *   npm run db:migrate:all
  *
  * These tests verify the actual database queries and service methods.
- * For logic-only tests that don't require database, see:
- *   ./peer-comparison-filters.unit.test.ts
  *
  * Test coverage:
  * - Filter functionality (gender, age, sports, team)

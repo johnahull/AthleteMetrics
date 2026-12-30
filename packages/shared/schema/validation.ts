@@ -466,15 +466,26 @@ export const derivedCalculationConfigSchema = z.object({
   alternativeSources: z.record(z.string().max(50), z.array(z.string().max(50)).min(1)).optional(),
 });
 
+// Paired-input config (site admin metric routes only); computeFormula uses `load` and `reps`.
+const auxiliaryInputConfigSchema = z.strictObject({
+  label: z.string().min(1).max(100),
+  unit: z.string().max(20),
+  validationMin: z.number().optional(),
+  validationMax: z.number().optional(),
+  required: z.boolean(),
+  computeFormula: z.string().min(1).max(1000),
+  primaryInputLabel: z.string().min(1).max(100),
+  primaryInputUnit: z.string().max(20),
+});
+
 export const insertSiteMetricSchema = createInsertSchema(siteMetrics).omit({
   id: true,
   createdAt: true,
   createdBy: true, // Set by backend from session
   updatedAt: true, // Managed by system
   isSystemDefault: true, // Only set internally
-  // Not accepted here
-  auxiliaryInputConfig: true,
 }).extend({
+  auxiliaryInputConfig: auxiliaryInputConfigSchema.nullable().optional(),
   code: z.string()
     .min(1, "Metric code is required")
     .max(50, "Metric code must be 50 characters or less")
@@ -507,6 +518,13 @@ export const insertSiteMetricSchema = createInsertSchema(siteMetrics).omit({
 }).superRefine((data, ctx) => {
   addAnchorMetricIssue(data, ctx);
   addSameRunInputsIssue(data, ctx);
+  if (data.isDerived === true && data.auxiliaryInputConfig) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "A derived metric cannot have a paired-input config",
+      path: ['auxiliaryInputConfig'],
+    });
+  }
   // Cross-field validation: If isDerived is true, formula is required
   if (data.isDerived === true) {
     if (!data.formula || data.formula.trim() === '') {
@@ -556,6 +574,8 @@ export const updateSiteMetricSchema = z.object({
   displayFormat: z.enum(displayFormatEnum).optional(),
   color: z.string().max(20).optional(),
   icon: z.string().max(50).optional(),
+  // null clears it
+  auxiliaryInputConfig: auxiliaryInputConfigSchema.nullable().optional(),
   // Derived metrics fields
   isDerived: z.boolean().optional(),
   formula: z.string().max(1000, "Formula must be 1000 characters or less").optional(),
@@ -668,9 +688,8 @@ export const insertSiteBenchmarkSchema = createInsertSchema(siteBenchmarks).omit
   createdBy: true, // Set by backend from session
   updatedAt: true, // Managed by system
   isSystemDefault: true, // Only set internally
-  // Not accepted here
-  coachingNote: true,
 }).extend({
+  coachingNote: z.string().max(1000).nullable().optional(),
   metricCode: z.string().min(1, "Metric code is required").max(50),
   name: z.string().min(1, "Benchmark name is required").max(100),
   description: z.string().optional(),
@@ -770,6 +789,7 @@ export const updateSiteBenchmarkSchema = z.object({
   displayOrder: z.number().int().optional(),
   color: z.string().max(20).optional(),
   icon: z.string().max(50).optional(),
+  coachingNote: z.string().max(1000).nullable().optional(),
 }).refine(
   (data) => {
     if (data.ageMin !== undefined && data.ageMax !== undefined) {
