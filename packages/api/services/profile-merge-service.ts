@@ -8,6 +8,7 @@
  * Key design decisions:
  * - One READ COMMITTED transaction that locks both users and their memberships first and then checks everything again. Not
  *   SERIALIZABLE: its snapshot is taken before the lock is granted, so it misses what a writer it waited for committed
+ * - Site admins only when either profile holds a staff role in any organization, because all memberships move
  * - Historical references (submittedBy, verifiedBy, createdBy) are NOT modified
  * - Source user is soft-deleted after merge (preserving audit trail)
  * - Sessions are invalidated to force re-authentication
@@ -17,7 +18,7 @@
 import { recalculateMeasurementAges } from '../lib/measurement-age';
 import { BaseService } from "./base-service";
 import { db } from "../db";
-import { eq, and, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
+import { eq, and, ne, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
 import { mergeTeamMemberships } from "../lib/team-membership";
 import { z } from "zod";
 import {
@@ -51,6 +52,7 @@ import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
 import { mergeAthleteSessionData } from "./athlete-session-data";
+import type { Transaction } from "./session-changes";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { verifiedAfterEmailChange } from "./verified-address";
@@ -185,6 +187,7 @@ export class ProfileMergeService extends BaseService {
 
     // Verify both are athletes in the organization
     await this.validateUsersAreOrgAthletes(orgId, sourceUserId, targetUserId);
+    await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser]);
 
     // Gather data counts for both profiles
     const [sourceData, targetData] = await Promise.all([
@@ -273,7 +276,7 @@ export class ProfileMergeService extends BaseService {
       throw new Error("Cannot merge a user with themselves");
     }
 
-    await this.validateMergeable(orgId, sourceUser, targetUser);
+    await this.validateMergeable(orgId, sourceUser, targetUser, actorId);
 
     // If dry run, return preview data
     if (options.dryRun) {
@@ -314,7 +317,7 @@ export class ProfileMergeService extends BaseService {
       // TOCTOU fix: Re-validate authorization inside transaction
       // This prevents race conditions where actor permissions change between initial check and merge execution
       await this.validateMergeAuthorization(orgId, actorId);
-      await this.validateMergeable(orgId, sourceUser, targetUser);
+      await this.validateMergeable(orgId, sourceUser, targetUser, actorId, tx);
 
       const summary = {
         measurementsTransferred: 0,
@@ -757,9 +760,16 @@ export class ProfileMergeService extends BaseService {
     };
   }
 
-  /** Both are athletes in the organization and nothing blocks the merge */
-  private async validateMergeable(orgId: string, sourceUser: User, targetUser: User): Promise<void> {
+  /** Both are athletes in the organization, the actor may merge them and nothing blocks the merge */
+  private async validateMergeable(
+    orgId: string,
+    sourceUser: User,
+    targetUser: User,
+    actorId: string,
+    executor: Transaction | typeof db = db
+  ): Promise<void> {
     await this.validateUsersAreOrgAthletes(orgId, sourceUser.id, targetUser.id);
+    await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser], executor);
 
     const conflicts = await this.detectConflicts(sourceUser.id, targetUser.id, orgId, sourceUser, targetUser);
     const blockingConflicts = conflicts.filter(c => c.resolution === "blocked");
@@ -816,6 +826,31 @@ export class ProfileMergeService extends BaseService {
     }
     if (targetOrgMembership.role !== "athlete") {
       throw new Error("Target profile must be an athlete, not a coach or administrator");
+    }
+  }
+
+  /**
+   * A merge moves the memberships of every organization, so only a site admin may merge a profile that is staff anywhere.
+   * The message does not say which profile or organization: the actor may have no access to it.
+   */
+  private async validateStaffMergeAuthority(
+    actorId: string,
+    profiles: User[],
+    executor: Transaction | typeof db = db
+  ): Promise<void> {
+    if (await this.isSiteAdmin(actorId)) {
+      return;
+    }
+
+    const staffMemberships = await executor.select({ id: userOrganizations.id })
+      .from(userOrganizations)
+      .where(and(
+        inArray(userOrganizations.userId, profiles.map(p => p.id)),
+        ne(userOrganizations.role, "athlete")
+      ));
+
+    if (staffMemberships.length > 0 || profiles.some(p => p.isSiteAdmin)) {
+      throw new Error("Unauthorized: Only a site administrator can merge these profiles");
     }
   }
 

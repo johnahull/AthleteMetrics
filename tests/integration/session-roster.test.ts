@@ -771,7 +771,7 @@ describe('two accounts of one athlete become one', () => {
   };
   const bookIn = (session: any, athlete: any) =>
     db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
-  const merge = (source: any, target: any) => new ProfileMergeService().mergeProfiles(orgB, source.id, target.id, u.orgadmin.id);
+  const merge = (source: any, target: any, actor = u.orgadmin) => new ProfileMergeService().mergeProfiles(orgB, source.id, target.id, actor.id);
 
   describe('a membership request linked to an existing athlete', () => {
     const ask = async (requester: any) => (await db.insert(membershipRequests).values({ userId: requester.id, organizationId: orgB }).returning())[0].id;
@@ -907,7 +907,7 @@ describe('two accounts of one athlete become one', () => {
     await join(source.id, orgA, 'athlete');
     await join(target.id, orgA, 'coach');
     const future = await bookIn(await mkOrgASession(), source);
-    await merge(source, target);
+    await merge(source, target, u.siteadmin); // only a site admin may merge a profile that is staff somewhere
     expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'active' });
   });
 
