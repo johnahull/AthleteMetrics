@@ -14,6 +14,7 @@ import { getPushNotificationService } from "./push-notification-service";
 import type { NotificationPayload } from "./push-notification-service";
 import { WELLNESS_CONSTANTS } from "@shared/wellness-constants";
 import type { DistributionMethod } from "@shared/wellness-types";
+import { appUrl } from "../utils/url-utils";
 
 export interface EmailNotificationResults {
   sent: number;
@@ -75,9 +76,7 @@ export async function pushWellnessRequest(
   const athletes = await storage.getUsersByIds(athleteIds);
   const athleteMap = new Map(athletes.map(a => [a.id, a]));
 
-  // Same base-URL chain as password reset and email links; BASE_URL is the magic-link base
-  const appUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
-  const athleteAccountUrl = `${appUrl}/wellness/my-requests`;
+  const athleteAccountUrl = `${appUrl()}/wellness/my-requests`;
 
   for (const athleteId of athleteIds) {
     const athlete = athleteMap.get(athleteId);

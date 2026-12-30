@@ -156,6 +156,89 @@ export function buildStatsRows(args: {
   return out;
 }
 
+/**
+ * Helper function: Calculate benchmark achievements for PDF
+ * Groups by metric + benchmark to show values for each metric
+ */
+export function calculateBenchmarkAchievements(athleteRankings: any[], teamStatistics?: any[]) {
+  if (!athleteRankings || athleteRankings.length === 0) {
+    return [];
+  }
+
+  // Build a map of metric -> benchmark -> { value, units } from teamStatistics
+  const benchmarkValuesMap = new Map<string, Map<string, { value: number; units: string }>>();
+  if (teamStatistics) {
+    teamStatistics.forEach((stat: any) => {
+      if (stat.benchmarks && Array.isArray(stat.benchmarks)) {
+        const metricBenchmarks = new Map<string, { value: number; units: string }>();
+        stat.benchmarks.forEach((benchmark: any) => {
+          metricBenchmarks.set(benchmark.name, {
+            value: benchmark.value,
+            units: stat.units || ''
+          });
+        });
+        benchmarkValuesMap.set(stat.metric, metricBenchmarks);
+      }
+    });
+  }
+
+  // Track achievements by metric + benchmark
+  const achievementMap = new Map<string, {
+    metric: string;
+    benchmarkName: string;
+    benchmarkValue: number;
+    units: string;
+    athletes: Set<string>;
+  }>();
+
+  // Count how many athletes meet each metric-benchmark combination
+  athleteRankings.forEach((athlete: any) => {
+    if (athlete.benchmarkComparisons) {
+      Object.entries(athlete.benchmarkComparisons).forEach(([metric, comparisons]: [string, any]) => {
+        comparisons.forEach((comp: any) => {
+          if (comp.meetsOrExceeds) {
+            const key = `${metric}:${comp.benchmarkName}`;
+
+            if (!achievementMap.has(key)) {
+              // Get benchmark value from teamStatistics if available
+              const metricBenchmarks = benchmarkValuesMap.get(metric);
+              const benchmarkInfo = metricBenchmarks?.get(comp.benchmarkName);
+
+              achievementMap.set(key, {
+                metric,
+                benchmarkName: comp.benchmarkName,
+                benchmarkValue: benchmarkInfo?.value ?? comp.benchmarkValue,
+                units: benchmarkInfo?.units ?? '',
+                athletes: new Set()
+              });
+            }
+
+            achievementMap.get(key)!.athletes.add(athlete.userId);
+          }
+        });
+      });
+    }
+  });
+
+  // Convert to array and calculate percentages
+  const achievements = Array.from(achievementMap.values())
+    .map(({ athletes, ...achievement }) => ({
+      ...achievement,
+      count: athletes.size,
+      percentage: (athletes.size / athleteRankings.length) * 100,
+    }))
+    .filter((achievement) => achievement.count > 0)
+    // Sort by metric first, then by count descending
+    .sort((a, b) => {
+      if (a.metric !== b.metric) {
+        return a.metric.localeCompare(b.metric);
+      }
+      return b.count - a.count;
+    });
+
+  return achievements;
+}
+
 /** Team "Benchmark Achievement Summary" rows, grouped by metric group (several achievements per metric). */
 export function buildAchievementRows(args: {
   achievements: Array<{ metric: string; benchmarkName: string; benchmarkValue: number; units: string; count: number; percentage: number }>;

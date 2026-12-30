@@ -4,7 +4,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { measurements, users } from '@shared/schema';
 import type { db } from '../db';
-import { ageAtDate } from '../services/eval-report/tier-match';
+import { ageAtDate } from '@shared/age';
 
 /** Completed years on the measurement date; 0 when the birth date is unknown (the column is NOT NULL). */
 export function measurementAge(birthDate: string | null | undefined, date: string): number {

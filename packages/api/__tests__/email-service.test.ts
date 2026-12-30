@@ -837,6 +837,17 @@ describe('EmailService', () => {
       expect(sentEmail.html).toContain('https://production.athletemetrics.com/api/auth/link-account/token123');
     });
 
+    it('never builds a link with "undefined" when APP_URL and BASE_URL are unset', async () => {
+      delete process.env.APP_URL;
+      delete process.env.BASE_URL;
+      mockSend.mockResolvedValue({ data: { id: 'test-id' }, error: null });
+
+      await new EmailService().sendAccountLinkingEmail('link@example.com', 'John', 'google', 'token123');
+
+      const sentEmail = mockSend.mock.calls[0][0] as any;
+      expect(sentEmail.html).toContain('https://athletemetrics.app/api/auth/link-account/token123');
+    });
+
     it('should use default from email and name if env vars missing', () => {
       delete process.env.EMAIL_FROM_ADDRESS;
       delete process.env.EMAIL_FROM_NAME;
