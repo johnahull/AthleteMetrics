@@ -23,7 +23,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 import { registerRoutes } from '../../packages/api/routes';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
-import { globalAthletes, invitations, organizations, pushSubscriptions, siteBenchmarks, siteMetrics, userOrganizations, users, waiverSubmissions } from '@shared/schema';
+import { auditLogs, globalAthletes, invitations, organizations, pushSubscriptions, siteBenchmarks, siteMetrics, userOrganizations, users, waiverSubmissions } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { BenchmarkService } from '../../packages/api/services/benchmark-service';
 import { PushNotificationService } from '../../packages/api/services/push-notification-service';
@@ -291,6 +291,8 @@ describe('unique violations are recognised by constraint_name', () => {
       for (const n of [1, 2]) {
         await db.delete(waiverSubmissions).where(eq(waiverSubmissions.submissionId, `errfound${n}_${tail}`));
       }
+      // Migration 0196's test re-adds an audit action check that does not list this action
+      await db.delete(auditLogs).where(eq(auditLogs.action, 'waiver_submission_received'));
       await purgeTestRows({ userIds: results.map((r) => r.athleteUserId) as string[] });
     }
   });
