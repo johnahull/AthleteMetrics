@@ -5,28 +5,37 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Eye, X, QrCode, Trash2, Bell } from 'lucide-react';
+import { X, QrCode, Trash2, Bell } from 'lucide-react';
 import type { WellnessRequest, RequestStatus } from '@shared/wellness-types';
 import { useCancelWellnessRequest, useDeleteWellnessRequest, useResendWellnessNotifications, useRequestCompletionRate } from '@/hooks/use-wellness-requests';
 import { useToast } from '@/hooks/use-toast';
 import { format } from 'date-fns';
 import QRCodeGenerator from './QRCodeGenerator';
+import RequestRecipientsDialog, { answeredSummary, completionSummary } from './RequestRecipientsDialog';
 
-/** 7- and 28-day day compliance of a standing (anytime) request, in place of the respondent count */
+/** Who has answered a standing (anytime) request, and the share of days answered over 7 and 28 days */
 function StandingCompliance({ requestId, organizationId }: { requestId: string; organizationId: string }) {
   const { data, isLoading, isError } = useRequestCompletionRate(requestId, organizationId);
   if (isLoading) return <span className="text-gray-500">Loading…</span>;
-  if (isError) return <span className="text-gray-500">Could not load</span>;
+  // A failed refetch keeps the figures already loaded
+  if (isError && !data) return <span className="text-gray-500">Could not load</span>;
   if (!data?.windows) return <span className="text-gray-500">—</span>;
   if (data.total === 0) return <span className="text-gray-500">No athletes</span>;
-  // Windows end yesterday (UTC); last28 has no possible day exactly when last7 has none
-  if (data.windows.last7.totalPossibleDays === 0) return <span className="text-gray-500">No complete days yet</span>;
+  const { last7, last28 } = data.windows;
   return (
     <>
-      {([['7d', data.windows.last7], ['28d', data.windows.last28]] as const).map(([label, w]) => (
-        // totalPossibleDays is athletes x days, hence "athlete-days"
-        <div key={label}>{`${label}: ${w.entryDays} of ${w.totalPossibleDays} athlete-days · ${w.percentage}%`}</div>
-      ))}
+      <div>{answeredSummary(data)}</div>
+      {/* Windows end yesterday (UTC); last28 has no possible day exactly when last7 has none */}
+      {last7.possibleDays === 0 ? (
+        <div className="text-gray-500">No complete days yet</div>
+      ) : (
+        <>
+          <div className="text-gray-500">{`Last 7 days: ${last7.percentage}% of days answered`}</div>
+          {last28.possibleDays > last7.possibleDays && (
+            <div className="text-gray-500">{`Last 28 days: ${last28.percentage}% of days answered`}</div>
+          )}
+        </>
+      )}
     </>
   );
 }
@@ -43,6 +52,9 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
   const resendNotifications = useResendWellnessNotifications(organizationId);
   const [statusFilter, setStatusFilter] = useState<RequestStatus | 'all'>('all');
   const [viewingQRRequest, setViewingQRRequest] = useState<WellnessRequest | null>(null);
+  const [openRequestId, setOpenRequestId] = useState<string | null>(null);
+  // Looked up by id so the dialog follows a refreshed list
+  const openRequest = requests.find((request) => request.id === openRequestId);
 
   const filteredRequests = requests.filter((request) => {
     if (statusFilter === 'all') return true;
@@ -133,14 +145,6 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
     return <Badge variant={variants[status]}>{status}</Badge>;
   };
 
-  const getCompletionRate = (request: WellnessRequest) => {
-    // Mock calculation - in real implementation, fetch actual response counts
-    const total = (request.targetAthleteIds?.length || 0) + (request.targetTeamIds?.length || 0);
-    const completed = 0; // TODO: Fetch actual responses
-    const rate = total > 0 ? (completed / total) * 100 : 0;
-    return { completed, total, rate };
-  };
-
   return (
     <>
       <div className="space-y-4">
@@ -190,15 +194,20 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
                 </TableRow>
               ) : (
                 filteredRequests.map((request) => {
-                  const { completed, total, rate } = getCompletionRate(request);
+                  const { completion } = request;
+                  const rate = completion?.total ? (completion.completed / completion.total) * 100 : 0;
                   return (
                     <TableRow
                       key={request.id}
                       data-testid={`request-row-${request.id}`}
                       className="cursor-pointer hover:bg-gray-50"
+                      onClick={() => setOpenRequestId(request.id)}
                     >
                       <TableCell>
-                        <p className="font-medium">{request.templateName || `Template #${request.templateId.slice(0, 8)}`}</p>
+                        {/* No handler: its click reaches the row, which gives keyboard users the same action */}
+                        <button type="button" className="font-medium text-left hover:underline">
+                          {request.templateName || `Template #${request.templateId.slice(0, 8)}`}
+                        </button>
                       </TableCell>
                       <TableCell data-testid={`request-status-${request.id}`}>
                         {getStatusBadge(request.status)}
@@ -218,7 +227,7 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
                         <div className="space-y-1 min-w-[150px]">
                           <div className="flex items-center justify-between text-sm">
                             <span data-testid={`completion-text-${request.id}`}>
-                              {completed}/{total} - {Math.round(rate)}%
+                              {completion ? completionSummary(completion) : '—'}
                             </span>
                           </div>
                           <Progress
@@ -234,7 +243,7 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
                           {format(new Date(request.createdAt), 'MMM d, yyyy')}
                         </p>
                       </TableCell>
-                      <TableCell>
+                      <TableCell onClick={(event) => event.stopPropagation()}>
                         <TooltipProvider>
                           <div className="flex gap-1">
                             {/* Resend notifications button - only for active magic_link/athlete_account */}
@@ -317,6 +326,14 @@ export default function RequestsList({ requests, organizationId }: RequestsListP
           </Table>
         </div>
       </div>
+
+      {openRequest && (
+        <RequestRecipientsDialog
+          request={openRequest}
+          organizationId={organizationId}
+          onClose={() => setOpenRequestId(null)}
+        />
+      )}
 
       {/* QR Code Modal */}
       {viewingQRRequest && (

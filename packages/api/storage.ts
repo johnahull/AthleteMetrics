@@ -39,7 +39,7 @@ import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./se
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
-import type { RequestCompletionRate } from "@shared/wellness-compliance";
+import type { RequestCompletionRate, RequestRecipient } from "@shared/wellness-compliance";
 import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
@@ -459,6 +459,7 @@ export interface IStorage {
   getAthleteWellnessSummary(userId: string, filters: { startDate: string; endDate: string; organizationId: string }): Promise<any>;
   getWellnessTrends(organizationId: string, filters: { startDate: string; endDate: string; questionIds?: string[] }): Promise<WellnessTrend[]>;
   getRequestCompletionRate(organizationId: string, requestId: string): Promise<RequestCompletionRate>;
+  getRequestRecipients(organizationId: string, requests: WellnessRequest[]): Promise<Map<string, RequestRecipient[]>>;
 
   // Goals
   getGoalsByUser(userId: string, filters?: { status?: string }): Promise<Goal[]>;
@@ -5659,6 +5660,10 @@ export class DatabaseStorage implements IStorage {
     requestId: string
   ): Promise<RequestCompletionRate> {
     return wellnessRepository.getRequestCompletionRate(organizationId, requestId);
+  }
+
+  async getRequestRecipients(organizationId: string, requests: WellnessRequest[]): Promise<Map<string, RequestRecipient[]>> {
+    return wellnessRepository.getRequestRecipients(organizationId, requests);
   }
 
   // Goals
