@@ -6,6 +6,7 @@
 import React, { useMemo, useRef, useEffect, useCallback, useState } from 'react';
 import { toCalendarDate } from '@/utils/date-utils';
 import type { TrendData, ChartConfiguration, StatisticalSummary } from '@shared/analytics-types';
+import { percentile } from '@shared/utils/statistics';
 import { devLog } from '@/utils/dev-logger';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { formatMeasurement } from '@shared/duration-format';
@@ -40,17 +41,6 @@ const TIME_SERIES_VIOLIN_CONFIG = {
 } as const;
 
 // Helper functions
-function percentile(arr: number[], p: number): number {
-  const index = (p / 100) * (arr.length - 1);
-  const lower = Math.floor(index);
-  const upper = Math.ceil(index);
-
-  if (upper >= arr.length) return arr[arr.length - 1];
-  if (lower === upper) return arr[lower];
-
-  return arr[lower] * (upper - index) + arr[upper] * (index - lower);
-}
-
 function getDateColor(index: number): string {
   const colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
   return colors[index % colors.length];

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Video } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { toCalendarDate } from '@/utils/date-utils';
+import { formatCalendarDate } from '@/utils/date-utils';
 import { PHASE_LABEL } from '@/components/athlete/AddFormReviewDialog';
 import { formReviewImageUrl } from '@/lib/athlete-form-reviews-api';
 import type { ReportRunMedia } from '@shared/report-run-media-types';
@@ -11,9 +11,6 @@ import type { ReportRunMedia } from '@shared/report-run-media-types';
 const ITEMS_PER_BLOCK = 6;
 /** Kinograms shown as images, newest first: each is its own PDF capture block (the export keeps at most 60 images in all) */
 const IMAGE_CAP = 8;
-
-const formatDate = (date: string) =>
-  toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
 /** The address as text, so a printed report carries it (the PDF capture is an image, links in it do not click) */
 const shown = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '');
@@ -26,7 +23,7 @@ function KinogramBlock({ item }: { item: ReportRunMedia }) {
   return (
     <div data-report-chart={`runMedia:image:${item.id}`} data-report-chart-title={label} className="mt-4 bg-white">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-sm text-gray-700">
-        <span className="font-medium tabular-nums">{formatDate(item.sessionDate)}</span>
+        <span className="font-medium tabular-nums">{formatCalendarDate(item.sessionDate)}</span>
         <span className="font-medium text-gray-900">{item.title}</span>
       </div>
       {/* Same origin, so the capture is not tainted; eager so it is loaded when the PDF is made */}
@@ -56,7 +53,7 @@ export function RunMediaReportCard({ items, className }: { items: ReportRunMedia
             {items.slice(start, start + ITEMS_PER_BLOCK).map(item => (
               <li key={item.id} className="flex flex-col gap-1 py-3">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-gray-700">
-                  <span className="font-medium tabular-nums">{formatDate(item.sessionDate)}</span>
+                  <span className="font-medium tabular-nums">{formatCalendarDate(item.sessionDate)}</span>
                   <span>{item.runLinked ? 'Run' : 'Session'}</span>
                   {item.sprintPhase && <span>{PHASE_LABEL[item.sprintPhase]}</span>}
                 </div>

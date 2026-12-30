@@ -7,8 +7,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Eye, Edit, Trash2, FileUp, UsersRound, Mail, Clock, AlertCircle, Copy, RotateCcw, UserMinus, Power, X, ArrowUpDown, ArrowUp, ArrowDown, GitMerge, Download } from "lucide-react";
+import { Plus, Search, Eye, Edit, Trash2, FileUp, UsersRound, Mail, Clock, AlertCircle, Copy, RotateCcw, UserMinus, Power, X, GitMerge, Download } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SortableTh } from "@/components/ui/sortable-head";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import AthleteModal from "@/components/athlete-modal";
@@ -672,6 +673,7 @@ function AthletesManagement() {
       setSortDirection('asc');
     }
   };
+  const sortHead = { sortColumn, sortDirection, onSort: handleSort, className: "px-6 py-3" };
 
   // Sort athletes before pagination (memoized for performance)
   const sortedAthletes = useMemo(() => {
@@ -1117,139 +1119,13 @@ function AthletesManagement() {
                         data-testid="checkbox-select-all"
                       />
                     </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('athlete')}
-                      data-testid="sort-header-athlete"
-                      aria-sort={sortColumn === 'athlete' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Athlete
-                        {sortColumn === 'athlete' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('team')}
-                      data-testid="sort-header-team"
-                      aria-sort={sortColumn === 'team' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        {labels.team}
-                        {sortColumn === 'team' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('birthYear')}
-                      data-testid="sort-header-birthYear"
-                      aria-sort={sortColumn === 'birthYear' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Birth Year
-                        {sortColumn === 'birthYear' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('gender')}
-                      data-testid="sort-header-gender"
-                      aria-sort={sortColumn === 'gender' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Gender
-                        {sortColumn === 'gender' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('position')}
-                      data-testid="sort-header-position"
-                      aria-sort={sortColumn === 'position' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Position(s)
-                        {sortColumn === 'position' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('sport')}
-                      data-testid="sort-header-sport"
-                      aria-sort={sortColumn === 'sport' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Sport
-                        {sortColumn === 'sport' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('status')}
-                      data-testid="sort-header-status"
-                      aria-sort={sortColumn === 'status' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Status
-                        {sortColumn === 'status' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
+                    <SortableTh column="athlete" {...sortHead}>Athlete</SortableTh>
+                    <SortableTh column="team" {...sortHead}>{labels.team}</SortableTh>
+                    <SortableTh column="birthYear" {...sortHead}>Birth Year</SortableTh>
+                    <SortableTh column="gender" {...sortHead}>Gender</SortableTh>
+                    <SortableTh column="position" {...sortHead}>Position(s)</SortableTh>
+                    <SortableTh column="sport" {...sortHead}>Sport</SortableTh>
+                    <SortableTh column="status" {...sortHead}>Status</SortableTh>
                     <th className="px-6 py-3">Invitation</th>
                     <th className="px-6 py-3">Actions</th>
                   </tr>
