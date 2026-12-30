@@ -2,7 +2,7 @@
  * OAuth authentication routes for Google and Apple sign-in
  */
 
-import type { Express } from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
 import passport from 'passport';
 import rateLimit from 'express-rate-limit';
 import { OAuthService } from '../services/oauth-service';
@@ -45,6 +45,123 @@ const SESSION_PAGE = /^\/my-sessions(\/(schedule|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0
 const sessionPage = (raw: unknown) => (typeof raw === 'string' && SESSION_PAGE.test(raw) ? raw : undefined);
 const signInPage = (query: string, returnTo?: string) => `/login?${query}${returnTo ? `&redirect=${encodeURIComponent(returnTo)}` : ''}`;
 
+/**
+ * Both callbacks end here, after requireOAuthState has checked the state.
+ * Uses a custom passport callback to handle the account linking scenario separately from failures.
+ */
+function finishOAuthSignIn(provider: 'google' | 'apple', returnTo: string | undefined, req: Request, res: Response, next: NextFunction) {
+  const label = provider === 'google' ? 'Google' : 'Apple';
+  passport.authenticate(provider, async (err: any, oauthResult: any, info: any) => {
+    try {
+      // Handle account linking scenario (not a failure - just needs email confirmation)
+      if (err && err.message === 'LINKING_REQUIRED') {
+        return res.redirect(signInPage('message=linking_email_sent', returnTo));
+      }
+
+      // Handle other authentication errors
+      if (err) {
+        console.error(`${label} OAuth error:`, err);
+        return res.redirect(signInPage('error=oauth_failed', returnTo));
+      }
+
+      // No result means authentication failed
+      if (!oauthResult) {
+        return res.redirect(signInPage('error=oauth_failed', returnTo));
+      }
+
+      // Handle linking scenario from result (backup check)
+      if (!oauthResult.success) {
+        if (oauthResult.requiresLinking) {
+          return res.redirect(signInPage('message=linking_email_sent', returnTo));
+        }
+        return res.redirect(signInPage('error=oauth_failed', returnTo));
+      }
+
+      // Get full user data
+      const user = await oauthService.getUserById(oauthResult.userId);
+      if (!user) {
+        return res.redirect(signInPage('error=user_not_found', returnTo));
+      }
+
+      // An account an admin deactivated gets no session
+      if (user.isActive === false) {
+        return res.redirect(signInPage('error=account_deactivated', returnTo));
+      }
+
+      // Determine user role and context
+      const roleContext = await authService.determineUserRoleAndContext(user);
+
+      // Regenerate session to prevent session fixation attacks
+      req.session.regenerate((err) => {
+        if (err) {
+          console.error('Session regeneration error:', err);
+          // SECURITY: Destroy the old session before redirecting to prevent session fixation
+          req.session.destroy(() => {
+            res.clearCookie('connect.sid');
+            return res.redirect(signInPage('error=oauth_failed', returnTo));
+          });
+          return;
+        }
+
+        // Set session
+        req.session.authenticatedAt = Date.now();
+        req.session.user = {
+          id: user.id,
+          username: user.username,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          email: user.emails?.[0] || user.oauthEmail!,
+          role: roleContext.role,
+          isSiteAdmin: user.isSiteAdmin === true,
+          primaryOrganizationId: roleContext.primaryOrganizationId,
+          athleteId: roleContext.role === 'athlete' ? user.id : undefined,
+          emailVerified: user.isEmailVerified === true,
+        };
+
+        // Save session before redirect
+        req.session.save(async (saveErr) => {
+          if (saveErr) {
+            console.error('Session save error:', saveErr);
+            return res.redirect(signInPage('error=oauth_failed', returnTo));
+          }
+
+          // Audit log OAuth login
+          try {
+            await storage.createAuditLog({
+              userId: user.id,
+              action: 'oauth_login',
+              resourceType: 'user',
+              resourceId: user.id,
+              details: JSON.stringify({
+                provider,
+                role: roleContext.role,
+                isSiteAdmin: user.isSiteAdmin
+              }),
+              ipAddress: req.ip,
+              userAgent: req.get('user-agent')
+            });
+          } catch (auditErr) {
+            console.error('Failed to create OAuth audit log:', auditErr);
+            // Don't fail the login if audit logging fails
+          }
+
+          // Back to the session they came from, else based on role
+          const redirectUrl = returnTo ? returnTo :
+                             user.isSiteAdmin ? '/admin' :
+                             roleContext.role === 'athlete' ? '/my-dashboard' :
+                             roleContext.role === 'parent' ? '/parent-dashboard' :
+                             '/dashboard';
+
+          res.redirect(redirectUrl);
+        });
+      });
+    } catch (error) {
+      console.error(`${label} OAuth callback error:`, error);
+      res.redirect(signInPage('error=oauth_failed', returnTo));
+    }
+  })(req, res, next);
+}
+
 export function registerOAuthRoutes(app: Express) {
   const { googleEnabled, appleEnabled, anyEnabled } = isOAuthEnabled();
 
@@ -75,119 +192,10 @@ export function registerOAuthRoutes(app: Express) {
 
     /**
      * Google OAuth - Callback
-     * Uses custom callback to handle account linking scenario separately from failures
      */
     app.get('/api/auth/google/callback', requireOAuthState('google'), (req, res, next) => {
       const returnTo = sessionPage(String(req.query.state).slice(64));
-      passport.authenticate('google', async (err: any, oauthResult: any, info: any) => {
-        try {
-          // Handle account linking scenario (not a failure - just needs email confirmation)
-          if (err && err.message === 'LINKING_REQUIRED') {
-            return res.redirect(signInPage('message=linking_email_sent', returnTo));
-          }
-
-          // Handle other authentication errors
-          if (err) {
-            console.error('Google OAuth error:', err);
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          // No result means authentication failed
-          if (!oauthResult) {
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          // Handle linking scenario from result (backup check)
-          if (!oauthResult.success) {
-            if (oauthResult.requiresLinking) {
-              return res.redirect(signInPage('message=linking_email_sent', returnTo));
-            }
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          // Get full user data
-          const user = await oauthService.getUserById(oauthResult.userId);
-          if (!user) {
-            return res.redirect(signInPage('error=user_not_found', returnTo));
-          }
-
-          // An account an admin deactivated gets no session
-          if (user.isActive === false) {
-            return res.redirect(signInPage('error=account_deactivated', returnTo));
-          }
-
-          // Determine user role and context
-          const roleContext = await authService.determineUserRoleAndContext(user);
-
-          // Regenerate session to prevent session fixation attacks
-          req.session.regenerate((err) => {
-            if (err) {
-              console.error('Session regeneration error:', err);
-              // SECURITY: Destroy the old session before redirecting to prevent session fixation
-              req.session.destroy(() => {
-                res.clearCookie('connect.sid');
-                return res.redirect(signInPage('error=oauth_failed', returnTo));
-              });
-              return;
-            }
-
-            // Set session
-            req.session.authenticatedAt = Date.now();
-            req.session.user = {
-              id: user.id,
-              username: user.username,
-              firstName: user.firstName,
-              lastName: user.lastName,
-              email: user.emails?.[0] || user.oauthEmail!,
-              role: roleContext.role,
-              isSiteAdmin: user.isSiteAdmin === true,
-              primaryOrganizationId: roleContext.primaryOrganizationId,
-              athleteId: roleContext.role === 'athlete' ? user.id : undefined,
-              emailVerified: user.isEmailVerified === true,
-            };
-
-            // Save session before redirect
-            req.session.save(async (saveErr) => {
-              if (saveErr) {
-                console.error('Session save error:', saveErr);
-                return res.redirect(signInPage('error=oauth_failed', returnTo));
-              }
-
-              // Audit log OAuth login
-              try {
-                await storage.createAuditLog({
-                  userId: user.id,
-                  action: 'oauth_login',
-                  resourceType: 'user',
-                  resourceId: user.id,
-                  details: JSON.stringify({
-                    provider: req.path.includes('google') ? 'google' : 'apple',
-                    role: roleContext.role,
-                    isSiteAdmin: user.isSiteAdmin
-                  }),
-                  ipAddress: req.ip,
-                  userAgent: req.get('user-agent')
-                });
-              } catch (auditErr) {
-                console.error('Failed to create OAuth audit log:', auditErr);
-                // Don't fail the login if audit logging fails
-              }
-
-              // Back to the session they came from, else based on role
-              const redirectUrl = returnTo ? returnTo :
-                                 user.isSiteAdmin ? '/admin' :
-                                 roleContext.role === 'athlete' ? '/my-dashboard' :
-                                 roleContext.role === 'parent' ? '/parent-dashboard' :
-                                 '/dashboard';
-
-              res.redirect(redirectUrl);
-            });
-          });
-        } catch (error) {
-          console.error('Google OAuth callback error:', error);
-          res.redirect(signInPage('error=oauth_failed', returnTo));
-        }
-      })(req, res, next);
+      finishOAuthSignIn('google', returnTo, req, res, next);
     });
   }
 
@@ -207,117 +215,10 @@ export function registerOAuthRoutes(app: Express) {
 
     /**
      * Apple Sign In - Callback
-     * Uses custom callback to handle account linking scenario separately from failures
      */
     app.post('/api/auth/apple/callback', requireOAuthState('apple'), (req, res, next) => {
       const returnTo = sessionPage(String(req.body?.state).slice(64));
-      passport.authenticate('apple', async (err: any, oauthResult: any, info: any) => {
-        try {
-          // Handle account linking scenario (not a failure - just needs email confirmation)
-          if (err && err.message === 'LINKING_REQUIRED') {
-            return res.redirect(signInPage('message=linking_email_sent', returnTo));
-          }
-
-          // Handle other authentication errors
-          if (err) {
-            console.error('Apple OAuth error:', err);
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          // No result means authentication failed
-          if (!oauthResult) {
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          // Handle linking scenario from result (backup check)
-          if (!oauthResult.success) {
-            if (oauthResult.requiresLinking) {
-              return res.redirect(signInPage('message=linking_email_sent', returnTo));
-            }
-            return res.redirect(signInPage('error=oauth_failed', returnTo));
-          }
-
-          const user = await oauthService.getUserById(oauthResult.userId);
-          if (!user) {
-            return res.redirect(signInPage('error=user_not_found', returnTo));
-          }
-
-          // An account an admin deactivated gets no session
-          if (user.isActive === false) {
-            return res.redirect(signInPage('error=account_deactivated', returnTo));
-          }
-
-          const roleContext = await authService.determineUserRoleAndContext(user);
-
-          // Regenerate session to prevent session fixation attacks
-          req.session.regenerate((err) => {
-            if (err) {
-              console.error('Session regeneration error:', err);
-              // SECURITY: Destroy the old session before redirecting to prevent session fixation
-              req.session.destroy(() => {
-                res.clearCookie('connect.sid');
-                return res.redirect(signInPage('error=oauth_failed', returnTo));
-              });
-              return;
-            }
-
-            // Set session
-            req.session.authenticatedAt = Date.now();
-            req.session.user = {
-              id: user.id,
-              username: user.username,
-              firstName: user.firstName,
-              lastName: user.lastName,
-              email: user.emails?.[0] || user.oauthEmail!,
-              role: roleContext.role,
-              isSiteAdmin: user.isSiteAdmin === true,
-              primaryOrganizationId: roleContext.primaryOrganizationId,
-              athleteId: roleContext.role === 'athlete' ? user.id : undefined,
-              emailVerified: user.isEmailVerified === true,
-            };
-
-            // Save session before redirect
-            req.session.save(async (saveErr) => {
-              if (saveErr) {
-                console.error('Session save error:', saveErr);
-                return res.redirect(signInPage('error=oauth_failed', returnTo));
-              }
-
-              // Audit log OAuth login
-              try {
-                await storage.createAuditLog({
-                  userId: user.id,
-                  action: 'oauth_login',
-                  resourceType: 'user',
-                  resourceId: user.id,
-                  details: JSON.stringify({
-                    provider: req.path.includes('google') ? 'google' : 'apple',
-                    role: roleContext.role,
-                    isSiteAdmin: user.isSiteAdmin
-                  }),
-                  ipAddress: req.ip,
-                  userAgent: req.get('user-agent')
-                });
-              } catch (auditErr) {
-                console.error('Failed to create OAuth audit log:', auditErr);
-                // Don't fail the login if audit logging fails
-              }
-
-              // Back to the session they came from, else based on role
-              const redirectUrl = returnTo ? returnTo :
-                                 user.isSiteAdmin ? '/admin' :
-                                 roleContext.role === 'athlete' ? '/my-dashboard' :
-                                 roleContext.role === 'parent' ? '/parent-dashboard' :
-                                 '/dashboard';
-
-              res.redirect(redirectUrl);
-            });
-          });
-        } catch (error) {
-          console.error('Apple OAuth callback error:', error);
-          res.redirect(signInPage('error=oauth_failed', returnTo));
-        }
-      })(req, res, next);
+      finishOAuthSignIn('apple', returnTo, req, res, next);
     });
   }
 

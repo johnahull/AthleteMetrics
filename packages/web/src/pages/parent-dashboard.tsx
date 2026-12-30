@@ -32,6 +32,7 @@ import { canUseParentPages } from '@/lib/types/user';
 import { useToast } from '@/hooks/use-toast';
 import { apiClient, type ApiError } from '@/lib/api';
 import { apiRequest } from '@/lib/queryClient';
+import { initials } from '@/utils/initials';
 
 interface ParentLinkRequest {
   id: string;
@@ -237,7 +238,7 @@ export default function ParentDashboard() {
                   <div className="flex items-center gap-3">
                     {/* Initials avatar */}
                     <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold text-sm shrink-0">
-                      {athlete.firstName[0]}{athlete.lastName[0]}
+                      {initials(athlete.firstName, athlete.lastName)}
                     </div>
                     <div className="min-w-0">
                       <CardTitle className="text-lg leading-tight">

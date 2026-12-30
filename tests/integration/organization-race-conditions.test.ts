@@ -20,8 +20,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User } from '@shared/schema';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 
-describe.skip('Organization Deletion Race Conditions', () => {
+// Runs after the suite's own cleanup, which cannot delete users that still have memberships
+afterAll(async () => {
+  await purgeTestRows({ usernameLike: ['toctou-user-%', 'dep-count-user-%', 'concurrent-user-%', 'trans-user-%', 'test-siteadmin-race-%'] });
+});
+
+describe('Organization Deletion Race Conditions', () => {
   let siteAdminUser: User;
   let organizationService: OrganizationService;
 

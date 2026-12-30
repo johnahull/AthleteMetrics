@@ -19,65 +19,37 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
-import bcrypt from 'bcrypt';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  organizations, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users,
+  sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, sessionSettings, trainingPrograms, trainingSessions,
 } from '@shared/schema';
-import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { sessionFixtures } from '../helpers/session-fixtures';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
 import { registerRoutes } from '../../packages/api/routes';
 
 const PREFIX = 'tsess_';
-const PASSWORD = 'CoachPassword1!';
 const NOW = '2027-01-04T15:00:00Z'; // a Monday, 9:00 in Chicago
 const uid = () => crypto.randomBytes(4).toString('hex');
 
 let app: Express;
-const orgIds: string[] = [];
-const userIds: string[] = [];
+const fx = sessionFixtures(PREFIX, () => app);
+const { orgIds, userIds, join } = fx;
 let orgA: string;
 let orgB: string;
 let location: string;
 let otherLocation: string;
 const u: Record<string, any> = {};
-const cookies: Record<string, string> = {};
 
-const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
-  const id = uid();
-  const [row] = await db.insert(users).values({
-    birthDate: '1990-01-01', username: `${PREFIX}${tag}_${id}`, firstName: 'Test', lastName: tag, fullName: `Test ${tag}`,
-    emails: [`${PREFIX}${tag}_${id}@example.com`], password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS),
-    isEmailVerified: true, isSiteAdmin: false, ...extra,
-  } as any).returning();
-  userIds.push(row.id);
-  return row;
-};
-const mkOrg = async (label: string) => {
-  const [row] = await db.insert(organizations).values({ name: `${PREFIX}${label}_${uid()}`, isActive: true } as any).returning({ id: organizations.id });
-  orgIds.push(row.id);
-  await db.insert(sessionSettings).values({ organizationId: row.id, sessionsEnabled: true, timeZone: 'America/Chicago' });
-  return row.id;
-};
-const join = (userId: string, organizationId: string, role: string) =>
-  db.insert(userOrganizations).values({ userId, organizationId, role } as any);
-const mkLocation = async (organizationId: string) =>
-  (await db.insert(sessionLocations).values({ organizationId, publicArea: 'Austin', address: '1 Track Rd' }).returning())[0].id;
+const mkUser = (tag: string, extra: Record<string, unknown> = {}) =>
+  fx.mkUser(tag, {}, { firstName: 'Test', lastName: tag, fullName: `Test ${tag}`, ...extra });
+const mkOrg = fx.mkOrg;
+const mkLocation = fx.mkLocation;
 
-const as = async (who: any) => {
-  if (!cookies[who.id]) {
-    const res = await request(app).post('/api/auth/login').send({ username: who.username, password: PASSWORD });
-    if (res.status !== 200) throw new Error(`login failed (${res.status})`);
-    cookies[who.id] = res.headers['set-cookie'][0] as string;
-  }
-  return cookies[who.id];
-};
-const send = async (who: any, method: 'get' | 'post' | 'put' | 'delete', url: string, body?: object) =>
-  request(app)[method](url).set('Cookie', await as(who)).send(body);
+const send = fx.send;
 
 const fields = (over: Record<string, unknown> = {}) => ({
   name: 'Acceleration', focus: 'First three steps', levels: ['middle_school', 'high_school'], locationId: location, sessionDate: '2027-01-05',

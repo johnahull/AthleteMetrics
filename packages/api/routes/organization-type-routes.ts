@@ -34,6 +34,7 @@ import {
 } from "@shared/organization-type-utils";
 import type { SiteMetric } from "@shared/schema";
 import { storage } from "../storage";
+import { createErrorSanitizer } from "../lib/sanitize-error";
 
 const organizationTypeService = new OrganizationTypeService();
 
@@ -103,31 +104,15 @@ const writeLimiter = rateLimit({
 /**
  * Sanitize error messages for production to prevent information leakage
  */
-function sanitizeError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) {
-    return fallback;
-  }
-
-  const isProduction = process.env.NODE_ENV === 'production';
-  
-  // Safe error patterns that can be exposed
-  const safePatterns = [
-    /organization type/i,
-    /invalid/i,
-    /not found/i,
-    /unauthorized/i,
-    /access denied/i,
-    /validation/i,
-    /required/i,
-  ];
-
-  if (isProduction) {
-    const isSafeError = safePatterns.some(pattern => pattern.test(error.message));
-    return isSafeError ? error.message : fallback;
-  }
-
-  return error.message;
-}
+const sanitizeError = createErrorSanitizer([
+  /organization type/i,
+  /invalid/i,
+  /not found/i,
+  /unauthorized/i,
+  /access denied/i,
+  /validation/i,
+  /required/i,
+]);
 
 /**
  * Register organization type routes

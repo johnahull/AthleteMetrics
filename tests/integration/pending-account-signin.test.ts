@@ -178,10 +178,10 @@ describe('Accounts without a set password cannot sign in with a password', () =>
       expect(byName.body.message).toBe('Invalid username or password');
     });
 
-    it('storage.authenticateUser and authenticateUserByEmail refuse the placeholder', async () => {
+    it('AuthService.login refuses the placeholder by username and email', async () => {
       const user = await makePending(kind);
-      expect(await storage.authenticateUser(user.username, PLACEHOLDER)).toBeNull();
-      expect(await storage.authenticateUserByEmail(user.emails[0], PLACEHOLDER)).toBeNull();
+      expect((await authService.login({ username: user.username, password: PLACEHOLDER })).success).toBe(false);
+      expect((await authService.login({ username: user.emails[0], password: PLACEHOLDER })).success).toBe(false);
     });
 
     it('PasswordResetService.changePassword refuses the placeholder as the current password', async () => {
@@ -210,7 +210,7 @@ describe('Accounts without a set password cannot sign in with a password', () =>
         expect((await storage.getUser(user.id))!.password).toBe(before);
       }
       const after = (await storage.getUser(user.id))!;
-      expect(await storage.authenticateUser(after.username, PLACEHOLDER)).toBeNull();
+      expect((await authService.login({ username: after.username, password: PLACEHOLDER })).success).toBe(false);
     });
 
     it('UserService.changePassword leaves the stored value unchanged for the placeholder', async () => {
@@ -364,8 +364,6 @@ describe('Accounts without a set password cannot sign in with a password', () =>
       expect((await authService.login({ username: user.username, password: PASSWORD })).success).toBe(true);
       expect((await authService.login({ username: user.emails[0], password: PASSWORD })).success).toBe(true);
       expect((await request(app).post('/api/auth/login').send({ username: user.username, password: PASSWORD })).status).toBe(200);
-      expect(await storage.authenticateUser(user.username, PASSWORD)).not.toBeNull();
-      expect(await storage.authenticateUserByEmail(user.emails[0], PASSWORD)).not.toBeNull();
       // enhanced-auth requires a verified email
       await db.update(users).set({ isEmailVerified: true }).where(eq(users.id, user.id));
       expect((await request(app).post('/api/enhanced-auth/login').send({ username: user.username, password: PASSWORD })).status).toBe(200);

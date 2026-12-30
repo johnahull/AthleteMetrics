@@ -16,7 +16,7 @@ import {
   type InsertSiteMetric, type InsertOrganizationMetric,
   type InsertSiteBenchmark, type InsertCustomBenchmark, type InsertOrganizationBenchmark,
   type UpdateSiteMetric, type UpdateOrganizationMetric,
-  type UpdateSiteBenchmark, type UpdateCustomBenchmark, type UpdateOrganizationBenchmark,
+  type UpdateSiteBenchmark, type UpdateCustomBenchmark,
   type SiteSettings, type Report,
   type WellnessTemplate, type WellnessRequest, type WellnessResponse,
   type Goal, type InsertGoal, type UpdateGoal,
@@ -40,23 +40,21 @@ import { endFutureBookings, lockUsersAndMemberships } from "./services/session-b
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
-import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
-import { isMovementQualityMetric } from "@shared/peer-comparison-exclusions";
-import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
+import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
 import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
+import { joinTeam, lockUserForTeams, mergeTeamMemberships } from "./lib/team-membership";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
 import { isPlaceholderEmail } from "@shared/email-utils";
 import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
-import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
+import { recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
-import { verifyUserPassword } from "./auth/pending-password";
 import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
@@ -72,35 +70,8 @@ function whereUserNotDeleted(): SQL {
   return sql`${users.deletedAt} IS NULL`;
 }
 
-/** InsertMeasurement omits `units`; import callers may supply it to override the metric's configured unit. */
 /** What the unauthenticated public directory may show about an organization (the join-organization page's fields). */
 export type PublicOrganization = Pick<Organization, 'id' | 'name' | 'description' | 'location' | 'orgType'> & { memberCount: number };
-
-export type CreateMeasurementInput = InsertMeasurement & { units?: string | null };
-
-/** Optional behavior of storage.createMeasurement (the storage-based import paths). */
-export interface CreateMeasurementOptions {
-  /**
-   * The submitter's role in the organization the caller authorized the import against (an import route has
-   * already checked it). When given it decides auto-verification instead of a lookup on the row's organization.
-   */
-  submitterRole?: string;
-  /**
-   * The organization the caller authorized this import against (their role there is `submitterRole`). The
-   * athlete's team is then taken only from that organization, like event writes, so a row can never be
-   * attributed to (and auto-verified in) another organization where the caller has no such role: an athlete
-   * who belongs to the authorized organization but whose only team is in another one gets no team context.
-   */
-  authorizedOrganizationId?: string;
-  /**
-   * The site_metrics row of measurement.metric, fetched ONCE by a bulk import (getMetricWriteConfigs) instead of
-   * once per row (issue #527). null means "looked up, no such metric"; undefined means "not prefetched", and the
-   * row is looked up here as before.
-   */
-  metricConfig?: MetricWriteConfig | null;
-  /** The submitting user, fetched once by a bulk import (null: looked up, not found); undefined: look it up here. */
-  submitter?: User | null;
-}
 
 /** The part of a site_metrics row that a measurement write needs (validation range, precision, unit, derived flag). */
 export type MetricWriteConfig = Pick<
@@ -156,8 +127,6 @@ export interface PendingMembershipRequest {
 
 export interface IStorage {
   // Authentication & Users
-  authenticateUser(username: string, password: string): Promise<User | null>;
-  authenticateUserByEmail(email: string, password: string): Promise<User | null>;
   getUserByEmail(email: string): Promise<User | undefined>;
   // executor?: pass a transaction handle to run within an existing db.transaction.
   getUsersByEmail(email: string, executor?: any): Promise<User[]>;
@@ -192,12 +161,6 @@ export interface IStorage {
   reactivateOrganization(id: string): Promise<void>;
   getOrganizationDependencyCounts(id: string): Promise<{ users: number; teams: number; measurements: number }>;
   getOrganizationUsers(organizationId: string): Promise<(UserOrganization & { user: User })[]>;
-  getOrganizationProfile(organizationId: string): Promise<Organization & {
-    coaches: Array<{ user: User, role: string }>,
-    athletes: (User & { teams: (Team & { organization: Organization })[] })[],
-    invitations: Invitation[]
-  } | null>;
-  getOrganizationsWithUsers(): Promise<(Organization & { users: (UserOrganization & { user: User })[] })[]>;
 
   // Teams
   getTeams(organizationId?: string): Promise<(Team & { organization: Organization })[]>;
@@ -205,9 +168,6 @@ export interface IStorage {
   createTeam(team: InsertTeam): Promise<Team>;
   updateTeam(id: string, team: Partial<InsertTeam>): Promise<Team>;
   deleteTeam(id: string): Promise<void>;
-  archiveTeam(id: string, archiveDate: Date, season: string): Promise<Team>;
-  unarchiveTeam(id: string): Promise<Team>;
-  updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any>;
 
   // User Management
   addUserToOrganization(userId: string, organizationId: string, role: string, executor?: any): Promise<UserOrganization>;
@@ -233,7 +193,7 @@ export interface IStorage {
     role: string;
     invitedBy: string;
     playerId?: string;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation>;
   getInvitation(token: string): Promise<Invitation | undefined>;
   getInvitationById(id: string): Promise<Invitation | undefined>;
@@ -306,7 +266,6 @@ export interface IStorage {
   // Email Verification
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
-  getEmailVerificationToken(token: string): Promise<any>;
 
   // Account Linking (OAuth)
   createAccountLinkingToken(data: any): Promise<void>;
@@ -367,45 +326,11 @@ export interface IStorage {
     verifiedBy?: User;
   })[]>;
   getMeasurement(id: string): Promise<Measurement | undefined>;
-  createMeasurement(measurement: CreateMeasurementInput, submittedBy: string, eventContext?: { eventId: string; eventNameSnapshot: string; eventDateSnapshot: string; organizationId?: string | null; }, options?: CreateMeasurementOptions): Promise<Measurement>;
-  getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null>;
   getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>>;
-  getActiveUserById(id: string): Promise<User | undefined>;
   updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement>;
   deleteMeasurement(id: string): Promise<void>;
-  verifyMeasurement(id: string, verifiedBy: string): Promise<Measurement>;
-
-  // Analytics
-  getUserStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }>;
-  getTeamStats(organizationId?: string): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    organizationName: string;
-    athleteCount: number;
-    bestFly10?: number;
-    bestVertical?: number;
-    latestTest?: string;
-  }>>;
-  getDashboardStats(organizationId?: string): Promise<{
-    totalAthletes: number;
-    activeAthletes: number;
-    totalTeams: number;
-    bestFLY10_TIMELast30Days?: { value: number; userName: string };
-    bestVERTICAL_JUMPLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_MLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_YDLast30Days?: { value: number; userName: string };
-    bestAGILITY_5105Last30Days?: { value: number; userName: string };
-    bestT_TESTLast30Days?: { value: number; userName: string };
-    bestDASH_40YDLast30Days?: { value: number; userName: string };
-    bestRSILast30Days?: { value: number; userName: string };
-  }>;
 
   // Enhanced Authentication Methods
-  findUserById(userId: string): Promise<User | null>;
   resetLoginAttempts(userId: string): Promise<void>;
   registerLoginAttempt(userId: string, maxAttempts: number, lockoutMs: number): Promise<LoginAttemptReservation>;
   releaseLoginAttempt(userId: string, maxAttempts: number): Promise<void>;
@@ -413,7 +338,6 @@ export interface IStorage {
   createLoginSession(session: any): Promise<void>;
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
-  revokeLoginSession(token: string): Promise<void>;
   revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
   revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
@@ -424,12 +348,8 @@ export interface IStorage {
   getRecentPasswordResets(email: string, timeWindow: number): Promise<any[]>;
   createPasswordResetToken(token: any): Promise<void>;
   findPasswordResetToken(token: string): Promise<any>;
-  markPasswordResetTokenUsed(token: string): Promise<void>;
-  updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
-  updatePasswordChangedAt(userId: string): Promise<void>;
-  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
-  getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
   getUserRole(userId: string, organizationId: string): Promise<string | null>;
   getUserRoles(userId: string, organizationId?: string): Promise<string[]>;
@@ -440,7 +360,6 @@ export interface IStorage {
 
   // Audit Logging
   createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
-  getAuditLogs(filters?: { userId?: string; action?: string; limit?: number }): Promise<AuditLog[]>;
 
   // Site Metrics (Master Metric Catalog)
   getSiteMetrics(filters?: { includeInactive?: boolean; orgType?: OrganizationType }): Promise<SiteMetric[]>;
@@ -463,7 +382,6 @@ export interface IStorage {
   getSiteBenchmarks(filters?: { includeInactive?: boolean; orgType?: OrganizationType }): Promise<SiteBenchmark[]>;
   getSiteBenchmark(id: string): Promise<SiteBenchmark | undefined>;
   getSiteBenchmarksByIds(ids: string[]): Promise<SiteBenchmark[]>;
-  getSiteBenchmarksByTierGroup(tierGroupId: string): Promise<SiteBenchmark[]>;
   createSiteBenchmark(benchmark: InsertSiteBenchmark, createdBy: string, tx?: any): Promise<SiteBenchmark>;
   updateSiteBenchmark(id: string, benchmark: Partial<UpdateSiteBenchmark>): Promise<SiteBenchmark>;
   toggleSiteBenchmarkStatus(id: string, isActive: boolean): Promise<SiteBenchmark>;
@@ -472,14 +390,12 @@ export interface IStorage {
   // Custom Benchmarks (Org-specific benchmarks)
   getCustomBenchmarksForOrg(organizationId: string, filters?: { includeInactive?: boolean }): Promise<CustomBenchmark[]>;
   getCustomBenchmark(id: string): Promise<CustomBenchmark | undefined>;
-  getCustomBenchmarksByTierGroup(organizationId: string, tierGroupId: string): Promise<CustomBenchmark[]>;
   createCustomBenchmark(benchmark: InsertCustomBenchmark, createdBy: string): Promise<CustomBenchmark>;
   updateCustomBenchmark(organizationId: string, benchmarkId: string, benchmark: Partial<UpdateCustomBenchmark>): Promise<CustomBenchmark>;
   deleteCustomBenchmark(organizationId: string, benchmarkId: string): Promise<void>;
 
   // Tier Groups (for form dropdowns)
   getSiteTierGroups(metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>>;
-  getCustomTierGroups(organizationId: string, metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>>;
 
   // Organization Benchmarks (Org-level benchmark enablement)
   getOrganizationBenchmarks(organizationId: string, filters?: { includeInactive?: boolean }): Promise<OrganizationBenchmark[]>;
@@ -499,7 +415,6 @@ export interface IStorage {
 
   // Reports
   getReport(id: string): Promise<Report | undefined>;
-  updateReport(id: string, data: Partial<Report>): Promise<Report>;
 
   // Wellness Templates
   createWellnessTemplate(template: Partial<WellnessTemplate>): Promise<WellnessTemplate>;
@@ -553,37 +468,6 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
-  // Authentication & Users
-  async authenticateUser(username: string, password: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        eq(users.username, username),
-        whereUserNotDeleted() // Exclude soft-deleted users
-      )
-    );
-    if (!user) return null;
-    // OAuth users may not have a password
-    if (!user.password) return null;
-
-    const isValid = await verifyUserPassword(password, user.password);
-    return isValid ? user : null;
-  }
-
-  async authenticateUserByEmail(email: string, password: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        arrayContains(users.emails, [email]),
-        whereUserNotDeleted() // Exclude soft-deleted users
-      )
-    );
-    if (!user) return null;
-    // OAuth users may not have a password
-    if (!user.password) return null;
-
-    const isValid = await verifyUserPassword(password, user.password);
-    return isValid ? user : null;
-  }
-
   async getUserByEmail(email: string): Promise<User | undefined> {
     // Use PostgreSQL array search with ANY operator
     const [user] = await db.select().from(users).where(
@@ -923,7 +807,7 @@ export class DatabaseStorage implements IStorage {
           isActive: false,
           leftAt: new Date()
         })
-        .where(eq(userTeams.userId, id));
+        .where(and(eq(userTeams.userId, id), eq(userTeams.isActive, true)));
 
       // PRESERVE user-organization relationships (for measurement context)
       // This enables analytics queries to filter measurements by organization
@@ -1268,7 +1152,7 @@ export class DatabaseStorage implements IStorage {
       .from(userTeams)
       .innerJoin(teams, eq(userTeams.teamId, teams.id))
       .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-      .where(eq(userTeams.userId, userId));
+      .where(and(eq(userTeams.userId, userId), eq(userTeams.isActive, true)));
 
     const mappedResult = result.map(({ user_teams, teams: team, organizations }: { user_teams: UserTeam, teams: Team, organizations: Organization }) => ({
       ...user_teams,
@@ -1470,121 +1354,6 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async getOrganizationProfile(organizationId: string): Promise<Organization & {
-    coaches: Array<{ user: User, role: string }>,
-    athletes: (User & { teams: (Team & { organization: Organization })[] })[],
-    invitations: Invitation[]
-  } | null> {
-    const [organization] = await db.select().from(organizations).where(eq(organizations.id, organizationId));
-    if (!organization) return null;
-
-    // Get users with their single role (each user has only one role per organization)
-    const allUsers = await this.getOrganizationUsers(organizationId);
-
-    // Map users to include their single role
-    const userRoleMap = new Map<string, { user: User, role: string }>();
-
-    for (const userOrg of allUsers) {
-      const userId = userOrg.user.id;
-      // Each user should only have one role per organization
-      if (!userRoleMap.has(userId)) {
-        userRoleMap.set(userId, {
-          user: userOrg.user,
-          role: userOrg.role
-        });
-      }
-    }
-
-    // Filter coaches (users with coach or org_admin roles, excluding pure athletes)
-    const coaches = Array.from(userRoleMap.values()).filter(
-      userWithRole => userWithRole.role === 'coach' || userWithRole.role === 'org_admin'
-    );
-
-    // Get athletes via organization filter
-    const athletes = await this.getAthletes({ organizationId });
-
-    // Get pending invitations for this organization
-    let organizationInvitations: Invitation[] = [];
-    try {
-      organizationInvitations = await db.select()
-        .from(invitations)
-        .where(and(
-          eq(invitations.organizationId, organizationId),
-          eq(invitations.isUsed, false),
-          gte(invitations.expiresAt, new Date())
-        ));
-    } catch (error) {
-      console.error("Error fetching organization invitations:", error);
-      organizationInvitations = [];
-    }
-
-    return {
-      ...organization,
-      coaches,
-      athletes: athletes as any,
-      invitations: organizationInvitations
-    };
-  }
-
-  async getOrganizationsWithUsers(): Promise<(Organization & { users: (UserOrganization & { user: User })[], invitations: Invitation[] })[]> {
-    const organizations = await this.getOrganizations();
-
-    const orgsWithUsers = await Promise.all(
-      organizations.map(async (org) => {
-        try {
-          const users = await this.getOrganizationUsers(org.id);
-          const invitations = await this.getOrganizationInvitations(org.id);
-          return {
-            ...org,
-            users,
-            invitations
-          };
-        } catch (error) {
-          console.error(`Error processing organization ${org.id}:`, error);
-          return {
-            ...org,
-            users: [],
-            invitations: []
-          };
-        }
-      })
-    );
-
-    return orgsWithUsers;
-  }
-
-  async getOrganizationsWithUsersForUser(userId: string): Promise<(Organization & { users: (UserOrganization & { user: User })[], invitations: Invitation[] })[]> {
-    // Get organizations where the user is a member
-    const userOrgs = await db.select()
-      .from(userOrganizations)
-      .where(eq(userOrganizations.userId, userId));
-
-    const orgIds = userOrgs.map((uo: UserOrganization) => uo.organizationId);
-
-    if (orgIds.length === 0) {
-      return [];
-    }
-
-    // Get organizations data
-    const orgsData = await db.select()
-      .from(organizations)
-      .where(inArray(organizations.id, orgIds));
-
-    const orgsWithUsers = await Promise.all(
-      orgsData.map(async (org: Organization) => {
-        const users = await this.getOrganizationUsers(org.id);
-        const invitations = await this.getOrganizationInvitations(org.id);
-        return {
-          ...org,
-          users,
-          invitations
-        };
-      })
-    );
-
-    return orgsWithUsers;
-  }
-
   async getOrganizationInvitations(organizationId: string): Promise<Invitation[]> {
     try {
       const result = await db.select()
@@ -1696,83 +1465,6 @@ export class DatabaseStorage implements IStorage {
     await db.delete(teams).where(eq(teams.id, id));
   }
 
-  /**
-   * Archives a team and marks all current team memberships as inactive
-   * @param id Team ID to archive
-   * @param archiveDate Date when the team was archived (affects measurement context)
-   * @param season Final season designation for the team (e.g., "2024-Fall Soccer")
-   * @returns Promise<Team> The archived team object
-   * @throws Error if team not found or archive operation fails
-   */
-  async archiveTeam(id: string, archiveDate: Date, season: string): Promise<Team> {
-    // Use transaction to ensure atomicity of archive operations
-    return await db.transaction(async (tx: any) => {
-      const [archived] = await tx.update(teams)
-        .set({
-          isArchived: true,
-          archivedAt: archiveDate,
-          season: season
-        })
-        .where(eq(teams.id, id))
-        .returning();
-
-      // Mark all current team memberships as inactive
-      await tx.update(userTeams)
-        .set({
-          isActive: false,
-          leftAt: archiveDate,
-          season: season
-        })
-        .where(and(
-          eq(userTeams.teamId, id),
-          eq(userTeams.isActive, true)
-        ));
-      
-      return archived;
-    });
-  }
-
-  /**
-   * Unarchives a team by setting isArchived to false and clearing archivedAt
-   * Note: This does NOT automatically reactivate team memberships - 
-   * users must be explicitly re-added to prevent old measurements from 
-   * affecting current analytics
-   * @param id Team ID to unarchive
-   * @returns Promise<Team> The unarchived team object
-   * @throws Error if team not found or unarchive operation fails
-   */
-  async unarchiveTeam(id: string): Promise<Team> {
-    const [unarchived] = await db.update(teams)
-      .set({
-        isArchived: false,
-        archivedAt: null
-      })
-      .where(eq(teams.id, id))
-      .returning();
-    
-    // Note: We don't automatically reactivate team memberships when unarchiving
-    // This is intentional - users should be explicitly re-added to teams
-    // to prevent accidentally including old measurements in current analytics
-    
-    return unarchived;
-  }
-
-  async updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any> {
-    const [updated] = await db.update(userTeams)
-      .set({
-        leftAt: membershipData.leftAt,
-        season: membershipData.season,
-        isActive: membershipData.leftAt ? false : true
-      })
-      .where(and(
-        eq(userTeams.teamId, teamId),
-        eq(userTeams.userId, userId)
-      ))
-      .returning();
-    
-    return updated;
-  }
-
   // User Management
   async addUserToOrganization(userId: string, organizationId: string, role: string, executor: any = db): Promise<UserOrganization> {
     // Validate that role is organization-specific only
@@ -1802,54 +1494,11 @@ export class DatabaseStorage implements IStorage {
 
   async addUserToTeam(userId: string, teamId: string): Promise<UserTeam> {
     try {
-      // Check if user has an active membership in this team
-      const existingActiveAssignment = await db.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, userId),
-          eq(userTeams.teamId, teamId),
-          eq(userTeams.isActive, true)
-        ));
-
-      if (existingActiveAssignment.length > 0) {
-        console.log('User already has active assignment to team');
-        return existingActiveAssignment[0];
-      }
-
-      // Check if user has an inactive membership that can be reactivated
-      const existingInactiveAssignment = await db.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, userId),
-          eq(userTeams.teamId, teamId),
-          eq(userTeams.isActive, false)
-        ));
-
-      if (existingInactiveAssignment.length > 0) {
-        // Reactivate the membership
-        const [reactivated] = await db.update(userTeams)
-          .set({
-            isActive: true,
-            leftAt: null,
-            joinedAt: new Date() // New join date
-          })
-          .where(eq(userTeams.id, existingInactiveAssignment[0].id))
-          .returning();
-        
-        console.log('User membership reactivated');
-        return reactivated;
-      }
-
-      // Create new membership
-      const [userTeam] = await db.insert(userTeams).values({
-        userId,
-        teamId,
-        joinedAt: new Date(),
-        isActive: true
-      }).returning();
-
-      console.log('User added to team successfully');
-      return userTeam;
+      // A rejoin adds a row; the closed one stays as history
+      return await db.transaction(async (tx) => {
+        await lockUserForTeams(tx, userId);
+        return joinTeam(tx, userId, teamId);
+      });
     } catch (error) {
       console.error(`Error adding user ${userId} to team ${teamId}:`, error);
       throw error;
@@ -1960,7 +1609,6 @@ export class DatabaseStorage implements IStorage {
         eq(userTeams.isActive, true)
       ));
   }
-
   // Invitations
   async createInvitation(data: {
     email: string;
@@ -1973,11 +1621,10 @@ export class DatabaseStorage implements IStorage {
     playerId?: string;
     birthDate?: string | null;
     parentEmail?: string | null;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation> {
     const token = crypto.randomUUID();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // Expires in 7 days
+    const expiresAt = data.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const [invitation] = await db.insert(invitations).values({
       email: data.email,
@@ -2004,6 +1651,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(invitations.token, hashToken(token)),
         eq(invitations.isUsed, false),
+        sql`${invitations.status} IS DISTINCT FROM 'cancelled'`,
         gte(invitations.expiresAt, new Date())
       ));
     return invitation || undefined;
@@ -2095,6 +1743,7 @@ export class DatabaseStorage implements IStorage {
         .where(and(
           eq(invitations.token, hashToken(token)),
           eq(invitations.isUsed, false),
+          sql`${invitations.status} IS DISTINCT FROM 'cancelled'`, // cancelled after the route's check
           gte(invitations.expiresAt, new Date())
         ))
         .for('update');
@@ -2353,10 +2002,7 @@ export class DatabaseStorage implements IStorage {
     // back the accepted invitation (it is intentionally non-critical).
     // A parent never joins a team.
     if (invitation.role !== 'parent' && invitation.teamIds && invitation.teamIds.length > 0) {
-      // Sequential (not Promise.all): addUserToTeam is a non-atomic
-      // check-then-insert, so concurrent calls for a duplicated team id would
-      // race and create duplicate roster rows. De-duplicate and process one at a
-      // time. Best-effort: the invitation is already accepted, so a genuine
+      // One at a time, de-duplicated. Best-effort: the invitation is already accepted, so a genuine
       // failure (e.g. the team was deleted between invite and acceptance) is
       // logged at error level for remediation but must not block the user.
       for (const teamId of [...new Set(invitation.teamIds)] as string[]) {
@@ -2472,18 +2118,6 @@ export class DatabaseStorage implements IStorage {
         identityProof,
       };
     });
-  }
-
-  async getEmailVerificationToken(token: string): Promise<typeof emailVerificationTokens.$inferSelect | undefined> {
-    const [verificationToken] = await db.select()
-      .from(emailVerificationTokens)
-      .where(and(
-        eq(emailVerificationTokens.token, hashToken(token)),
-        eq(emailVerificationTokens.isUsed, false),
-        gte(emailVerificationTokens.expiresAt, new Date())
-      ));
-
-    return verificationToken || undefined;
   }
 
   // Membership Requests
@@ -2866,39 +2500,8 @@ export class DatabaseStorage implements IStorage {
       .where(eq(measurements.userId, existingAthleteId));
     await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
 
-    // 2. Transfer team memberships from existing athlete to requester
-    // First, get existing team memberships to avoid duplicates
-    const existingTeamMemberships = await executor.select()
-      .from(userTeams)
-      .where(eq(userTeams.userId, existingAthleteId));
-
-    for (const membership of existingTeamMemberships) {
-      // Check if requester already has this team membership
-      const [existing] = await executor.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, requesterId),
-          eq(userTeams.teamId, membership.teamId)
-        ))
-        .limit(1);
-
-      if (!existing) {
-        // Transfer the team membership
-        await executor.update(userTeams)
-          .set({ userId: requesterId })
-          .where(and(
-            eq(userTeams.userId, existingAthleteId),
-            eq(userTeams.teamId, membership.teamId)
-          ));
-      } else {
-        // Delete the old team membership (requester already has it)
-        await executor.delete(userTeams)
-          .where(and(
-            eq(userTeams.userId, existingAthleteId),
-            eq(userTeams.teamId, membership.teamId)
-          ));
-      }
-    }
+    // 2. Transfer team memberships, past stints included
+    await mergeTeamMemberships(executor, existingAthleteId, requesterId);
 
     // 3. Copy profile data from existing athlete to requester (if requester is missing it)
     const [existingAthlete] = await executor.select()
@@ -3509,7 +3112,8 @@ export class DatabaseStorage implements IStorage {
         .innerJoin(userOrganizations, eq(users.id, userOrganizations.userId))
         .where(and(
           ...conditions,
-          sql`${users.id} NOT IN (SELECT ${userTeams.userId} FROM ${userTeams} WHERE ${userTeams.userId} IS NOT NULL)`
+          isNull(users.deletedAt),
+          sql`${users.id} NOT IN (SELECT ${userTeams.userId} FROM ${userTeams} WHERE ${userTeams.userId} IS NOT NULL AND ${userTeams.isActive})`
         ))
         .orderBy(asc(users.lastName), asc(users.firstName));
 
@@ -3930,6 +3534,7 @@ export class DatabaseStorage implements IStorage {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
     const deleted = await db.transaction(async (tx: any) => {
+      await lockUserForTeams(tx, id); // user row before its team rows, as team edits do
       if (mayDelete && !(await mayDelete(tx))) return false;
 
       // Revoke all active sessions for security (explicit revocation)
@@ -3954,15 +3559,9 @@ export class DatabaseStorage implements IStorage {
       // Delete all user-organization relationships
       await tx.delete(userOrganizations).where(eq(userOrganizations.userId, id));
 
-      // Delete measurements where user is subject OR submitter
-      // Note: submittedBy is NOT NULL, so we must delete rather than set to null
-      // This covers both self-submitted measurements and measurements submitted by this user for others
-      await tx.delete(measurements).where(
-        or(
-          eq(measurements.userId, id),
-          eq(measurements.submittedBy, id)
-        )
-      );
+      // Only the rows about this user. Rows they entered for others stay: submittedBy has no foreign key
+      // (migration 0004), so the old id is left in place, as deleteUser does.
+      await tx.delete(measurements).where(eq(measurements.userId, id));
 
       // Update measurements verified by this user (verifiedBy is nullable)
       await tx.update(measurements)
@@ -3998,31 +3597,13 @@ export class DatabaseStorage implements IStorage {
     return deleted;
   }
 
-  async getAthleteByNameAndBirthYear(firstName: string, lastName: string, birthYear: number): Promise<User | undefined> {
-    const [user] = await db.select().from(users)
-      .where(and(
-        eq(users.firstName, firstName),
-        eq(users.lastName, lastName),
-        sql`EXTRACT(YEAR FROM ${users.birthDate}) = ${birthYear}`,
-        isNull(users.deletedAt)
-      ));
-
-    if (!user) return undefined;
-
-    return {
-      ...user,
-      fullName: `${user.firstName} ${user.lastName}`,
-      birthYear: user.birthDate ? new Date(user.birthDate).getFullYear() : 0
-    } as any;
-  }
-
   // Athlete Teams (now using userTeams)
   async getAthleteTeams(athleteId: string): Promise<(Team & { organization: Organization })[]> {
     const result = await db.select()
       .from(userTeams)
       .innerJoin(teams, eq(userTeams.teamId, teams.id))
       .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-      .where(eq(userTeams.userId, athleteId));
+      .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true)));
 
     return result.map(({ teams: team, organizations }: { teams: Team, organizations: Organization }) => ({
       ...team,
@@ -4031,31 +3612,27 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
-  async addAthleteToTeam(athleteId: string, teamId: string): Promise<UserTeam> {
-    return await this.addUserToTeam(athleteId, teamId);
-  }
-
-  async removeAthleteFromTeam(athleteId: string, teamId: string): Promise<void> {
-    return await this.removeUserFromTeam(athleteId, teamId);
-  }
-
   async setAthleteTeams(athleteId: string, teamIds: string[], scopeOrgIds?: string[]): Promise<void> {
-    // Remove existing teams: all of them, or only those in the given organizations
-    if (scopeOrgIds === undefined) {
-      await db.delete(userTeams).where(eq(userTeams.userId, athleteId));
-    } else if (scopeOrgIds.length > 0) {
-      await db.delete(userTeams).where(and(
-        eq(userTeams.userId, athleteId),
-        inArray(userTeams.teamId, db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, scopeOrgIds)))
-      ));
-    }
+    await db.transaction(async (tx) => {
+      await lockUserForTeams(tx, athleteId);
+      const active = await tx.select({ id: userTeams.id, teamId: userTeams.teamId, organizationId: teams.organizationId })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true)));
 
-    // Add new teams
-    if (teamIds.length > 0) {
-      await db.insert(userTeams).values(
-        teamIds.map(teamId => ({ userId: athleteId, teamId }))
-      );
-    }
+      // Close the teams no longer listed: all of them, or only those in the given organizations. Rows stay as history.
+      const wanted = new Set(teamIds);
+      const leaving = active.filter(m => !wanted.has(m.teamId) && (scopeOrgIds === undefined || scopeOrgIds.includes(m.organizationId)));
+      if (leaving.length > 0) {
+        await tx.update(userTeams)
+          .set({ isActive: false, leftAt: new Date() })
+          .where(and(inArray(userTeams.id, leaving.map(m => m.id)), eq(userTeams.isActive, true))); // keep a leave date written meanwhile
+      }
+
+      for (const teamId of wanted) {
+        await joinTeam(tx, athleteId, teamId);
+      }
+    });
   }
 
   // Measurements
@@ -4348,45 +3925,11 @@ export class DatabaseStorage implements IStorage {
     return measurement || undefined;
   }
 
-  async getAthleteActiveTeamsAtDate(userId: string, measurementDate: Date): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    season: string | null;
-    organizationId: string;
-    organizationName: string;
-  }>> {
-    const activeTeams = await db.select({
-      teamId: teams.id,
-      teamName: teams.name,
-      season: teams.season,
-      organizationId: teams.organizationId,
-      organizationName: organizations.name,
-    })
-    .from(userTeams)
-    .innerJoin(teams, eq(userTeams.teamId, teams.id))
-    .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-    .where(and(
-      eq(userTeams.userId, userId),
-      or(
-        isNull(userTeams.leftAt),
-        gte(userTeams.leftAt, measurementDate)
-      ),
-      eq(userTeams.isActive, true),
-      eq(teams.isArchived, false) // Only include non-archived teams
-    ));
-
-    return activeTeams;
-  }
-
-  /** The site_metrics columns a measurement write needs, for one metric code (null: no such metric). */
-  async getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null> {
-    return (await this.getMetricWriteConfigs([code])).get(code) ?? null;
-  }
-
   /**
-   * The same for many codes in ONE query (a bulk import calls this once, not once per row).
+   * The site_metrics columns a measurement write needs, for many codes in ONE query (a bulk import calls this once,
+   * not once per row).
    * The map has an entry for EVERY requested code: the config, or null when no such metric exists. So
-   * `map.get(code) === undefined` can only mean "this code was never requested", and createMeasurement then
+   * `map.get(code) === undefined` can only mean "this code was never requested", and MeasurementService then
    * looks the metric up itself; a caller must pass `map.get(code)` as is, never turn undefined into null.
    */
   async getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>> {
@@ -4407,174 +3950,6 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(siteMetrics.code, unique));
     for (const { code, ...config } of rows) found.set(code, config);
     return found;
-  }
-
-  /** A user that exists and is not soft-deleted (the submitter of a measurement). */
-  async getActiveUserById(id: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt)));
-    return user;
-  }
-
-  async createMeasurement(
-    measurement: CreateMeasurementInput,
-    submittedBy: string,
-    eventContext?: {
-      eventId: string;
-      eventNameSnapshot: string;
-      eventDateSnapshot: string;  // String in 'YYYY-MM-DD' format for Drizzle's date() type
-      // The event's organization: an event measurement always belongs to it, and
-      // team context is only taken from the athlete's teams in that organization.
-      organizationId?: string | null;
-    },
-    options: CreateMeasurementOptions = {}
-  ): Promise<Measurement> {
-    // Trust boundary: this method validates values only and performs NO role
-    // check. Callers must enforce who may enter a metric (Movement Quality is
-    // coach/admin-only) before calling: today the only callers are the CSV/OCR
-    // import routes, which call assertCanEnterMetric per row (other
-    // writes go through MeasurementService, which enforces it itself).
-    //
-    // Value validation (CSV/OCR imports and other callers write through here
-    // without the service). Every metric must be a finite number. The
-    // metric-aware range rule (0-3 scores) applies to MQ metrics only: this path
-    // did no range/zero validation before AM-FEAT-015, so other metrics keep
-    // accepting 0 and negative values. Paired-input metrics validate their own inputs.
-    // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
-    const metricConfig = options.metricConfig !== undefined
-      ? options.metricConfig
-      : await this.getMetricWriteConfig(measurement.metric);
-    // MQ totals (MQI_TOTAL, MQ_TRANSITION_TOTAL) are only ever calculated from
-    // the base scores; a manual entry would shadow the calculated total.
-    if (metricConfig?.isDerived && isMovementQualityMetric(measurement.metric)) {
-      throw new MeasurementValueValidationError(
-        `${measurement.metric} is calculated automatically and cannot be entered manually`
-      );
-    }
-    if (!Number.isFinite(Number(measurement.value))) {
-      throw new MeasurementValueValidationError('Value must be a finite number');
-    }
-    if (isMovementQualityMetric(measurement.metric) && !metricConfig?.auxiliaryInputConfig) {
-      const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
-      if (valueError) throw new MeasurementValueValidationError(valueError);
-    }
-
-    assertFlyInDistanceMatches(measurement.metric, measurement.flyInDistance);
-
-    // Calculate age and units based on metric
-    const user = await this.getUser(measurement.userId);
-    if (!user) throw new Error("User not found");
-
-    const measurementDate = new Date(measurement.date);
-    const age = measurementAge(user.birthDate, measurement.date);
-
-    // Units: caller-supplied (non-empty) > site_metrics.unit (non-empty) > legacy hard-coded mapping.
-    // Exception: an MQ score always takes its configured unit ('score'); import
-    // callers fill a missing unit with a non-MQ default (e.g. 's' on review approval).
-    const callerUnits = measurement.units?.trim() ? measurement.units : "";
-    const configuredUnit = metricConfig?.unit || "";
-    const units =
-      (isMovementQualityMetric(measurement.metric) && configuredUnit) ||
-      callerUnits ||
-      configuredUnit ||
-      (measurement.metric === "FLY10_TIME" || measurement.metric === "T_TEST" || measurement.metric === "DASH_40YD" ? "s" :
-       measurement.metric === "RSI" ? "ratio" : "in");
-
-    // Auto-populate team context if not explicitly provided
-    let teamId = measurement.teamId;
-    let season = measurement.season;
-    let teamContextAuto = true;
-    let teamNameSnapshot: string | null = null;
-    let organizationId: string | null = null;
-    const eventOrganizationId = eventContext?.organizationId ?? null;
-
-    if (!teamId || teamId.trim() === "") {
-      // Get athlete's active teams at measurement date (only the event's org for event writes)
-      const activeTeams = (await this.getAthleteActiveTeamsAtDate(measurement.userId, measurementDate))
-        .filter(t => !eventOrganizationId || t.organizationId === eventOrganizationId)
-        .filter(t => !options.authorizedOrganizationId || t.organizationId === options.authorizedOrganizationId);
-
-      if (activeTeams.length === 1) {
-        // Single team - auto-assign
-        teamId = activeTeams[0].teamId;
-        season = activeTeams[0].season || undefined;
-        teamContextAuto = true;
-
-        // Fetch team details for snapshot
-        const team = await this.getTeam(teamId);
-        if (team) {
-          teamNameSnapshot = team.name;
-          organizationId = team.organizationId;
-        }
-
-        console.log(`Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})`);
-      } else if (activeTeams.length > 1) {
-        // Multiple teams - cannot auto-assign, will need manual selection
-        console.log(`Athlete is on ${activeTeams.length} teams - team context not auto-assigned`);
-        teamContextAuto = false;
-      } else {
-        // No active teams - measurement without team context
-        console.log('Athlete has no active teams - measurement created without team context');
-        teamContextAuto = false;
-      }
-    } else {
-      // Team was explicitly provided - fetch team details for snapshot
-      teamContextAuto = false;
-      const team = await this.getTeam(teamId);
-      if (team) {
-        teamNameSnapshot = team.name;
-        organizationId = team.organizationId;
-      }
-      if (options.authorizedOrganizationId && organizationId && organizationId !== options.authorizedOrganizationId) {
-        throw new Error('The team belongs to a different organization than the one this import is authorized for');
-      }
-    }
-
-    // Get submitter info to determine if auto-verify
-    const submitter = options.submitter !== undefined
-      ? options.submitter ?? undefined
-      : await this.getActiveUserById(submittedBy);
-
-    // Auto-verify (issue #514). Being a coach in some OTHER organization must not verify a row: a user who
-    // coaches in one organization and is only an athlete in another would otherwise get verified rows in both.
-    const rowOrganizationId = eventOrganizationId || organizationId || null;
-    let isCoach = submitter?.isSiteAdmin === true;
-    if (!isCoach && options.submitterRole !== undefined) {
-      // The caller (an import route) already established the submitter's role in the organization it matched
-      // the athlete in. The row's own organization can still be null (an athlete on no team), so that role,
-      // not a lookup on the row, decides.
-      isCoach = ['site_admin', 'coach', 'org_admin'].includes(options.submitterRole);
-    } else if (!isCoach && submitter && rowOrganizationId) {
-      // Otherwise: coach / org_admin in the organization the row belongs to. A row with no organization has no
-      // role to check, so only a site admin verifies it.
-      const submitterRoles = await this.getUserRoles(submitter.id, rowOrganizationId);
-      isCoach = submitterRoles.includes("coach") || submitterRoles.includes("org_admin");
-    }
-
-    const [newMeasurement] = await db.insert(measurements).values({
-      userId: measurement.userId,
-      submittedBy: submittedBy,
-      date: measurement.date,
-      metric: measurement.metric,
-      value: measurement.value.toString(),
-      notes: measurement.notes,
-      mediaUrl: measurement.mediaUrl ?? null,
-      flyInDistance: measurement.flyInDistance?.toString(),
-      age,
-      units,
-      isVerified: isCoach ? true : false,
-      verifiedBy: isCoach ? submittedBy : undefined,
-      teamId: teamId || null,
-      teamNameSnapshot: teamNameSnapshot || null,
-      organizationId: rowOrganizationId,
-      season: season || null,
-      teamContextAuto: teamContextAuto,
-      // Event context (for measurements taken at events), passed by EventMeasurementsService
-      eventId: eventContext?.eventId ?? null,
-      eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
-      eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,
-    }).returning();
-
-    return newMeasurement;
   }
 
   async updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement> {
@@ -4613,181 +3988,6 @@ export class DatabaseStorage implements IStorage {
 
   async deleteMeasurement(id: string): Promise<void> {
     await db.delete(measurements).where(eq(measurements.id, id));
-  }
-
-  async verifyMeasurement(id: string, verifiedBy: string): Promise<Measurement> {
-    const [updated] = await db.update(measurements)
-      .set({
-        isVerified: true,
-        verifiedBy
-      })
-      .where(eq(measurements.id, id))
-      .returning();
-    return updated;
-  }
-
-  // Analytics
-  async getUserStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }> {
-    return this.getAthleteStats(userId);
-  }
-
-  async getAthleteStats(userId: string): Promise<{
-    bestFly10?: number;
-    bestVertical?: number;
-    measurementCount: number;
-  }> {
-    const measurements = await this.getMeasurements({ userId, includeUnverified: false });
-
-    const fly10Times = measurements
-      .filter(m => m.metric === "FLY10_TIME")
-      .map(m => parseFloat(m.value));
-    const verticalJumps = measurements
-      .filter(m => m.metric === "VERTICAL_JUMP")
-      .map(m => parseFloat(m.value));
-
-    return {
-      bestFly10: fly10Times.length > 0 ? Math.min(...fly10Times) : undefined,
-      bestVertical: verticalJumps.length > 0 ? Math.max(...verticalJumps) : undefined,
-      measurementCount: measurements.length
-    };
-  }
-
-  async getTeamStats(organizationId?: string): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    organizationName: string;
-    athleteCount: number;
-    bestFly10?: number;
-    bestVertical?: number;
-    latestTest?: string;
-  }>> {
-    // Always require organization context for team stats to prevent cross-org data leakage
-    if (!organizationId) {
-      return [];
-    }
-
-    const teams = await this.getTeams(organizationId);
-
-    const teamStats = await Promise.all(
-      teams.map(async (team) => {
-        // Ensure athletes are filtered by organization as well
-        const athletes = await this.getAthletes({ teamId: team.id, organizationId: team.organizationId });
-        const measurements = await this.getMeasurements({ 
-          teamIds: [team.id], 
-          organizationId: team.organizationId,
-          includeUnverified: false 
-        });
-
-        const fly10Times = measurements
-          .filter(m => m.metric === "FLY10_TIME")
-          .map(m => parseFloat(m.value));
-        const verticalJumps = measurements
-          .filter(m => m.metric === "VERTICAL_JUMP")
-          .map(m => parseFloat(m.value));
-
-        const latestMeasurement = measurements[0]; // Already ordered by date desc
-
-        return {
-          teamId: team.id,
-          teamName: team.name,
-          organizationName: team.organization.name,
-          athleteCount: athletes.length,
-          bestFly10: fly10Times.length > 0 ? Math.min(...fly10Times) : undefined,
-          bestVertical: verticalJumps.length > 0 ? Math.max(...verticalJumps) : undefined,
-          latestTest: latestMeasurement ? latestMeasurement.date : undefined
-        };
-      })
-    );
-
-    return teamStats;
-  }
-
-  async getDashboardStats(organizationId?: string): Promise<{
-    totalAthletes: number;
-    activeAthletes: number;
-    totalTeams: number;
-    bestFLY10_TIMELast30Days?: { value: number; userName: string };
-    bestVERTICAL_JUMPLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_MLast30Days?: { value: number; userName: string };
-    bestAGILITY_505_YDLast30Days?: { value: number; userName: string };
-    bestAGILITY_5105Last30Days?: { value: number; userName: string };
-    bestT_TESTLast30Days?: { value: number; userName: string };
-    bestDASH_40YDLast30Days?: { value: number; userName: string };
-    bestRSILast30Days?: { value: number; userName: string };
-  }> {
-    const athletes = await this.getAthletes({ organizationId });
-    const teams = await this.getTeams(organizationId);
-
-    // Count athletes in the organization
-    const totalAthletes = athletes.length;
-
-    // Active athletes are those with active user accounts (not just invitation pending)
-    const activeAthletes = athletes.filter(athlete =>
-      athlete.isActive === true && athlete.password !== "INVITATION_PENDING"
-    ).length;
-
-    // Get measurements from last 30 days instead of just today
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const today = new Date().toISOString().split('T')[0];
-    const recentMeasurements = await this.getMeasurements({
-      dateFrom: thirtyDaysAgo,
-      dateTo: today,
-      organizationId,
-      includeUnverified: false
-    });
-
-    // Define all available metrics and whether lower is better
-    const metrics = [
-      { key: 'FLY10_TIME', lowerIsBetter: true },
-      { key: 'VERTICAL_JUMP', lowerIsBetter: false },
-      { key: 'AGILITY_505_M', lowerIsBetter: true },
-      { key: 'AGILITY_505_YD', lowerIsBetter: true },
-      { key: 'AGILITY_5105', lowerIsBetter: true },
-      { key: 'T_TEST', lowerIsBetter: true },
-      { key: 'DASH_40YD', lowerIsBetter: true },
-      { key: 'RSI', lowerIsBetter: false }
-    ];
-
-    // Count only active (non-archived) teams
-    const activeTeams = teams.filter(team => team.isArchived !== true);
-
-    // Calculate best for each metric
-    const bestMetrics: any = {
-      totalAthletes,
-      activeAthletes,
-      totalTeams: activeTeams.length
-    };
-
-    metrics.forEach(({ key, lowerIsBetter }) => {
-      const metricMeasurements = recentMeasurements
-        .filter(m => m.metric === key)
-        .map(m => ({ value: parseFloat(m.value), userName: m.user.fullName }));
-
-      if (metricMeasurements.length > 0) {
-        const bestResult = lowerIsBetter 
-          ? metricMeasurements.reduce((best, current) => current.value < best.value ? current : best)
-          : metricMeasurements.reduce((best, current) => current.value > best.value ? current : best);
-        
-        bestMetrics[`best${key}Last30Days`] = bestResult;
-      }
-    });
-
-    return bestMetrics;
-  }
-
-  // Enhanced Authentication Methods Implementation
-  async findUserById(userId: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        eq(users.id, userId),
-        isNull(users.deletedAt)
-      )
-    );
-    return user || null;
   }
 
   async resetLoginAttempts(userId: string): Promise<void> {
@@ -4868,11 +4068,6 @@ export class DatabaseStorage implements IStorage {
   async updateSessionActivity(sessionId: string): Promise<void> {
     // Would need loginSessions table implementation
     console.log('Updating session activity:', sessionId);
-  }
-
-  async revokeLoginSession(token: string): Promise<void> {
-    // Would need loginSessions table implementation
-    console.log('Revoking login session:', token);
   }
 
   async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
@@ -5018,38 +4213,43 @@ export class DatabaseStorage implements IStorage {
     return row ?? null;
   }
 
-  async markPasswordResetTokenUsed(token: string): Promise<void> {
-    await db
-      .update(passwordResetTokens)
-      .set({ isUsed: true })
-      .where(eq(passwordResetTokens.tokenHash, hashToken(token)));
-  }
-
-  async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    // One transaction: the password write takes the users row lock first, so a token being created against the old
-    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
-    await db.transaction(async (tx) => {
-      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
-      await revokeAllApiTokensForUser(userId, tx);
-    });
-  }
-
   /**
    * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
    * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   * The password write takes the users row lock first, so an API token being created against the old password waits,
+   * then sees the new hash and is refused.
+   * With resetToken, the token is claimed first in the same transaction (false, nothing written, if it is used or
+   * expired) and any login lock is cleared.
    */
-  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
-    await db.transaction(async (tx: any) => {
-      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean> {
+    return db.transaction(async (tx: any) => {
+      // One password change per user at a time, so two reset links cannot deadlock on each other below
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
+      if (options?.resetToken) {
+        // Conditional update: a concurrent reset waits on the row lock, then matches nothing
+        const claimed = await tx.update(passwordResetTokens).set({ isUsed: true })
+          .where(and(
+            eq(passwordResetTokens.tokenHash, hashToken(options.resetToken)),
+            eq(passwordResetTokens.userId, userId),
+            eq(passwordResetTokens.isUsed, false),
+            gt(passwordResetTokens.expiresAt, new Date()),
+          ))
+          .returning({ id: passwordResetTokens.id });
+        if (claimed.length === 0) return false;
+      }
+      await tx.update(users).set({
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        // A reset proves control of the account: clear any active login lock
+        ...(options?.resetToken ? { loginAttempts: 0, lockedUntil: null } : {}),
+      }).where(eq(users.id, userId));
+      // A new password ends every reset link already sent
+      await tx.update(passwordResetTokens).set({ isUsed: true })
+        .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.isUsed, false)));
       await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
       await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+      return true;
     });
-  }
-
-  async updatePasswordChangedAt(userId: string): Promise<void> {
-    await db.update(users)
-      .set({ passwordChangedAt: new Date() })
-      .where(eq(users.id, userId));
   }
 
   async updateUserRole(userId: string, organizationId: string, role: string): Promise<boolean> {
@@ -5252,31 +4452,6 @@ export class DatabaseStorage implements IStorage {
   async createAuditLog(log: InsertAuditLog): Promise<AuditLog> {
     const [auditLog] = await db.insert(auditLogs).values(log).returning();
     return auditLog;
-  }
-
-  async getAuditLogs(filters?: { userId?: string; action?: string; limit?: number }): Promise<AuditLog[]> {
-    const limit = filters?.limit || 100;
-    const conditions = [];
-
-    if (filters?.userId) {
-      conditions.push(eq(auditLogs.userId, filters.userId));
-    }
-
-    if (filters?.action) {
-      conditions.push(eq(auditLogs.action, filters.action));
-    }
-
-    const query = db
-      .select()
-      .from(auditLogs)
-      .orderBy(desc(auditLogs.createdAt))
-      .limit(limit);
-
-    if (conditions.length > 0) {
-      return await query.where(and(...conditions));
-    }
-
-    return await query;
   }
 
   /**
@@ -5731,16 +4906,6 @@ export class DatabaseStorage implements IStorage {
     return benchmarks;
   }
 
-  async getSiteBenchmarksByTierGroup(tierGroupId: string): Promise<SiteBenchmark[]> {
-    const benchmarks = await db
-      .select()
-      .from(siteBenchmarks)
-      .where(eq(siteBenchmarks.tierGroupId, tierGroupId))
-      .orderBy(siteBenchmarks.tierOrder);
-
-    return benchmarks;
-  }
-
   async createSiteBenchmark(benchmark: InsertSiteBenchmark, createdBy: string, tx?: any): Promise<SiteBenchmark> {
     const dbInstance = tx || db;
 
@@ -5771,6 +4936,9 @@ export class DatabaseStorage implements IStorage {
     }
     if (benchmark.tierName !== undefined && benchmark.tierName !== null) {
       insertValues.tierName = benchmark.tierName;
+    }
+    if (benchmark.coachingNote) {
+      insertValues.coachingNote = benchmark.coachingNote;
     }
     if (benchmark.tierColor !== undefined && benchmark.tierColor !== null) {
       insertValues.tierColor = benchmark.tierColor;
@@ -5842,6 +5010,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(siteBenchmarks.id, id))
@@ -5935,21 +5106,6 @@ export class DatabaseStorage implements IStorage {
     return result[0];
   }
 
-  async getCustomBenchmarksByTierGroup(organizationId: string, tierGroupId: string): Promise<CustomBenchmark[]> {
-    const benchmarks = await db
-      .select()
-      .from(customBenchmarks)
-      .where(
-        and(
-          eq(customBenchmarks.organizationId, organizationId),
-          eq(customBenchmarks.tierGroupId, tierGroupId)
-        )
-      )
-      .orderBy(customBenchmarks.tierOrder);
-
-    return benchmarks;
-  }
-
   async createCustomBenchmark(benchmark: InsertCustomBenchmark, createdBy: string): Promise<CustomBenchmark> {
     const [created] = await db
       .insert(customBenchmarks)
@@ -5976,6 +5132,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(
@@ -6029,33 +5188,6 @@ export class DatabaseStorage implements IStorage {
       .from(siteBenchmarks)
       .where(and(...conditions))
       .groupBy(siteBenchmarks.tierGroupId, siteBenchmarks.metricCode);
-
-    return results.map(r => ({
-      tierGroupId: r.tierGroupId!,
-      metricCode: r.metricCode,
-      tierCount: Number(r.tierCount),
-    }));
-  }
-
-  async getCustomTierGroups(organizationId: string, metricCode?: string): Promise<Array<{ tierGroupId: string; metricCode: string; tierCount: number }>> {
-    const conditions = [
-      eq(customBenchmarks.organizationId, organizationId),
-      isNotNull(customBenchmarks.tierGroupId),
-    ];
-
-    if (metricCode) {
-      conditions.push(eq(customBenchmarks.metricCode, metricCode));
-    }
-
-    const results = await db
-      .select({
-        tierGroupId: customBenchmarks.tierGroupId,
-        metricCode: customBenchmarks.metricCode,
-        tierCount: sql<number>`count(*)`.as('tier_count'),
-      })
-      .from(customBenchmarks)
-      .where(and(...conditions))
-      .groupBy(customBenchmarks.tierGroupId, customBenchmarks.metricCode);
 
     return results.map(r => ({
       tierGroupId: r.tierGroupId!,
@@ -6298,164 +5430,7 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async updateOrganizationBenchmarkSettings(organizationId: string, benchmarkId: string, benchmarkType: 'site' | 'custom', settings: Partial<UpdateOrganizationBenchmark>): Promise<OrganizationBenchmark> {
-    const [updated] = await db
-      .update(organizationBenchmarks)
-      .set({
-        ...settings,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.benchmarkId, benchmarkId),
-          eq(organizationBenchmarks.benchmarkType, benchmarkType)
-        )
-      )
-      .returning();
-
-    if (!updated) {
-      throw new Error(`Organization benchmark not found for organization ${organizationId} and benchmark ${benchmarkId}`);
-    }
-
-    return updated;
-  }
-
   // Evaluation Queries
-
-  async getApplicableBenchmarks(
-    organizationId: string,
-    metricCode: string,
-    athleteAttributes: {
-      gender?: string;
-      age?: number;
-      sport?: string;
-      position?: string;
-      level?: string;
-    }
-  ): Promise<(SiteBenchmark | CustomBenchmark)[]> {
-    // Build filter conditions for athlete attributes
-    const buildAttributeFilters = (tableName: typeof siteBenchmarks | typeof customBenchmarks) => {
-      const conditions: SQL[] = [
-        eq(tableName.metricCode, metricCode),
-        eq(tableName.isActive, true)
-      ];
-
-      // Gender filter: NULL OR matches
-      if (athleteAttributes.gender) {
-        conditions.push(
-          or(
-            isNull(tableName.gender),
-            eq(tableName.gender, athleteAttributes.gender)
-          )!
-        );
-      }
-
-      // Age filter: (ageMin IS NULL OR ageMin <= age) AND (ageMax IS NULL OR ageMax >= age)
-      // Business Rule: If athlete age is undefined/NULL (no birth year), age-constrained
-      // benchmarks will NOT match. Only benchmarks with NULL age bounds will match.
-      // This ensures we don't compare athletes without age data against age-specific targets.
-      if (athleteAttributes.age !== undefined) {
-        conditions.push(
-          or(
-            isNull(tableName.ageMin),
-            lte(tableName.ageMin, athleteAttributes.age)
-          )!
-        );
-        conditions.push(
-          or(
-            isNull(tableName.ageMax),
-            gte(tableName.ageMax, athleteAttributes.age)
-          )!
-        );
-      }
-
-      // Sport filter: NULL OR matches
-      if (athleteAttributes.sport) {
-        conditions.push(
-          or(
-            isNull(tableName.sport),
-            eq(tableName.sport, athleteAttributes.sport)
-          )!
-        );
-      }
-
-      // Position filter: NULL OR matches
-      if (athleteAttributes.position) {
-        conditions.push(
-          or(
-            isNull(tableName.position),
-            eq(tableName.position, athleteAttributes.position)
-          )!
-        );
-      }
-
-      // Level filter: NULL OR matches
-      if (athleteAttributes.level) {
-        conditions.push(
-          or(
-            isNull(tableName.level),
-            eq(tableName.level, athleteAttributes.level)
-          )!
-        );
-      }
-
-      return conditions;
-    };
-
-    // Get enabled site benchmarks for this organization
-    const enabledSiteBenchmarks = await db
-      .select({
-        benchmark: siteBenchmarks,
-        orgBenchmark: organizationBenchmarks
-      })
-      .from(organizationBenchmarks)
-      .innerJoin(
-        siteBenchmarks,
-        and(
-          eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-          eq(organizationBenchmarks.benchmarkType, 'site')
-        )
-      )
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.isEnabled, true),
-          ...buildAttributeFilters(siteBenchmarks)
-        )
-      );
-
-    // Get enabled custom benchmarks for this organization
-    const enabledCustomBenchmarks = await db
-      .select({
-        benchmark: customBenchmarks,
-        orgBenchmark: organizationBenchmarks
-      })
-      .from(organizationBenchmarks)
-      .innerJoin(
-        customBenchmarks,
-        and(
-          eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-          eq(organizationBenchmarks.benchmarkType, 'custom')
-        )
-      )
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.isEnabled, true),
-          eq(customBenchmarks.organizationId, organizationId), // Security: ensure custom benchmark belongs to org
-          ...buildAttributeFilters(customBenchmarks)
-        )
-      );
-
-    // Combine results (UNION)
-    const allBenchmarks = [
-      ...enabledSiteBenchmarks.map(row => row.benchmark),
-      ...enabledCustomBenchmarks.map(row => row.benchmark)
-    ];
-
-    return allBenchmarks;
-  }
 
   // ==================== Site Settings ====================
 
@@ -6524,23 +5499,6 @@ export class DatabaseStorage implements IStorage {
   async getReport(id: string): Promise<Report | undefined> {
     const [report] = await db.select().from(reports).where(eq(reports.id, id));
     return report || undefined;
-  }
-
-  async updateReport(id: string, data: Partial<Report>): Promise<Report> {
-    const [updated] = await db
-      .update(reports)
-      .set({
-        ...data,
-        updatedAt: new Date(),
-      })
-      .where(eq(reports.id, id))
-      .returning();
-
-    if (!updated) {
-      throw new Error(`Report ${id} not found`);
-    }
-
-    return updated;
   }
 
   // ==================== Wellness Templates ====================

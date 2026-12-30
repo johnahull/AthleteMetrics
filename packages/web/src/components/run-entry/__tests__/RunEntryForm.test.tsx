@@ -11,6 +11,8 @@ vi.mock('@/lib/queryClient', async (importOriginal) => ({
   apiRequest: (...args: unknown[]) => apiRequest(...args),
 }));
 
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
+
 // The real picker is a searchable popover; a plain stand-in is enough to pick an athlete
 vi.mock('@/components/ui/athlete-selector', () => ({
   AthleteSelector: ({ athletes, selectedAthlete, onSelect }: any) => (
@@ -52,6 +54,31 @@ describe('RunEntryForm', () => {
     expect(screen.getByLabelText('Date')).toHaveValue('2026-04-10');
     expect(screen.getByLabelText('Run type')).toHaveTextContent('40');
     await waitFor(() => expect(screen.getByLabelText('Final time (s)')).toHaveFocus());
+  });
+
+  it.each([
+    ['of one organization', ['o1', 'o1'], false, 'Team (optional)'],
+    ['of two organizations', ['o1', 'o2'], false, 'Team'],
+    // Without a team an athlete's own run is personal: no organization would see it
+    ['of one organization, entering their own', ['o1', 'o1'], true, 'Team'],
+  ])('labels the team picker for teams %s', async (_name, orgs, selfEntry, label) => {
+    const teams = orgs.map((organizationId, i) => ({ teamId: `t${i}`, teamName: `T${i}`, organizationId }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => teams } } })}>
+        <RunEntryForm athleteId="a1" defaultDate="2026-04-10" selfEntry={selfEntry} />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(label, { selector: 'label' })).toBeInTheDocument();
+  });
+
+  it('does not call the team optional when a coach picks themself', async () => {
+    const teams = ['t1', 't2'].map((teamId) => ({ teamId, teamName: teamId, organizationId: 'o1' }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, queryFn: async () => teams } } })}>
+        <RunEntryForm athleteId="me" defaultDate="2026-04-10" />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('Team', { selector: 'label' })).toBeInTheDocument();
   });
 
   it('keeps the chosen athlete after a save', async () => {

@@ -4,12 +4,11 @@
  */
 import { useMemo, useState } from "react";
 import { Link, Redirect, useLocation, useParams } from "wouter";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, X } from "lucide-react";
 import type { OrganizationBenchmarkWithDetails } from "@shared/schema";
 import { isGroupComparisonOn, withRunLevel } from "@shared/report-charts";
 import type { Report } from "@/types/report-types";
-import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { canManageEvent } from "@/lib/event-permissions";
 import { useOrganizationMetrics } from "@/lib/metrics-api";
@@ -38,6 +37,7 @@ import {
   type EditCharts,
   type ReportEditForm,
 } from "@/components/reports/report-edit";
+import { useSprintFvEnabled } from "@/hooks/useSprintFvEnabled";
 
 export default function ReportEdit() {
   const { id } = useParams<{ id: string }>();
@@ -81,17 +81,7 @@ function EditForm({ report }: { report: Report }) {
   const setsQuery = useBenchmarkSets(organizationId);
 
   // Same source of truth the wizard uses: the Force-Velocity chart needs the site AND the org module on
-  const { data: siteSettings } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: ["/api/site-settings/public"],
-    queryFn: async () => (await apiRequest("GET", "/api/site-settings/public")).json(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const { data: org } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: [`/api/organizations/${organizationId}`],
-    queryFn: async () => (await apiRequest("GET", `/api/organizations/${organizationId}`)).json(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const fvEnabled = (siteSettings?.sprintFvEnabled ?? false) && (org?.sprintFvEnabled ?? false);
+  const fvEnabled = useSprintFvEnabled(organizationId);
 
   const allBenchmarks = useMemo(() => {
     const rows = benchmarksQuery.data ?? [];

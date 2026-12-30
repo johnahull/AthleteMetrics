@@ -3,6 +3,7 @@
  * grid and one column per metric that can be typed. Generated and read in the browser only;
  * values from a filled sheet are planned by recording-sheet-import.ts and saved through the grid.
  */
+import { neutralizeCsvFormula } from "@shared/csv-sanitize";
 import Papa from "papaparse";
 import { format as formatDate } from "date-fns";
 import { MQI_PATTERNS, MQI_TRANSITIONS, MQI_TOTAL_CODE, MQI_TRANSITION_TOTAL_CODE } from "@shared/mqi-entry-schema";
@@ -172,9 +173,9 @@ export function recordingSheetTable(sheet: RecordingSheet): string[][] {
   ];
 }
 
-/** CSV with formula injection escaped (a leading ' on cells starting with = + - @ tab or CR) */
+/** CSV with formula injection escaped (see neutralizeCsvFormula) */
 export function recordingSheetToCsv(sheet: RecordingSheet): string {
-  return Papa.unparse(recordingSheetTable(sheet), { escapeFormulae: true });
+  return Papa.unparse(recordingSheetTable(sheet).map((row) => row.map(neutralizeCsvFormula)));
 }
 
 /** XLSX with every cell written as text, so no cell can become a formula */

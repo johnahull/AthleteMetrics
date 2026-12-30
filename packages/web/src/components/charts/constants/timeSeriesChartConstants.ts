@@ -48,20 +48,6 @@ export const TIME_SERIES_CHART_CONSTANTS = {
   LAYOUT_PADDING: 10
 } as const;
 
-// Color palette for athletes - extracted from component
-export const ATHLETE_COLORS = [
-  'rgba(59, 130, 246, 0.8)',    // Blue
-  'rgba(16, 185, 129, 0.8)',    // Green
-  'rgba(239, 68, 68, 0.8)',     // Red
-  'rgba(245, 158, 11, 0.8)',    // Amber
-  'rgba(139, 92, 246, 0.8)',    // Purple
-  'rgba(236, 72, 153, 0.8)',    // Pink
-  'rgba(20, 184, 166, 0.8)',    // Teal
-  'rgba(251, 146, 60, 0.8)',    // Orange
-  'rgba(124, 58, 237, 0.8)',    // Violet
-  'rgba(34, 197, 94, 0.8)'      // Emerald
-] as const;
-
 // Box plot component colors
 export const BOX_PLOT_COLORS = {
   BOX_BORDER: 'rgba(75, 85, 99, 0.8)',

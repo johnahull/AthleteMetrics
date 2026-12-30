@@ -20,7 +20,8 @@ import type {
   StatisticalSummary
 } from '@shared/analytics-types';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { TIME_SERIES_CHART_CONSTANTS, ATHLETE_COLORS, BOX_PLOT_COLORS, PERSONAL_BEST } from './constants/timeSeriesChartConstants';
+import { TIME_SERIES_CHART_CONSTANTS, BOX_PLOT_COLORS, PERSONAL_BEST } from './constants/timeSeriesChartConstants';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { calculateBoxPlotStatistics, safeParseDate, generateDeterministicJitter } from './utils/boxPlotStatistics';
 import { resolveLabelCollisions } from './utils/labelCollisionResolver';
 import type { AthleteDataPoint, ChartDataPoint, LabelPosition, ChartInstance, TooltipItem, ChartContext, ChartScale } from './types/timeSeriesChartTypes';
@@ -96,12 +97,9 @@ export function TimeSeriesBoxSwarmChart({
       });
     });
 
-    // Create athlete color mapping
-    const uniqueAthletes = [...new Set(data.map(trend => trend.athleteId))];
-    const athleteColorMap = new Map<string, string>();
-    uniqueAthletes.forEach((athleteId, index) => {
-      athleteColorMap.set(athleteId, ATHLETE_COLORS[index % ATHLETE_COLORS.length]);
-    });
+    // Same athlete -> colour mapping as the other charts (every athlete here is shown)
+    const athleteIds = data.map(trend => trend.athleteId);
+    const colorIndexes = getAthleteColorIndexes(athleteIds, athleteIds);
 
     const datasets: any[] = [];
     const dateLabels = sortedDates.map(dateStr => {
@@ -249,7 +247,7 @@ export function TimeSeriesBoxSwarmChart({
           // Use deterministic jitter based on athlete ID hash to prevent jumping on re-render
           const hash = athleteData.athleteId.split('').reduce((a, b) => a + b.charCodeAt(0), 0);
           const jitter = ((hash % 100) / 100 - 0.5) * 0.3;
-          const color = athleteColorMap.get(athleteData.athleteId) || 'rgba(75, 85, 99, 0.8)';
+          const color = getAthleteColor(colorIndexes.get(athleteData.athleteId) ?? 0);
 
           // Capture the current iteration's date values to avoid closure issues
           const currentDateStr = dateStr;

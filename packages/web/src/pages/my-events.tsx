@@ -12,10 +12,10 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { Calendar, MapPin, Clock, Search, CheckCircle, XCircle, AlertCircle, Mail } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
 import type { EventRegistration } from "@shared/schema";
 import { InvitationCard } from "@/components/events/InvitationCard";
-import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture } from "@/utils/date-utils";
+import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture, formatEventDateRange } from "@/utils/date-utils";
 
 // Extended registration type with event data
 interface RegistrationWithEvent extends EventRegistration {
@@ -77,12 +77,7 @@ function RegistrationCard({ registration, onCancel }: { registration: Registrati
   const isUpcoming = isCalendarDateFuture(event.startDate);
   const isPastEvent = isCalendarDatePast(event.endDate || event.startDate);
 
-  const formatDateRange = () => {
-    if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
-      return format(startDate, "EEEE, MMMM d, yyyy");
-    }
-    return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
-  };
+  const formatDateRange = () => formatEventDateRange(startDate, endDate);
 
   const statusInfo = statusConfig[registration.status] || statusConfig.pending;
   const StatusIcon = statusInfo.icon;

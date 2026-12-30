@@ -330,32 +330,6 @@ describe('Boolean Fields Migration Tests', () => {
       }
     });
 
-    it.skip('should have same row count in backup tables', async () => {
-      // Check users backup
-      const usersCount = await db.execute(sql`SELECT COUNT(*) FROM users`);
-      const usersBackupCount = await db.execute(sql`SELECT COUNT(*) FROM users_backup_boolean_migration`);
-      expect(usersCount.rows[0].count).toBe(usersBackupCount.rows[0].count);
-
-      // Check teams backup
-      const teamsCount = await db.execute(sql`SELECT COUNT(*) FROM teams`);
-      const teamsBackupCount = await db.execute(sql`SELECT COUNT(*) FROM teams_backup_boolean_migration`);
-      expect(teamsCount.rows[0].count).toBe(teamsBackupCount.rows[0].count);
-
-      // Check user_teams backup
-      const userTeamsCount = await db.execute(sql`SELECT COUNT(*) FROM user_teams`);
-      const userTeamsBackupCount = await db.execute(sql`SELECT COUNT(*) FROM user_teams_backup_boolean_migration`);
-      expect(userTeamsCount.rows[0].count).toBe(userTeamsBackupCount.rows[0].count);
-
-      // Check measurements backup
-      const measurementsCount = await db.execute(sql`SELECT COUNT(*) FROM measurements`);
-      const measurementsBackupCount = await db.execute(sql`SELECT COUNT(*) FROM measurements_backup_boolean_migration`);
-      expect(measurementsCount.rows[0].count).toBe(measurementsBackupCount.rows[0].count);
-
-      // Check invitations backup
-      const invitationsCount = await db.execute(sql`SELECT COUNT(*) FROM invitations`);
-      const invitationsBackupCount = await db.execute(sql`SELECT COUNT(*) FROM invitations_backup_boolean_migration`);
-      expect(invitationsCount.rows[0].count).toBe(invitationsBackupCount.rows[0].count);
-    });
   });
 
   describe('No String Comparisons in Code', () => {

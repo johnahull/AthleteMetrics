@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AthleteNoteCategory } from "@shared/athlete-notes";
+import { request } from "@/lib/request";
 
 export interface AthleteNoteRow {
   id: string;
@@ -36,19 +37,6 @@ export interface AthleteNoteFields {
   category?: AthleteNoteCategory | null;
   flagged?: boolean;
   eventId?: string | null;
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    credentials: "include",
-    ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || "Request failed");
-  }
-  return response.status === 204 ? (undefined as T) : response.json();
 }
 
 export const athleteNotesKey = (athleteId: string) => ["/api/athletes", athleteId, "notes"] as const;

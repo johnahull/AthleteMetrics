@@ -9,14 +9,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
  *
  * This is critical for production deployments with container orchestration
  * (Docker, Kubernetes) to prevent connection leaks during rolling updates.
- *
- * NOTE: These tests are skipped because they import packages/api/index which
- * starts async operations that call process.exit(1) after test cleanup.
- * Vitest intercepts process.exit calls and throws unhandled errors.
- * This is better tested via integration tests or manual verification.
- * See: https://github.com/vitest-dev/vitest/issues/2834
  */
-describe.skip('Graceful Shutdown', () => {
+// shutdownHandler is assigned right after server.listen, so wait for that call
+async function startServer() {
+  await import('../../packages/api/index');
+  const { registerRoutes } = await import('../../packages/api/routes');
+  await vi.waitFor(async () => {
+    const server = await vi.mocked(registerRoutes).mock.results[0]?.value;
+    expect(server?.listen).toHaveBeenCalled();
+  }, { timeout: 5000 });
+}
+
+describe('Graceful Shutdown', () => {
   let mockExit: ReturnType<typeof vi.spyOn>;
   let mockSetTimeout: ReturnType<typeof vi.spyOn>;
   let originalEnv: NodeJS.ProcessEnv;
@@ -81,13 +85,7 @@ describe.skip('Graceful Shutdown', () => {
     it('should register SIGTERM handler', async () => {
       const mockOn = vi.spyOn(process, 'on');
 
-      try {
-        await import('../../packages/api/index');
-        // Give the async IIFE time to execute and register handlers
-        await new Promise(resolve => setTimeout(resolve, 100));
-      } catch (error) {
-        // Server may fail to start, but we're testing handler registration
-      }
+      await startServer();
 
       expect(mockOn).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
 
@@ -105,21 +103,14 @@ describe.skip('Graceful Shutdown', () => {
         return process;
       });
 
-      try {
-        await import('../../packages/api/index');
-        // Wait for async IIFE to complete and assign shutdownHandler
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // May still have errors, but handler should be assigned
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
 
-        expect(mockConsoleLog).toHaveBeenCalledWith(
-          expect.stringContaining('SIGTERM received')
-        );
-      }
+      expect(mockConsoleLog).toHaveBeenCalledWith(
+        expect.stringContaining('SIGTERM received')
+      );
 
       mockConsoleLog.mockRestore();
       mockOn.mockRestore();
@@ -127,10 +118,7 @@ describe.skip('Graceful Shutdown', () => {
   });
 
   describe('SIGINT handling', () => {
-    // Skip: This test triggers actual async signal handlers that call process.exit
-    // after test cleanup. Testing signal handlers in Vitest requires more complex
-    // isolation than is practical. The SIGTERM tests verify the same code paths.
-    it.skip('should register SIGINT handler', async () => {
+    it('should register SIGINT handler', async () => {
       const registeredHandlers: Record<string, Function[]> = {};
 
       // Mock process.on to capture handlers WITHOUT actually registering them
@@ -142,13 +130,7 @@ describe.skip('Graceful Shutdown', () => {
         return process;
       });
 
-      try {
-        await import('../../packages/api/index');
-        // Give the async IIFE time to execute and register handlers
-        await new Promise(resolve => setTimeout(resolve, 100));
-      } catch (error) {
-        // Server may fail to start
-      }
+      await startServer();
 
       expect(mockOn).toHaveBeenCalledWith('SIGINT', expect.any(Function));
 
@@ -187,34 +169,25 @@ describe.skip('Graceful Shutdown', () => {
         serveStatic: vi.fn()
       }));
 
-      try {
-        await import('../../packages/api/index');
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // Expected
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        // Trigger shutdown
-        await sigtermHandler();
+      expect(sigtermHandler).toBeDefined();
+      // Trigger shutdown
+      await sigtermHandler!();
 
-        // Verify setTimeout was called with 30 second timeout
-        const timeoutCall = mockSetTimeout.mock.calls.find(
-          call => call[1] === 30000
-        );
+      // Verify setTimeout was called with 30 second timeout
+      const timeoutCall = mockSetTimeout.mock.calls.find(
+        call => call[1] === 30000
+      );
 
-        expect(timeoutCall).toBeDefined();
-      }
+      expect(timeoutCall).toBeDefined();
 
       mockOn.mockRestore();
       vi.doUnmock('../../packages/api/routes');
       vi.doUnmock('../../packages/api/vite.js');
     });
 
-    // Skip: Testing forced shutdown timeout requires mocking setTimeout in a way
-    // that causes stack overflow when the mock tries to call the original.
-    // The timeout behavior is verified by the "should set 30-second forced shutdown timeout" test.
-    it.skip('should force exit after timeout', async () => {
+    it('should force exit after timeout', async () => {
       const mockConsoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       let timeoutCallback: Function | undefined;
       let sigtermHandler: Function | undefined;
@@ -227,6 +200,8 @@ describe.skip('Graceful Shutdown', () => {
         return process;
       });
 
+      await startServer();
+
       // Mock setTimeout to capture the 30-second forced shutdown callback
       mockSetTimeout.mockImplementation((callback: any, delay: any) => {
         if (delay === 30000) {
@@ -235,24 +210,16 @@ describe.skip('Graceful Shutdown', () => {
         return { unref: vi.fn() } as any;
       });
 
-      try {
-        await import('../../packages/api/index');
-      } catch (error) {
-        // Expected
-      }
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
+      expect(timeoutCallback).toBeDefined();
+      timeoutCallback!();
 
-        if (timeoutCallback) {
-          timeoutCallback();
-
-          expect(mockConsoleError).toHaveBeenCalledWith(
-            expect.stringContaining('Forced shutdown after timeout')
-          );
-          expect(mockExit).toHaveBeenCalledWith(1);
-        }
-      }
+      expect(mockConsoleError).toHaveBeenCalledWith(
+        expect.stringContaining('Forced shutdown after timeout')
+      );
+      expect(mockExit).toHaveBeenCalledWith(1);
 
       mockConsoleError.mockRestore();
       mockOn.mockRestore();
@@ -297,21 +264,15 @@ describe.skip('Graceful Shutdown', () => {
         serveStatic: vi.fn()
       }));
 
-      try {
-        await import('../../packages/api/index');
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // Expected
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
-        // Wait for async shutdown to complete
-        await new Promise(resolve => setTimeout(resolve, 300));
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
+      // Wait for async shutdown to complete
+      await new Promise(resolve => setTimeout(resolve, 300));
 
-        // Database cleanup should be called
-        expect(mockCloseDatabase).toHaveBeenCalled();
-      }
+      // Database cleanup should be called
+      expect(mockCloseDatabase).toHaveBeenCalled();
 
       mockOn.mockRestore();
       vi.doUnmock('../../packages/api/db.js');
@@ -355,21 +316,15 @@ describe.skip('Graceful Shutdown', () => {
         serveStatic: vi.fn()
       }));
 
-      try {
-        await import('../../packages/api/index');
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // Expected
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
-        // Wait for async shutdown to complete
-        await new Promise(resolve => setTimeout(resolve, 300));
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
+      // Wait for async shutdown to complete
+      await new Promise(resolve => setTimeout(resolve, 300));
 
-        // Should exit with success code
-        expect(mockExit).toHaveBeenCalledWith(0);
-      }
+      // Should exit with success code
+      expect(mockExit).toHaveBeenCalledWith(0);
 
       mockOn.mockRestore();
       vi.doUnmock('../../packages/api/db.js');
@@ -414,25 +369,19 @@ describe.skip('Graceful Shutdown', () => {
         serveStatic: vi.fn()
       }));
 
-      try {
-        await import('../../packages/api/index');
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // Expected
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
-        // Wait for async shutdown to complete
-        await new Promise(resolve => setTimeout(resolve, 300));
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
+      // Wait for async shutdown to complete
+      await new Promise(resolve => setTimeout(resolve, 300));
 
-        // Should exit with error code
-        expect(mockExit).toHaveBeenCalledWith(1);
-        expect(mockConsoleError).toHaveBeenCalledWith(
-          'Error during shutdown:',
-          expect.any(Error)
-        );
-      }
+      // Should exit with error code
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(mockConsoleError).toHaveBeenCalledWith(
+        'Error during shutdown:',
+        expect.any(Error)
+      );
 
       mockConsoleError.mockRestore();
       mockOn.mockRestore();
@@ -483,22 +432,16 @@ describe.skip('Graceful Shutdown', () => {
         serveStatic: vi.fn()
       }));
 
-      try {
-        await import('../../packages/api/index');
-        await new Promise(resolve => setTimeout(resolve, 200));
-      } catch (error) {
-        // Expected
-      }
+      await startServer();
 
-      if (sigtermHandler) {
-        await sigtermHandler();
-        // Wait for async shutdown to complete
-        await new Promise(resolve => setTimeout(resolve, 300));
+      expect(sigtermHandler).toBeDefined();
+      await sigtermHandler!();
+      // Wait for async shutdown to complete
+      await new Promise(resolve => setTimeout(resolve, 300));
 
-        // Server should close before database
-        expect(callOrder[0]).toBe('server');
-        expect(callOrder[1]).toBe('database');
-      }
+      // Server should close before database
+      expect(callOrder[0]).toBe('server');
+      expect(callOrder[1]).toBe('database');
 
       mockOn.mockRestore();
       vi.doUnmock('../../packages/api/db.js');

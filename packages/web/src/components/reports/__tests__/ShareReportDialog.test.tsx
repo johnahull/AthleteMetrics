@@ -44,8 +44,8 @@ describe('ShareReportDialog Component', () => {
       id: 'snapshot-1',
       reportId: testReportId,
       publicToken: 'token-abc-123',
-      createdAt: new Date('2025-01-01').toISOString(),
-      expiresAt: addDays(new Date('2025-01-01'), 7).toISOString(),
+      createdAt: new Date(2025, 0, 1).toISOString(),
+      expiresAt: addDays(new Date(2025, 0, 1), 7).toISOString(),
       viewCount: 5,
       isActive: true,
       revokedAt: null,
@@ -54,8 +54,8 @@ describe('ShareReportDialog Component', () => {
       id: 'snapshot-2',
       reportId: testReportId,
       publicToken: 'token-def-456',
-      createdAt: new Date('2025-01-05').toISOString(),
-      expiresAt: addDays(new Date('2025-01-05'), 30).toISOString(),
+      createdAt: new Date(2025, 0, 5).toISOString(),
+      expiresAt: addDays(new Date(2025, 0, 5), 30).toISOString(),
       viewCount: 12,
       isActive: true,
       revokedAt: null,
@@ -64,8 +64,8 @@ describe('ShareReportDialog Component', () => {
       id: 'snapshot-3-revoked',
       reportId: testReportId,
       publicToken: 'token-revoked',
-      createdAt: new Date('2024-12-01').toISOString(),
-      expiresAt: addDays(new Date('2024-12-01'), 7).toISOString(),
+      createdAt: new Date(2024, 11, 1).toISOString(),
+      expiresAt: addDays(new Date(2024, 11, 1), 7).toISOString(),
       viewCount: 3,
       isActive: false,
       revokedAt: new Date('2024-12-05').toISOString(),
@@ -356,7 +356,7 @@ describe('ShareReportDialog Component', () => {
       });
     });
 
-    it.skip('should copy existing snapshot URL to clipboard', async () => {
+    it('should copy existing snapshot URL to clipboard', async () => {
       renderWithQueryClient(
         <ShareReportDialog reportId={testReportId} open={true} onClose={mockOnClose} />
       );
@@ -391,7 +391,7 @@ describe('ShareReportDialog Component', () => {
   });
 
   describe('Revoking Links', () => {
-    it.skip('should revoke snapshot when trash icon is clicked', async () => {
+    it('should revoke snapshot when trash icon is clicked', async () => {
       renderWithQueryClient(
         <ShareReportDialog reportId={testReportId} open={true} onClose={mockOnClose} />
       );
@@ -449,7 +449,7 @@ describe('ShareReportDialog Component', () => {
       expect(screen.getByText('No active share links')).toBeInTheDocument();
     });
 
-    it.skip('should display table of active snapshots', async () => {
+    it('should display table of active snapshots', async () => {
       renderWithQueryClient(
         <ShareReportDialog reportId={testReportId} open={true} onClose={mockOnClose} />
       );
@@ -473,7 +473,7 @@ describe('ShareReportDialog Component', () => {
       });
     });
 
-    it.skip('should filter out revoked snapshots', async () => {
+    it('should filter out revoked snapshots', async () => {
       renderWithQueryClient(
         <ShareReportDialog reportId={testReportId} open={true} onClose={mockOnClose} />
       );
@@ -494,8 +494,8 @@ describe('ShareReportDialog Component', () => {
       );
 
       // Check expiration dates (7 days after Jan 1, 30 days after Jan 5)
-      const expirationDate1 = format(addDays(new Date('2025-01-01'), 7), 'MMM d, yyyy');
-      const expirationDate2 = format(addDays(new Date('2025-01-05'), 30), 'MMM d, yyyy');
+      const expirationDate1 = format(addDays(new Date(2025, 0, 1), 7), 'MMM d, yyyy');
+      const expirationDate2 = format(addDays(new Date(2025, 0, 5), 30), 'MMM d, yyyy');
 
       await waitFor(() => {
         expect(screen.getByText(expirationDate1)).toBeInTheDocument();

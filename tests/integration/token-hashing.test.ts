@@ -69,7 +69,7 @@ describe('Bearer tokens are hashed at rest', () => {
     expect(byRaw.length).toBe(0);
     const byHash = await db.select().from(emailVerificationTokens).where(eq(emailVerificationTokens.token, hashToken(raw)));
     expect(byHash.length).toBe(1);
-    expect((await storage.getEmailVerificationToken(raw))?.userId).toBe(user.id);
+    expect(await storage.verifyEmailToken(raw)).toMatchObject({ success: true, userId: user.id });
   });
 
   it('account linking token is stored as a hash', async () => {
