@@ -81,19 +81,19 @@ test.describe('COPPA: Under-13 Registration Shows Parent Email Field', () => {
     await expect(coppaAlert.first(), 'COPPA warning alert must be visible for under-13 users').toBeVisible();
   });
 
-  test('birthDate 14+ does NOT reveal parentEmail field', async ({ page }) => {
+  test('birthDate 18+ does NOT reveal parentEmail field', async ({ page }) => {
     await page.goto(`${BASE_URL}/register`);
     await page.waitForLoadState('networkidle');
 
     // Enter a date-of-birth for a 16-year-old (not a minor under COPPA)
-    const adultDob = dobForAge(16);
+    const adultDob = dobForAge(25);
     await page.fill('#birthDate', adultDob);
     await page.waitForTimeout(300);
 
     // Parent email field must remain hidden
     await expect(
       page.locator('#parentEmail'),
-      'Parent email field must NOT appear for users 13 and older'
+      'Parent email field must NOT appear for adults'
     ).not.toBeVisible();
   });
 
@@ -107,12 +107,12 @@ test.describe('COPPA: Under-13 Registration Shows Parent Email Field', () => {
     await expect(page.locator('#parentEmail')).toBeVisible();
 
     // Change to an adult date — the field should disappear
-    await page.fill('#birthDate', dobForAge(15));
+    await page.fill('#birthDate', dobForAge(25));
     await page.waitForTimeout(300);
 
     await expect(
       page.locator('#parentEmail'),
-      'Parent email field must hide again when user changes to an over-13 date of birth'
+      'Parent email field must hide again when user changes to an adult date of birth'
     ).not.toBeVisible();
   });
 });
@@ -525,7 +525,6 @@ test.describe('COPPA: Consent Confirmation Page', () => {
   test('navigating to /consent/:token with an invalid token shows "Invalid Link" state', async ({ page }) => {
     const fakeToken = `invalidtoken${RUN_ID}`;
     await page.goto(`${BASE_URL}/consent/${fakeToken}`);
-    await page.waitForLoadState('networkidle');
 
     // The page first shows a loading spinner while it validates the token
     // Once validation completes it should show the "Invalid Link" error state
@@ -603,6 +602,7 @@ test.describe('COPPA: Consent Confirmation Page', () => {
     ).toBeVisible();
 
     // Data disclosure sections should be present (COPPA requirement)
+    await page.getByRole('button', { name: /view data collection details/i }).click();
     await expect(
       page.locator('text=What AthleteMetrics Collects'),
       'Consent page must disclose what data is collected (COPPA requirement)'
@@ -761,6 +761,7 @@ test.describe('COPPA: Login Page COPPA Error Code Handling', () => {
         body: JSON.stringify({
           code: 'coppa_needs_parent_email',
           message: 'Parent email required.',
+          parentEmailToken: 'opaque-token',
         }),
       });
     });
@@ -773,7 +774,7 @@ test.describe('COPPA: Login Page COPPA Error Code Handling', () => {
     await page.fill('[data-testid="input-password"]', 'SomePassword@123');
     await page.click('[data-testid="button-login"]');
 
-    // The enhanced login form redirects to /coppa/collect-parent-email?username=...
+    // The login form redirects to /coppa/collect-parent-email?token=...
     await page.waitForURL(/\/coppa\/collect-parent-email/, { timeout: 8_000 });
 
     expect(
@@ -783,8 +784,9 @@ test.describe('COPPA: Login Page COPPA Error Code Handling', () => {
 
     expect(
       page.url(),
-      'Redirect URL must include the username as a query parameter'
-    ).toContain(`username=${encodeURIComponent(testUsername)}`);
+      'Redirect must carry the opaque token, never the username'
+    ).toContain('token=opaque-token');
+    expect(page.url()).not.toContain(testUsername);
   });
 
   test('login page shows consent revoked message when API returns coppa_consent_revoked', async ({ page }) => {
@@ -950,6 +952,7 @@ test.describe('COPPA: needs_parent_email Login Redirects to Collect Parent Email
         body: JSON.stringify({
           code: 'coppa_needs_parent_email',
           message: 'Parent email required.',
+          parentEmailToken: 'opaque-token',
         }),
       });
     });
@@ -972,8 +975,9 @@ test.describe('COPPA: needs_parent_email Login Redirects to Collect Parent Email
 
     expect(
       page.url(),
-      'Redirect must include the typed username as the ?username= query param'
-    ).toContain(`username=${encodeURIComponent(testUsername)}`);
+      'Redirect must carry the opaque token, never the username'
+    ).toContain('token=opaque-token');
+    expect(page.url()).not.toContain(testUsername);
   });
 
   /**
@@ -1060,11 +1064,12 @@ test.describe('COPPA: Consent Confirmation Grant and Deny Happy Paths', () => {
 
     // Athlete name from the mock payload
     await expect(
-      page.locator('text=Test Athlete'),
+      page.locator('text=Test Athlete').first(),
       'Consent page must display the athlete name from the token payload'
     ).toBeVisible();
 
     // COPPA-required data disclosure sections
+    await page.getByRole('button', { name: /view data collection details/i }).click();
     await expect(
       page.locator('text=What AthleteMetrics Collects'),
       'Consent page must disclose what data is collected'
@@ -1133,7 +1138,7 @@ test.describe('COPPA: Consent Confirmation Grant and Deny Happy Paths', () => {
 
     // The success screen should mention the athlete's name
     await expect(
-      page.locator('text=Grant Test Athlete'),
+      page.locator('text=Grant Test Athlete').first(),
       'Success screen must reference the athlete name after granting consent'
     ).toBeVisible();
 
@@ -1426,7 +1431,7 @@ test.describe('COPPA: Parent Child Detail Page', () => {
 
     // The page header should display the child's name from the profile API response
     await expect(
-      page.locator('text=Mock Child'),
+      page.locator('text=Mock Child').first(),
       'Child detail page must display the child\'s full name in the page header'
     ).toBeVisible();
 
@@ -1773,7 +1778,7 @@ test.describe('Suite 13: Under-18 Registration — Parent Email Field Visibility
 
     // The email verification success screen must appear (positive assertion)
     await expect(
-      page.locator('text=/check your email|verify your email/i'),
+      page.locator('text=/check your email|verify your email/i').first(),
       '13-17 athlete must see the email verification screen after successful registration'
     ).toBeVisible({ timeout: 5_000 });
 
@@ -1876,7 +1881,7 @@ test.describe('Suite 13: Under-18 Registration — Parent Email Field Visibility
 
     // The email verification success screen must appear (positive assertion)
     await expect(
-      page.locator('text=/check your email|verify your email/i'),
+      page.locator('text=/check your email|verify your email/i').first(),
       '13-17 athlete with parentEmail must see the email verification screen, not a consent gate'
     ).toBeVisible({ timeout: 5_000 });
 

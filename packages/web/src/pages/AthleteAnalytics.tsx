@@ -24,7 +24,7 @@ export function AthleteAnalytics() {
 
   // Header actions for athlete-specific view
   const headerActions = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="outline"
         size="sm"

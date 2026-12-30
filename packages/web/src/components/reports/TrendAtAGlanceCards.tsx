@@ -36,7 +36,7 @@ export function TrendAtAGlanceCards({ entries, metricLabels = {}, metricUnits = 
           <div key={code} className="border rounded-lg p-3">
             <div className="text-xs text-muted-foreground">{label}</div>
             <div className="text-xl font-bold">
-              {metricFormats[code] ? formatMeasurement(trend.delta.to, metricFormats[code]) : `${trend.delta.to}${unit ? ` ${unit}` : ''}`}
+              {metricFormats[code] ? formatMeasurement(trend.delta.to, metricFormats[code]) : `${Math.round(trend.delta.to * 100) / 100}${unit ? ` ${unit}` : ''}`}
             </div>
             <div className="flex flex-wrap gap-1 mt-1">
               {trend.direction === 'none'

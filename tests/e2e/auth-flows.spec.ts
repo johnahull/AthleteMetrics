@@ -40,7 +40,7 @@ test.describe('Authentication Flow Tests', () => {
     // - /organizations (site admin)
     // - / (home page)
     // The key assertion is: NOT on login page + IS authenticated
-    const validLandingPages = ['dashboard', 'athlete', 'organizations', 'analytics', 'teams', 'settings'];
+    const validLandingPages = ['dashboard', 'admin', 'athlete', 'organizations', 'analytics', 'teams', 'settings'];
     const currentPath = new URL(page.url()).pathname;
     const isValidLanding = currentPath === '/' || validLandingPages.some(p => currentPath.includes(p));
     expect(isValidLanding).toBeTruthy();
@@ -58,8 +58,7 @@ test.describe('Authentication Flow Tests', () => {
     expect(page.url()).toContain('/login');
 
     // Should show error message (toast or inline error)
-    const errorMessage = await page.locator('text=/invalid.*username.*password/i').count();
-    expect(errorMessage).toBeGreaterThan(0);
+    await expect(page.getByText(/invalid (credentials|username|email)/i).first()).toBeVisible();
   });
 
   test('should successfully logout and redirect to login page', async ({ page }) => {
@@ -175,14 +174,11 @@ test.describe('Authentication Flow Tests', () => {
     // Should be redirected to login
     expect(page.url()).toContain('/login');
 
-    // Login using helper
-    await loginWithCredentials(page, STAGING_USERNAME, STAGING_PASSWORD, true);
-
-    // After successful login, should redirect to originally requested page (or dashboard)
-    // This is a nice-to-have feature, so we'll accept either the original page or dashboard
-    const finalUrl = page.url();
-    const isRedirectedCorrectly = finalUrl.includes('/analytics') || finalUrl.includes('/dashboard');
-    expect(isRedirectedCorrectly).toBeTruthy();
+    // Sign in on this page: loginWithCredentials would open /login without the redirect
+    await page.fill('#username', STAGING_USERNAME);
+    await page.fill('#password', STAGING_PASSWORD);
+    await page.click('button[type="submit"]');
+    await expect(page).toHaveURL(/\/(coach-|athlete-)?analytics/);
   });
 });
 
