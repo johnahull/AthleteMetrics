@@ -16,7 +16,7 @@ import {
   type InsertSiteMetric, type InsertOrganizationMetric,
   type InsertSiteBenchmark, type InsertCustomBenchmark, type InsertOrganizationBenchmark,
   type UpdateSiteMetric, type UpdateOrganizationMetric,
-  type UpdateSiteBenchmark, type UpdateCustomBenchmark, type UpdateOrganizationBenchmark,
+  type UpdateSiteBenchmark, type UpdateCustomBenchmark,
   type SiteSettings, type Report,
   type WellnessTemplate, type WellnessRequest, type WellnessResponse,
   type Goal, type InsertGoal, type UpdateGoal,
@@ -55,7 +55,6 @@ import { recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
-import { verifyUserPassword } from "./auth/pending-password";
 import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./lib/api-token-revocation";
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
@@ -128,8 +127,6 @@ export interface PendingMembershipRequest {
 
 export interface IStorage {
   // Authentication & Users
-  authenticateUser(username: string, password: string): Promise<User | null>;
-  authenticateUserByEmail(email: string, password: string): Promise<User | null>;
   getUserByEmail(email: string): Promise<User | undefined>;
   // executor?: pass a transaction handle to run within an existing db.transaction.
   getUsersByEmail(email: string, executor?: any): Promise<User[]>;
@@ -269,7 +266,6 @@ export interface IStorage {
   // Email Verification
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
-  getEmailVerificationToken(token: string): Promise<any>;
 
   // Account Linking (OAuth)
   createAccountLinkingToken(data: any): Promise<void>;
@@ -354,7 +350,6 @@ export interface IStorage {
   findPasswordResetToken(token: string): Promise<any>;
   changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
-  getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
   getUserRole(userId: string, organizationId: string): Promise<string | null>;
   getUserRoles(userId: string, organizationId?: string): Promise<string[]>;
@@ -365,7 +360,6 @@ export interface IStorage {
 
   // Audit Logging
   createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
-  getAuditLogs(filters?: { userId?: string; action?: string; limit?: number }): Promise<AuditLog[]>;
 
   // Site Metrics (Master Metric Catalog)
   getSiteMetrics(filters?: { includeInactive?: boolean; orgType?: OrganizationType }): Promise<SiteMetric[]>;
@@ -421,7 +415,6 @@ export interface IStorage {
 
   // Reports
   getReport(id: string): Promise<Report | undefined>;
-  updateReport(id: string, data: Partial<Report>): Promise<Report>;
 
   // Wellness Templates
   createWellnessTemplate(template: Partial<WellnessTemplate>): Promise<WellnessTemplate>;
@@ -475,37 +468,6 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
-  // Authentication & Users
-  async authenticateUser(username: string, password: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        eq(users.username, username),
-        whereUserNotDeleted() // Exclude soft-deleted users
-      )
-    );
-    if (!user) return null;
-    // OAuth users may not have a password
-    if (!user.password) return null;
-
-    const isValid = await verifyUserPassword(password, user.password);
-    return isValid ? user : null;
-  }
-
-  async authenticateUserByEmail(email: string, password: string): Promise<User | null> {
-    const [user] = await db.select().from(users).where(
-      and(
-        arrayContains(users.emails, [email]),
-        whereUserNotDeleted() // Exclude soft-deleted users
-      )
-    );
-    if (!user) return null;
-    // OAuth users may not have a password
-    if (!user.password) return null;
-
-    const isValid = await verifyUserPassword(password, user.password);
-    return isValid ? user : null;
-  }
-
   async getUserByEmail(email: string): Promise<User | undefined> {
     // Use PostgreSQL array search with ANY operator
     const [user] = await db.select().from(users).where(
@@ -2156,18 +2118,6 @@ export class DatabaseStorage implements IStorage {
         identityProof,
       };
     });
-  }
-
-  async getEmailVerificationToken(token: string): Promise<typeof emailVerificationTokens.$inferSelect | undefined> {
-    const [verificationToken] = await db.select()
-      .from(emailVerificationTokens)
-      .where(and(
-        eq(emailVerificationTokens.token, hashToken(token)),
-        eq(emailVerificationTokens.isUsed, false),
-        gte(emailVerificationTokens.expiresAt, new Date())
-      ));
-
-    return verificationToken || undefined;
   }
 
   // Membership Requests
@@ -4504,31 +4454,6 @@ export class DatabaseStorage implements IStorage {
     return auditLog;
   }
 
-  async getAuditLogs(filters?: { userId?: string; action?: string; limit?: number }): Promise<AuditLog[]> {
-    const limit = filters?.limit || 100;
-    const conditions = [];
-
-    if (filters?.userId) {
-      conditions.push(eq(auditLogs.userId, filters.userId));
-    }
-
-    if (filters?.action) {
-      conditions.push(eq(auditLogs.action, filters.action));
-    }
-
-    const query = db
-      .select()
-      .from(auditLogs)
-      .orderBy(desc(auditLogs.createdAt))
-      .limit(limit);
-
-    if (conditions.length > 0) {
-      return await query.where(and(...conditions));
-    }
-
-    return await query;
-  }
-
   /**
    * Schedule a compensating transaction to clean up zombie sessions
    * This provides defense-in-depth for the rare case where:
@@ -5505,164 +5430,7 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async updateOrganizationBenchmarkSettings(organizationId: string, benchmarkId: string, benchmarkType: 'site' | 'custom', settings: Partial<UpdateOrganizationBenchmark>): Promise<OrganizationBenchmark> {
-    const [updated] = await db
-      .update(organizationBenchmarks)
-      .set({
-        ...settings,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.benchmarkId, benchmarkId),
-          eq(organizationBenchmarks.benchmarkType, benchmarkType)
-        )
-      )
-      .returning();
-
-    if (!updated) {
-      throw new Error(`Organization benchmark not found for organization ${organizationId} and benchmark ${benchmarkId}`);
-    }
-
-    return updated;
-  }
-
   // Evaluation Queries
-
-  async getApplicableBenchmarks(
-    organizationId: string,
-    metricCode: string,
-    athleteAttributes: {
-      gender?: string;
-      age?: number;
-      sport?: string;
-      position?: string;
-      level?: string;
-    }
-  ): Promise<(SiteBenchmark | CustomBenchmark)[]> {
-    // Build filter conditions for athlete attributes
-    const buildAttributeFilters = (tableName: typeof siteBenchmarks | typeof customBenchmarks) => {
-      const conditions: SQL[] = [
-        eq(tableName.metricCode, metricCode),
-        eq(tableName.isActive, true)
-      ];
-
-      // Gender filter: NULL OR matches
-      if (athleteAttributes.gender) {
-        conditions.push(
-          or(
-            isNull(tableName.gender),
-            eq(tableName.gender, athleteAttributes.gender)
-          )!
-        );
-      }
-
-      // Age filter: (ageMin IS NULL OR ageMin <= age) AND (ageMax IS NULL OR ageMax >= age)
-      // Business Rule: If athlete age is undefined/NULL (no birth year), age-constrained
-      // benchmarks will NOT match. Only benchmarks with NULL age bounds will match.
-      // This ensures we don't compare athletes without age data against age-specific targets.
-      if (athleteAttributes.age !== undefined) {
-        conditions.push(
-          or(
-            isNull(tableName.ageMin),
-            lte(tableName.ageMin, athleteAttributes.age)
-          )!
-        );
-        conditions.push(
-          or(
-            isNull(tableName.ageMax),
-            gte(tableName.ageMax, athleteAttributes.age)
-          )!
-        );
-      }
-
-      // Sport filter: NULL OR matches
-      if (athleteAttributes.sport) {
-        conditions.push(
-          or(
-            isNull(tableName.sport),
-            eq(tableName.sport, athleteAttributes.sport)
-          )!
-        );
-      }
-
-      // Position filter: NULL OR matches
-      if (athleteAttributes.position) {
-        conditions.push(
-          or(
-            isNull(tableName.position),
-            eq(tableName.position, athleteAttributes.position)
-          )!
-        );
-      }
-
-      // Level filter: NULL OR matches
-      if (athleteAttributes.level) {
-        conditions.push(
-          or(
-            isNull(tableName.level),
-            eq(tableName.level, athleteAttributes.level)
-          )!
-        );
-      }
-
-      return conditions;
-    };
-
-    // Get enabled site benchmarks for this organization
-    const enabledSiteBenchmarks = await db
-      .select({
-        benchmark: siteBenchmarks,
-        orgBenchmark: organizationBenchmarks
-      })
-      .from(organizationBenchmarks)
-      .innerJoin(
-        siteBenchmarks,
-        and(
-          eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-          eq(organizationBenchmarks.benchmarkType, 'site')
-        )
-      )
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.isEnabled, true),
-          ...buildAttributeFilters(siteBenchmarks)
-        )
-      );
-
-    // Get enabled custom benchmarks for this organization
-    const enabledCustomBenchmarks = await db
-      .select({
-        benchmark: customBenchmarks,
-        orgBenchmark: organizationBenchmarks
-      })
-      .from(organizationBenchmarks)
-      .innerJoin(
-        customBenchmarks,
-        and(
-          eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-          eq(organizationBenchmarks.benchmarkType, 'custom')
-        )
-      )
-      .where(
-        and(
-          eq(organizationBenchmarks.organizationId, organizationId),
-          eq(organizationBenchmarks.isEnabled, true),
-          eq(customBenchmarks.organizationId, organizationId), // Security: ensure custom benchmark belongs to org
-          ...buildAttributeFilters(customBenchmarks)
-        )
-      );
-
-    // Combine results (UNION)
-    const allBenchmarks = [
-      ...enabledSiteBenchmarks.map(row => row.benchmark),
-      ...enabledCustomBenchmarks.map(row => row.benchmark)
-    ];
-
-    return allBenchmarks;
-  }
 
   // ==================== Site Settings ====================
 
@@ -5731,23 +5499,6 @@ export class DatabaseStorage implements IStorage {
   async getReport(id: string): Promise<Report | undefined> {
     const [report] = await db.select().from(reports).where(eq(reports.id, id));
     return report || undefined;
-  }
-
-  async updateReport(id: string, data: Partial<Report>): Promise<Report> {
-    const [updated] = await db
-      .update(reports)
-      .set({
-        ...data,
-        updatedAt: new Date(),
-      })
-      .where(eq(reports.id, id))
-      .returning();
-
-    if (!updated) {
-      throw new Error(`Report ${id} not found`);
-    }
-
-    return updated;
   }
 
   // ==================== Wellness Templates ====================

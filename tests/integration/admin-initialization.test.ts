@@ -25,9 +25,11 @@ vi.mock('../../packages/api/vite.js', () => ({
 
 // Import storage and the actual function we're testing
 import { storage } from '../../packages/api/storage';
+import { AuthService } from '../../packages/api/services/auth-service';
 import { initializeDefaultUser } from '../../packages/api/routes';
 
 describe('Admin User Initialization', () => {
+  const authService = new AuthService();
   let originalEnv: NodeJS.ProcessEnv;
 
   beforeAll(async () => {
@@ -800,9 +802,9 @@ describe('Admin User Initialization', () => {
       // Attempt to authenticate with old password immediately
       // This should block on the row-level lock until transaction completes
       try {
-        const authenticatedUser = await storage.authenticateUser('test-admin', 'InitialPass123!');
+        const result = await authService.login({ username: 'test-admin', password: 'InitialPass123!' });
         authenticationAttempted = true;
-        authenticationSucceeded = authenticatedUser !== null;
+        authenticationSucceeded = result.success;
       } catch (error) {
         authenticationAttempted = true;
         authenticationSucceeded = false;
@@ -815,13 +817,13 @@ describe('Admin User Initialization', () => {
       expect(authenticationAttempted).toBe(true);
 
       // After password sync, old password should NOT work
-      const oldPasswordWorks = await storage.authenticateUser('test-admin', 'InitialPass123!');
-      expect(oldPasswordWorks).toBeNull();
+      const oldPasswordWorks = await authService.login({ username: 'test-admin', password: 'InitialPass123!' });
+      expect(oldPasswordWorks.success).toBe(false);
 
       // New password should work
-      const newPasswordWorks = await storage.authenticateUser('test-admin', 'NewPassword456!');
-      expect(newPasswordWorks).toBeDefined();
-      expect(newPasswordWorks?.id).toBe(user!.id);
+      const newPasswordWorks = await authService.login({ username: 'test-admin', password: 'NewPassword456!' });
+      expect(newPasswordWorks.success).toBe(true);
+      expect(newPasswordWorks.user?.id).toBe(user!.id);
     });
   });
 
