@@ -115,7 +115,7 @@ export async function cohortFilter(req: Request, res: Response, user: SessionUse
         .select({ id: teams.id })
         .from(teams)
         .where(and(eq(teams.organizationId, organizationId), inArray(teams.id, teamIds)));
-      if (owned.length !== teamIds.length) {
+      if (owned.length !== new Set(teamIds).size) {
         return refuse(res, 403, getAuthorizationError('Team access denied: one or more teams do not belong to your organization'));
       }
     }

@@ -188,6 +188,7 @@ describe('benchmark cohorts', () => {
       expect((await get('siteAdmin', url, { ...query, organizationId: orgA.id, teamIds: teamB.id })).status).toBe(200);
       expect(await ask({ genders: 'x', birthYearFrom: 'x' })).toEqual([400, expect.stringMatching(/^Invalid gender values\. Must be one of: /)]);
       expect((await ask({ genders: 'Male, x', teamIds: ` ${teamA.id} ,` }))[0]).toBe(200);
+      expect((await ask({ teamIds: `${teamA.id},${teamA.id}` }))[0]).toBe(200);
     }
   });
 
