@@ -161,12 +161,12 @@ describe('organization analytics count only the organization\'s own rows', () =>
     expect(single.best[shared]).toBe(4.8);
   });
 
-  it('an athlete\'s own individual analysis stays cross-organization, the others stay organization-scoped', async () => {
+  it('an athlete\'s own individual analysis stays cross-organization, and holds only their own rows', async () => {
     const own = await advanced(shared, { analysisType: 'individual', athleteId: shared });
-    expect(own).toEqual({ best: { [shared]: 3.5, [onlyA]: 4.5 }, available: 5 });
-    // Naming another athlete does not open that athlete's rows elsewhere
+    expect(own).toEqual({ best: { [shared]: 3.5 }, available: 4 });
+    // Naming another athlete does not open that athlete's rows
     const other = await advanced(onlyA, { analysisType: 'individual', athleteId: shared });
-    expect(other.best[shared]).toBe(4.8);
+    expect(other.best).toEqual({ [onlyA]: 4.5 });
   });
 
   it('an athlete\'s own stats stay cross-organization', async () => {
