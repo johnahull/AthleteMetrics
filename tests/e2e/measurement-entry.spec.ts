@@ -1,363 +1,177 @@
-import { test, expect } from '@playwright/test';
-import { loginAsDefaultUser } from './helpers/auth';
-import { goToDataEntry } from './helpers/navigation';
+import { test, expect, type Page } from '@playwright/test';
+import { api, createWorld, type World } from './helpers/world';
 
-/**
- * TIER 1 CRITICAL: Measurement Entry Tests
- *
- * These tests verify the core measurement functionality:
- * - Adding measurements for athletes
- * - Measurements appearing in athlete profiles
- * - Measurement validation
- * - Verifying measurements
- * - Editing measurements
- * - Deleting measurements
- * - Multiple measurement types
- * - Measurement history
- *
- * Tests follow TDD methodology: written first, infrastructure built to make them pass.
- */
+/** Coach data entry: one measurement (then edited and deleted on the profile) and the batch grid with its wizard. */
 
-const STAGING_URL = process.env.STAGING_URL || 'http://localhost:5000';
+let world: World;
 
-// Generate unique test data
-const timestamp = Date.now();
-const testMeasurement = {
-  athlete: 'Test Athlete',
-  metric: 'FLY10_TIME',
-  value: 1.25,
-  date: '2025-01-15',
-  notes: `E2E Test Measurement ${timestamp}`
-};
-
-test.describe('Measurement Entry Tests', () => {
-
-  // Setup: Login before each test
-  test.beforeEach(async ({ page }) => {
-    await loginAsDefaultUser(page);
-  });
-
-  test('should successfully add a measurement for an athlete', async ({ page }) => {
-    await goToDataEntry(page);
-
-    // Select an athlete
-    // Note: Selectors will need adjustment based on actual form implementation
-    const athleteSelect = page.locator('[data-testid="select-athlete"], select[name="athlete"], [placeholder*="Select athlete" i]');
-    const athleteSelectExists = await athleteSelect.count();
-
-    if (athleteSelectExists > 0) {
-      await athleteSelect.click();
-      // Select first available athlete
-      await page.click('[role="option"]').catch(() => {
-        // If dropdown doesn't use role="option", try alternative
-        page.locator('option').nth(1).click();
-      });
-    }
-
-    // Select measurement type
-    const metricSelect = page.locator('[data-testid="select-metric"], select[name="metric"], [placeholder*="Select metric" i]');
-    await metricSelect.click();
-    await page.getByRole('option', { name: '10-Yard Fly, 20 yd run-in', exact: true }).click().catch(() => {
-      // Fallback selector
-      page.locator('option:has-text("FLY10")').click();
-    });
-
-    // Enter measurement value
-    await page.fill('[data-testid="input-value"], input[name="value"], input[type="number"]', testMeasurement.value.toString());
-
-    // Enter date
-    const dateInput = page.locator('[data-testid="input-date"], input[name="date"], input[type="date"]');
-    const dateExists = await dateInput.count();
-    if (dateExists > 0) {
-      await dateInput.fill(testMeasurement.date);
-    }
-
-    // Add notes (optional)
-    const notesInput = page.locator('[data-testid="input-notes"], textarea[name="notes"], input[name="notes"]');
-    const notesExists = await notesInput.count();
-    if (notesExists > 0) {
-      await notesInput.fill(testMeasurement.notes);
-    }
-
-    // Submit the form
-    await page.click('[data-testid="button-submit-measurement"], button[type="submit"]:has-text("Add"), button:has-text("Save Measurement")');
-
-    // Wait for success message to appear
-    await page.waitForSelector('text=/measurement.*added|success|saved/i', { timeout: 5000 });
-
-    // Verify success message
-    const successMessage = await page.locator('text=/measurement.*added|success|saved/i').count();
-    expect(successMessage).toBeGreaterThan(0);
-  });
-
-  test('should show measurement in athlete profile after adding', async ({ page }) => {
-    // First, add a measurement (reuse logic from previous test)
-    await goToDataEntry(page);
-
-    const athleteSelect = page.locator('[data-testid="select-athlete"], select[name="athlete"]');
-    const athleteSelectExists = await athleteSelect.count();
-
-    if (athleteSelectExists > 0) {
-      await athleteSelect.click();
-      await page.click('[role="option"]').catch(() => page.locator('option').nth(1).click());
-    }
-
-    const metricSelect = page.locator('[data-testid="select-metric"], select[name="metric"]');
-    await metricSelect.click();
-    await page.getByRole('option', { name: '10-Yard Fly, 20 yd run-in', exact: true }).click().catch(() => page.locator('option:has-text("FLY10")').click());
-
-    await page.fill('[data-testid="input-value"], input[name="value"]', testMeasurement.value.toString());
-
-    await page.click('[data-testid="button-submit-measurement"], button[type="submit"]');
-    // Wait for success message
-    await page.waitForSelector('text=/measurement.*added|success|saved/i', { timeout: 5000 });
-
-    // Navigate to athlete profile
-    // This is simplified - actual implementation may vary
-    await page.goto(`${STAGING_URL}/athletes`);
-    // Wait for athletes page to load
-    await page.waitForSelector('[data-testid^="button-view-athlete-"]', { timeout: 5000 });
-
-    // Click first athlete
-    const viewButton = page.locator('[data-testid^="button-view-athlete-"]').first();
-    const viewButtonExists = await viewButton.count();
-    if (viewButtonExists > 0) {
-      await viewButton.click();
-      // Wait for profile page to load
-      await page.waitForSelector('text=/FLY10|10-yard|fly time/i', { timeout: 5000 });
-
-      // Verify measurement appears in profile
-      const measurementInProfile = await page.locator('text=/FLY10|10-yard|fly time/i').count();
-      expect(measurementInProfile).toBeGreaterThan(0);
-    }
-  });
-
-  test('should show validation errors for invalid measurement data', async ({ page }) => {
-    await goToDataEntry(page);
-
-    // Try to submit without selecting athlete
-    await page.click('[data-testid="button-submit-measurement"], button[type="submit"]').catch(() => {
-      // Button might be disabled, which is also valid
-    });
-
-    // Wait for validation error to appear
-    const measErrorLocator = page.locator('.error, [role="alert"]').or(page.locator('text=/required|must|invalid/i'));
-    await measErrorLocator.first().waitFor({ timeout: 3000 });
-
-    // Should show validation error
-    const validationError = await measErrorLocator.count();
-    expect(validationError).toBeGreaterThan(0);
-  });
-
-  test('should successfully verify a measurement', async ({ page }) => {
-    // First, add a measurement
-    await goToDataEntry(page);
-
-    const athleteSelect = page.locator('[data-testid="select-athlete"], select[name="athlete"]');
-    const athleteSelectExists = await athleteSelect.count();
-
-    if (athleteSelectExists > 0) {
-      await athleteSelect.click();
-      await page.click('[role="option"]').catch(() => page.locator('option').nth(1).click());
-    }
-
-    const metricSelect = page.locator('[data-testid="select-metric"], select[name="metric"]');
-    await metricSelect.click();
-    await page.click('text="FLY10_TIME"').catch(() => page.locator('option:has-text("FLY10")').click());
-
-    await page.fill('[data-testid="input-value"], input[name="value"]', testMeasurement.value.toString());
-    await page.click('[data-testid="button-submit-measurement"], button[type="submit"]');
-    // Wait for success message
-    await page.waitForSelector('text=/measurement.*added|success|saved/i', { timeout: 5000 });
-
-    // Navigate to measurements view or athlete profile
-    await page.goto(`${STAGING_URL}/athletes`);
-    // Wait for athletes page to load
-    await page.waitForSelector('[data-testid^="button-view-athlete-"]', { timeout: 5000 });
-
-    // Find verify button (if it exists)
-    const verifyButton = page.locator('[data-testid^="button-verify-measurement-"], button:has-text("Verify")');
-    const verifyExists = await verifyButton.count();
-
-    if (verifyExists > 0) {
-      await verifyButton.first().click();
-      // Wait for verification to complete
-      await page.waitForSelector('text=/verified|confirmed/i', { timeout: 3000 });
-
-      // Verify success
-      const verified = await page.locator('text=/verified|confirmed/i').count();
-      expect(verified).toBeGreaterThan(0);
-    }
-  });
-
-  test('should successfully edit an existing measurement', async ({ page }) => {
-    // Navigate to measurements list or athlete profile
-    await page.goto(`${STAGING_URL}/athletes`);
-    // Wait for athletes page to load
-    await page.waitForSelector('[data-testid^="button-view-athlete-"]', { timeout: 5000 });
-
-    // View athlete profile
-    const viewButton = page.locator('[data-testid^="button-view-athlete-"]').first();
-    const viewButtonExists = await viewButton.count();
-
-    if (viewButtonExists > 0) {
-      await viewButton.click();
-      // Wait for profile page to load with measurements
-      await page.waitForSelector('[data-testid^="button-edit-measurement-"], button:has-text("Edit"), .measurement-row', { timeout: 5000 });
-
-      // Find edit measurement button
-      const editMeasurementButton = page.locator('[data-testid^="button-edit-measurement-"], button:has-text("Edit")');
-      const editExists = await editMeasurementButton.count();
-
-      if (editExists > 0) {
-        await editMeasurementButton.first().click();
-
-        // Wait for edit form
-        await page.waitForSelector('[role="dialog"], .modal, form', { timeout: 5000 });
-
-        // Update measurement value
-        const newValue = 1.30;
-        await page.fill('[data-testid="input-value"], input[name="value"]', newValue.toString());
-
-        // Save changes
-        await page.click('button[type="submit"]:has-text("Save"), button:has-text("Update")');
-        // Wait for update success
-        await expect(page.locator(`text=${newValue}`)).toBeVisible({ timeout: 3000 });
-
-        // Verify update success
-        const updated = await page.locator(`text=${newValue}`).count();
-        expect(updated).toBeGreaterThan(0);
-      }
-    }
-  });
-
-  test('should successfully delete a measurement', async ({ page }) => {
-    // Navigate to athlete profile
-    await page.goto(`${STAGING_URL}/athletes`);
-    // Wait for athletes page to load
-    await page.waitForSelector('[data-testid^="button-view-athlete-"]', { timeout: 5000 });
-
-    const viewButton = page.locator('[data-testid^="button-view-athlete-"]').first();
-    const viewButtonExists = await viewButton.count();
-
-    if (viewButtonExists > 0) {
-      await viewButton.click();
-      // Wait for profile page with measurements to load
-      await page.waitForSelector('[data-testid^="button-delete-measurement-"], .measurement-row, tr', { timeout: 5000 });
-
-      // Get initial measurement count
-      const initialCount = await page.locator('[data-testid^="button-delete-measurement-"], .measurement-row, tr').count();
-
-      // Find delete measurement button
-      const deleteMeasurementButton = page.locator('[data-testid^="button-delete-measurement-"], button:has-text("Delete")');
-      const deleteExists = await deleteMeasurementButton.count();
-
-      if (deleteExists > 0) {
-        await deleteMeasurementButton.first().click();
-
-        // Confirm deletion
-        const confirmButton = page.locator('button:has-text("Delete"), button:has-text("Confirm")');
-        const confirmExists = await confirmButton.count();
-        if (confirmExists > 0) {
-          await confirmButton.click();
-        }
-
-        // Wait for deletion to complete
-        await expect(async () => {
-          const currentCount = await page.locator('[data-testid^="button-delete-measurement-"], .measurement-row, tr').count();
-          expect(currentCount).toBeLessThan(initialCount);
-        }).toPass({ timeout: 5000 });
-
-        // Verify measurement was deleted
-        const finalCount = await page.locator('[data-testid^="button-delete-measurement-"], .measurement-row, tr').count();
-        expect(finalCount).toBeLessThan(initialCount);
-      }
-    }
-  });
-
-  test('should support multiple measurement types', async ({ page }) => {
-    await goToDataEntry(page);
-
-    const measurementTypes = [
-      { name: 'FLY10_TIME', value: 1.25 },
-      { name: 'VERTICAL_JUMP', value: 28.5 },
-      { name: 'DASH_40YD', value: 5.2 }
-    ];
-
-    for (const measurement of measurementTypes) {
-      // Select athlete
-      const athleteSelect = page.locator('[data-testid="select-athlete"], select[name="athlete"]');
-      const athleteSelectExists = await athleteSelect.count();
-
-      if (athleteSelectExists > 0) {
-        await athleteSelect.click();
-        await page.click('[role="option"]').catch(() => page.locator('option').nth(1).click());
-      }
-
-      // Select measurement type
-      const metricSelect = page.locator('[data-testid="select-metric"], select[name="metric"]');
-      await metricSelect.click();
-      await page.click(`text="${measurement.name}"`).catch(() => {
-        page.locator(`option:has-text("${measurement.name}")`).click();
-      });
-
-      // Enter value
-      await page.fill('[data-testid="input-value"], input[name="value"]', measurement.value.toString());
-
-      // Submit
-      await page.click('[data-testid="button-submit-measurement"], button[type="submit"]');
-      // Wait for success message
-      await page.waitForSelector('text=/measurement.*added|success/i', { timeout: 5000 });
-    }
-
-    // Verify success messages appeared for all types
-    const successCount = await page.locator('text=/measurement.*added|success/i').count();
-    expect(successCount).toBeGreaterThan(0);
-  });
-
-  test('should display measurement history for athlete', async ({ page }) => {
-    // Navigate to athlete profile
-    await page.goto(`${STAGING_URL}/athletes`);
-    // Wait for athletes page to load
-    await page.waitForSelector('[data-testid^="button-view-athlete-"]', { timeout: 5000 });
-
-    const viewButton = page.locator('[data-testid^="button-view-athlete-"]').first();
-    const viewButtonExists = await viewButton.count();
-
-    if (viewButtonExists > 0) {
-      await viewButton.click();
-      // Wait for profile page with measurement data to load
-      await page.waitForSelector('text=/measurement.*history|performance.*history|recent measurements|FLY10|VERTICAL|DASH|seconds|inches/i', { timeout: 5000 });
-
-      // Look for measurement history section
-      const historySection = await page.locator('text=/measurement.*history|performance.*history|recent measurements/i').count();
-
-      if (historySection > 0) {
-        // Verify measurements are displayed
-        const measurements = await page.locator('[data-testid^="measurement-"], .measurement-row, tr').count();
-        expect(measurements).toBeGreaterThan(0);
-      }
-
-      // Alternatively, check for any measurement data
-      const measurementData = await page.locator('text=/FLY10|VERTICAL|DASH|seconds|inches/i').count();
-      expect(measurementData).toBeGreaterThan(0);
-    }
-  });
+test.beforeAll(async () => {
+  world = await createWorld('Entry', { athletes: 3, measurements: false });
 });
 
-test.describe('Measurement Entry Summary', () => {
-  test('print measurement entry test summary', async () => {
-    console.log('\n═══════════════════════════════════════════════════');
-    console.log('Measurement Entry Tests Summary');
-    console.log('═══════════════════════════════════════════════════');
-    console.log('✅ Add measurement for athlete');
-    console.log('✅ Measurement appears in athlete profile');
-    console.log('✅ Validation errors for invalid data');
-    console.log('✅ Verify measurement');
-    console.log('✅ Edit existing measurement');
-    console.log('✅ Delete measurement');
-    console.log('✅ Multiple measurement types');
-    console.log('✅ Measurement history display');
-    console.log('═══════════════════════════════════════════════════\n');
+test.afterAll(async () => {
+  await world.remove();
+});
+
+test.beforeEach(async ({ page }) => {
+  await world.signIn(page, 'coach');
+});
+
+type Row = { userId: string; metric: string; value: string; notes: string | null; isVerified: boolean };
+const stored = (page: Page, athlete: number) =>
+  api<Row[]>(page, 'get', `/api/measurements?athleteId=${world.athletes[athlete].id}&organizationId=${world.org.id}`);
+
+async function openBatch(page: Page) {
+  await page.goto('/data-entry');
+  await page.getByRole('tab', { name: 'Batch Entry' }).click();
+  await expect(page.getByTestId('batch-add-row')).toBeVisible();
+}
+
+async function fillRow(page: Page, index: number, athlete: number, metric: string, value: string) {
+  await page.getByTestId(`batch-athlete-${index}`).selectOption(world.athletes[athlete].id);
+  await page.getByTestId(`batch-metric-${index}`).selectOption(metric);
+  await page.getByTestId(`batch-value-${index}`).fill(value);
+}
+
+test('single entry is saved, then edited and deleted on the athlete profile', async ({ page }) => {
+  await page.goto('/data-entry');
+  await expect(page.getByTestId('submit-measurement')).toBeDisabled();
+
+  await page.getByTestId('athlete-select').click();
+  await page.getByTestId(`athlete-select-option-${world.athletes[0].id}`).click();
+  await page.getByTestId('metric-select').click();
+  await page.getByRole('option', { name: 'Vertical Jump' }).click();
+  await page.getByTestId('measurement-value').fill('31.5');
+  await page.getByTestId('submit-measurement').click();
+  await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
+
+  const [row] = await api<Array<{ id: string }>>(
+    page, 'get', `/api/measurements?athleteId=${world.athletes[0].id}&organizationId=${world.org.id}`);
+
+  await page.goto(`/athletes/${world.athletes[0].id}`);
+  await page.getByTestId(`button-edit-measurement-${row.id}`).click();
+  await page.getByTestId('input-edit-value').fill('33.5');
+  await page.getByRole('dialog').getByRole('button', { name: /save|update/i }).click();
+  await expect(page.getByText('Measurement updated successfully', { exact: true })).toBeVisible();
+  expect(Number((await stored(page, 0))[0].value)).toBe(33.5);
+
+  await page.getByTestId(`button-delete-measurement-${row.id}`).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: /delete/i }).click();
+  await expect(page.getByTestId(`button-delete-measurement-${row.id}`)).toHaveCount(0);
+  expect(await stored(page, 0)).toEqual([]);
+});
+
+test('batch grid adds, copies, deletes and saves rows', async ({ page }) => {
+  await openBatch(page);
+  await expect(page.getByTestId('batch-save-all')).toBeDisabled();
+
+  await page.getByTestId('batch-add-row').click();
+  await fillRow(page, 0, 0, 'VERTICAL_JUMP', '27.5');
+  await page.getByTestId('batch-notes-0').fill('first');
+  await page.getByTestId('batch-copy-row').click();
+  await expect(page.getByTestId('batch-athlete-1')).toHaveValue('');
+  await expect(page.getByTestId('batch-metric-1')).toHaveValue('VERTICAL_JUMP');
+  await expect(page.getByTestId('batch-value-1')).toHaveValue('27.5');
+  await page.getByTestId('batch-athlete-1').selectOption(world.athletes[1].id);
+  await page.getByTestId('batch-value-1').fill('29.5');
+
+  await page.getByTestId('batch-add-row').click();
+  await page.getByTestId('batch-delete-row-2').click();
+  await expect(page.getByTestId(/^batch-row-/)).toHaveCount(2);
+
+  // Enter moves to the same cell of the next row
+  await page.getByTestId('batch-value-0').press('Enter');
+  await expect(page.getByTestId('batch-value-1')).toBeFocused();
+
+  await page.getByTestId('batch-save-all').click();
+  await expect(page.getByText('2 measurements saved successfully', { exact: true })).toBeVisible();
+  await expect(page.getByTestId(/^batch-row-/)).toHaveCount(0);
+  expect((await stored(page, 0)).map((m) => [Number(m.value), m.notes])).toEqual([[27.5, 'first']]);
+  expect((await stored(page, 1)).map((m) => Number(m.value))).toEqual([29.5]);
+});
+
+test('an incomplete row is not sent, and a refused save keeps the rows', async ({ page }) => {
+  let posts = 0;
+  await page.route('**/api/measurements/batch', (route) => {
+    posts++;
+    return route.fulfill({ status: 400, json: { message: 'Row 1 was refused' } });
   });
+  await openBatch(page);
+  await page.getByTestId('batch-add-row').click();
+  await page.getByTestId('batch-save-all').click();
+  await expect(page.getByText('Athlete is required').first()).toBeVisible();
+  expect(posts).toBe(0);
+
+  await fillRow(page, 0, 2, 'VERTICAL_JUMP', '25');
+  await page.getByTestId('batch-save-all').click();
+  await expect(page.getByText('Row 1 was refused', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('batch-value-0')).toHaveValue('25');
+});
+
+test('an unsaved grid comes back after a reload, until it is cleared', async ({ page }) => {
+  await page.clock.install();
+  await openBatch(page);
+  await page.getByTestId('batch-add-row').click();
+  await fillRow(page, 0, 0, 'VERTICAL_JUMP', '26.5');
+  // The draft is written every 30 seconds
+  await page.clock.fastForward(31_000);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Batch Entry' }).click();
+  await expect(page.getByTestId('batch-value-0')).toHaveValue('26.5');
+  await expect(page.getByTestId('batch-athlete-0')).toHaveValue(world.athletes[0].id);
+
+  await page.getByTestId('batch-clear-all').click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Clear All' }).click();
+  await expect(page.getByTestId(/^batch-row-/)).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Batch Entry' }).click();
+  await expect(page.getByTestId('batch-add-row')).toBeVisible();
+  await expect(page.getByTestId(/^batch-row-/)).toHaveCount(0);
+});
+
+test('quick setup builds a row per athlete, metric and repeat', async ({ page }) => {
+  await openBatch(page);
+  await page.getByTestId('batch-quick-setup').click();
+  const wizard = page.getByRole('dialog', { name: 'Quick Setup Wizard' });
+  const next = wizard.getByRole('button', { name: 'Next' });
+  await expect(next).toBeDisabled();
+  await wizard.getByText(world.athletes[0].name).click();
+  await wizard.getByText(world.athletes[1].name).click();
+  await next.click();
+
+  await expect(next).toBeDisabled();
+  await wizard.getByRole('checkbox', { name: 'Vertical Jump' }).check();
+  await next.click();
+  await wizard.getByTestId('wizard-date').fill('2025-03-04');
+  await wizard.getByTestId('wizard-measurements-per-athlete').fill('2');
+  await next.click();
+  await expect(wizard.getByTestId('wizard-summary')).toContainText('4');
+
+  await wizard.getByRole('button', { name: 'Back' }).click();
+  await expect(wizard.getByTestId('wizard-date')).toHaveValue('2025-03-04');
+  await next.click();
+  await wizard.getByRole('button', { name: 'Generate Grid' }).click();
+
+  await expect(page.getByTestId(/^batch-row-/)).toHaveCount(4);
+  await expect(page.getByTestId('batch-athlete-0')).toHaveValue(world.athletes[0].id);
+  await expect(page.getByTestId('batch-athlete-3')).toHaveValue(world.athletes[1].id);
+  await expect(page.getByTestId('batch-metric-3')).toHaveValue('VERTICAL_JUMP');
+  await expect(page.getByTestId('batch-date-3')).toHaveValue('2025-03-04');
+});
+
+test('a phone gets cards instead of the table', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await openBatch(page);
+  await page.getByTestId('batch-add-row').click();
+  await expect(page.getByRole('table')).toHaveCount(0);
+  const card = page.getByTestId('batch-card-view');
+  await card.getByRole('combobox').first().selectOption(world.athletes[0].id);
+  await card.getByTestId('batch-card-value').fill('24.5');
+  await page.getByTestId('batch-add-row').click();
+  await card.getByRole('button', { name: /next/i }).click();
+  // The second entry must not show what the first one holds
+  await expect(card.getByRole('combobox').first()).toHaveValue('');
+  await expect(card.getByTestId('batch-card-value')).toHaveValue('0');
+  await card.getByRole('button', { name: /prev/i }).click();
+  await expect(card.getByTestId('batch-card-value')).toHaveValue('24.5');
 });

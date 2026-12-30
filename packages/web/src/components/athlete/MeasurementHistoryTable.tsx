@@ -254,7 +254,11 @@ export function MeasurementHistoryTable({
                         </Link>
                       ) : measurement.organizationId ? (
                         <OrgBadge
-                          organizationName={organizationNames[measurement.organizationId] || 'Unknown'}
+                          organizationName={
+                            organizationNames[measurement.organizationId] ||
+                            athleteOrgContext?.organizations.find((org) => org.id === measurement.organizationId)?.name ||
+                            'Unknown'
+                          }
                           organizationId={measurement.organizationId}
                           size="sm"
                         />

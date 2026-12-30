@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import type { z } from "zod";
 import { Edit2, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -11,20 +11,8 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { mutations } from "@/lib/api";
+import { editMeasurementSchema, toMeasurementUpdate } from "@/lib/edit-measurement-schema";
 import { invalidateMeasurementQueries } from "@/lib/invalidate-measurement-queries";
-
-const editMeasurementSchema = z.object({
-  value: z.string().min(1, "Value is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) > 0,
-    "Value must be a positive number"
-  ),
-  date: z.string().min(1, "Date is required"),
-  age: z.string().min(1, "Age is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) >= 10 && Number(val) <= 25,
-    "Age must be between 10 and 25"
-  ),
-  notes: z.string().optional(),
-});
 
 /** Edit and delete of one result in a staff measurement list: the two row buttons, and the dialogs to render once. */
 export function useMeasurementRowActions() {
@@ -98,16 +86,9 @@ export function useMeasurementRowActions() {
   const onEditSubmit = (values: z.infer<typeof editMeasurementSchema>) => {
     if (!editingMeasurement) return;
 
-    const updateData = {
-      value: parseFloat(values.value),
-      date: values.date,
-      age: parseInt(values.age),
-      notes: values.notes || null,
-    };
-
     updateMeasurementMutation.mutate({
       id: editingMeasurement.id,
-      data: updateData
+      data: toMeasurementUpdate(values)
     });
   };
 

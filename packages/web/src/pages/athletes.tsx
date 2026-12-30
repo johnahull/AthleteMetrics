@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,7 @@ import AthleteModal from "@/components/athlete-modal";
 import { InvitationModal } from "@/components/invitation-modal";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth";
+import { getOrgRole } from "@/lib/org-roles";
 import type { Team } from "@shared/schema";
 import { PaginationControls } from "@/components/team-athletes/PaginationControls";
 import { TableSkeleton } from "@/components/ui/loading-states";
@@ -67,7 +68,8 @@ function AthletesManagement() {
   const responsiveMode = useResponsiveMode();
   const labels = useContextualLabels();
   const { user, organizationContext, userOrganizations } = useAuth();
-  const [location, setLocation] = useLocation();
+  const [, setLocation] = useLocation();
+  const searchString = useSearch();
 
   // Get effective organization ID - same pattern as dashboard and other pages
   const getEffectiveOrganizationId = () => {
@@ -80,6 +82,9 @@ function AthletesManagement() {
   };
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
+  // The merge API takes org admins of this organization (and site admins) only
+  const orgRole = getOrgRole(user, userOrganizations, effectiveOrganizationId);
+  const canMerge = orgRole === 'org_admin' || orgRole === 'site_admin';
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -102,18 +107,19 @@ function AthletesManagement() {
   // Debounce search to avoid excessive API calls
   const debouncedSearch = useDebounce(filters.search, 300);
 
-  // Check for URL parameters on load
+  // URL parameters: ?teamId= filters, ?action=add ("Add Athlete" in the command palette) opens the form
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
+    const urlParams = new URLSearchParams(searchString);
+    if (urlParams.get('action') === 'add') {
+      setShowAddModal(true);
+      setLocation('/athletes', { replace: true });
+    }
     const teamIdParam = urlParams.get('teamId');
 
     if (teamIdParam) {
-      setFilters(prev => ({
-        ...prev,
-        teamId: teamIdParam
-      }));
+      setFilters(prev => prev.teamId === teamIdParam ? prev : { ...prev, teamId: teamIdParam });
     }
-  }, [location]);
+  }, [searchString, setLocation]);
 
   // Reset to page 1 when filters or sort changes
   useEffect(() => {
@@ -1095,8 +1101,7 @@ function AthletesManagement() {
             <AthletesCardView
               athletes={athletes.map((athlete: any) => ({
                 ...athlete,
-                teamName: athlete.team?.name,
-                measurementCount: athlete.measurementCount || 0,
+                teamName: athlete.teams?.map((team: any) => team.name).join(', '),
               }))}
               renderStatus={(athleteId) => <ClearanceBadge organizationId={effectiveOrganizationId} athleteId={athleteId} />}
               onAthleteClick={(athleteId) => {
@@ -1401,7 +1406,7 @@ function AthletesManagement() {
               <X className="h-4 w-4 mr-2" />
               Clear
             </Button>
-            {selectedAthletes.size === 2 && (
+            {canMerge && selectedAthletes.size === 2 && (
               <Button
                 variant="ghost"
                 size="sm"

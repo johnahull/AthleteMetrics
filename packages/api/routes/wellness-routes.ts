@@ -216,6 +216,8 @@ export function registerWellnessRoutes(app: Express) {
           config: validation.data.config,
           isDefault: validation.data.isDefault,
           isActive: validation.data.isActive,
+          category: validation.data.category,
+          tags: validation.data.tags,
           createdBy: req.user!.id,
         });
 

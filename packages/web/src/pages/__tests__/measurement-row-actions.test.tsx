@@ -82,7 +82,7 @@ describe.each(pages)('measurement row actions: %s', (_name, Page, authValue) => 
     fireEvent.change(screen.getByTestId('input-edit-notes'), { target: { value: '' } });
     fireEvent.click(screen.getByTestId('button-save-edit'));
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Success', description: 'Measurement updated successfully' }));
-    expect(writes).toEqual([{ url: '/api/measurements/m1', method: 'PATCH', body: { value: 30, date: '2026-01-05', age: 17, notes: null } }]);
+    expect(writes).toEqual([{ url: '/api/measurements/m1', method: 'PUT', body: { value: 30, date: '2026-01-05', notes: '' } }]);
     await waitFor(() => expect(screen.queryByTestId('input-edit-value')).toBeNull());
   });
 

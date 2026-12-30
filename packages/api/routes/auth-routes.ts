@@ -261,7 +261,10 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
       // a child's data before the parent has consented is a COPPA violation
       // regardless of admin privilege level.
       const targetCheck = await storage.getUser(targetUserId);
-      if (targetCheck && (COPPA_LOGIN_BLOCKED_STATUSES as readonly string[]).includes(targetCheck.coppaStatus ?? '')) {
+      if (!targetCheck) {
+        return res.status(404).json({ message: "Target user not found" });
+      }
+      if ((COPPA_LOGIN_BLOCKED_STATUSES as readonly string[]).includes(targetCheck.coppaStatus ?? '')) {
         return res.status(403).json({
           message: "Cannot impersonate this account: parental consent has not been granted.",
           code: "coppa_impersonation_blocked",

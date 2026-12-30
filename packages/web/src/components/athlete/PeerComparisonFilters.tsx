@@ -12,6 +12,7 @@
  * - Sport (select dropdown)
  */
 
+import { format } from 'date-fns';
 import { useState, useCallback, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -47,7 +48,8 @@ function useAthleteTeams(athleteId: string | undefined) {
     queryKey: ['/api/athletes/:id/active-teams', athleteId],
     queryFn: async () => {
       if (!athleteId) return [];
-      const response = await fetch(`/api/athletes/${athleteId}/active-teams`, {
+      // The route lists the teams on a given day and requires one
+      const response = await fetch(`/api/athletes/${athleteId}/active-teams?date=${format(new Date(), 'yyyy-MM-dd')}`, {
         credentials: 'include',
       });
       if (!response.ok) return [];
@@ -135,7 +137,8 @@ export function PeerComparisonFilters({
     }
   }, [filters.teamIds, onFilterChange]);
 
-  const FiltersContent = () => (
+  // A plain function, not a component: a component declared here would remount, and drop focus, on every keystroke
+  const filtersContent = () => (
     <div className="space-y-6">
       {/* Comparison Scope Toggle */}
       <div>
@@ -344,7 +347,7 @@ export function PeerComparisonFilters({
               <SheetTitle>Filter Peer Comparisons</SheetTitle>
             </SheetHeader>
             <div className="mt-6 overflow-y-auto h-[calc(100%-60px)]">
-              <FiltersContent />
+              {filtersContent()}
             </div>
           </SheetContent>
         </Sheet>
@@ -359,7 +362,7 @@ export function PeerComparisonFilters({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <FiltersContent />
+          {filtersContent()}
         </CardContent>
       </Card>
     </>

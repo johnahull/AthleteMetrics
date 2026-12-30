@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { clearAuthState } from './helpers/auth';
+import { clearAuthState, loginAsDefaultUser } from './helpers/auth';
+import { createWorld, WORLD_PASSWORD, type World } from './helpers/world';
+import { connect } from './helpers/organization';
 
 /**
  * COPPA Compliance E2E Tests
@@ -498,6 +500,24 @@ test.describe('COPPA: Collect Parent Email Page', () => {
     ).toContain('/login');
   });
 
+  test('collect-parent-email page submits parent email successfully', async ({ page }) => {
+    let body: unknown;
+    await page.route('**/api/coppa/consent/update-parent-email', async route => {
+      body = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        json: { success: true, message: 'If the account exists, a consent email has been sent.' },
+      });
+    });
+
+    await page.goto(`${BASE_URL}/coppa/collect-parent-email?token=test-token`);
+    await page.locator('#parentEmail').fill('parent@example.com');
+    await page.click('button[type="submit"]');
+
+    await expect(page).toHaveURL(/\/parental-consent/);
+    expect(body).toEqual({ token: 'test-token', parentEmail: 'parent@example.com' });
+  });
+
   test('page renders correctly with username query param', async ({ page }) => {
     await page.goto(`${BASE_URL}/coppa/collect-parent-email?username=testuser`);
     await page.waitForLoadState('networkidle');
@@ -881,58 +901,6 @@ test.describe('COPPA: needs_parent_email Login Redirects to Collect Parent Email
   test.use({ storageState: { cookies: [], origins: [] } });
 
   /**
-   * GAP 8 — Real-credential path.
-   *
-   * If E2E_COPPA_NEEDS_EMAIL_USERNAME / E2E_COPPA_NEEDS_EMAIL_PASSWORD are set in
-   * the environment, this test exercises the full live login → redirect flow.
-   * When the env vars are absent the test is skipped with an informative message so
-   * the CI run does not fail on environments that have not seeded that account.
-   */
-  test('login with needs_parent_email user redirects to /coppa/collect-parent-email with username param', async ({ page }) => {
-    const needsEmailUsername = process.env.E2E_COPPA_NEEDS_EMAIL_USERNAME;
-    const needsEmailPassword = process.env.E2E_COPPA_NEEDS_EMAIL_PASSWORD;
-
-    if (!needsEmailUsername || !needsEmailPassword) {
-      test.skip(true, [
-        'E2E_COPPA_NEEDS_EMAIL_USERNAME and E2E_COPPA_NEEDS_EMAIL_PASSWORD are not configured.',
-        'To enable this test, seed a user account whose coppaStatus is "needs_parent_email" and',
-        'export those credentials as the env vars above before running the E2E suite.',
-      ].join(' '));
-      return;
-    }
-
-    await page.goto(`${BASE_URL}/login`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForSelector('[data-testid="input-username"]', { timeout: 15_000 });
-
-    await page.fill('[data-testid="input-username"]', needsEmailUsername);
-    await page.fill('[data-testid="input-password"]', needsEmailPassword);
-    await page.click('[data-testid="button-login"]');
-
-    // The enhanced login form detects the coppa_needs_parent_email error code and
-    // navigates to /coppa/collect-parent-email?username=<username>.
-    await page.waitForURL(/\/coppa\/collect-parent-email/, { timeout: 8_000 });
-
-    expect(
-      page.url(),
-      'Login with needs_parent_email account must redirect to /coppa/collect-parent-email'
-    ).toContain('/coppa/collect-parent-email');
-
-    expect(
-      page.url(),
-      'Redirect URL must include the username as a query parameter'
-    ).toContain(`username=${encodeURIComponent(needsEmailUsername)}`);
-
-    // No session cookie must have been set — the user is not yet authenticated
-    const cookies = await page.context().cookies();
-    const sessionCookie = cookies.find(c => c.name === 'connect.sid' || c.name === 'session');
-    expect(
-      sessionCookie,
-      'No session cookie must be set when redirected from a needs_parent_email login attempt'
-    ).toBeUndefined();
-  });
-
-  /**
    * Mock-API path — always runs regardless of env var configuration.
    *
    * Intercepts /api/auth/login to return the coppa_needs_parent_email response, then
@@ -1297,28 +1265,6 @@ test.describe('COPPA: Parent Child Detail Page', () => {
   test.use({ storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
 
   /**
-   * Helper: log in as the parent test user.
-   * Returns true if login succeeded, false if credentials are not configured.
-   */
-  async function loginAsParent(page: Page): Promise<boolean> {
-    const parentUsername = process.env.E2E_PARENT_USERNAME;
-    const parentPassword = process.env.E2E_PARENT_PASSWORD;
-
-    if (!parentUsername || !parentPassword) {
-      return false;
-    }
-
-    await page.goto(`${BASE_URL}/login`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForSelector('#username, input[name="username"]', { timeout: 15_000 });
-    await page.fill('#username, input[name="username"]', parentUsername);
-    await page.fill('#password, input[name="password"]', parentPassword);
-    await page.click('button[type="submit"]');
-    await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 10_000 });
-    return true;
-  }
-
-  /**
    * Helper: mock all three child-detail API endpoints so tests can exercise the
    * page UI without a real parent account or a real linked child in the database.
    */
@@ -1515,57 +1461,6 @@ test.describe('COPPA: Parent Child Detail Page', () => {
       page.url(),
       '"Back to My Children" button must navigate to /parent-dashboard'
     ).toContain('/parent-dashboard');
-  });
-
-  /**
-   * Real-credential path — requires E2E_PARENT_USERNAME + E2E_PARENT_PASSWORD
-   * plus at least one linked child in the test environment.
-   */
-  test('authenticated parent can navigate from parent dashboard to child detail page', async ({ page }) => {
-    const parentUsername = process.env.E2E_PARENT_USERNAME;
-    const parentPassword = process.env.E2E_PARENT_PASSWORD;
-
-    if (!parentUsername || !parentPassword) {
-      test.skip(true, [
-        'E2E_PARENT_USERNAME and E2E_PARENT_PASSWORD are not configured.',
-        'To enable this test, export those env vars pointing to a test parent account',
-        'that has at least one linked child in the test environment.',
-      ].join(' '));
-      return;
-    }
-
-    const loggedIn = await loginAsParent(page);
-    if (!loggedIn) return; // Guard — should not be reached given the skip above
-
-    // Navigate to the parent dashboard first
-    await page.goto(`${BASE_URL}/parent-dashboard`);
-    await page.waitForLoadState('networkidle');
-
-    // Look for the "View Progress" button which links to the child detail page
-    const viewProgressButton = page.locator('button:has-text("View Progress"), a:has-text("View Progress")').first();
-    const hasLinkedChild = await viewProgressButton.isVisible().catch(() => false);
-
-    if (!hasLinkedChild) {
-      console.log('Note: The parent test account has no linked children in this environment. Skipping child detail navigation assertion.');
-      return;
-    }
-
-    await viewProgressButton.click();
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1_500);
-
-    // The URL must change to the child detail pattern
-    expect(
-      page.url(),
-      'Clicking "View Progress" on the parent dashboard must navigate to /parent/children/:athleteId'
-    ).toMatch(/\/parent\/children\/[a-zA-Z0-9-]+/);
-
-    // The page must load without an unhandled error
-    const bodyText = (await page.textContent('body')) || '';
-    expect(
-      /something went wrong|uncaught error|unhandled exception/i.test(bodyText),
-      'Child detail page must not show an unhandled error when navigated to from the parent dashboard'
-    ).toBe(false);
   });
 });
 
@@ -1952,5 +1847,94 @@ test.describe('Suite 14: Parent Registration Dead-End Gate', () => {
       page.locator('#firstName'),
       'Registration form must be visible when a valid email param is provided in parent mode'
     ).toBeVisible();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────────
+// Real accounts: a linked parent, a minor awaiting consent, a missing parent email
+// ────────────────────────────────────────────────────────────────────────────────
+
+test.describe('COPPA: real accounts', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  let world: World;
+  let parentUsername: string;
+
+  test.beforeAll(async () => {
+    world = await createWorld('COPPA Family', { athletes: 3 });
+    parentUsername = `e2e_parent_${world.tag}`;
+    const [child, pending, noEmail] = world.athletes;
+    const sql = connect();
+    try {
+      // The parent is a copy of an athlete's password hash, with no organization and a proven address
+      const [parent] = await sql<Array<{ id: string }>>`
+        INSERT INTO users (username, password, first_name, last_name, full_name, emails, birth_date, is_email_verified)
+        SELECT ${parentUsername}, password, 'Pat', 'Parent', 'Pat Parent', ${[`${parentUsername}@example.com`]}, '1985-01-01', true
+        FROM users WHERE id = ${child.id} RETURNING id`;
+      await sql`UPDATE users SET birth_date = CURRENT_DATE - INTERVAL '10 years 1 day', coppa_status = 'consented', is_minor = true WHERE id = ${child.id}`;
+      await sql`INSERT INTO parent_athlete_links (parent_email, parent_user_id, athlete_user_id, organization_id)
+                VALUES (${`${parentUsername}@example.com`}, ${parent.id}, ${child.id}, ${world.org.id})`;
+      await sql`UPDATE users SET coppa_status = 'pending_consent', is_minor = true WHERE id = ${pending.id}`;
+      await sql`UPDATE users SET coppa_status = 'needs_parent_email', is_minor = true WHERE id = ${noEmail.id}`;
+    } finally {
+      await sql.end();
+    }
+  });
+
+  test.afterAll(async () => {
+    await world?.remove();
+  });
+
+  async function logIn(page: Page, username: string) {
+    await page.goto(`${BASE_URL}/login`);
+    await page.getByTestId('input-username').fill(username);
+    await page.getByTestId('input-password').fill(WORLD_PASSWORD);
+    await page.getByTestId('button-login').click();
+  }
+
+  test('a linked parent sees their child and opens the data rights tab', async ({ page }) => {
+    await logIn(page, parentUsername);
+    await page.waitForURL(url => !url.pathname.includes('/login'));
+    await page.goto(`${BASE_URL}/parent-dashboard`);
+    await expect(page.getByRole('heading', { name: 'My Children' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Link a Child' })).toBeVisible();
+    await expect(page.getByText(world.athletes[0].name)).toBeVisible();
+
+    await page.getByRole('button', { name: 'View Progress' }).click();
+    await expect(page).toHaveURL(new RegExp(`/parent/children/${world.athletes[0].id}$`));
+    await expect(page.getByRole('heading', { name: world.athletes[0].name })).toBeVisible();
+    await page.getByRole('tab', { name: /data/i }).click();
+    await expect(page.getByRole('button', { name: "Download My Child's Data" })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Request Data Deletion' })).toBeVisible();
+  });
+
+  test('an account that is not a parent is sent away from the parent pages', async ({ page }) => {
+    await world.signIn(page, 'coach');
+    for (const path of ['/parent-dashboard', '/parent/link-child', `/parent/children/${world.athletes[0].id}`]) {
+      await page.goto(`${BASE_URL}${path}`);
+      await expect(page).not.toHaveURL(/\/parent/);
+    }
+  });
+
+  test('a child awaiting consent cannot log in', async ({ page }) => {
+    await logIn(page, world.athletes[1].username);
+    await expect(page.getByText(/parental consent/i).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('a child with no parent email is asked for one, with a token and not their username', async ({ page }) => {
+    await logIn(page, world.athletes[2].username);
+    await page.waitForURL(/\/coppa\/collect-parent-email\?token=/);
+    expect(page.url()).not.toContain(world.athletes[2].username);
+  });
+
+  test('a site admin cannot impersonate a child awaiting consent', async ({ page }) => {
+    await loginAsDefaultUser(page);
+    const blocked = await page.request.post(`${BASE_URL}/api/admin/impersonate/${world.athletes[1].id}`);
+    expect(blocked.status()).toBe(403);
+    expect((await blocked.json()).code).toBe('coppa_impersonation_blocked');
+
+    const missing = await page.request.post(`${BASE_URL}/api/admin/impersonate/00000000-0000-0000-0000-000000000000`);
+    expect(missing.status()).toBe(404);
   });
 });

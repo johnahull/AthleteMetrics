@@ -285,6 +285,9 @@ jobs:
           PORT: 5000
           # The whole suite runs from one IP and makes about 100 athlete requests, the production limit per 15 minutes
           ATHLETE_RATE_LIMIT: 1000
+          # Per user, and most specs share one site admin. The server skips this limit for localhost, but the specs send a
+          # forwarded address (tests/e2e/helpers/own-ip.ts) to get their own allowance on the per-IP limits
+          API_RATE_LIMIT: 100000
           DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
           SESSION_SECRET: ${{ secrets.CI_SESSION_SECRET || '4ecf4b4a5b4a92bf18666fb5484925cd0fa03050a1af61c3ca4e3b5d17b94b23' }}
           # SECURITY NOTE: Fallback SESSION_SECRET is cryptographically secure (generated via openssl rand -hex 32)

@@ -80,7 +80,7 @@ export function MobileBottomNav() {
             const active = isActive(item.activePatterns);
 
             return (
-              <Link key={item.href} href={item.href}>
+              <Link key={item.href} href={item.href} asChild>
                 <a
                   className={`flex flex-col items-center justify-center gap-1 px-3 py-2 min-w-[64px] min-h-[48px] rounded-lg transition-colors ${
                     active
@@ -115,7 +115,7 @@ export function MobileBottomNav() {
             const active = isActive(item.activePatterns);
 
             return (
-              <Link key={item.href} href={item.href}>
+              <Link key={item.href} href={item.href} asChild>
                 <a
                   className={`flex flex-col items-center justify-center gap-1 px-3 py-2 min-w-[64px] min-h-[48px] rounded-lg transition-colors ${
                     active
