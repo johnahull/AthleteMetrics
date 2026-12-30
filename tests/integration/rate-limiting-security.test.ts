@@ -111,6 +111,7 @@ describe('Rate Limiting Security - Production Safeguards', () => {
     delete process.env.BYPASS_GENERAL_RATE_LIMIT;
   });
 
+  // Skipped (both): NODE_ENV=production also turns on CSRF and secure cookies, so no request gets through here.
   it.skip('should enforce rate limits in production even with BYPASS_GENERAL_RATE_LIMIT=true', async () => {
     // Set production environment with bypass flag
     process.env.NODE_ENV = 'production';

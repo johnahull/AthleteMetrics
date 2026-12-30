@@ -98,6 +98,8 @@ describe('getAtRiskAthletes decline direction', () => {
     expect(declined).toEqual([ORG_RUN, SITE_MILE].sort());
     const orgRun = result.declining.find((d) => d.metric === ORG_RUN);
     expect(orgRun?.declinePercent).toBe(20);
+    // A site metric outside the built-in code list still gets its label, not the raw code
+    expect(result.declining.find((d) => d.metric === SITE_MILE)?.metricLabel).toBe('Mile');
     // Last measurement is 2026-06-15, far past the 14-day threshold; scoped to the org's athletes only
     expect(result.inactive.map((i) => i.athleteId)).toEqual([main.athleteId]);
   });

@@ -16,6 +16,7 @@ import { requireAuth } from '../middleware';
 import { coppaExportService } from '../services/coppa-export-service';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { storage } from '../storage';
+import { isOrgAdminOfMember } from '../helpers/org-access';
 import { linkedChildAmong } from '../permissions/parent-middleware';
 import { verifyLiveSession } from '../auth/live-session';
 
@@ -102,13 +103,7 @@ export function registerCoppaExportRoutes(app: Express) {
             // Authorized as the athlete's parent
           } else if (actor.role === 'org_admin') {
             // org_admin must share an organization with the athlete
-            const actorOrgs = await storage.getUserOrganizations(actor.id);
-            const athleteOrgs = await storage.getUserOrganizations(athleteUserId);
-            const isAuthorized = actorOrgs.some(ao =>
-              ao.role === 'org_admin' &&
-              athleteOrgs.some(eo => eo.organizationId === ao.organizationId),
-            );
-            if (!isAuthorized) {
+            if (!(await isOrgAdminOfMember(actor.id, athleteUserId))) {
               return res.status(403).json({ message: 'Insufficient permissions' });
             }
           } else {

@@ -46,4 +46,15 @@ describe('password reset forms: HTTP 429', () => {
     await waitFor(() => expect(screen.getByText(TOO_MANY)).toBeInTheDocument());
     expect(screen.queryByText(/check your email/i)).not.toBeInTheDocument();
   });
+
+  it('reset form applies the server password rules before submitting', async () => {
+    fetchMock.mockResolvedValueOnce(ok({ valid: true }));
+    render(<ResetPasswordForm token="abc" />);
+    const pw = await screen.findByLabelText('New Password');
+    fireEvent.change(pw, { target: { value: 'alllowercaseletters' } });
+    fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'alllowercaseletters' } });
+    fireEvent.click(screen.getByRole('button', { name: /update password/i }));
+    expect(await screen.findByText('Must contain at least one uppercase letter')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1); // token validation only
+  });
 });

@@ -25,6 +25,7 @@ import { useSports, usePositionsForSports } from "@/lib/sports-api";
 import { ClearanceBadge } from "@/components/sessions/ClearanceBadge";
 import { ProfileMergeWizard } from "@/components/athletes";
 import { downloadDashrXlsx, sanitizeDashrFilename } from "@/utils/dashr-export";
+import { initials } from '@/utils/initials';
 
 // Athletes are sent to their own profile; the management page (and its queries) only mounts for everyone else
 export default function Athletes() {
@@ -1268,7 +1269,7 @@ function AthletesManagement() {
                         <div className="flex items-center gap-x-3">
                           <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center">
                             <span className="text-white font-medium text-sm">
-                              {athlete.firstName.charAt(0)}{athlete.lastName.charAt(0)}
+                              {initials(athlete.firstName, athlete.lastName)}
                             </span>
                           </div>
                           <div>

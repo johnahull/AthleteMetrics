@@ -30,6 +30,7 @@ import { queries } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { Mail, X, AlertCircle, Send, Plus, Users, Search, CheckCircle, Clock } from "lucide-react";
+import { EMAIL_SHAPE_REGEX } from "@shared/email-validation";
 
 interface InviteAthletesModalProps {
   eventId: string;
@@ -180,8 +181,7 @@ export function InviteAthletesModal({
   // === Email Handlers (existing functionality) ===
 
   const isValidEmail = (email: string): boolean => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
+    return EMAIL_SHAPE_REGEX.test(email);
   };
 
   const handleAddEmail = () => {

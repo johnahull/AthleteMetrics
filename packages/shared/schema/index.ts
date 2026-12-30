@@ -74,5 +74,5 @@ export type {
 // TypeScript keeps types and values in separate namespaces, so both can coexist
 export type { OrganizationType, MetricType } from "./types";
 
-// Validation schemas (temporarily re-exported from original schema.ts)
+// Validation schemas
 export * from "./validation";

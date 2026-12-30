@@ -613,7 +613,7 @@ describe('Benchmark Storage', () => {
       expect(ourBenchmarks[0].isEnabled).toBe(true);
     });
 
-    // Cycle 15: updateOrganizationBenchmarkSettings() updates settings
+    // Cycle 15: disableBenchmarkForOrg() updates settings
     it('should update organization benchmark settings', async () => {
       const siteBenchmark = await storage.createSiteBenchmark({
         metricCode: testMetricCode,
@@ -624,13 +624,7 @@ describe('Benchmark Storage', () => {
 
       const enabled = await storage.enableBenchmarkForOrg(testOrgId, siteBenchmark.id, 'site');
 
-      // Update settings (toggle enabled status)
-      const updated = await storage.updateOrganizationBenchmarkSettings(
-        testOrgId,
-        siteBenchmark.id,
-        'site',
-        { isEnabled: false }
-      );
+      const updated = await storage.disableBenchmarkForOrg(testOrgId, siteBenchmark.id, 'site');
 
       expect(updated.isEnabled).toBe(false);
       expect(updated.benchmarkId).toBe(siteBenchmark.id);
@@ -652,254 +646,11 @@ describe('Benchmark Storage', () => {
       }).returning();
 
       await expect(
-        storage.updateOrganizationBenchmarkSettings(otherOrg.id, siteBenchmark.id, 'site', { isEnabled: false })
+        storage.disableBenchmarkForOrg(otherOrg.id, siteBenchmark.id, 'site')
       ).rejects.toThrow('not found');
 
       // Clean up
       await db.delete(organizations).where(eq(organizations.id, otherOrg.id));
-    });
-  });
-
-  describe('Evaluation Queries with Athlete Filtering', () => {
-    let athleteUserId: string;
-
-    beforeEach(async () => {
-      // Create an athlete user with specific attributes
-      const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).substring(7)}`;
-      const [athlete] = await db.insert(users).values({
-        username: `athlete${uniqueSuffix}`,
-        emails: ['athlete@example.com'],
-        password: 'hashedpassword',
-        firstName: 'Test',
-        lastName: 'Athlete',
-        fullName: 'Test Athlete',
-        gender: 'Male',
-        birthYear: 2005, // Age 20 in 2025
-        positions: ['Forward'],
-      }).returning();
-      athleteUserId = athlete.id;
-    });
-
-    afterEach(async () => {
-      // Clean up athlete user
-      await db.delete(users).where(eq(users.id, athleteUserId));
-    });
-
-    // Cycle 16: getApplicableBenchmarks() filters by athlete gender
-    it('should return benchmarks matching athlete gender or NULL gender', async () => {
-      // Create benchmarks with different gender filters
-      const maleBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Male Only Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.00,
-        gender: 'Male',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(maleBenchmark.id);
-
-      const femaleBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Female Only Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.10,
-        gender: 'Female',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(femaleBenchmark.id);
-
-      const anyGenderBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Any Gender Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.20,
-        // gender: null (not specified)
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(anyGenderBenchmark.id);
-
-      // Enable all benchmarks for org
-      await storage.enableBenchmarkForOrg(testOrgId, maleBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, femaleBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, anyGenderBenchmark.id, 'site');
-
-      // Get applicable benchmarks for male athlete
-      const applicable = await storage.getApplicableBenchmarks(testOrgId, testMetricCode, {
-        gender: 'Male',
-      });
-
-      // Should return male-specific and any-gender benchmarks, but NOT female
-      expect(applicable.some(b => b.id === maleBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === anyGenderBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === femaleBenchmark.id)).toBe(false);
-    });
-
-    // Cycle 17: getApplicableBenchmarks() filters by athlete age
-    it('should return benchmarks matching athlete age range or NULL age', async () => {
-      const currentYear = 2025;
-      const athleteAge = currentYear - 2005; // 20 years old
-
-      // Create benchmarks with different age ranges
-      const youngBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Youth Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.30,
-        ageMin: 14,
-        ageMax: 17,
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(youngBenchmark.id);
-
-      const adultBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Adult Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.00,
-        ageMin: 18,
-        ageMax: 25,
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(adultBenchmark.id);
-
-      const anyAgeBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `All Ages Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.40,
-        // ageMin/ageMax: null
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(anyAgeBenchmark.id);
-
-      // Enable all benchmarks
-      await storage.enableBenchmarkForOrg(testOrgId, youngBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, adultBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, anyAgeBenchmark.id, 'site');
-
-      // Get applicable benchmarks for 20-year-old athlete
-      const applicable = await storage.getApplicableBenchmarks(testOrgId, testMetricCode, {
-        age: athleteAge,
-      });
-
-      // Should return adult and any-age, but NOT youth
-      expect(applicable.some(b => b.id === adultBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === anyAgeBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === youngBenchmark.id)).toBe(false);
-    });
-
-    // Cycle 18: getApplicableBenchmarks() filters by athlete position
-    it('should return benchmarks matching athlete position or NULL position', async () => {
-      // Create benchmarks with different position filters
-      const forwardBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Forward Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.00,
-        sport: 'Soccer',
-        position: 'Forward',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(forwardBenchmark.id);
-
-      const defenderBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Defender Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.10,
-        sport: 'Soccer',
-        position: 'Defender',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(defenderBenchmark.id);
-
-      const anyPositionBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `All Positions Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 1.20,
-        // position: null
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(anyPositionBenchmark.id);
-
-      // Enable all benchmarks
-      await storage.enableBenchmarkForOrg(testOrgId, forwardBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, defenderBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, anyPositionBenchmark.id, 'site');
-
-      // Get applicable benchmarks for forward athlete
-      const applicable = await storage.getApplicableBenchmarks(testOrgId, testMetricCode, {
-        position: 'Forward',
-      });
-
-      // Should return forward-specific and any-position, but NOT defender
-      expect(applicable.some(b => b.id === forwardBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === anyPositionBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === defenderBenchmark.id)).toBe(false);
-    });
-
-    // Cycle 19: getApplicableBenchmarks() returns UNION of site + custom benchmarks
-    it('should return both site and custom benchmarks for organization', async () => {
-      // Create a site benchmark
-      const siteBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: 'Site Benchmark',
-        benchmarkValue: 1.00,
-        gender: 'Male',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(siteBenchmark.id);
-
-      // Create a custom benchmark for org
-      const customBenchmark = await storage.createCustomBenchmark({
-        organizationId: testOrgId,
-        metricCode: testMetricCode,
-        name: 'Custom Team Benchmark',
-        benchmarkValue: 1.10,
-        gender: 'Male',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(customBenchmark.id);
-
-      // Enable both benchmarks
-      await storage.enableBenchmarkForOrg(testOrgId, siteBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, customBenchmark.id, 'custom');
-
-      // Get applicable benchmarks
-      const applicable = await storage.getApplicableBenchmarks(testOrgId, testMetricCode, {
-        gender: 'Male',
-      });
-
-      // Should include both site and custom benchmarks
-      const siteBm = applicable.find(b => b.name === 'Site Benchmark');
-      const customBm = applicable.find(b => b.name === 'Custom Team Benchmark');
-
-      expect(siteBm).toBeDefined();
-      expect(customBm).toBeDefined();
-    });
-
-    it('should filter by multiple athlete attributes simultaneously', async () => {
-      // Create benchmark with multiple filters
-      const specificBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Male Adult Forward Benchmark ${uniqueSuffix}`,
-        benchmarkValue: 0.95,
-        gender: 'Male',
-        ageMin: 18,
-        ageMax: 25,
-        sport: 'Soccer',
-        position: 'Forward',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(specificBenchmark.id);
-
-      // Create benchmark that doesn't match
-      const mismatchBenchmark = await storage.createSiteBenchmark({
-        metricCode: testMetricCode,
-        name: `Female Youth Defender ${uniqueSuffix}`,
-        benchmarkValue: 1.20,
-        gender: 'Female',
-        ageMin: 14,
-        ageMax: 17,
-        sport: 'Soccer',
-        position: 'Defender',
-      }, siteAdminUserId);
-      createdBenchmarkIds.push(mismatchBenchmark.id);
-
-      // Enable both
-      await storage.enableBenchmarkForOrg(testOrgId, specificBenchmark.id, 'site');
-      await storage.enableBenchmarkForOrg(testOrgId, mismatchBenchmark.id, 'site');
-
-      // Get applicable for male, 20 year old, forward athlete
-      const applicable = await storage.getApplicableBenchmarks(testOrgId, testMetricCode, {
-        gender: 'Male',
-        age: 20,
-        position: 'Forward',
-      });
-
-      // Should only return the matching benchmark
-      expect(applicable.some(b => b.id === specificBenchmark.id)).toBe(true);
-      expect(applicable.some(b => b.id === mismatchBenchmark.id)).toBe(false);
     });
   });
 

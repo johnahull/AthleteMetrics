@@ -29,13 +29,13 @@ import { registerWebhookRoutes } from "../routes/webhook-routes";
 
 const SHARED_SECRET = "s3cret-test-token";
 
-/** Shaped like a real `pg` unique-violation error so `getPgError()` finds it. */
+/** Shaped like a real postgres-js unique-violation error so `getPgError()` finds it. */
 class UniqueViolationError extends Error {
   code = "23505";
-  constraint: string;
+  constraint_name: string;
   constructor(constraint: string) {
     super(`duplicate key value violates unique constraint "${constraint}"`);
-    this.constraint = constraint;
+    this.constraint_name = constraint;
   }
 }
 

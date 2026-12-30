@@ -8,16 +8,15 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import postgres from 'postgres';
+import { isDisposableTestDb } from './helpers/disposable-db';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../../migrations', f), 'utf-8');
 const NAME = '0209_add_session_repeats';
 
 const dbUrl = process.env.DATABASE_URL || '';
-const isDisposableTestDb =
-  process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
-describe.skipIf(!isDisposableTestDb)('Migration 0209: against a disposable DB (rolled back)', () => {
+describe.skipIf(!isDisposableTestDb())('Migration 0209: against a disposable DB (rolled back)', () => {
   let sql: ReturnType<typeof postgres>;
   beforeAll(() => { sql = postgres(dbUrl, { max: 1, onnotice: () => {} }); });
   afterAll(async () => { await sql.end(); });

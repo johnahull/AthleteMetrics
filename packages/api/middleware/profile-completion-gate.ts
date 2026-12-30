@@ -23,7 +23,7 @@ const CONSENT_EXEMPT: Rule[] = [
   re(/^\/auth\/link-account\/[^/]+$/),
   re(/^\/coppa\/consent\/.*/), re(/^\/coppa\/status\/[^/]+$/),
   exact('/profile/complete'),
-  ...['login', 'logout', 'forgot-password', 'validate-reset-token', 'reset-password', 'verify-email'].map((n) => exact(`/enhanced-auth/${n}`)),
+  exact('/enhanced-auth/login'), exact('/enhanced-auth/verify-email'),
 ];
 // Additionally allowed while the profile is incomplete (but still subject to the consent block).
 const INCOMPLETE_ALLOWED: Rule[] = [

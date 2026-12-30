@@ -298,7 +298,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
 
   tool("create_measurement", {
     title: "Create measurement",
-    description: "Record one measurement for an athlete. It is saved UNVERIFIED and tagged as pushed by an agent: reports ignore it and the athlete is not told until a coach verifies it. Pushing the same athlete, metric, date and value again returns the existing row. Needs an active team (pass teamId when the athlete is on several).",
+    description: "Record one measurement for an athlete. It is saved UNVERIFIED and tagged as pushed by an agent: reports ignore it and the athlete is not told until a coach verifies it. Pushing the same athlete, metric, date and value again returns the existing row. Needs an active team (pass teamId when their teams are of several organizations).",
     readOnly: false,
     inputSchema: {
       athleteId: uuid, organizationId: optionalOrganizationId, metric: metricCode, value: z.number().finite(), date: calendarDate, teamId: uuid.optional(),

@@ -36,48 +36,8 @@ jobs:
         env:
           NODE_ENV: production
 
-      - name: Install Railway CLI
-        run: npm install -g @railway/cli
-
-      - name: Install PostgreSQL 17 client tools
-        run: |
-          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
-          wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
-
-          # Verify GPG key fingerprint with exact matching to prevent partial match attacks
-          FINGERPRINT=$(sudo gpg --no-default-keyring --keyring /etc/apt/trusted.gpg.d/postgresql.gpg --fingerprint ACCC4CF8 2>/dev/null | grep -A1 "pub" | tail -n1 | tr -d ' ')
-          EXPECTED="B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
-          if [ "$FINGERPRINT" != "$EXPECTED" ]; then
-            echo "❌ PostgreSQL GPG key fingerprint verification failed"
-            echo "Expected: $EXPECTED"
-            echo "Got: $FINGERPRINT"
-            exit 1
-          fi
-          echo "✅ PostgreSQL GPG key fingerprint verified"
-
-          # Make keyring immutable to prevent TOCTOU race condition
-          # KNOWN LIMITATION: There is a small TOCTOU (time-of-check-time-of-use) window between
-          # GPG key verification and APT package installation. The chattr +i command below
-          # mitigates this risk by making the keyring immutable after verification.
-          # However, on filesystems that don't support chattr (e.g., tmpfs), the immutability
-          # flag cannot be set. In practice, this is a low-risk scenario in GitHub Actions
-          # because the runner environment is ephemeral and isolated.
-          # Alternative mitigation: Use apt-key with inline verification (not implemented due
-          # to apt-key deprecation in newer Ubuntu versions).
-          if sudo chattr +i /etc/apt/trusted.gpg.d/postgresql.gpg 2>/dev/null; then
-            echo "✅ Keyring set to immutable"
-          else
-            echo "⚠️  chattr +i not supported on this filesystem - TOCTOU mitigation not available"
-            echo "   This is a known limitation on some CI runner filesystems (e.g., tmpfs)"
-          fi
-
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-17
-          # Update alternatives to use PostgreSQL 17 by default
-          sudo update-alternatives --install /usr/bin/pg_dump pg_dump /usr/lib/postgresql/17/bin/pg_dump 100
-          sudo update-alternatives --install /usr/bin/pg_restore pg_restore /usr/lib/postgresql/17/bin/pg_restore 100
-          # Verify version
-          pg_dump --version
+      - name: Install deploy tools
+        uses: ./.github/actions/deploy-tools
 
       - name: Backup staging database
         run: node scripts/backup-database.js
@@ -164,8 +124,13 @@ jobs:
 
       - name: Deploy to Railway Staging
         if: steps.migrate.outcome == 'success' && steps.verify-migrations.outcome == 'success'
+        id: deploy
         run: |
           echo "🚀 Deploying to Railway Staging..."
+
+          # Deployment running before this deploy, so the wait step never reports the old build as the result
+          CURRENT_DEPLOYMENT=$(railway deployment list --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --json | jq -r 'if type == "array" then .[0].id else .data[0].id end // empty' || echo "")
+          echo "current_deployment_id=$CURRENT_DEPLOYMENT" >> "$GITHUB_OUTPUT"
 
           # Deploy with retry logic for transient failures
           MAX_ATTEMPTS=3
@@ -174,11 +139,20 @@ jobs:
           while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
             echo "Deployment attempt $ATTEMPT of $MAX_ATTEMPTS..."
 
-            if railway up --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --detach; then
+            if UP_OUTPUT=$(railway up --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --detach 2>&1); then
+              echo "$UP_OUTPUT"
+              # `railway up` prints the new deployment's URL (...?id=<uuid>); the wait step follows exactly that deployment
+              DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE '[?&]id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1 | cut -d= -f2 || true)
+              if [ -z "$DEPLOYMENT_ID" ]; then
+                echo "::error::Could not read the deployment id from railway up; check the deployment in Railway"
+                exit 1
+              fi
+              echo "deployment_id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
               echo "✅ Deployment initiated successfully"
               exit 0
             else
               EXIT_CODE=$?
+              echo "$UP_OUTPUT"
               echo "❌ Deployment attempt $ATTEMPT failed with exit code $EXIT_CODE"
 
               if [ $ATTEMPT -lt $MAX_ATTEMPTS ]; then
@@ -196,12 +170,28 @@ jobs:
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
 
+      - name: Wait for Railway deployment
+        run: node scripts/wait-for-deployment.js
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_STAGING_SERVICE_ID }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
+          DEPLOYMENT_POLL_INTERVAL: 5
+          DEPLOYMENT_TIMEOUT: 900
+
+      # /api/health reports the root package.json version
+      - name: Read expected version
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Run health check
         run: node scripts/health-check.js
         env:
           HEALTH_CHECK_URL: ${{ secrets.STAGING_URL }}
           HEALTH_CHECK_TIMEOUT: 60000
           HEALTH_CHECK_RETRIES: 5
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Notify deployment success
         if: success()

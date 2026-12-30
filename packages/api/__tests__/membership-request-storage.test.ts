@@ -7,7 +7,10 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import { db } from "../db";
 import { storage } from "../storage";
 import { organizations, users, membershipRequests, userOrganizations, userTeams, teams, measurements } from "@shared/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
+
+const constraintRows: any = await db.execute(sql`SELECT 1 FROM pg_constraint WHERE conname = 'users_must_have_auth_method'`);
+const hasAuthMethodConstraint = (constraintRows.rows ?? constraintRows).length > 0;
 
 describe("Membership Request Storage", () => {
   // Test data identifiers
@@ -355,9 +358,8 @@ describe("Membership Request Storage", () => {
     });
   });
 
-  // Skipped: users_must_have_auth_method constraint (migration 0074) prevents creating
-  // passwordless users, making "unlinked athlete" test fixtures impossible to create.
-  describe.skip("getUnlinkedAthletes", () => {
+  // These need a user with no auth method, which this constraint (migration 0074) forbids
+  describe.skipIf(hasAuthMethodConstraint)("getUnlinkedAthletes", () => {
     let unlinkedAthleteId: string;
     let linkedAthleteId: string;
 

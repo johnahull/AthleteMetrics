@@ -10,7 +10,6 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import crypto from 'crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { storage } from '../../packages/api/storage';
 import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { measurements, organizations, teams, userOrganizations, userTeams, users } from '@shared/schema';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -63,9 +62,11 @@ describe('organization of a measurement no single team decides', () => {
     await purgeTestRows({ usernameLike: [`${PREFIX}%`], orgIds: [orgA, orgB] });
   });
 
-  describe('storage.createMeasurement (CSV and photo import)', () => {
-    const importInto = (organizationId: string) =>
-      storage.createMeasurement(row(), coachA, undefined, { submitterRole: 'coach', authorizedOrganizationId: organizationId });
+  describe('imported rows (CSV and photo)', () => {
+    const importInto = (organizationId: string, data = row()) =>
+      service.createMeasurement(data, coachA, 'coach', undefined, {
+        imported: true, suppressSideEffects: true, authorizedOrganizationId: organizationId,
+      });
 
     it('uses the import organization for a member without a team', async () => {
       await member(athlete, orgA);
@@ -85,8 +86,14 @@ describe('organization of a measurement no single team decides', () => {
     });
 
     it("keeps the writer's own row personal", async () => {
-      const own = await storage.createMeasurement(row(coachA), coachA, undefined, { submitterRole: 'coach', authorizedOrganizationId: orgA });
+      const own = await importInto(orgA, row(coachA));
       expect(own.organizationId).toBeNull();
+    });
+
+    it('refuses a named team of another organization', async () => {
+      await member(athlete, orgA);
+      await expect(importInto(orgA, { ...row(), teamId: teamB })).rejects.toThrow(/different organization/);
+      expect(await saved()).toHaveLength(0);
     });
   });
 

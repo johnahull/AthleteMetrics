@@ -29,8 +29,10 @@ import { formatMeasurement } from "@shared/duration-format";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useAuth } from "@/lib/auth";
+import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 import { groupMetricCodes } from "@shared/metric-order";
 import { MetricGrid, buildGridRows, sortGridRows, exportGridPdf, GRID_LEGEND, type GridColumn } from "@/components/publish/metric-grid";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // More columns than this do not fit a landscape PDF page
 const MAX_GRID_METRICS = 8;
@@ -56,8 +58,10 @@ export default function Publish() {
   const labels = useContextualLabels();
   const queryClient = useQueryClient();
   const { user, organizationContext, userOrganizations } = useAuth();
-  // Same rule as the dashboard: a site admin without a chosen organization sees all of them
-  const organizationId = organizationContext || (user?.isSiteAdmin ? undefined : userOrganizations?.[0]?.organizationId);
+  // A site admin without a chosen organization sees all of them; others only read rows where they coach
+  const organizationId = user?.isSiteAdmin
+    ? organizationContext || undefined
+    : selectedMeasurementOrg(user, organizationContext, userOrganizations);
   const { toast } = useToast();
   const { getLabel: getMetricLabel, formats: metricFormats, types: metricTypes } = useMetricLabels();
 
@@ -170,7 +174,7 @@ export default function Publish() {
         description: data.message,
       });
       // Refresh measurements
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       // Clear selection and close dialog
       setSelectedMeasurements(new Set());
       setDeleteDialogOpen(false);

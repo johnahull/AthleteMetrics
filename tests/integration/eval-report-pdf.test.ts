@@ -289,6 +289,8 @@ describe('eval report PDF and snapshots', () => {
 
   describe('insights on an eval', () => {
     it('generate-insights and PATCH insights return 400 before any data is built', async () => {
+      // requireAIEnabled runs first; enable AI so the request reaches the eval check
+      await db.update(organizations).set({ aiEnabledBySiteAdmin: true, aiEnabled: true }).where(eq(organizations.id, orgA));
       const gen = await as('coachA', 'post', `/api/reports/${reportIds.adult}/generate-insights`).send({});
       expect(gen.status).toBe(400);
       const patch = await as('coachA', 'patch' as any, `/api/reports/${reportIds.adult}/insights`).send({ coachingInsights: 'x' });

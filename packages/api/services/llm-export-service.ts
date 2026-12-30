@@ -8,6 +8,7 @@
  * V2 will extract percentile/benchmark logic from report-service.ts and include it here.
  */
 
+import { currentAge } from '@shared/age';
 import { db } from '../db';
 import {
   users,
@@ -780,14 +781,7 @@ export async function gatherAthleteExportData(
     responses: (w.responses as Record<string, unknown>) ?? {},
   }));
 
-  // birthYear → age (matches report-service pattern)
-  let age: number | null = null;
-  if (athleteRow.birthYear) {
-    age = new Date().getFullYear() - athleteRow.birthYear;
-  } else if (athleteRow.birthDate) {
-    const bd = new Date(athleteRow.birthDate);
-    age = Math.floor((Date.now() - bd.getTime()) / (365.25 * 24 * 3600 * 1000));
-  }
+  const age = currentAge(athleteRow.birthDate, athleteRow.birthYear);
 
   return {
     generatedAt: new Date(),

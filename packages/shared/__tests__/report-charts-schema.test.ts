@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { insertReportSchema, updateReportSchema } from '../schema-original';
+import { insertReportSchema, updateReportSchema } from '../schema';
 
 /**
  * Regression coverage for a bug caught in code review: insertReportSchema /

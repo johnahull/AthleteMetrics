@@ -6,8 +6,8 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { customBenchmarks, measurements, organizationBenchmarks, siteBenchmarks, users } from '@shared/schema';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { nextTierBoundary } from '@shared/benchmark-utils';
-import { calculateAge, isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
+import { benchmarkAgeOn, nextTierBoundary } from '@shared/benchmark-utils';
+import { isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
 import { db } from '../db';
 import { getMetricTypes } from '../utils/metric-type';
 import { evaluateTierBenchmark, filterTierRowsForAthlete, selectTierGroup } from './benchmark-tiers';
@@ -27,16 +27,6 @@ export interface MetricTierStanding {
 const EMPTY: MetricTierStanding = {
   comparison: null, nextTierBoundary: null, bestValue: null, bestDate: null, averageComparison: null,
 };
-
-/** Whole-year age, or null when the birth date is missing, malformed or in the future (calculateAge throws). */
-export function athleteAge(birthDate: string | null | undefined): number | null {
-  if (!birthDate) return null;
-  try {
-    return calculateAge(birthDate);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Standing per code for the athlete in `organizationId` (null: no organization, every code empty).
@@ -91,7 +81,7 @@ export async function getAthleteTierStandings(
       .select({ gender: users.gender, birthDate: users.birthDate, positions: users.positions, sports: users.sports })
       .from(users)
       .where(eq(users.id, athleteId)),
-    // Verified only (the report path does not filter by verified, so a report may show another tier)
+    // Verified only, like the reports
     db
       .select({ metric: measurements.metric, value: measurements.value, date: measurements.date })
       .from(measurements)
@@ -112,7 +102,7 @@ export async function getAthleteTierStandings(
   ];
   const athlete = {
     gender: athleteRow?.gender ?? null,
-    age: athleteAge(athleteRow?.birthDate),
+    age: benchmarkAgeOn(athleteRow?.birthDate),
     positions: athleteRow?.positions ?? null,
     sports: athleteRow?.sports ?? null,
   };

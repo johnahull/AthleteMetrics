@@ -24,7 +24,8 @@ import {
   calculateDateRange,
   formatDateForDatabase,
   validateAnalyticsFilters,
-  parseDecimalValue
+  parseDecimalValue,
+  percentileRank
 } from "@shared/analytics-utils";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
 import DOMPurify from "isomorphic-dompurify";
@@ -341,15 +342,12 @@ export class AnalyticsService {
 
     rankedMetrics.forEach(metric => {
       const values = completeAthletes.map(athlete => athlete.measurements[metric]);
-      const sortedValues = [...values].sort((a, b) => a - b);
+      const lowerIsBetter = metricTypes[metric] === 'lower_is_better';
 
       metricPercentiles[metric] = {};
       completeAthletes.forEach(athlete => {
-        const value = athlete.measurements[metric];
-        const rank = sortedValues.findIndex(v => v === value);
-        // Handle edge case where there's only one athlete
-        const percentile = sortedValues.length === 1 ? 50 : (rank / (sortedValues.length - 1)) * 100;
-        metricPercentiles[metric][athlete.athleteId] = percentile;
+        metricPercentiles[metric][athlete.athleteId] =
+          percentileRank(athlete.measurements[metric], values, lowerIsBetter);
       });
     });
 
@@ -468,6 +466,10 @@ export class AnalyticsService {
         visibleRows(request.filters.organizationId, ownAthleteId),
         inArray(measurements.metric, allMetrics),
       ];
+
+      if (request.filters.athleteIds && request.filters.athleteIds.length > 0) {
+        whereConditions.push(inArray(measurements.userId, request.filters.athleteIds));
+      }
 
       // Add team filtering if specified - filter by athlete team membership
       if (request.filters.teams && request.filters.teams.length > 0) {

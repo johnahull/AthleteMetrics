@@ -9,7 +9,8 @@ import type { Express, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { EventResultsService } from "../services/event-results-service";
 import { requireAuth } from "../middleware";
-import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { type SessionUser } from "../utils/auth-helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import { storage } from "../storage";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import type { ResultsVisibility } from "@shared/schema";
@@ -32,25 +33,6 @@ const eventResultsMutationLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-/**
- * Check if user has permission to manage results for an event
- */
-async function canManageEventResults(user: SessionUser, eventId: string): Promise<boolean> {
-  if (isSiteAdmin(user)) {
-    return true;
-  }
-
-  // Get the event to check organization
-  const event = await storage.getEvent(eventId);
-  if (!event || !event.organizationId) {
-    return false;
-  }
-
-  // Check if user has org_admin or coach role in this organization
-  const roles = await storage.getUserRoles(user.id, event.organizationId);
-  return roles.includes('org_admin') || roles.includes('coach');
-}
-
 export function registerEventResultsRoutes(app: Express) {
   const resultsService = new EventResultsService(storage);
 
@@ -68,7 +50,7 @@ export function registerEventResultsRoutes(app: Express) {
         const user = req.user as SessionUser;
 
         // Check if user has access to this event
-        const hasAccess = await canManageEventResults(user, eventId);
+        const hasAccess = await canManageEvent(user, await storage.getEvent(eventId), 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -126,7 +108,7 @@ export function registerEventResultsRoutes(app: Express) {
         const user = req.user as SessionUser;
 
         // Check permissions
-        const hasAccess = await canManageEventResults(user, eventId);
+        const hasAccess = await canManageEvent(user, await storage.getEvent(eventId), 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -166,7 +148,7 @@ export function registerEventResultsRoutes(app: Express) {
         const user = req.user as SessionUser;
 
         // Check permissions
-        const hasAccess = await canManageEventResults(user, eventId);
+        const hasAccess = await canManageEvent(user, await storage.getEvent(eventId), 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -215,7 +197,7 @@ export function registerEventResultsRoutes(app: Express) {
         }
 
         // Check permissions
-        const hasAccess = await canManageEventResults(user, eventId);
+        const hasAccess = await canManageEvent(user, await storage.getEvent(eventId), 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }

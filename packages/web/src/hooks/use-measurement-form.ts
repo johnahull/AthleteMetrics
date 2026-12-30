@@ -12,6 +12,13 @@ interface ActiveTeam {
   organizationName: string;
 }
 
+/**
+ * Several teams of one organization: the result belongs to it with or without a team. Never true for someone's own
+ * result, which without a team is personal. The server may still ask, for a team this viewer cannot see.
+ */
+export const teamIsOptional = (teams: Array<{ organizationId: string }>, selfEntry: boolean) =>
+  !selfEntry && teams.length > 1 && new Set(teams.map((t) => t.organizationId)).size === 1;
+
 interface Athlete {
   id: string;
   fullName: string;

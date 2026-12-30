@@ -4,7 +4,7 @@ import { TierProgressChart } from '@/components/charts/TierProgressChart';
 import { BenchmarkStandingBar } from '@/components/charts/BenchmarkStandingBar';
 import type { AthleteMarkerValue } from '@/components/charts/BenchmarkStandingBar';
 import { evaluateTierStanding } from '@/components/charts/tier-progress-utils';
-import { cutoffTiersToBands, deriveTierGroupName } from '@shared/benchmark-utils';
+import { cutoffTiersToBands, deriveTierGroupName, meetsTarget } from '@shared/benchmark-utils';
 import { formatDateRange } from './report-utils';
 import type { BenchmarkComparison } from '@shared/benchmark-types';
 import type { MeasurementFormat } from '@shared/duration-format';
@@ -85,10 +85,7 @@ function buildTeamComparisons(stat: TeamStatistic, lowerIsBetter: boolean): Benc
 
   for (const b of singleValue) {
     if (b.value == null || !b.comparisonOperator) continue;
-    const meets =
-      b.comparisonOperator === 'gte' ? stat.average! >= b.value
-      : b.comparisonOperator === 'lte' ? stat.average! <= b.value
-      : Math.abs(stat.average! - b.value) < 0.01;
+    const meets = meetsTarget(stat.average!, b.value, b.comparisonOperator === 'gte' || b.comparisonOperator === 'lte' ? b.comparisonOperator : 'eq');
     comparisons.push({
       benchmarkName: b.name,
       benchmarkValue: b.value,

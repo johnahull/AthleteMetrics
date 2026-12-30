@@ -1,3 +1,4 @@
+import { CUSTOM_METRIC_CATEGORIES } from "@shared/custom-metric-categories";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -28,6 +29,7 @@ import {
   FormDescription,
 } from "@/components/ui/form";
 import { Textarea } from "@/components/ui/textarea";
+import { MetricMeaningField } from "@/components/metric-meaning-field";
 import { Switch } from "@/components/ui/switch";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -91,19 +93,6 @@ const formSchema = z.object({
 );
 
 type FormData = z.infer<typeof formSchema>;
-
-const METRIC_CATEGORIES = [
-  { value: "speed", label: "Speed" },
-  { value: "power", label: "Power" },
-  { value: "agility", label: "Agility" },
-  { value: "endurance", label: "Endurance" },
-  { value: "strength", label: "Strength" },
-  { value: "flexibility", label: "Flexibility" },
-  { value: "body_composition", label: "Body Composition" },
-  { value: "sport_specific", label: "Sport Specific" },
-  { value: "recovery", label: "Recovery" },
-  { value: "custom", label: "Custom" },
-];
 
 // Validates hex color format to prevent XSS via style injection
 function isValidHexColor(color: string): boolean {
@@ -346,7 +335,7 @@ export function CustomOrgMetricForm({
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="none">No Category</SelectItem>
-                            {METRIC_CATEGORIES.map((cat) => (
+                            {CUSTOM_METRIC_CATEGORIES.map((cat) => (
                               <SelectItem key={cat.value} value={cat.value}>
                                 {cat.label}
                               </SelectItem>
@@ -731,28 +720,7 @@ export function CustomOrgMetricForm({
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name="meaning"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Meaning for families</FormLabel>
-                        <FormControl>
-                          <Textarea
-                            {...field}
-                            placeholder="What a good or slow result says about the athlete..."
-                            rows={3}
-                            maxLength={MAX_METRIC_MEANING_LENGTH}
-                            data-testid="metric-meaning-input"
-                          />
-                        </FormControl>
-                        <FormDescription>
-                        Written for parents, no numbers, no medical claims ({field.value?.length ?? 0}/{MAX_METRIC_MEANING_LENGTH})
-                      </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  <MetricMeaningField control={form.control} name="meaning" />
                 </TabsContent>
               </ScrollArea>
             </Tabs>
