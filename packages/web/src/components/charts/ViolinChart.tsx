@@ -13,6 +13,7 @@ import { getDateKey } from '@/utils/date-utils';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { Button } from '@/components/ui/button';
 import { ChevronUpIcon, ChevronDownIcon } from 'lucide-react';
+import { getGroupColor } from '@/utils/chart-colors';
 
 // Chart.js components are registered globally in lib/chart-setup.ts
 
@@ -51,11 +52,6 @@ function percentile(arr: number[], p: number): number {
   if (lower === upper) return arr[lower];
 
   return arr[lower] * (upper - index) + arr[upper] * (index - lower);
-}
-
-function getGroupColor(index: number): string {
-  const colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
-  return colors[index % colors.length];
 }
 
 interface ViolinChartProps {
@@ -338,7 +334,7 @@ export function ViolinChart({
             athletes,
             stats: { min, q1, median, q3, max, mean, count, std },
             density,
-            color: getGroupColor(index)
+            color: group.color || getGroupColor(index)
           };
         }).filter((group): group is NonNullable<typeof group> => group !== null);
 

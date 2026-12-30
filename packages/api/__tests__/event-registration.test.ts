@@ -30,9 +30,11 @@ describe("Event Registration", () => {
 
   // Event IDs created during tests
   let openEventId: string;
+  let openEventCode: string | null;
   let approvalEventId: string;
   let inviteOnlyEventId: string;
   let capacityEventId: string;
+  let capacityEventCode: string | null;
   let frozenEventId: string;
 
   beforeAll(async () => {
@@ -146,6 +148,7 @@ describe("Event Registration", () => {
       status: "published",
     }, testOrgAdminId);
     openEventId = openEvent.id;
+    openEventCode = openEvent.eventCode;
 
     const approvalEvent = await eventService.createEvent({
       name: "Approval Required Event",
@@ -174,6 +177,7 @@ describe("Event Registration", () => {
       maxRegistrations: 2, // Small capacity for testing
     }, testOrgAdminId);
     capacityEventId = capacityEvent.id;
+    capacityEventCode = capacityEvent.eventCode;
 
     const frozenEvent = await eventService.createEvent({
       name: "Frozen Event",
@@ -242,7 +246,7 @@ describe("Event Registration", () => {
         const registration = await registrationService.registerForEvent(
           openEventId,
           independentAthleteId,
-          { discoveryMethod: "event_code" }
+          { discoveryMethod: "event_code", eventCode: openEventCode }
         );
 
         expect(registration).toBeDefined();
@@ -340,7 +344,7 @@ describe("Event Registration", () => {
         const waitlistedReg = await registrationService.registerForEvent(
           capacityEventId,
           independentAthleteId,
-          { discoveryMethod: "event_code" }
+          { discoveryMethod: "event_code", eventCode: capacityEventCode }
         );
 
         expect(waitlistedReg.status).toBe("waitlisted");
@@ -636,7 +640,7 @@ describe("Event Registration", () => {
       const waitlisted = await registrationService.registerForEvent(
         capacityEventId,
         independentAthleteId,
-        { discoveryMethod: "event_code" }
+        { discoveryMethod: "event_code", eventCode: capacityEventCode }
       );
       expect(waitlisted.status).toBe("waitlisted");
 

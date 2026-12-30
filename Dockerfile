@@ -1,6 +1,8 @@
 # AthleteMetrics Production Dockerfile
 # Multi-stage build for optimized production image
 
+# Node version: keep both FROM lines in step with .nvmrc (checked in pr-checks.yml)
+
 # Stage 1: Build stage
 FROM node:24.21.0-alpine AS builder
 

@@ -26,23 +26,26 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import {
   useDeleteBenchmarkSet,
+  useDeleteSiteBenchmarkSet,
   useUpdateBenchmarkSet,
+  useUpdateSiteBenchmarkSet,
   useToggleSiteBenchmarkSetVisibility,
   type BenchmarkSetWithVisibility,
 } from "@/lib/benchmark-sets-api";
 import { useAuth } from "@/lib/auth";
 import { useState } from "react";
 import { useLocation } from "wouter";
+import type { BenchmarkScope } from "@/components/benchmarks/benchmark-scope";
 
-interface BenchmarkSetCardProps {
+type BenchmarkSetCardProps = BenchmarkScope & {
   benchmarkSet: BenchmarkSetWithVisibility;
-  organizationId: string;
   onEdit: (set: BenchmarkSetWithVisibility) => void;
-}
+};
 
 export function BenchmarkSetCard({
+  scope,
+  organizationId = "",
   benchmarkSet,
-  organizationId,
   onEdit,
 }: BenchmarkSetCardProps) {
   const { toast } = useToast();
@@ -50,15 +53,20 @@ export function BenchmarkSetCard({
   const [, setLocation] = useLocation();
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
+  const isSite = scope === "site";
   // Site-level sets are read-only for organizations
-  const isSiteSet = benchmarkSet.organizationId === null;
+  const isReadOnly = !isSite && benchmarkSet.organizationId === null;
   // Check if user can manage site set visibility (coaches, org admins, site admins)
   const canManageVisibility = user?.role === 'coach' || user?.role === 'org_admin' || user?.isSiteAdmin;
   // Check if this site set is currently hidden for the org
   const isHiddenForOrg = benchmarkSet.isHiddenForOrg === true;
 
-  const deleteMutation = useDeleteBenchmarkSet(organizationId);
-  const updateMutation = useUpdateBenchmarkSet(organizationId, benchmarkSet.id);
+  const deleteSiteSet = useDeleteSiteBenchmarkSet();
+  const deleteOrgSet = useDeleteBenchmarkSet(organizationId);
+  const updateSiteSet = useUpdateSiteBenchmarkSet(benchmarkSet.id);
+  const updateOrgSet = useUpdateBenchmarkSet(organizationId, benchmarkSet.id);
+  const deleteMutation = isSite ? deleteSiteSet : deleteOrgSet;
+  const updateMutation = isSite ? updateSiteSet : updateOrgSet;
   const toggleVisibilityMutation = useToggleSiteBenchmarkSetVisibility(organizationId);
 
   const handleToggleActive = async () => {
@@ -116,7 +124,11 @@ export function BenchmarkSetCard({
   };
 
   const handleCardClick = () => {
-    setLocation(`/organizations/${organizationId}/benchmark-sets/${benchmarkSet.id}`);
+    setLocation(
+      isSite
+        ? `/benchmark-sets/${benchmarkSet.id}`
+        : `/organizations/${organizationId}/benchmark-sets/${benchmarkSet.id}`
+    );
   };
 
   return (
@@ -139,8 +151,8 @@ export function BenchmarkSetCard({
               )}
             </div>
             {/* Show appropriate menu based on set type */}
-            {!isSiteSet ? (
-              // Org-level sets: full edit/delete menu
+            {!isReadOnly ? (
+              // Sets owned by this scope: full edit/delete menu
               <DropdownMenu>
                 <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                   <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -148,6 +160,17 @@ export function BenchmarkSetCard({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {isSite && (
+                    <DropdownMenuItem
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCardClick();
+                      }}
+                    >
+                      <Eye className="mr-2 h-4 w-4" />
+                      View Details
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onClick={(e) => {
                       e.stopPropagation();
@@ -198,7 +221,7 @@ export function BenchmarkSetCard({
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2">
-            {isSiteSet && (
+            {isReadOnly && (
               <Badge variant="default" className="bg-blue-600">Site</Badge>
             )}
             {isHiddenForOrg && (
@@ -223,7 +246,7 @@ export function BenchmarkSetCard({
               Created {new Date(benchmarkSet.createdAt).toLocaleDateString()}
             </div>
             {/* Hide active toggle for site-level sets (read-only) */}
-            {!isSiteSet && (
+            {!isReadOnly && (
               <div
                 className="flex items-center gap-2"
                 onClick={(e) => e.stopPropagation()}

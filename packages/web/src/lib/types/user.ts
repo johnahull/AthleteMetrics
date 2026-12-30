@@ -17,7 +17,7 @@ export interface BaseUser {
 export interface UserOrganization {
   organizationId: string;
   organizationName: string;
-  role: 'org_admin' | 'coach' | 'athlete' | 'parent';
+  role: 'org_admin' | 'coach' | 'athlete' | 'parent' | 'guest';
   createdAt: string;
 }
 

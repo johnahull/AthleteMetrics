@@ -66,6 +66,23 @@ const EXPECTED_DECISION_ERRORS = new Set([
   "This request can no longer be rejected",
 ]);
 
+/** Whether the signed-in caller is a site admin, and their role in this organization (undefined for a non-member) */
+async function callerIn(req: Request, organizationId: string) {
+  const memberships = await storage.getUserOrganizations(req.session.user!.id);
+  return {
+    siteAdmin: isSiteAdmin(req.session.user),
+    role: memberships.find(org => org.organizationId === organizationId)?.role,
+  };
+}
+
+/** The caller, if they are a coach or org admin of this organization or a site admin; otherwise answers 403 and returns null */
+async function requireOrgStaff(req: Request, res: Response, organizationId: string, action: string) {
+  const caller = await callerIn(req, organizationId);
+  if (caller.siteAdmin || caller.role === 'org_admin' || caller.role === 'coach') return caller;
+  res.status(403).json({ message: caller.role ? `Insufficient permissions to ${action}` : "Not a member of this organization" });
+  return null;
+}
+
 export function registerMembershipRequestRoutes(app: Express) {
   /**
    * Create a new membership request
@@ -202,25 +219,13 @@ export function registerMembershipRequestRoutes(app: Express) {
       const { organizationId } = req.params;
       const status = req.query.status as string | undefined;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
       }
 
       // Check permissions - must be org admin or coach in the org
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === organizationId);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userOrgRole && !userIsSiteAdmin) {
-        return res.status(403).json({ message: "Not a member of this organization" });
-      }
-
-      // Only org_admin and coach can view requests
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin' && userOrgRole?.role !== 'coach') {
-        return res.status(403).json({ message: "Insufficient permissions to view membership requests" });
-      }
+      if (!(await requireOrgStaff(req, res, organizationId, "view membership requests"))) return;
 
       const requests = await storage.getMembershipRequestsByOrganization(organizationId, { status });
       // The storage method joins whole user rows; never send the password hash, MFA secret etc. to the client
@@ -246,7 +251,6 @@ export function registerMembershipRequestRoutes(app: Express) {
       const { id } = req.params;
       const { linkToAthleteId } = req.body;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
@@ -266,22 +270,12 @@ export function registerMembershipRequestRoutes(app: Express) {
       }
 
       // Check permissions - must be org admin or coach in the org
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === request.organizationId);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userOrgRole && !userIsSiteAdmin) {
-        return res.status(403).json({ message: "Not a member of this organization" });
-      }
-
-      // Only org_admin and coach can approve requests
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin' && userOrgRole?.role !== 'coach') {
-        return res.status(403).json({ message: "Insufficient permissions to approve membership requests" });
-      }
+      const caller = await requireOrgStaff(req, res, request.organizationId, "approve membership requests");
+      if (!caller) return;
 
       // Linking an existing athlete moves that athlete's measurements and rosters to the requester (a profile
       // merge); the dedicated merge routes need org_admin, so this does too. Coaches can still approve without a link.
-      if (linkToAthleteId && !userIsSiteAdmin && userOrgRole?.role !== 'org_admin') {
+      if (linkToAthleteId && !caller.siteAdmin && caller.role !== 'org_admin') {
         return res.status(403).json({ message: "Only organization admins can link a request to an existing athlete" });
       }
 
@@ -337,7 +331,6 @@ export function registerMembershipRequestRoutes(app: Express) {
       const { id } = req.params;
       const { reason } = req.body;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
@@ -350,18 +343,7 @@ export function registerMembershipRequestRoutes(app: Express) {
       }
 
       // Check permissions - must be org admin or coach in the org
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === request.organizationId);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userOrgRole && !userIsSiteAdmin) {
-        return res.status(403).json({ message: "Not a member of this organization" });
-      }
-
-      // Only org_admin and coach can reject requests
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin' && userOrgRole?.role !== 'coach') {
-        return res.status(403).json({ message: "Insufficient permissions to reject membership requests" });
-      }
+      if (!(await requireOrgStaff(req, res, request.organizationId, "reject membership requests"))) return;
 
       const updated = await storage.rejectMembershipRequest(id, userId, reason);
 
@@ -455,7 +437,6 @@ export function registerMembershipRequestRoutes(app: Express) {
       const { id } = req.params;
       const { customCode } = req.body;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
@@ -468,11 +449,8 @@ export function registerMembershipRequestRoutes(app: Express) {
       }
 
       // Check permissions - must be org admin
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === id);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin') {
+      const caller = await callerIn(req, id);
+      if (!caller.siteAdmin && caller.role !== 'org_admin') {
         return res.status(403).json({ message: "Only organization admins can manage join codes" });
       }
 
@@ -515,18 +493,14 @@ export function registerMembershipRequestRoutes(app: Express) {
       const { id } = req.params;
       const { isPublicDirectory, allowMembershipRequests, autoApproveRequests } = req.body;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
       }
 
       // Check permissions - must be org admin
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === id);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin') {
+      const caller = await callerIn(req, id);
+      if (!caller.siteAdmin && caller.role !== 'org_admin') {
         return res.status(403).json({ message: "Only organization admins can update membership settings" });
       }
 
@@ -583,24 +557,13 @@ export function registerMembershipRequestRoutes(app: Express) {
     try {
       const { id } = req.params;
       const userId = req.session.user?.id;
-      const currentUser = req.session.user;
 
       if (!userId) {
         return res.status(401).json({ message: "Not authenticated" });
       }
 
-      // Check permissions - must be org admin or coach
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === id);
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      if (!userOrgRole && !userIsSiteAdmin) {
-        return res.status(403).json({ message: "Not a member of this organization" });
-      }
-
-      if (!userIsSiteAdmin && userOrgRole?.role !== 'org_admin' && userOrgRole?.role !== 'coach') {
-        return res.status(403).json({ message: "Insufficient permissions to view unlinked athletes" });
-      }
+      // Check permissions - must be org admin or coach in the org
+      if (!(await requireOrgStaff(req, res, id, "view unlinked athletes"))) return;
 
       const unlinkedAthletes = await storage.getUnlinkedAthletes(id);
 

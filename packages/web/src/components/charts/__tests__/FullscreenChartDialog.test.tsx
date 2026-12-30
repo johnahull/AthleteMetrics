@@ -459,12 +459,6 @@ describe('FullscreenChartDialog', () => {
       consoleWarnSpy.mockRestore();
     });
 
-    it.skip('should successfully reset zoom when chart instance exists', async () => {
-      // Skipped: Requires complex Chart.js mocking that's difficult to maintain
-      // The reset zoom functionality is better tested through E2E tests
-      // where real chart instances are available
-    });
-
     it('should handle errors during reset zoom gracefully', async () => {
       const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 

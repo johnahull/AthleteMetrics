@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useFormContext } from "react-hook-form";
 import { History } from "lucide-react";
 import type { AvailableMetric } from "@/hooks/use-available-metrics";
+import { useAuth } from "@/lib/auth";
+import { athleteMeasurementOrgs, fetchAthleteMeasurements } from "@/lib/measurement-scope";
 import { toCalendarDate } from "@/utils/date-utils";
 import { formatMeasurement } from "@shared/duration-format";
 
@@ -10,19 +12,17 @@ interface LastSetContextLineProps {
   metric: AvailableMetric;
 }
 
-interface ApiMeasurementsResponse {
-  measurements: Array<{
-    id: string;
-    date: string;
-    value: string;
-    units: string | null;
-    auxiliaryValue: string | null;
-    isCalculated: boolean;
-    calculationMetadata: {
-      formula?: string;
-      sourceValues?: Record<string, number>;
-    } | null;
-  }>;
+interface LastMeasurement {
+  id: string;
+  date: string;
+  value: string;
+  units: string | null;
+  auxiliaryValue: string | null;
+  isCalculated: boolean;
+  calculationMetadata: {
+    formula?: string;
+    sourceValues?: Record<string, number>;
+  } | null;
 }
 
 /**
@@ -37,27 +37,21 @@ interface ApiMeasurementsResponse {
 export function LastSetContextLine({ athleteId, metric }: LastSetContextLineProps) {
   const form = useFormContext();
 
-  // Fetch the most recent measurement for this athlete + metric.
-  // Returns the full paginated shape but we only need the first row.
-  const { data, isLoading } = useQuery<ApiMeasurementsResponse>({
-    queryKey: ["last-set-context", athleteId, metric.code],
-    queryFn: async () => {
-      const params = new URLSearchParams({
-        userId: athleteId!,
-        metric: metric.code,
-        limit: "1",
-      });
-      const res = await fetch(`/api/measurements?${params.toString()}`);
-      if (!res.ok) throw new Error("Failed to fetch last measurement");
-      return res.json();
-    },
+  const { user, userOrganizations } = useAuth();
+  const orgIds = athleteMeasurementOrgs(athleteId, user, userOrganizations);
+
+  // The most recent measurement for this athlete + metric (the API returns a newest-first array)
+  const { data, isLoading } = useQuery<LastMeasurement[]>({
+    queryKey: ["last-set-context", athleteId, metric.code, ...orgIds],
+    queryFn: () =>
+      fetchAthleteMeasurements<LastMeasurement>({ userId: athleteId!, metric: metric.code, limit: "1" }, orgIds),
     enabled: Boolean(athleteId && metric.code),
     staleTime: 60_000, // 1 minute — coach-facing freshness is fine here
   });
 
-  if (isLoading || !data?.measurements?.length) return null;
+  if (isLoading || !data?.length) return null;
 
-  const last = data.measurements[0];
+  const last = data[0];
   const formattedDate = formatRelativeOrShortDate(last.date);
 
   // Paired-input metric: show "3 reps @ 315 lbs → est. 346.5 lbs"

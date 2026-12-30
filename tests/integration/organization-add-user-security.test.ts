@@ -139,4 +139,95 @@ describe('POST /api/organizations/:id/users — authorization', () => {
     expect(created).toBeTruthy();
     expect(created!.isSiteAdmin).toBe(false);
   });
+
+  const newUser = (username: string) => ({
+    username,
+    password: PASSWORD,
+    emails: [`${username}@test.com`],
+    firstName: 'New',
+    lastName: 'Member',
+    role: 'coach',
+  });
+
+  it('stores only the allowed fields and never returns the password hash', async () => {
+    const agent = await agentFor(orgAdmin);
+    const username = `wave1fields${Date.now()}`;
+    createdUsernames.push(username);
+
+    const res = await agent.post(`/api/organizations/${org.id}/users`).send({
+      ...newUser(username),
+      birthDate: '1995-04-01',
+      isEmailVerified: true,
+      coppaStatus: 'consented',
+      mfaEnabled: true,
+      parentEmail: 'parent@test.com',
+      googleId: `google-${username}`,
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ username, emails: [`${username}@test.com`] });
+    expect(res.body.id).toBeTruthy();
+    expect(res.body).not.toHaveProperty('password');
+    expect(res.body).not.toHaveProperty('mfaSecret');
+
+    const created = await storage.getUserByUsername(username);
+    expect(created).toMatchObject({
+      emails: [`${username}@test.com`],
+      birthDate: '1995-04-01',
+      isEmailVerified: false,
+      coppaStatus: 'not_applicable',
+      mfaEnabled: false,
+      parentEmail: null,
+      googleId: null,
+    });
+    expect((await storage.getUserOrganizations(created!.id)).map((o) => [o.organizationId, o.role])).toEqual([[org.id, 'coach']]);
+  });
+
+  it.each([
+    ['a weak password', { password: 'abc123' }],
+    ['a site_admin role', { role: 'site_admin' }],
+    ['a parent role', { role: 'parent' }],
+    ['no email list', { emails: undefined, email: 'typed@test.com' }],
+  ])('refuses %s and creates no user', async (_name, change) => {
+    const agent = await agentFor(orgAdmin);
+    const username = `wave1refused${Date.now()}`;
+    createdUsernames.push(username);
+
+    const res = await agent.post(`/api/organizations/${org.id}/users`).send({ ...newUser(username), ...change });
+
+    expect(res.status).toBe(400);
+    expect(await storage.getUserByUsername(username)).toBeFalsy();
+  });
+
+  it('refuses an under-13 athlete, who needs parental consent, and marks a teenager as a minor', async () => {
+    const agent = await agentFor(orgAdmin);
+    const born = (yearsAgo: number) => `${new Date().getUTCFullYear() - yearsAgo}-01-01`;
+    const child = `addchild${Date.now()}`;
+    const teen = `addteen${Date.now()}`;
+
+    const refused = await agent.post(`/api/organizations/${org.id}/users`).send({ ...newUser(child), birthDate: born(10) });
+    expect(refused.status).toBe(400);
+    expect(await storage.getUserByUsername(child)).toBeUndefined();
+
+    await agent.post(`/api/organizations/${org.id}/users`).send({ ...newUser(teen), birthDate: born(15) }).expect(201);
+    const created = (await storage.getUserByUsername(teen))!;
+    expect(created.isMinor).toBe(true);
+    await purgeTestRows({ userIds: [created.id] });
+  });
+
+  it('leaves no user behind when the membership cannot be written', async () => {
+    const agent = await agentFor(orgAdmin);
+    const username = `wave1orphan${Date.now()}`;
+    createdUsernames.push(username);
+    const spy = vi.spyOn(storage, 'addUserToOrganization').mockRejectedValueOnce(new Error('write failed'));
+
+    try {
+      const res = await agent.post(`/api/organizations/${org.id}/users`).send(newUser(username));
+      expect(res.status).toBe(400);
+      expect(spy).toHaveBeenCalled();
+      expect(await storage.getUserByUsername(username)).toBeFalsy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

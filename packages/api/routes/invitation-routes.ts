@@ -65,14 +65,19 @@ const authLimiter = rateLimit({
 });
 
 // Helper function to send invitation email and track status
+// INVITATION_EXPIRY_DAYS, clamped to 1-90; 7 when unset or not a number
+function invitationExpiryDays(): number {
+  const days = parseInt(process.env.INVITATION_EXPIRY_DAYS ?? '', 10);
+  return Number.isNaN(days) ? 7 : Math.max(1, Math.min(90, days));
+}
+
 async function sendInvitationEmailWithTracking(
   invitation: Invitation,
   invitedById: string,
   req: Request
 ): Promise<boolean> {
   try {
-    // Validate and clamp expiry days between 1 and 90 days
-    const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+    const expiryDays = invitationExpiryDays();
     const inviter = await storage.getUser(invitedById);
     const organization = await storage.getOrganization(invitation.organizationId);
 
@@ -298,6 +303,7 @@ export function registerInvitationRoutes(app: Express) {
         // Fetch invitations for this organization to avoid N+1 query
         const existingInvitations = await storage.getInvitationsByOrganization(organizationId);
 
+        const expiryDays = invitationExpiryDays();
         for (const athleteEmail of athleteEmails) {
           try {
             // Check for existing pending invitations to prevent duplicates
@@ -326,7 +332,7 @@ export function registerInvitationRoutes(app: Express) {
               playerId: athlete.id,
               birthDate: recordBirthDate,
               parentEmail: recordParentEmail,
-              expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // Expires in 7 days
+              expiresAt: new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000)
             });
             invitations.push(invitation);
           } catch (error) {
@@ -434,8 +440,7 @@ export function registerInvitationRoutes(app: Express) {
         return res.status(400).json({ message: coppaError });
       }
 
-      // Validate and clamp expiry days between 1 and 90 days
-      const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+      const expiryDays = invitationExpiryDays();
       const invitation = await storage.createInvitation({
         email,
         firstName: firstName || null,
@@ -565,8 +570,7 @@ export function registerInvitationRoutes(app: Express) {
       const newRawToken = crypto.randomUUID();
 
       // Extend expiration regardless of current state (atomic update)
-      // Validate and clamp expiry days between 1 and 90 days
-      const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+      const expiryDays = invitationExpiryDays();
       const newExpiration = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000);
       await storage.updateInvitation(invitationId, {
         token: hashToken(newRawToken),
@@ -840,6 +844,10 @@ export function registerInvitationRoutes(app: Express) {
       const invitation = await storage.getInvitation(token);
 
       if (!invitation) {
+        // getInvitation hides cancelled ones; answer for them like the accept path does
+        if ((await storage.getInvitationByToken(token))?.status === 'cancelled') {
+          return res.status(400).json({ message: "This invitation has been cancelled" });
+        }
         return res.status(404).json({ message: "Invitation not found" });
       }
 
@@ -896,15 +904,11 @@ export function registerInvitationRoutes(app: Express) {
       const currentUser = req.session.user;
       const userIsSiteAdmin = isSiteAdmin(currentUser);
 
-      // Check if user has permission (Site Admin, Org Admin, or Coach)
+      // Same rule as resend and cancel: coaches manage athlete invitations only
       const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === invitation.organizationId);
-      const isOrgAdmin = userOrgRole?.role === "org_admin";
-      const isCoach = userOrgRole?.role === "coach";
-
-      // Allow Site Admins, Org Admins, and Coaches to delete invitations
-      if (!userIsSiteAdmin && !isOrgAdmin && !isCoach) {
-        return res.status(403).json({ message: "Insufficient permissions - only site admins, organization admins, and coaches can delete invitations" });
+      const role = userOrgs.find(org => org.organizationId === invitation.organizationId)?.role;
+      if (!canManageInvitation(role, userIsSiteAdmin, invitation.role)) {
+        return res.status(403).json({ message: "Insufficient permissions to delete this invitation" });
       }
 
       // Delete the invitation only - do not remove user from organization
@@ -912,12 +916,7 @@ export function registerInvitationRoutes(app: Express) {
       res.json({ success: true });
     } catch (error) {
       console.error("Error deleting invitation:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to delete invitation";
-      res.status(500).json({
-        error: "Failed to delete invitation",
-        message: errorMessage,
-        details: error instanceof Error ? error.stack : String(error)
-      });
+      res.status(500).json({ message: "Failed to delete invitation" });
     }
   });
 

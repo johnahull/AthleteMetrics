@@ -241,7 +241,7 @@ describe('POST /api/reports/:id/generate-insights uses the overrides', () => {
     await db.insert(userOrganizations).values({ userId: athlete.id, organizationId: orgId, role: 'athlete' } as any);
     await db.insert(measurements).values({
       userId: athlete.id, submittedBy: adminId, organizationId: orgId, date: new Date().toISOString().split('T')[0],
-      age: 30, metric: 'FLY10_TIME', value: '1.500', units: 's',
+      age: 30, metric: 'FLY10_TIME', value: '1.500', units: 's', isVerified: true,
     } as any);
     const [r] = await db.insert(reports).values({
       name: `${PREFIX}report_${uid()}`, organizationId: orgId, createdBy: adminId, reportType: 'individual',

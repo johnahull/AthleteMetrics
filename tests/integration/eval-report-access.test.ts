@@ -128,7 +128,7 @@ describe('eval report access hardening', () => {
     app.use((req: any, _res, next) => {
       const user = Object.values(u).find((x: any) => x.id === req.get('x-test-user')) as any;
       // The session role is deliberately 'coach' for everyone: authorization must not trust it
-      // primaryOrganizationId is what requireRole('coach') resolves the org from; coachBathleteA's is B, not the report's org A
+      // coachBathleteA's primary organization is B, not the report's org A
       const primary: Record<string, string> = { coachB: orgB, coachBathleteA: orgB };
       const tag = Object.keys(u).find((k) => u[k] === user);
       req.session = { user: user ? { id: user.id, username: user.username, role: 'coach', isSiteAdmin: !!user.isSiteAdmin, primaryOrganizationId: primary[tag!] ?? orgA } : undefined };
@@ -204,25 +204,20 @@ describe('eval report access hardening', () => {
       ['DELETE report', 'delete', (id) => `/api/reports/${id}`],
     ];
 
-    const ROLE_GATED = ['POST share', 'POST share-bulk', 'GET shares'];
     for (const [label, method, path, body] of cases) {
       it(`${label}: 404 with the not-found body for outsiders, identical to an unknown id`, async () => {
         for (const key of outsiders) {
           const req = as(key, method, path(rid.adult));
           const res = await (body === undefined ? req : req.send(body()));
-          // requireRole('coach') stops athlete-primary accounts with a 403 before any lookup, so ids cannot be probed
-          const gatedByRole = ROLE_GATED.includes(label) && ['athleteRole', 'adult', 'kid'].includes(key);
-          expect(res.status, `${label} ${key}`).toBe(gatedByRole ? 403 : 404);
-          if (!gatedByRole) expect(res.body, `${label} ${key}`).toEqual(NOT_FOUND);
+          expect(res.status, `${label} ${key}`).toBe(404);
+          expect(res.body, `${label} ${key}`).toEqual(NOT_FOUND);
         }
         // an unknown id gets the same status and body as a real eval the caller may not see
-        if (!ROLE_GATED.includes(label)) {
-          const unknown = '00000000-0000-4000-8000-000000000000';
-          const req = as('coachBathleteA', method, path(unknown));
-          const res = await (body === undefined ? req : req.send(body()));
-          expect(res.status).toBe(404);
-          expect(res.body).toEqual(NOT_FOUND);
-        }
+        const unknown = '00000000-0000-4000-8000-000000000000';
+        const req = as('coachBathleteA', method, path(unknown));
+        const res = await (body === undefined ? req : req.send(body()));
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual(NOT_FOUND);
         // the report is untouched
         const [row] = await db.select().from(reports).where(eq(reports.id, rid.adult));
         expect(row).toBeTruthy();

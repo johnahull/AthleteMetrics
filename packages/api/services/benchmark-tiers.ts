@@ -1,5 +1,12 @@
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { cutoffTiersToBands, deriveTierGroupName } from '@shared/benchmark-utils';
+import {
+  benchmarkApplies,
+  cutoffTiersToBands,
+  deriveTierGroupName,
+  mayAliasFootballFor,
+  meetsTarget,
+  positionRank,
+} from '@shared/benchmark-utils';
 
 /**
  * Shape of a raw benchmark/tier row as stored in the database and passed to
@@ -46,56 +53,12 @@ export function filterTierRowsForAthlete<
   },
 >(rows: T[], athlete: { gender: string | null; age: number | null; positions?: string[] | null; sports?: string[] | null }): T[] {
   const mayAliasFootball = mayAliasFootballFor(athlete.sports);
-  const sex = athlete.gender?.toLowerCase() ?? null;
   const ranked = rows
-    .filter((r) => {
-      if (r.gender != null && r.gender.toLowerCase() !== sex) return false;
-      if (athlete.age != null) {
-        if (r.ageMin != null && athlete.age < r.ageMin) return false;
-        if (r.ageMax != null && athlete.age > r.ageMax) return false;
-      }
-      return true;
-    })
-    .map((r) => ({ r, rank: r.position == null ? null : positionRank(r.position, r.sport, athlete.positions, mayAliasFootball) }))
-    .filter((x) => x.rank !== -1);
+    .filter((r) => benchmarkApplies(r, athlete))
+    .map((r) => ({ r, rank: r.position == null ? null : positionRank(r.position, r.sport, athlete.positions, mayAliasFootball) }));
   // No position-specific rows: Math.min() of nothing is Infinity, which no rank equals, so only generic (null) rows stay
   const best = Math.min(...ranked.map((x) => x.rank).filter((k): k is number => k !== null));
   return ranked.filter((x) => x.rank === null || x.rank === best).map((x) => x.r);
-}
-
-/**
- * Football synonyms (C -> OL) apply only to athletes who play football. No sports on file counts as unknown,
- * not "no", so football players who never filled in sports keep their aliases.
- */
-export function mayAliasFootballFor(sports?: string[] | null): boolean {
-  return !sports?.length || sports.some((s) => s.trim().toUpperCase() === 'FOOTBALL');
-}
-
-/** Football position synonyms -> the position codes the seeded football tier groups use. */
-const FOOTBALL_POSITION_ALIASES: Record<string, string> = {
-  CB: 'DB', S: 'DB', FS: 'DB', SS: 'DB',
-  OT: 'OL', OG: 'OL', C: 'OL',
-  DT: 'DL', NT: 'DL',
-  ILB: 'LB', OLB: 'LB', MLB: 'LB',
-};
-
-/**
- * Index in the athlete's position list of the first position matching `rowPosition` (trimmed, case-insensitive),
- * or -1. On FOOTBALL rows a football synonym also matches (CB -> DB); the alias is not applied to other sports
- * (a basketball C is not an offensive lineman).
- */
-export function positionRank(
-  rowPosition: string,
-  rowSport: string | null | undefined,
-  athletePositions?: string[] | null,
-  mayAliasFootball = true,
-): number {
-  const want = rowPosition.trim().toUpperCase();
-  const football = mayAliasFootball && rowSport?.trim().toUpperCase() === 'FOOTBALL';
-  return (athletePositions ?? []).findIndex((p) => {
-    const have = p.trim().toUpperCase();
-    return have === want || (football && FOOTBALL_POSITION_ALIASES[have] === want);
-  });
 }
 
 /** Group sourced tier rows by `${_source}:${tierGroupId}`, pick ONE group
@@ -152,15 +115,8 @@ export function evaluateTierBenchmark(
     } else if (tier.benchmarkValue != null) {
       // Single-value tier with comparison operator
       const bv = parseFloat(String(tier.benchmarkValue));
-      if (tier.comparisonOperator === 'lte' && athleteValue <= bv) {
-        matchedTier = tier;
-        break;
-      }
-      if (tier.comparisonOperator === 'gte' && athleteValue >= bv) {
-        matchedTier = tier;
-        break;
-      }
-      if (tier.comparisonOperator === 'eq' && Math.abs(athleteValue - bv) < 0.01) {
+      const op = tier.comparisonOperator;
+      if ((op === 'lte' || op === 'gte' || op === 'eq') && meetsTarget(athleteValue, bv, op)) {
         matchedTier = tier;
         break;
       }

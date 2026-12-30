@@ -119,3 +119,10 @@ export async function hasOrganizationAccess(
     : await storage.getUserOrganizations(user.id);
   return userOrgs.some(org => org.organizationId === organizationId);
 }
+
+/** True if the actor is an org admin of an organization the member belongs to */
+export async function isOrgAdminOfMember(actorId: string, memberId: string): Promise<boolean> {
+  const actorOrgs = await storage.getUserOrganizations(actorId);
+  const memberOrgs = await storage.getUserOrganizations(memberId);
+  return actorOrgs.some(ao => ao.role === 'org_admin' && memberOrgs.some(mo => mo.organizationId === ao.organizationId));
+}

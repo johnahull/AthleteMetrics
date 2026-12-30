@@ -10,6 +10,7 @@ import { storage } from '../storage';
 import { requireAuth } from '../middleware';
 import { isSiteAdmin } from '../utils/auth-helpers';
 import { hasOrganizationAccess } from '../helpers/org-access';
+import { hasOrgRole } from "../permissions/index";
 import { getAuthorizationError } from '../helpers/auth-errors';
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from '../constants/rate-limits';
 import { db } from '../db';
@@ -218,7 +219,7 @@ export function registerBenchmarkAnalyticsRoutes(app: Express) {
         }
 
         // SECURITY: Validate user has access to requested organization via database membership
-        const hasAccess = await hasOrganizationAccess(user, organizationId);
+        const hasAccess = await hasOrgRole(user, organizationId, 'coach');
         if (!hasAccess) {
           return res.status(403).json({
             message: getAuthorizationError('Organization access denied: user does not belong to requested organization')
@@ -448,7 +449,7 @@ export function registerBenchmarkAnalyticsRoutes(app: Express) {
         }
 
         // SECURITY: Validate user has access to requested organization via database membership
-        const hasAccess = await hasOrganizationAccess(user, organizationId);
+        const hasAccess = await hasOrgRole(user, organizationId, 'coach');
         if (!hasAccess) {
           return res.status(403).json({
             message: getAuthorizationError('Organization access denied: user does not belong to requested organization')
@@ -594,7 +595,7 @@ export function registerBenchmarkAnalyticsRoutes(app: Express) {
         }
 
         // SECURITY: Validate user has access to requested organization via database membership
-        const hasAccess = await hasOrganizationAccess(user, organizationId);
+        const hasAccess = await hasOrgRole(user, organizationId, 'coach');
         if (!hasAccess) {
           return res.status(403).json({
             message: getAuthorizationError('Organization access denied: user does not belong to requested organization')

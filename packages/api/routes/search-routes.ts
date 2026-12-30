@@ -96,7 +96,7 @@ export function registerSearchRoutes(app: Express) {
       // Perform global search
       const results = await globalSearchService.globalSearch(
         q,
-        user.id,
+        user,
         organizationId,
         {
           limit,

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AI_MODELS as SERVICE_MODELS } from '../ai-insights-service';
-import { AI_MODELS as VALIDATION_MODELS, siteSettings, updateSiteSettingsSchema } from '@shared/schema-original';
-import { siteSettings as modularSiteSettings } from '@shared/schema/tables/settings';
+import { siteSettings, updateSiteSettingsSchema } from '@shared/schema';
 import { AI_MODELS as CONSTANT_MODELS } from '@shared/schema/constants';
 import { DEFAULT_AI_MODEL_KEY, SELECTABLE_AI_MODEL_KEYS } from '@shared/ai-models';
 
@@ -14,7 +13,7 @@ describe('AI model keys', () => {
   const serviceKeys = Object.keys(SERVICE_MODELS).sort();
 
   it('settings validation enum matches the service config', () => {
-    expect([...VALIDATION_MODELS].sort()).toEqual(serviceKeys);
+    expect([...updateSiteSettingsSchema.shape.aiModel.unwrap().options].sort()).toEqual(serviceKeys);
   });
 
   it('shared AIModel constant matches the service config', () => {
@@ -36,11 +35,8 @@ describe('AI model keys', () => {
     expect(updateSiteSettingsSchema.safeParse({ aiModel }).success).toBe(true);
   });
 
-  it.each([
-    ['schema-original', siteSettings],
-    ['schema/tables/settings', modularSiteSettings],
-  ])('site_settings.ai_model defaults to the registry default (%s)', (_name, table) => {
-    expect(table.aiModel.default).toBe(DEFAULT_AI_MODEL_KEY);
+  it('site_settings.ai_model defaults to the registry default', () => {
+    expect(siteSettings.aiModel.default).toBe(DEFAULT_AI_MODEL_KEY);
     expect(serviceKeys).toContain(DEFAULT_AI_MODEL_KEY);
   });
 });

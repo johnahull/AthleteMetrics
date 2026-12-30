@@ -184,6 +184,7 @@ async function addMeasurement(userId: string, orgId: string, submittedBy: string
     metric: 'FLY10_TIME',
     value: '1.500',
     units: 's',
+    isVerified: true, // reports read verified results only
   });
 }
 

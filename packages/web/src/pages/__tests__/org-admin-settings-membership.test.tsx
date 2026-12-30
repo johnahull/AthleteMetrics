@@ -100,8 +100,7 @@ vi.mock('@/lib/queryClient', () => ({
   },
 }));
 
-// TODO: These tests need to be fixed - they have issues with mock setup and component rendering
-describe.skip('Organization Admin Settings - Membership Settings', () => {
+describe('Organization Admin Settings - Membership Settings', () => {
   let queryClient: QueryClient;
 
   const renderWithQueryClient = (component: React.ReactElement, orgOverrides = {}) => {
@@ -150,6 +149,7 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
     currentMockOrganization = createMockOrganization();
 
     // Set default mock API response
+    mockApiRequest.mockReset(); // drop unconsumed once-values
     mockApiRequest.mockResolvedValue({
       ok: true,
       json: () => Promise.resolve({ success: true }),
@@ -213,7 +213,7 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
       renderWithQueryClient(<OrgAdminSettings />);
 
       await waitFor(() => {
-        expect(screen.getByText('Regenerate')).toBeInTheDocument();
+        expect(screen.getByTitle('Generate random code')).toBeInTheDocument();
       });
     });
   });
@@ -246,16 +246,17 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
       renderWithQueryClient(<OrgAdminSettings />);
 
       await waitFor(() => {
-        expect(screen.getByText('Regenerate')).toBeInTheDocument();
+        expect(screen.getByTitle('Generate random code')).toBeInTheDocument();
       });
 
-      const regenerateButton = screen.getByText('Regenerate');
+      const regenerateButton = screen.getByTitle('Generate random code');
       fireEvent.click(regenerateButton);
 
       await waitFor(() => {
         expect(mockApiRequest).toHaveBeenCalledWith(
           'POST',
-          '/api/organizations/org-123/regenerate-join-code'
+          '/api/organizations/org-123/regenerate-join-code',
+          undefined
         );
       });
     });
@@ -269,16 +270,16 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
       renderWithQueryClient(<OrgAdminSettings />);
 
       await waitFor(() => {
-        expect(screen.getByText('Regenerate')).toBeInTheDocument();
+        expect(screen.getByTitle('Generate random code')).toBeInTheDocument();
       });
 
-      const regenerateButton = screen.getByText('Regenerate');
+      const regenerateButton = screen.getByTitle('Generate random code');
       fireEvent.click(regenerateButton);
 
       await waitFor(() => {
         expect(mockToast).toHaveBeenCalledWith(
           expect.objectContaining({
-            title: 'Join code regenerated',
+            title: 'Join code updated',
             description: expect.stringContaining('old join code')
           })
         );
@@ -535,7 +536,7 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
     };
 
     it('should show error toast when membership settings update fails', async () => {
-      mockApiRequest.mockRejectedValueOnce(new Error('Network error'));
+      mockApiRequest.mockRejectedValue(new Error('Network error'));
 
       renderWithQueryClient(<OrgAdminSettings />);
 
@@ -553,21 +554,21 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
     });
 
     it('should show error toast when regenerate fails', async () => {
-      mockApiRequest.mockRejectedValueOnce(new Error('Failed to regenerate'));
+      mockApiRequest.mockRejectedValue(new Error('Failed to regenerate'));
 
       renderWithQueryClient(<OrgAdminSettings />);
 
       await waitFor(() => {
-        expect(screen.getByText('Regenerate')).toBeInTheDocument();
+        expect(screen.getByTitle('Generate random code')).toBeInTheDocument();
       });
 
-      const regenerateButton = screen.getByText('Regenerate');
+      const regenerateButton = screen.getByTitle('Generate random code');
       fireEvent.click(regenerateButton);
 
       await waitFor(() => {
         expect(mockToast).toHaveBeenCalledWith(
           expect.objectContaining({
-            title: 'Error regenerating code',
+            title: 'Error updating join code',
             variant: 'destructive'
           })
         );
@@ -587,8 +588,7 @@ describe.skip('Organization Admin Settings - Membership Settings', () => {
   });
 });
 
-// TODO: These tests need to be fixed - they have issues with mock setup and component rendering
-describe.skip('Organization Admin Settings - Membership Settings (Site Admin)', () => {
+describe('Organization Admin Settings - Membership Settings (Site Admin)', () => {
   let queryClient: QueryClient;
   // Store original mock for restoration
   const originalMockUser = { ...mockUser };

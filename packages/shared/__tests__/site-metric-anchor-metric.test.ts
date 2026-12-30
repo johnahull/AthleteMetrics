@@ -4,7 +4,7 @@
  * schema without it would silently drop the anchor when an admin edits the metric.
  */
 import { describe, it, expect } from "vitest";
-import { insertSiteMetricSchema, updateSiteMetricSchema } from "../schema-original";
+import { insertSiteMetricSchema, updateSiteMetricSchema } from "../schema";
 
 const config = { dateMatchStrategy: "closest", maxDateDifference: 45, missingSourceBehavior: "skip", anchorMetric: "FLY10_TIME" } as const;
 
