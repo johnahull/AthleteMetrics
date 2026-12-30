@@ -1,16 +1,9 @@
+import type { EligibleSession } from "@shared/sprint-fv-types";
+import type { SprintFvAnalysisJson } from "@shared/schema/tables/sprint-fv-profiles";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { STALE_TIME } from "@/lib/queryClient";
 
-export interface EligibleSession {
-  date: string;
-  eventId: string | null;
-  eventName: string | null;
-  availableSplits: string[];
-  hasWeight: boolean;
-  profileExists: boolean;
-  measurementIds: string[];
-  duplicateSplits: number;
-}
+export type { EligibleSession };
 
 export interface SprintFvProfile {
   id: string;
@@ -41,56 +34,7 @@ export interface SprintFvProfile {
     predictedTime: number;
     residual: number;
   }> | null;
-  analysisJson: {
-    parameterWarnings?: string[];
-    classification: {
-      classification: 'force-deficit' | 'velocity-deficit' | 'well-balanced';
-      imbalancePercent: number;
-      dominantQuality: 'force' | 'velocity' | 'balanced';
-      trainingRecommendations: string[];
-      explanation: string;
-    };
-    optimalGap: {
-      optimalF0: number;
-      optimalV0: number;
-      optimalSlope: number;
-      f0Gap: number;
-      v0Gap: number;
-      f0GapPercent: number;
-      v0GapPercent: number;
-      estimatedTimeImprovement: number;
-      sprintDistanceM: number;
-      recommendation: string;
-    };
-    accelerationProfile: {
-      tau: number;
-      timeTo90Pct: number;
-      timeTo95Pct: number;
-      accelerationPhaseM: number;
-      tauRating: 'explosive' | 'fast' | 'average' | 'slow';
-      trainingInsights: string[];
-    };
-    powerProfile: {
-      pmaxRel: number;
-      velocityAtPmax: number;
-      rfPeak: number;
-      rfPeakRating: 'excellent' | 'good' | 'average' | 'poor';
-      drf: number;
-      drfRating: 'excellent' | 'good' | 'average' | 'poor';
-      trainingInsights: string[];
-    };
-    deltas?: {
-      f0Delta: { absolute: number; percent: number; direction: string };
-      v0Delta: { absolute: number; percent: number; direction: string };
-      pmaxDelta: { absolute: number; percent: number; direction: string };
-      slopeDelta: { absolute: number; percent: number; direction: string };
-      rfPeakDelta: { absolute: number; percent: number; direction: string };
-      drfDelta: { absolute: number; percent: number; direction: string };
-      overallTrend: string;
-      alerts: string[];
-      daysBetweenSessions: number;
-    };
-  } | null;
+  analysisJson: SprintFvAnalysisJson | null;
   notes: string | null;
   createdAt: string;
 }

@@ -18,6 +18,7 @@ import { generateRegistrationToken } from "../services/registration-token-store"
 import { users } from "@shared/schema/tables/core";
 import { eq, and, inArray } from "drizzle-orm";
 import { isUnder13, wasUnder13At, COPPA_ACTIONS } from "@shared/coppa-utils";
+import { EMAIL_SHAPE_REGEX } from "@shared/email-validation";
 
 // Small delay between consent emails to avoid rate-limit bursts
 const RETROACTIVE_EMAIL_DELAY_MS = 100;
@@ -78,8 +79,7 @@ export function registerCoppaRoutes(app: Express) {
 
       const parentEmail = rawParentEmail.toLowerCase().trim();
 
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 
@@ -481,8 +481,7 @@ export function registerCoppaRoutes(app: Express) {
 
       const parentEmail = rawParentEmail.toLowerCase().trim();
 
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 
@@ -567,8 +566,7 @@ export function registerCoppaRoutes(app: Express) {
       }
 
       // Basic email format validation
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 

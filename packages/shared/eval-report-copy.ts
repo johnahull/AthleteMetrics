@@ -30,6 +30,9 @@ export function balanceText(balance: { status: string; label: string; lsiPercent
     : balance.label;
 }
 
+/** Result-note chip wording on eval reports (screen and PDF). The chip states a position, it is not a grade. */
+export const EVAL_BAND_LABEL = { ahead: "Ahead", near: "Near average", behind: "Behind" } as const;
+
 /** A metric value with its unit. Seconds always show two decimals so 1.90 and 1.85 line up; other units are trimmed to at most two. */
 export function formatValue(value: number, unit: string, displayFormat?: DisplayFormat): string {
   if (displayFormat === "duration") return formatDuration(value, 1);

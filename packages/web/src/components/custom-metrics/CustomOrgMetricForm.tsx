@@ -1,3 +1,4 @@
+import { CUSTOM_METRIC_CATEGORIES } from "@shared/custom-metric-categories";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -91,19 +92,6 @@ const formSchema = z.object({
 );
 
 type FormData = z.infer<typeof formSchema>;
-
-const METRIC_CATEGORIES = [
-  { value: "speed", label: "Speed" },
-  { value: "power", label: "Power" },
-  { value: "agility", label: "Agility" },
-  { value: "endurance", label: "Endurance" },
-  { value: "strength", label: "Strength" },
-  { value: "flexibility", label: "Flexibility" },
-  { value: "body_composition", label: "Body Composition" },
-  { value: "sport_specific", label: "Sport Specific" },
-  { value: "recovery", label: "Recovery" },
-  { value: "custom", label: "Custom" },
-];
 
 // Validates hex color format to prevent XSS via style injection
 function isValidHexColor(color: string): boolean {
@@ -346,7 +334,7 @@ export function CustomOrgMetricForm({
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="none">No Category</SelectItem>
-                            {METRIC_CATEGORIES.map((cat) => (
+                            {CUSTOM_METRIC_CATEGORIES.map((cat) => (
                               <SelectItem key={cat.value} value={cat.value}>
                                 {cat.label}
                               </SelectItem>
