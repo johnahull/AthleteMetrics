@@ -11,8 +11,14 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
 import type { Organization, Team, User } from '@shared/schema';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 
-describe.skip('Athlete Bulk Operations Integration Tests', () => {
+// Runs after the suite's own cleanup, which cannot delete users that still have memberships
+afterAll(async () => {
+  await purgeTestRows({ usernameLike: ['bulk-ops-%', 'other-org-coach-%'], orgNameLike: ['Test Bulk Ops Org %', 'Other Bulk Ops Org %'] });
+});
+
+describe('Athlete Bulk Operations Integration Tests', () => {
   let testOrg: Organization;
   let otherOrg: Organization;
   let testTeam: Team;

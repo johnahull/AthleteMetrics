@@ -4,6 +4,7 @@
  * Pure functions — no DB, no browser APIs.
  */
 
+import { calculateAge } from './coppa-utils';
 import { formatMeasurement, type MeasurementFormat } from './duration-format';
 
 /**
@@ -166,4 +167,96 @@ const BENCHMARK_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
  */
 export function isValidBenchmarkId(value: string): boolean {
   return BENCHMARK_ID_PATTERN.test(value);
+}
+
+/** Whole-year age, or null when the birth date is missing, malformed or in the future (calculateAge throws). */
+export function benchmarkAgeOn(birthDate: string | null | undefined): number | null {
+  if (!birthDate) return null;
+  try {
+    return calculateAge(birthDate);
+  } catch {
+    return null;
+  }
+}
+
+/** An `eq` target is met when the value is less than this far from it. */
+export const EQ_TOLERANCE = 0.01;
+
+/** The one "is the target met" rule for single-value benchmarks. */
+export function meetsTarget(value: number, target: number, operator: 'lte' | 'gte' | 'eq'): boolean {
+  switch (operator) {
+    case 'lte':
+      return value <= target;
+    case 'gte':
+      return value >= target;
+    case 'eq':
+      // rounded so that float noise cannot put a difference of exactly 0.01 inside the tolerance
+      return Math.round(Math.abs(value - target) * 1e6) / 1e6 < EQ_TOLERANCE;
+    default:
+      throw new Error(`Invalid comparison operator: ${operator}`);
+  }
+}
+
+/**
+ * The one "does this benchmark apply to this athlete" test. A null gender / age bound / position applies to
+ * everyone. Bounds are inclusive and 0 is a real bound. An unknown athlete age skips the age check; an unknown
+ * athlete sex or position drops sex- or position-specific benchmarks. A position matches any of the athlete's.
+ */
+export function benchmarkApplies(
+  benchmark: {
+    gender?: string | null;
+    ageMin?: number | null;
+    ageMax?: number | null;
+    position?: string | null;
+    sport?: string | null;
+  },
+  athlete: { gender: string | null; age: number | null; positions?: string[] | null; sports?: string[] | null },
+  // Team counts: an athlete of unknown age is not counted against an age-bounded benchmark
+  { requireAge = false }: { requireAge?: boolean } = {},
+): boolean {
+  if (benchmark.gender != null && benchmark.gender.toLowerCase() !== athlete.gender?.toLowerCase()) return false;
+  if (requireAge && athlete.age == null && (benchmark.ageMin != null || benchmark.ageMax != null)) return false;
+  if (athlete.age != null) {
+    if (benchmark.ageMin != null && athlete.age < benchmark.ageMin) return false;
+    if (benchmark.ageMax != null && athlete.age > benchmark.ageMax) return false;
+  }
+  return (
+    benchmark.position == null ||
+    positionRank(benchmark.position, benchmark.sport, athlete.positions, mayAliasFootballFor(athlete.sports)) !== -1
+  );
+}
+
+/**
+ * Football synonyms (C -> OL) apply only to athletes who play football. No sports on file counts as unknown,
+ * not "no", so football players who never filled in sports keep their aliases.
+ */
+export function mayAliasFootballFor(sports?: string[] | null): boolean {
+  return !sports?.length || sports.some((s) => s.trim().toUpperCase() === 'FOOTBALL');
+}
+
+/** Football position synonyms -> the position codes the seeded football tier groups use. */
+const FOOTBALL_POSITION_ALIASES: Record<string, string> = {
+  CB: 'DB', S: 'DB', FS: 'DB', SS: 'DB',
+  OT: 'OL', OG: 'OL', C: 'OL',
+  DT: 'DL', NT: 'DL',
+  ILB: 'LB', OLB: 'LB', MLB: 'LB',
+};
+
+/**
+ * Index in the athlete's position list of the first position matching `rowPosition` (trimmed, case-insensitive),
+ * or -1. On FOOTBALL rows a football synonym also matches (CB -> DB); the alias is not applied to other sports
+ * (a basketball C is not an offensive lineman).
+ */
+export function positionRank(
+  rowPosition: string,
+  rowSport: string | null | undefined,
+  athletePositions?: string[] | null,
+  mayAliasFootball = true,
+): number {
+  const want = rowPosition.trim().toUpperCase();
+  const football = mayAliasFootball && rowSport?.trim().toUpperCase() === 'FOOTBALL';
+  return (athletePositions ?? []).findIndex((p) => {
+    const have = p.trim().toUpperCase();
+    return have === want || (football && FOOTBALL_POSITION_ALIASES[have] === want);
+  });
 }

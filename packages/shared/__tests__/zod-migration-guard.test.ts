@@ -13,7 +13,7 @@ import {
   insertTeamSchema,
   insertUserSchema,
   updateEventSchema,
-} from '../schema-original';
+} from '../schema';
 
 /** Names of the fields a schema requires (an absent value does not parse). */
 function requiredKeys(schema: { shape: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }) {

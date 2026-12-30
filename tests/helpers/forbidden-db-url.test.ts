@@ -4,6 +4,8 @@ import { findForbiddenPattern } from './forbidden-db-url';
 describe('findForbiddenPattern', () => {
   it.each([
     'postgresql://u:p@db.railway.app:5432/x',
+    'postgresql://u:p@x.proxy.rlwy.net:12345/railway',
+    'postgresql://u:p@postgres.railway.internal:5432/railway',
     'postgresql://u:p@ep-x.neon.tech/x',
     'postgresql://u:p@db.supabase.co/x',
     'postgresql://u:p@x.amazonaws.com/x',

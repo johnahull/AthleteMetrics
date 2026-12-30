@@ -7,7 +7,7 @@
  * server-side; computeMqiTotal / computeTransitionTotal only drive the live preview.
  */
 import { z } from "zod";
-import { mediaUrlSchema } from "./schema-original";
+import { mediaUrlSchema } from "./schema/validation";
 
 export const MQI_NOTES_MAX = 1000;
 

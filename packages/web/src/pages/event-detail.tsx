@@ -68,7 +68,7 @@ import {
 } from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import type { EventRegistration, EventInvitation } from "@shared/schema";
-import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture } from "@/utils/date-utils";
+import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture, formatEventDateRange } from "@/utils/date-utils";
 
 type TabValue = "overview" | "registrations" | "checkin" | "metrics" | "results" | "reports" | "settings";
 
@@ -313,10 +313,7 @@ export default function EventDetail() {
     const startDate = toCalendarDate(event.startDate)!;
     const endDate = toCalendarDate(event.endDate);
 
-    if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
-      return format(startDate, "EEEE, MMMM d, yyyy");
-    }
-    return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
+    return formatEventDateRange(startDate, endDate);
   };
 
   // Time status

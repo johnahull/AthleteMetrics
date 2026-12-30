@@ -18,19 +18,18 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import crypto from 'crypto';
-import bcrypt from 'bcrypt';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
-import { users, organizations } from '@shared/schema/tables/core';
+import { organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { athleteNotes, events, coppaAuditLog, dataDeletionRequests } from '@shared/schema';
-import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { buildAthleteLlmExport } from '../../packages/api/services/llm-export-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { testFixtures } from '../helpers/fixtures';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 vi.mock('../../packages/api/services/email-service', () => ({
@@ -53,37 +52,19 @@ vi.mock('../../packages/api/services/email-service', () => ({
 import { registerRoutes } from '../../packages/api/routes';
 
 const PREFIX = 'ant_';
-const PASSWORD = 'CoachPassword1!';
 const SECRET = 'SECRET-ATHLETE-NOTE-BODY';
 const uid = () => crypto.randomBytes(4).toString('hex');
-const ts = Date.now();
 
 let app: Express;
-const orgIds: string[] = [];
-const userIds: string[] = [];
+const fx = testFixtures(PREFIX, () => app);
+const { orgIds, userIds, join } = fx;
 const eventIds: string[] = [];
 let orgA: string;
 let orgB: string;
 const u: Record<string, any> = {};
-const cookies: Record<string, string> = {};
 
-const mkUser = async (tag: string, extra: Record<string, unknown> = {}) => {
-  const id = uid();
-  const [row] = await db.insert(users).values({
-    birthDate: '1990-01-01', username: `${PREFIX}${tag}_${id}`, firstName: 'Test', lastName: tag, fullName: `Test ${tag}`,
-    emails: [`${PREFIX}${tag}_${id}@example.com`], password: await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS),
-    isEmailVerified: true, isSiteAdmin: false, ...extra,
-  } as any).returning();
-  userIds.push(row.id);
-  return row;
-};
-const mkOrg = async (label: string) => {
-  const [row] = await db.insert(organizations).values({ name: `${PREFIX}${label}_${ts}_${uid()}`, isActive: true } as any).returning({ id: organizations.id });
-  orgIds.push(row.id);
-  return row.id;
-};
-const join = (userId: string, organizationId: string, role: string) =>
-  db.insert(userOrganizations).values({ userId, organizationId, role } as any);
+const mkUser = (tag: string, extra: Record<string, unknown> = {}) => fx.mkUser(tag, {}, extra);
+const mkOrg = fx.mkOrg;
 const mkEvent = async (organizationId: string | null) => {
   const [row] = await db.insert(events).values({
     name: `${PREFIX}event_${uid()}`, organizationId, startDate: new Date('2026-10-01T00:00:00Z'), createdBy: u.coach.id,
@@ -91,20 +72,10 @@ const mkEvent = async (organizationId: string | null) => {
   eventIds.push(row.id);
   return row.id;
 };
-const as = async (who: any) => {
-  if (!cookies[who.id]) {
-    const res = await request(app).post('/api/auth/login').send({ username: who.username, password: PASSWORD });
-    if (res.status !== 200) throw new Error(`login failed (${res.status})`);
-    cookies[who.id] = res.headers['set-cookie'][0] as string;
-  }
-  return cookies[who.id];
-};
-const get = async (who: any, athleteId: string) => request(app).get(`/api/athletes/${athleteId}/notes`).set('Cookie', await as(who));
-const post = async (who: any, athleteId: string, body: unknown) =>
-  request(app).post(`/api/athletes/${athleteId}/notes`).set('Cookie', await as(who)).send(body as any);
-const patch = async (who: any, id: string, body: unknown) =>
-  request(app).patch(`/api/athlete-notes/${id}`).set('Cookie', await as(who)).send(body as any);
-const del = async (who: any, id: string) => request(app).delete(`/api/athlete-notes/${id}`).set('Cookie', await as(who));
+const get = (who: any, athleteId: string) => fx.send(who, 'get', `/api/athletes/${athleteId}/notes`);
+const post = (who: any, athleteId: string, body: unknown) => fx.send(who, 'post', `/api/athletes/${athleteId}/notes`, body as any);
+const patch = (who: any, id: string, body: unknown) => fx.send(who, 'patch', `/api/athlete-notes/${id}`, body as any);
+const del = (who: any, id: string) => fx.send(who, 'delete', `/api/athlete-notes/${id}`);
 const stored = async (id: string) => (await db.select().from(athleteNotes).where(eq(athleteNotes.id, id)))[0];
 const mkNote = async (organizationId: string, athleteId: string, authorId: string | null, extra: Record<string, unknown> = {}) =>
   (await db.insert(athleteNotes).values({

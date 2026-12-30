@@ -20,6 +20,7 @@ import { mutations } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import DistributionChart from "@/components/charts/distribution-chart";
 import ScatterChart from "@/components/charts/scatter-chart";
+import { percentile } from "@shared/utils/statistics";
 import { StatisticsSummaryCard } from "@/components/analytics/StatisticsSummaryCard";
 import { formatValueWithUnit } from "@/lib/metrics";
 import { Gender, SoccerPosition, type Team, type Measurement } from "@shared/schema";
@@ -27,6 +28,7 @@ import { isLowerBetterType } from "@shared/analytics-types";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Edit measurement form schema
 const editMeasurementSchema = z.object({
@@ -164,7 +166,7 @@ export default function Analytics() {
   const updateMeasurementMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement updated successfully" });
       setShowEditDialog(false);
       setEditingMeasurement(null);
@@ -221,7 +223,7 @@ export default function Analytics() {
       return { success: true };
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement deleted successfully" });
       setDeleteConfirmId(null);
     },
@@ -299,18 +301,7 @@ export default function Analytics() {
     const isTimeBased = isLowerBetterType(metric, metricTypes[metric]);
     const sorted = [...data].sort((a, b) => a - b);
 
-    const getPercentile = (p: number) => {
-      let index: number;
-      if (isTimeBased) {
-        // For time-based metrics, reverse the percentile calculation
-        // 90th percentile = fastest times (best performance)
-        index = Math.ceil(((100 - p) / 100) * sorted.length) - 1;
-      } else {
-        // For other metrics like vertical jump, higher values are better
-        index = Math.ceil((p / 100) * sorted.length) - 1;
-      }
-      return sorted[Math.max(0, index)];
-    };
+    const getPercentile = (p: number) => percentile(sorted, isTimeBased ? 100 - p : p);
 
     return {
       p25: getPercentile(25),

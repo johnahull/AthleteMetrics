@@ -26,7 +26,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 import { registerRoutes } from '../../packages/api/routes';
 import { db } from '../../packages/api/db';
 import { users, organizations, userOrganizations, siteBenchmarks, customBenchmarks, organizationBenchmarks } from '@shared/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, like } from 'drizzle-orm';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import bcrypt from 'bcrypt';
 
@@ -97,6 +97,7 @@ const cleanupTestData = async () => {
 
   if (testOrgAdminId) {
     await db.delete(users).where(eq(users.id, testOrgAdminId));
+    await db.delete(siteBenchmarks).where(like(siteBenchmarks.name, `% ${RUN}`));
   }
 
   // Note: Do not delete the admin user created by initializeDefaultUser()
@@ -108,7 +109,9 @@ const getSessionCookie = (userType: 'siteAdmin' | 'orgAdmin' = 'siteAdmin'): str
   return userType === 'siteAdmin' ? siteAdminCookie : orgAdminCookie;
 };
 
-describe.skip('Benchmark Endpoints Integration Tests', () => {
+const RUN = Date.now();
+
+describe('Benchmark Endpoints Integration Tests', () => {
   beforeAll(async () => {
     // Validate DATABASE_URL is set
     if (!process.env.DATABASE_URL) {
@@ -179,7 +182,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
       it('should return site benchmarks for authenticated users', async () => {
         const cookie = getSessionCookie('siteAdmin');
 
-        const response = await request(app).get('/api/benchmarks').set('Cookie', cookie);
+        const response = await request(app).get('/api/benchmarks').set('Cookie', cookie).set('X-Organization-Id', testOrgId);
 
         expect(response.status).toBe(200);
         expect(Array.isArray(response.body)).toBe(true);
@@ -194,8 +197,8 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
       it('should filter inactive benchmarks for non-site-admins', async () => {
         const cookie = getSessionCookie('siteAdmin');
 
-        const responseWithInactive = await request(app).get('/api/benchmarks?includeInactive=true').set('Cookie', cookie);
-        const responseWithoutInactive = await request(app).get('/api/benchmarks?includeInactive=false').set('Cookie', cookie);
+        const responseWithInactive = await request(app).get('/api/benchmarks?includeInactive=true').set('Cookie', cookie).set('X-Organization-Id', testOrgId);
+        const responseWithoutInactive = await request(app).get('/api/benchmarks?includeInactive=false').set('Cookie', cookie).set('X-Organization-Id', testOrgId);
 
         expect(responseWithInactive.status).toBe(200);
         expect(responseWithoutInactive.status).toBe(200);
@@ -209,7 +212,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         // Create a test benchmark first
         const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'Test Benchmark',
+          name: `Test Benchmark ${RUN}`,
           description: 'Test description',
           benchmarkValue: 1.5,
           comparisonOperator: 'lte',
@@ -223,7 +226,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
 
         expect(response.status).toBe(200);
         expect(response.body.id).toBe(testSiteBenchmarkId);
-        expect(response.body.name).toBe('Test Benchmark');
+        expect(response.body.name).toBe(`Test Benchmark ${RUN}`);
       });
 
       it('should return 404 for non-existent benchmark', async () => {
@@ -245,7 +248,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
 
         const response = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'New Benchmark',
+          name: `New Benchmark ${RUN}`,
           description: 'New description',
           benchmarkValue: 1.6,
           comparisonOperator: 'lte',
@@ -253,7 +256,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         });
 
         expect(response.status).toBe(201);
-        expect(response.body.name).toBe('New Benchmark');
+        expect(response.body.name).toBe(`New Benchmark ${RUN}`);
         testSiteBenchmarkId = response.body.id;
       });
 
@@ -276,7 +279,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         // Create benchmark first
         const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'Update Test',
+          name: `Update Test ${RUN}`,
           description: 'Original description',
           benchmarkValue: 1.7,
           comparisonOperator: 'lte',
@@ -286,12 +289,12 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         testSiteBenchmarkId = createResponse.body.id;
 
         const updateResponse = await request(app).patch(`/api/benchmarks/${testSiteBenchmarkId}`).set('Cookie', cookie).send({
-          name: 'Updated Name',
+          name: `Updated Name ${RUN}`,
           description: 'Updated description',
         });
 
         expect(updateResponse.status).toBe(200);
-        expect(updateResponse.body.name).toBe('Updated Name');
+        expect(updateResponse.body.name).toBe(`Updated Name ${RUN}`);
         expect(updateResponse.body.description).toBe('Updated description');
       });
     });
@@ -303,7 +306,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         // Create benchmark first
         const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'Delete Test',
+          name: `Delete Test ${RUN}`,
           description: 'To be deleted',
           benchmarkValue: 1.8,
           comparisonOperator: 'lte',
@@ -351,7 +354,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
           .post(`/api/organizations/${testOrgId}/benchmarks/custom`).set('Cookie', cookie)
           .send({
             metricCode: 'FLY10_TIME',
-            name: 'Custom Benchmark',
+            name: `Custom Benchmark ${RUN}`,
             description: 'Custom description',
             benchmarkValue: 1.9,
             comparisonOperator: 'lte',
@@ -359,7 +362,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
           });
 
         expect(response.status).toBe(201);
-        expect(response.body.name).toBe('Custom Benchmark');
+        expect(response.body.name).toBe(`Custom Benchmark ${RUN}`);
         testCustomBenchmarkId = response.body.id;
       });
 
@@ -372,7 +375,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
           .send({
             organizationId: '00000000-0000-0000-0000-000000000000', // Should be ignored
             metricCode: 'FLY10_TIME',
-            name: 'Security Test Benchmark',
+            name: `Security Test Benchmark ${RUN}`,
             description: 'Testing authorization bypass prevention',
             benchmarkValue: 2.0,
             comparisonOperator: 'lte',
@@ -405,7 +408,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         // Create site benchmark first
         const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'Enable Test Benchmark',
+          name: `Enable Test Benchmark ${RUN}`,
           description: 'For enablement test',
           benchmarkValue: 2.1,
           comparisonOperator: 'lte',
@@ -431,7 +434,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         await db.insert(siteBenchmarks).values({
           id: slug,
           metricCode: 'FLY10_TIME',
-          name: 'Slug Enable Test Benchmark',
+          name: `Slug Enable Test Benchmark ${RUN}`,
           benchmarkValue: '2.100',
           comparisonOperator: 'lte',
         });
@@ -478,7 +481,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         for (let i = 0; i < 5; i++) {
           const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
             metricCode: 'FLY10_TIME',
-            name: `Concurrent Test Benchmark ${i}`,
+            name: `Concurrent Test Benchmark ${i} ${RUN}`,
             description: `For concurrent enablement test ${i}`,
             benchmarkValue: 1.0 + i * 0.1,
             comparisonOperator: 'lte',
@@ -517,7 +520,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         // Create and enable benchmark first
         const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
           metricCode: 'FLY10_TIME',
-          name: 'Disable Test Benchmark',
+          name: `Disable Test Benchmark ${RUN}`,
           description: 'For disable test',
           benchmarkValue: 2.2,
           comparisonOperator: 'lte',
@@ -551,7 +554,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
         .send({
           organizationId: '00000000-0000-0000-0000-000000000000', // Different org ID in body
           metricCode: 'FLY10_TIME',
-          name: 'Auth Bypass Test',
+          name: `Auth Bypass Test ${RUN}`,
           description: 'Should use URL org ID',
           benchmarkValue: 2.3,
           comparisonOperator: 'lte',
@@ -569,7 +572,7 @@ describe.skip('Benchmark Endpoints Integration Tests', () => {
       // Create an inactive benchmark
       const createResponse = await request(app).post('/api/benchmarks').set('Cookie', cookie).send({
         metricCode: 'FLY10_TIME',
-        name: 'Timing Test Benchmark',
+        name: `Timing Test Benchmark ${RUN}`,
         description: 'For timing attack test',
         benchmarkValue: 2.4,
         comparisonOperator: 'lte',

@@ -17,6 +17,7 @@ import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
 import { getPushNotificationService, type NotificationPayload } from "./push-notification-service";
+import { appUrl } from "../utils/url-utils";
 
 type Actor = Parameters<typeof getOrgRole>[0];
 
@@ -202,8 +203,7 @@ export async function notifyAthlete(athleteId: string, organizationId: string, a
 
     if (emailOn && athlete.emails && athlete.emails.length > 0) {
       try {
-        const appUrl = process.env.APP_URL || "https://athletemetrics.app";
-        await emailService.sendFormReviewNotification(athlete.emails[0], { viewUrl: `${appUrl}/my-dashboard` });
+        await emailService.sendFormReviewNotification(athlete.emails[0], { viewUrl: `${appUrl()}/my-dashboard` });
       } catch (error) {
         console.error(`Failed to send form review email - Coach: ${actorId}, Athlete: ${athleteId}, Org: ${organizationId}`, error);
       }

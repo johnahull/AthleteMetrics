@@ -20,7 +20,7 @@ import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks, measurements } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from '../../packages/api/lib/pg-error';
@@ -196,6 +196,42 @@ describe('an athlete of the report organization', () => {
     expect(pdf.status).toBe(200);
     expect(pdf.headers['content-type']).toContain('application/pdf');
     expect((await getPdf('athlete', 'athleteReport', u.teammate.id)).status).toBe(200);
+  });
+
+  it('a shared report gives the athlete the data of the selected sections, with nothing of a teammate or for coaches only', async () => {
+    const measure = (tag: string, date: string, value: string) => ({
+      userId: u[tag].id, submittedBy: u.coachB.id, organizationId: orgB, metric: 'FLY10_TIME', date, value, units: 's', age: 30, isVerified: true,
+    });
+    await db.insert(measurements).values([
+      measure('athlete', '2024-01-10', '1.40'), measure('athlete', '2024-02-10', '1.30'),
+      measure('teammate', '2024-02-10', '1.21'), measure('otherKid', '2024-02-10', '1.52'),
+    ] as any);
+    const [row] = await db.insert(reports).values({
+      name: `rptacc_${stamp}_sections`, organizationId: orgB, createdBy: u.coachB.id, reportType: 'individual',
+      config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteId: u.athlete.id, charts: { trends: true, distribution: true } },
+      coachNotes: { whatISaw: 'secret coach words' }, resultNotes: { FLY10_TIME: { text: 'x', status: 'ahead', editedBy: u.coachB.id, editedAt: 'y' } },
+    } as any).returning();
+    r.sections = row;
+    await share('sections', 'athlete');
+
+    const res = await generate('athlete', 'sections', u.teammate.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.measurements).toEqual({ FLY10_TIME: 1.3 });
+    expect(res.body.trends.FLY10_TIME.series.map((p: { value: number }) => p.value)).toEqual([1.4, 1.3]);
+    expect(res.body.distributions.FLY10_TIME.athleteValue).toBe(1.3);
+
+    const [{ id: shareId }] = await db.select({ id: reportShares.id }).from(reportShares).where(eq(reportShares.reportId, row.id));
+    const detail = await get('athlete', `/api/my/reports/${shareId}`);
+    expect(detail.status).toBe(200);
+    for (const text of [JSON.stringify(res.body), JSON.stringify(detail.body.report)]) {
+      for (const tag of ['teammate', 'otherKid']) {
+        expect(text).not.toContain(u[tag].id);
+        expect(text).not.toContain(u[tag].fullName);
+      }
+      expect(text).not.toMatch(/secret coach words|coachNotes|editedBy/);
+    }
+    // The share would count in the listing tests below
+    await db.delete(reports).where(eq(reports.id, row.id));
   });
 
   it('a shared team report generates and downloads', async () => {

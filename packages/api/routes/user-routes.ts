@@ -5,6 +5,7 @@
 import { ZodError } from "zod";
 import type { Express } from "express";
 import rateLimit from "express-rate-limit";
+import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from '../constants/rate-limits';
 import { body } from "express-validator";
 import { UserService } from "../services/user-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
@@ -47,8 +48,8 @@ const siteAdminCreateLimiter = rateLimit({
 
 // Rate limiting for username enumeration prevention
 const usernameCheckLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  limit: 20, // Limit each IP to 20 username checks per minute
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  limit: RATE_LIMITS.USERNAME_CHECK, // per IP per window
   message: { message: "Too many username checks, please slow down." },
   standardHeaders: 'draft-7',
   legacyHeaders: false,
@@ -248,6 +249,8 @@ export function registerUserRoutes(app: Express) {
       const refusal = await refuseOwnParentEmailChange(userId, req.body);
       if (refusal) return res.status(refusal.status).json({ message: refusal.message });
       const updatedUser = await userService.updateProfile(userId, req.body);
+      // The completion gate caches "complete" on the session; an edit can make it incomplete
+      delete req.session.profileCheck;
 
       // Handle parentEmail: create parentAthleteLinks row for minor athletes
       // Parse with updateProfileSchema to get typed access to parentEmail field.
