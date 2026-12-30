@@ -8,6 +8,7 @@
  * calculations must be exact. A child who turns 13 TODAY is NOT under 13
  * (coppaStatusEnum maps 'not_applicable' for age >= 13).
  */
+import { completedYears, localYmd } from './age';
 
 // ============================================================================
 // Constants
@@ -58,7 +59,7 @@ export const COPPA_AUDIT_RETENTION_YEARS = 5;
  * Uses the same comparison logic as US age-gating standards:
  * - Age is the number of completed years since birth
  * - A child who turns 13 today has age 13 (NOT under 13)
- * - Leap year handling: Feb 29 birthday → treat birthday as Feb 28 in non-leap years
+ * - Leap year handling: a Feb 29 birthday turns on 1 March in non-leap years
  *
  * @param birthDate - Date of birth as a string (YYYY-MM-DD) or Date object
  * @returns Age in whole years
@@ -94,15 +95,7 @@ export function calculateAge(birthDate: string | Date): number {
     throw new Error(`birthDate cannot be in the future: ${String(birthDate)}`);
   }
 
-  let age = today.getFullYear() - birth.getFullYear();
-
-  // Check if the birthday has occurred yet this year
-  const monthDiff = today.getMonth() - birth.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-    age--;
-  }
-
-  return age;
+  return completedYears(localYmd(birth), localYmd(today));
 }
 
 /**
@@ -188,12 +181,7 @@ export function wasUnder13At(birthDate: string | Date, referenceDate: Date): boo
     throw new Error('birthDate cannot be after referenceDate');
   }
 
-  let age = referenceDate.getFullYear() - birth.getFullYear();
-  const monthDiff = referenceDate.getMonth() - birth.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && referenceDate.getDate() < birth.getDate())) {
-    age--;
-  }
-  return age < COPPA_AGE_THRESHOLD;
+  return completedYears(localYmd(birth), localYmd(referenceDate)) < COPPA_AGE_THRESHOLD;
 }
 
 // ============================================================================

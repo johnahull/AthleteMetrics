@@ -2,7 +2,7 @@
  * Integration tests for derived metric API routes
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import session from 'express-session';
@@ -391,6 +391,42 @@ describe('Metric Routes - Derived Metrics', () => {
       expect(response.body).toMatchObject({
         message: expect.stringContaining('Invalid formula'),
       });
+    });
+  });
+
+  // vi.stubEnv: production hides every message that is not listed in safeErrors
+  describe('paired-input config', () => {
+    const config = {
+      label: 'Reps', unit: 'reps', required: true,
+      computeFormula: 'load * (1 + reps / 30)',
+      primaryInputLabel: 'Weight', primaryInputUnit: 'lbs',
+    };
+    const metric = (code: string, auxiliaryInputConfig: object) => ({
+      code, label: code, unit: 'lbs', metricType: 'higher_is_better', auxiliaryInputConfig,
+    });
+    const bad: [string, object, string][] = [
+      ['an unknown variable', { computeFormula: 'load * weight' }, 'Invalid computeFormula: Unknown metric: weight'],
+      ['min above max', { validationMin: 12, validationMax: 1 }, 'validationMin cannot be greater than validationMax'],
+    ];
+
+    it.each(bad)('refuses %s on create and update', async (_name, patch, message) => {
+      vi.stubEnv('NODE_ENV', 'production');
+      const created = await request(app).post('/api/metrics').send(metric('PAIRED_BAD', { ...config, ...patch }));
+      expect(created.status).toBe(400);
+      expect(created.body.message).toBe(message);
+
+      await request(app).post('/api/metrics').send(metric('PAIRED_OK', config)).expect(201);
+      const updated = await request(app).patch('/api/metrics/PAIRED_OK').send({ auxiliaryInputConfig: { ...config, ...patch } });
+      expect(updated.status).toBe(400);
+      expect(updated.body.message).toBe(message);
+    });
+
+    it('shows the derived and paired-input conflict in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      await request(app).post('/api/metrics').send(metric('PAIRED_OK', config)).expect(201);
+      const updated = await request(app).patch('/api/metrics/PAIRED_OK').send({ isDerived: true, formula: '1' });
+      expect(updated.status).toBe(400);
+      expect(updated.body.message).toBe('A derived metric cannot have a paired-input config');
     });
   });
 });

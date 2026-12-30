@@ -24,9 +24,8 @@ import {
   type PeerFilterCriteria,
 } from '@/hooks/usePeerComparison';
 import { DistributionBoxPlot } from '@/components/charts/DistributionBoxPlot';
-import { formatValueWithUnit } from '@/lib/metrics';
+import { formatMetricValue, formatValueWithUnit } from '@/lib/metrics';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
-import { formatMeasurement } from '@shared/duration-format';
 import { AthleteMetricExplanation, MetricDirectionLabel } from './AthleteMetricExplanation';
 import type { MetricExplanation } from '@shared/metric-explanations';
 
@@ -112,7 +111,7 @@ export function PeerMetricCard({
   // Safe formatting helper for numeric values
   const formatValue = (value: number | undefined | null): string => {
     if (value === undefined || value === null || isNaN(value)) return '—';
-    return durationFormat ? formatMeasurement(value, durationFormat) : value.toFixed(2);
+    return formatMetricValue(value, '', durationFormat);
   };
 
   // Handle insufficient data state

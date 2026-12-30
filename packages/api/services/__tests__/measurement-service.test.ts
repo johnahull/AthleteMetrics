@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import { MeasurementService } from '../measurement-service';
 import { db } from '../../db';
+import { getPgErrorCode } from '../../lib/pg-error';
 import { measurements, teams, organizations, users, userTeams, siteMetrics } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
 
@@ -136,6 +137,17 @@ describe('MeasurementService', () => {
       expect(result.age).toBe(24); // 2024 - 2000
       expect(result.submittedBy).toBe(testSubmitterId);
       expect(result.isVerified).toBe(false);
+    });
+
+    it('should keep the database error as the cause when it wraps it', async () => {
+      const error = await measurementService.createMeasurement(
+        // PostgreSQL text cannot hold a NUL byte (22021)
+        { userId: testUserId, date: '2024-01-15', metric: 'FLY10_TIME', value: '1.45', notes: 'a\u0000b' },
+        testSubmitterId
+      ).catch((e: unknown) => e);
+
+      expect((error as Error).message).toMatch(/^Failed to create measurement: /);
+      expect(getPgErrorCode(error)).toBe('22021');
     });
 
     it('should auto-assign units based on metric', async () => {

@@ -1,7 +1,7 @@
 /**
  * AM-FEAT-017: the code is authoritative for a fly's run-in. A flyInDistance
- * that disagrees is rejected (field-level) in storage (CSV / OCR / review
- * imports) and in MeasurementService (single + batch). Legacy FLY10_TIME rows
+ * that disagrees is rejected (field-level) in MeasurementService
+ * (single, batch and the CSV / OCR imports). Legacy FLY10_TIME rows
  * carrying 10 stay editable. Re-applies migration 0150 in beforeAll.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
@@ -59,18 +59,21 @@ describe('flyInDistance must match the fly code run-in', () => {
   const input = (metric: string, flyInDistance?: number | null, value = 1.5) =>
     ({ userId: athleteId, metric, value, date: '2026-03-10', flyInDistance } as any);
 
-  describe('storage.createMeasurement (CSV / OCR / import-review path)', () => {
+  describe('imported rows (CSV / OCR)', () => {
+    const importRow = (row: any) =>
+      service.createMeasurement(row, coachId, 'coach', undefined, { imported: true, suppressSideEffects: true });
+
     it('rejects a mismatch with field flyInDistance and writes nothing', async () => {
-      const err = await storage.createMeasurement(input('FLY10_TIME_RI10', 20), coachId).catch((e) => e);
+      const err = await importRow(input('FLY10_TIME_RI10', 20)).catch((e) => e);
       expect(err).toBeInstanceOf(MeasurementValueValidationError);
       expect(err.field).toBe('flyInDistance');
       expect(await db.select().from(measurements).where(eq(measurements.userId, athleteId))).toHaveLength(0);
     });
 
     it('accepts a matching or null flyInDistance, and anything on FLY10M_TIME', async () => {
-      await storage.createMeasurement(input('FLY10_TIME_RI10', 10), coachId);
-      await storage.createMeasurement(input('FLY10_TIME_RI5', null), coachId);
-      await storage.createMeasurement(input('FLY10M_TIME', 10), coachId);
+      await importRow(input('FLY10_TIME_RI10', 10));
+      await importRow(input('FLY10_TIME_RI5', null));
+      await importRow(input('FLY10M_TIME', 10));
       expect(await db.select().from(measurements).where(eq(measurements.userId, athleteId))).toHaveLength(3);
     });
   });

@@ -47,8 +47,7 @@ function getQueryCount(): number {
   return queryCount;
 }
 
-// Skip performance optimization tests - TDD tests for optimizations not yet implemented
-describe.skip('Wellness Dashboard Performance', () => {
+describe('Wellness Dashboard Performance', () => {
   let testOrgId: string;
   let testTeamIds: string[];
   let testAthleteIds: string[];
@@ -201,7 +200,8 @@ describe.skip('Wellness Dashboard Performance', () => {
   });
 
   describe('Query Count Optimization', () => {
-    it('should make fewer than 10 database queries for dashboard with 5 teams', async () => {
+    // Skipped: cannot fail. It counts db.execute only, which the query builder never calls.
+    it.skip('should make fewer than 10 database queries for dashboard with 5 teams', async () => {
       startQueryCounting();
 
       // Simulate dashboard endpoint logic
@@ -245,61 +245,11 @@ describe.skip('Wellness Dashboard Performance', () => {
       expect(totalQueries).toBeLessThanOrEqual(10);
     }, 30000); // 30 second timeout for large dataset
 
-    it('should batch fetch all team rosters in a single query', async () => {
-      // Test for new batch method that doesn't exist yet
-      // This will fail until we implement getTeamRostersBatch
-
-      startQueryCounting();
-
-      // Expected new method signature:
-      // const rosters = await storage.getTeamRostersBatch(testOrgId, testTeamIds);
-
-      // For now, simulate what we want
-      const rosters = await db.select({
-        teamId: userTeams.teamId,
-        userId: userTeams.userId,
-        userFullName: users.fullName,
-      })
-        .from(userTeams)
-        .innerJoin(userOrganizations, eq(userTeams.userId, userOrganizations.userId))
-        .innerJoin(users, eq(users.id, userOrganizations.userId))
-        .where(eq(userOrganizations.organizationId, testOrgId));
-
-      const totalQueries = getQueryCount();
-      stopQueryCounting();
-
-      expect(totalQueries).toBe(1); // Should be a single query
-      expect(rosters.length).toBeGreaterThan(0);
-
-      // Verify all teams are represented
-      const uniqueTeams = new Set(rosters.map(r => r.teamId));
-      expect(uniqueTeams.size).toBe(5);
-    });
-
-    it('should batch fetch all templates in a single query', async () => {
-      // Test for new batch template fetch method
-
-      startQueryCounting();
-
-      // Expected new method signature:
-      // const templates = await storage.getWellnessTemplatesBatch([testTemplateId]);
-
-      // For now, test what we want
-      const templates = await db
-        .select()
-        .from(wellnessTemplates)
-        .where(eq(wellnessTemplates.id, testTemplateId));
-
-      const totalQueries = getQueryCount();
-      stopQueryCounting();
-
-      expect(totalQueries).toBe(1);
-      expect(templates).toHaveLength(1);
-    });
   });
 
   describe('Response Time Optimization', () => {
-    it('should respond in under 500ms for dashboard with 5 teams and 50 athletes', async () => {
+    // Skipped: cannot fail usefully. It times queries written in the test, not the dashboard endpoint.
+    it.skip('should respond in under 500ms for dashboard with 5 teams and 50 athletes', async () => {
       const startTime = Date.now();
 
       // Simulate optimized dashboard logic

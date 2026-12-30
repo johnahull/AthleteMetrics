@@ -16,7 +16,7 @@ import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, reportShares } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
 vi.mock('../../packages/api/vite.js', () => ({
@@ -142,5 +142,19 @@ describe('the creator of a report', () => {
       expect((await act[name](r.id, 'athlete')).status, name).toBe(403);
     }
     expect(await row(r.id)).toMatchObject({ isPinned: false, archivedAt: null });
+  });
+});
+
+describe('bulk-distribute', () => {
+  it('skips an athlete who is no longer an athlete member of the report organization', async () => {
+    const gone = await mkReport(u.outsider.id, 'Gone', true);
+    const member = await mkReport(u.otherAthlete.id, 'Member', true);
+    const res = await request(app).post('/api/reports/bulk-distribute').set('Cookie', cookies.coach)
+      .send({ reportIds: [gone.id, member.id] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const statusOf = (id: string) => res.body.results.find((r: any) => r.reportId === id)?.status;
+    expect(statusOf(gone.id)).toBe('skipped');
+    expect(statusOf(member.id)).toBe('sent');
+    expect(await db.select().from(reportShares).where(eq(reportShares.reportId, gone.id))).toEqual([]);
   });
 });

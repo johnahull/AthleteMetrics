@@ -1,3 +1,4 @@
+import { CUSTOM_METRIC_CATEGORIES } from "@shared/custom-metric-categories";
 import { useCallback, useMemo, useState } from "react";
 import { useCustomOrgMetrics } from "@/lib/custom-metrics-api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,19 +29,7 @@ interface CustomOrgMetricListProps {
   canEdit?: boolean;
 }
 
-const METRIC_CATEGORIES = [
-  { value: "all", label: "All Categories" },
-  { value: "speed", label: "Speed" },
-  { value: "power", label: "Power" },
-  { value: "agility", label: "Agility" },
-  { value: "endurance", label: "Endurance" },
-  { value: "strength", label: "Strength" },
-  { value: "flexibility", label: "Flexibility" },
-  { value: "body_composition", label: "Body Composition" },
-  { value: "sport_specific", label: "Sport Specific" },
-  { value: "recovery", label: "Recovery" },
-  { value: "custom", label: "Custom" },
-];
+const METRIC_CATEGORIES = [{ value: "all", label: "All Categories" }, ...CUSTOM_METRIC_CATEGORIES];
 
 export function CustomOrgMetricList({ organizationId, embedded = false, canEdit }: CustomOrgMetricListProps) {
   const { user } = useAuth();

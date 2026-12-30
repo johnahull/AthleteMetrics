@@ -1,0 +1,84 @@
+/** Impersonation swaps the signed-in user: the previous user's organization and memberships must not apply. */
+import React from 'react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, waitFor, cleanup, screen, fireEvent } from '@testing-library/react';
+
+vi.mock('wouter', () => ({ useLocation: () => ['/dashboard', vi.fn()] }));
+// vitest.setup.ts mocks the auth module for every test; this one needs the real provider
+vi.unmock('@/lib/auth');
+
+const session = vi.hoisted(() => ({ userId: 'admin' }));
+const users: Record<string, object> = {
+  admin: { id: 'admin', isSiteAdmin: true },
+  target: { id: 'target', isSiteAdmin: false },
+};
+vi.mock('../api', () => ({
+  apiClient: {
+    post: vi.fn(async (url: string) => {
+      session.userId = url.includes('stop') ? 'admin' : 'target';
+      return { user: users[session.userId], impersonationStatus: {}, message: 'ok' };
+    }),
+    clearCsrfTokenCache: vi.fn(),
+  },
+}));
+
+import { AuthProvider, useAuth } from '../auth';
+import { queryClient } from '../queryClient';
+
+const Probe = () => {
+  const {
+    userOrganizations, organizationContext, setOrganizationContext, refetchOrganizations,
+    startImpersonation, stopImpersonation,
+  } = useAuth();
+  return (
+    <>
+      <output>{`${organizationContext}|${userOrganizations?.map((o) => o.organizationId).join()}`}</output>
+      <button onClick={() => startImpersonation('target')}>start</button>
+      <button onClick={() => stopImpersonation()}>stop</button>
+      <button onClick={() => setOrganizationContext(null)}>clear</button>
+      <button onClick={() => refetchOrganizations()}>refetch</button>
+    </>
+  );
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('impersonation organization state', () => {
+  const state = () => screen.getByRole('status').textContent;
+  const renderProvider = () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/auth/me') return Response.json({ user: users[session.userId] });
+      if (url === '/api/auth/me/organizations') {
+        return Response.json([{ organizationId: `org-${session.userId}`, role: 'coach' }]);
+      }
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AuthProvider><Probe /></AuthProvider>);
+    return fetchMock;
+  };
+
+  it("gives the target its memberships and returns the admin to a fresh-login state", async () => {
+    const reset = vi.spyOn(queryClient, 'resetQueries');
+    renderProvider();
+    await waitFor(() => expect(state()).toBe('org-admin|org-admin'));
+
+    fireEvent.click(screen.getByText('start'));
+    await waitFor(() => expect(state()).toBe('org-target|org-target'));
+    expect(reset).toHaveBeenCalledTimes(1);
+
+    // Only the initial load selects the single organization, never a refetch
+    fireEvent.click(screen.getByText('clear'));
+    fireEvent.click(screen.getByText('refetch'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state()).toBe('null|org-target');
+
+    fireEvent.click(screen.getByText('stop'));
+    // A site admin's memberships are not fetched after a login, so none here either
+    await waitFor(() => expect(state()).toBe('null|undefined'));
+    expect(reset).toHaveBeenCalledTimes(2);
+  });
+});

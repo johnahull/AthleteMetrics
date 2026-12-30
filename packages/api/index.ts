@@ -1,6 +1,8 @@
-import express, { type Request, Response, NextFunction } from "express";
+import express, { type Request } from "express";
 import "@shared/zod-config";
 import { registerRoutes } from "./routes";
+import { registerHealthRoutes } from "./routes/health-routes";
+import { errorHandler } from "./middleware/error-handler";
 import { log } from "./utils/logger.js";
 import { shutdownSecurityStore } from "./middleware/organization-type-security";
 import { shutdownAuditLogQueue } from "./middleware/organization-type-middleware";
@@ -50,98 +52,7 @@ app.use((req, res, next) =>
 );
 app.use(express.urlencoded({ extended: false }));
 
-// Cache database connection modules for performance
-let dbCache: any = null;
-let sqlCache: any = null;
-let packageJsonCache: any = null;
-
-async function getDbConnection() {
-  if (!dbCache || !sqlCache) {
-    const dbModule = await import('./db');
-    const sqlModule = await import('drizzle-orm');
-    dbCache = dbModule.db;
-    sqlCache = sqlModule.sql;
-  }
-  return { db: dbCache, sql: sqlCache };
-}
-
-async function getPackageJson() {
-  if (!packageJsonCache) {
-    packageJsonCache = await import('../../package.json');
-  }
-  return packageJsonCache;
-}
-
-// Liveness probe - checks if the process is responsive (no DB check)
-app.get('/api/health/liveness', async (_req, res) => {
-  res.status(200).json({
-    status: 'alive',
-    timestamp: new Date().toISOString()
-  });
-});
-
-// Readiness probe - checks if ready to serve traffic (with DB check)
-app.get('/api/health/readiness', async (_req, res) => {
-  try {
-    const { db, sql } = await getDbConnection();
-    await db.execute(sql`SELECT 1`);
-
-    const packageJson = await getPackageJson();
-
-    res.status(200).json({
-      status: 'ready',
-      database: 'connected',
-      version: packageJson.version || 'unknown',
-      timestamp: new Date().toISOString()
-    });
-  } catch (error) {
-    // Log error in non-production environments
-    if (process.env.NODE_ENV !== 'production') {
-      console.error('Readiness check failed:', error);
-    }
-
-    res.status(503).json({
-      status: 'not_ready',
-      database: 'disconnected',
-      error: process.env.NODE_ENV === 'production'
-        ? 'Database connection failed'
-        : error instanceof Error ? error.message : 'Unknown error',
-      timestamp: new Date().toISOString()
-    });
-  }
-});
-
-// Combined health check endpoint (for backward compatibility and monitoring)
-app.get('/api/health', async (_req, res) => {
-  try {
-    const { db, sql } = await getDbConnection();
-    await db.execute(sql`SELECT 1`);
-
-    const packageJson = await getPackageJson();
-
-    res.status(200).json({
-      status: 'healthy',
-      database: 'connected',
-      version: packageJson.version || 'unknown',
-      timestamp: new Date().toISOString()
-    });
-  } catch (error) {
-    // Log error in non-production environments
-    if (process.env.NODE_ENV !== 'production') {
-      console.error('Health check failed:', error);
-    }
-
-    // Return 503 Service Unavailable if database is down
-    res.status(503).json({
-      status: 'unhealthy',
-      database: 'disconnected',
-      error: process.env.NODE_ENV === 'production'
-        ? 'Database connection failed'
-        : error instanceof Error ? error.message : 'Unknown error',
-      timestamp: new Date().toISOString()
-    });
-  }
-});
+registerHealthRoutes(app);
 
 app.use((req, res, next) => {
   const start = Date.now();
@@ -201,51 +112,7 @@ registerProcessSafetyHandlers({
 (async () => {
   const server = await registerRoutes(app);
 
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-
-    // Always log full error details server-side for debugging
-    console.error(`[${status}] Application error:`, {
-      message: err.message,
-      stack: err.stack,
-      path: _req.path,
-      method: _req.method
-    });
-
-    // CRITICAL: Check if headers already sent to prevent ERR_HTTP_HEADERS_SENT
-    // This can happen when async middleware/handlers throw errors after response
-    if (res.headersSent) {
-      // Response already sent, just log and return - don't throw in production
-      if (process.env.NODE_ENV !== 'production') {
-        throw err;
-      }
-      return;
-    }
-
-    // In production, sanitize ALL error messages to prevent information disclosure
-    let message = err.message || "Internal Server Error";
-    if (process.env.NODE_ENV === 'production') {
-      const safeMessages: Record<number, string> = {
-        400: 'Bad Request',
-        401: 'Unauthorized',
-        403: 'Forbidden',
-        404: 'Not Found',
-        409: 'Conflict',
-        422: 'Validation Error',
-        429: 'Too Many Requests',
-        500: 'Internal Server Error',
-        503: 'Service Unavailable'
-      };
-      message = safeMessages[status] || 'Internal Server Error';
-    }
-
-    res.status(status).json({ message });
-
-    // In development, also throw for easier debugging
-    if (process.env.NODE_ENV !== 'production') {
-      throw err;
-    }
-  });
+  app.use(errorHandler);
 
   // importantly only setup vite in development and after
   // setting up all the other routes so the catch-all route

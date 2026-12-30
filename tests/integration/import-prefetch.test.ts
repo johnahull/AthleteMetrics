@@ -1,11 +1,11 @@
 /**
  * Issue #527: a bulk import must not repeat per-row lookups that are the same for every row.
  *
- * storage.createMeasurement used to look up the metric's site_metrics row (validation range, unit, auxiliary
- * config) and the submitting user on every call, and the CSV loop looked up the caller's primary organization
+ * The import writer used to look up the metric's site_metrics row (validation range, unit, auxiliary
+ * config) on every call, and the CSV loop looked up the caller's primary organization
  * for every row whose team name did not match. A 10,000-row import therefore ran tens of thousands of
  * identical queries. The metric configs are now fetched once per import (one query for all distinct
- * metrics) and passed down, the submitter once, and the primary organization once.
+ * metrics) and passed down, and the primary organization once.
  *
  * The assertions are about counts that must NOT grow with the number of rows, plus unchanged behavior.
  */
@@ -129,7 +129,6 @@ describe('bulk import does not repeat per-row lookups (#527)', () => {
   });
 
   it('fetches the metric configs once for the whole file and never per row', async () => {
-    const single = vi.spyOn(storage, 'getMetricWriteConfig');
     const batch = vi.spyOn(storage, 'getMetricWriteConfigs');
 
     const res = await importRows(rowsFor(6));
@@ -137,16 +136,8 @@ describe('bulk import does not repeat per-row lookups (#527)', () => {
     expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
     expect(res.body.errors).toEqual([]);
     expect(res.body.summary.created).toBe(6);
-    expect(single).not.toHaveBeenCalled();
     expect(batch).toHaveBeenCalledTimes(1);
     expect([...(batch.mock.calls[0][0] as string[])].sort()).toEqual(['T_TEST', 'VERTICAL_JUMP']);
-  });
-
-  it('looks the submitting user up once, however many rows there are', async () => {
-    const spy = vi.spyOn(storage, 'getActiveUserById');
-    await importRows(rowsFor(6));
-    // the route's one lookup; before the change every createMeasurement call did its own
-    expect(spy.mock.calls.filter(([id]) => id === coach.id)).toHaveLength(1);
   });
 
   it("looks the caller's organizations up the same number of times for 2 rows and for 6 (no per-row fallback query)", async () => {

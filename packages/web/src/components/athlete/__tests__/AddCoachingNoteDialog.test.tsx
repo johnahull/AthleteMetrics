@@ -1,11 +1,11 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { AddCoachingNoteDialog } from "../AddCoachingNoteDialog";
 import type { AthleteNoteRow } from "@/lib/athlete-notes-api";
+import { renderWithClient } from "@/test-utils/render";
 
 const { EVENT_ID } = vi.hoisted(() => ({ EVENT_ID: "6f1c2d3e-4a5b-4c6d-8e7f-1a2b3c4d5e6f" }));
 const toast = vi.fn();
@@ -48,11 +48,7 @@ const existing: AthleteNoteRow = {
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof AddCoachingNoteDialog>> = {}) =>
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AddCoachingNoteDialog open onOpenChange={vi.fn()} {...props} />
-    </QueryClientProvider>,
-  );
+  renderWithClient(<AddCoachingNoteDialog open onOpenChange={vi.fn()} {...props} />);
 
 // Radix Select needs these in jsdom
 beforeAll(() => {

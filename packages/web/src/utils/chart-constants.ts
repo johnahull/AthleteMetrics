@@ -55,6 +55,20 @@ export const getAthleteColor = (index: number): string => {
 };
 
 /**
+ * athleteId -> colour index, shared by chart lines, legends and selectors.
+ * Shown athletes take the first colours (in data order) so their lines stay distinct; hidden ones follow.
+ */
+export const getAthleteColorIndexes = (
+  athleteIds: readonly string[],
+  shownIds: Iterable<string>
+): Map<string, number> => {
+  const ids = [...new Set(athleteIds)];
+  const shown = new Set(shownIds);
+  const ordered = [...ids.filter(id => shown.has(id)), ...ids.filter(id => !shown.has(id))];
+  return new Map(ordered.map((id, index) => [id, index]));
+};
+
+/**
  * Get a metric color by index, cycling through available colors
  */
 export const getMetricColor = (index: number): string => {
