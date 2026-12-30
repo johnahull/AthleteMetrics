@@ -1,4 +1,5 @@
 import type { MetricGroup } from '@shared/metric-order';
+import { calculateBenchmarkAchievements, type RankedAthlete } from '@shared/benchmark-achievements';
 import { BAND_LABEL, type MetricResultNote, type UnratedNote } from '../services/result-note';
 
 export type PdfCell = string | { content: string; colSpan: number; styles: { fontStyle: 'bold'; fillColor: [number, number, number] } };
@@ -157,105 +158,37 @@ export function buildStatsRows(args: {
 }
 
 /**
- * Helper function: Calculate benchmark achievements for PDF
- * Groups by metric + benchmark to show values for each metric
+ * Target values of the screen's "Performance Snapshot" (one column per benchmark name), split into
+ * tables of six benchmarks so the columns stay readable within the page width.
  */
-export function calculateBenchmarkAchievements(athleteRankings: any[], teamStatistics?: any[]) {
-  if (!athleteRankings || athleteRankings.length === 0) {
-    return [];
-  }
-
-  // Build a map of metric -> benchmark -> { value, units } from teamStatistics
-  const benchmarkValuesMap = new Map<string, Map<string, { value: number; units: string }>>();
-  if (teamStatistics) {
-    teamStatistics.forEach((stat: any) => {
-      if (stat.benchmarks && Array.isArray(stat.benchmarks)) {
-        const metricBenchmarks = new Map<string, { value: number; units: string }>();
-        stat.benchmarks.forEach((benchmark: any) => {
-          metricBenchmarks.set(benchmark.name, {
-            value: benchmark.value,
-            units: stat.units || ''
-          });
-        });
-        benchmarkValuesMap.set(stat.metric, metricBenchmarks);
-      }
-    });
-  }
-
-  // Track achievements by metric + benchmark
-  const achievementMap = new Map<string, {
-    metric: string;
-    benchmarkName: string;
-    benchmarkValue: number;
-    units: string;
-    athletes: Set<string>;
-  }>();
-
-  // Count how many athletes meet each metric-benchmark combination
-  athleteRankings.forEach((athlete: any) => {
-    if (athlete.benchmarkComparisons) {
-      Object.entries(athlete.benchmarkComparisons).forEach(([metric, comparisons]: [string, any]) => {
-        comparisons.forEach((comp: any) => {
-          if (comp.meetsOrExceeds) {
-            const key = `${metric}:${comp.benchmarkName}`;
-
-            if (!achievementMap.has(key)) {
-              // Get benchmark value from teamStatistics if available
-              const metricBenchmarks = benchmarkValuesMap.get(metric);
-              const benchmarkInfo = metricBenchmarks?.get(comp.benchmarkName);
-
-              achievementMap.set(key, {
-                metric,
-                benchmarkName: comp.benchmarkName,
-                benchmarkValue: benchmarkInfo?.value ?? comp.benchmarkValue,
-                units: benchmarkInfo?.units ?? '',
-                athletes: new Set()
-              });
-            }
-
-            achievementMap.get(key)!.athletes.add(athlete.userId);
-          }
-        });
-      });
-    }
-  });
-
-  // Convert to array and calculate percentages
-  const achievements = Array.from(achievementMap.values())
-    .map(({ athletes, ...achievement }) => ({
-      ...achievement,
-      count: athletes.size,
-      percentage: (athletes.size / athleteRankings.length) * 100,
-    }))
-    .filter((achievement) => achievement.count > 0)
-    // Sort by metric first, then by count descending
-    .sort((a, b) => {
-      if (a.metric !== b.metric) {
-        return a.metric.localeCompare(b.metric);
-      }
-      return b.count - a.count;
-    });
-
-  return achievements;
-}
-
-/** Team "Benchmark Achievement Summary" rows, grouped by metric group (several achievements per metric). */
-export function buildAchievementRows(args: {
-  achievements: Array<{ metric: string; benchmarkName: string; benchmarkValue: number; units: string; count: number; percentage: number }>;
+export function buildSnapshotTargetTables(args: {
+  stats: Array<{ metric: string; units?: string; benchmarks?: Array<{ name: string; value: number | null; minValue?: number | null; maxValue?: number | null }> }>;
   labels: Record<string, string>;
   durationText: DurationText;
   metricGroups?: MetricGroup[];
-}): PdfRow[] {
-  const { achievements, labels, durationText, metricGroups } = args;
-  const byMetric: Record<string, typeof achievements> = {};
-  for (const a of achievements) (byMetric[a.metric] ??= []).push(a);
-  const out: PdfRow[] = [];
-  groupedRows(byMetric, metricGroups, 5, (metric, list) => list.map((a) => [
-    labels[metric] || metric,
-    a.benchmarkName,
-    durationText(metric, a.benchmarkValue) ?? `${a.benchmarkValue.toFixed(2)} ${a.units}`,
-    a.count.toString(),
-    `${a.percentage.toFixed(0)}%`,
-  ]), (rows, heading) => out.push(...(heading ? [heading] : []), ...rows));
-  return out;
+}): Array<{ head: string[]; body: PdfRow[] }> {
+  const { stats, labels, durationText, metricGroups } = args;
+  const names = [...new Set(stats.flatMap((s) => s.benchmarks?.map((b) => b.name) ?? []))];
+  const data = Object.fromEntries(stats.map((s) => [s.metric, s]));
+  const tables: Array<{ head: string[]; body: PdfRow[] }> = [];
+  for (let i = 0; i < names.length; i += 6) {
+    const chunk = names.slice(i, i + 6);
+    const body: PdfRow[] = [];
+    groupedRows(data, metricGroups, chunk.length + 1, (metric, s) => {
+      const fmt = (v: number) => durationText(metric, v) ?? `${v.toFixed(2)}${s.units ? ` ${s.units}` : ''}`;
+      const cells = chunk.map((name) => {
+        const b = s.benchmarks?.find((x) => x.name === name);
+        if (b?.minValue != null && b.maxValue != null) return `${fmt(b.minValue)} - ${fmt(b.maxValue)}`;
+        return b?.value != null ? fmt(b.value) : '-';
+      });
+      return cells.every((c) => c === '-') ? [] : [[labels[metric] || metric, ...cells]];
+    }, (rows, heading) => body.push(...(heading ? [heading] : []), ...rows));
+    tables.push({ head: ['Metric', ...chunk], body });
+  }
+  return tables;
+}
+
+/** Team "Benchmark Achievement Summary" rows, counted exactly as on screen: per benchmark name across metrics. */
+export function buildAchievementRows(athleteRankings: RankedAthlete[]): PdfRow[] {
+  return calculateBenchmarkAchievements(athleteRankings).map((a) => [a.tier, a.count.toString(), `${a.percentage.toFixed(0)}%`]);
 }
