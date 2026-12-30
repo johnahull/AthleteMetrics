@@ -1,3 +1,5 @@
+import { OCR_ACCEPT_RANGES } from '@shared/outlier-ranges';
+
 export interface PatternConfig {
   patterns: RegExp[];
   confidence: number;
@@ -74,7 +76,8 @@ export const MEASUREMENT_PATTERNS: Record<string, PatternConfig> = {
     confidence: 75,
     validator: (value: string) => {
       const num = parseFloat(value);
-      return num >= 2.0 && num <= 6.0;
+      const { min, max } = OCR_ACCEPT_RANGES.AGILITY_5105;
+      return num >= min && num <= max;
     }
   },
   

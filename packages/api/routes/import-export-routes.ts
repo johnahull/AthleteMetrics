@@ -3,6 +3,7 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { measurementAge } from '../lib/measurement-age';
 import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY10_NEUTRAL_METRIC } from "@shared/fly-run-in";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -522,12 +523,7 @@ export function registerImportExportRoutes(app: Express) {
           if (!age && extracted.date) {
             const user = await storage.getUser(userId);
             if (user?.birthDate) {
-              const measurementDate = new Date(extracted.date);
-              const birthDate = new Date(user.birthDate);
-              age = measurementDate.getFullYear() - birthDate.getFullYear();
-              if (measurementDate < new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate())) {
-                age -= 1;
-              }
+              age = measurementAge(user.birthDate, extracted.date);
             }
           }
 
