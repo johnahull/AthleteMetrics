@@ -1,52 +1,12 @@
 /**
- * Security tests for CSV import functionality
- * Tests file upload security, CSV injection prevention, and data sanitization
+ * Browser-side CSV parsing and row validation (lib/csv). Upload limits, roles and server-side
+ * sanitizing are tested against the real routes in tests/integration/import-security-routes.test.ts.
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseCSV, validateAthleteCSV, validateMeasurementCSV } from '../../packages/web/src/lib/csv';
+import { parseCSV, validateAthleteCSV, validateMeasurementCSV } from '../csv';
 
-describe('CSV Import Security Tests', () => {
-  describe('File Size Validation', () => {
-    it('should reject files exceeding MAX_CSV_FILE_SIZE (5MB)', () => {
-      const MAX_CSV_FILE_SIZE = 5 * 1024 * 1024; // 5MB
-      const fileSize = 6 * 1024 * 1024; // 6MB
-
-      expect(fileSize).toBeGreaterThan(MAX_CSV_FILE_SIZE);
-      // In real implementation, server would return 400 error
-    });
-
-    it('should accept files under size limit', () => {
-      const MAX_CSV_FILE_SIZE = 5 * 1024 * 1024; // 5MB
-      const fileSize = 4 * 1024 * 1024; // 4MB
-
-      expect(fileSize).toBeLessThan(MAX_CSV_FILE_SIZE);
-    });
-  });
-
-  describe('Row Limit Validation', () => {
-    it('should reject CSVs exceeding MAX_CSV_ROWS (10000)', () => {
-      const MAX_CSV_ROWS = 10000;
-      const headers = 'firstName,lastName,birthDate';
-      const rows = new Array(10001).fill('John,Doe,2005-01-01');
-      const csv = [headers, ...rows].join('\n');
-
-      const parsed = parseCSV(csv);
-      expect(parsed.length).toBeGreaterThan(MAX_CSV_ROWS);
-      // In real implementation, server would return 400 error
-    });
-
-    it('should accept CSVs within row limit', () => {
-      const MAX_CSV_ROWS = 10000;
-      const headers = 'firstName,lastName,birthDate';
-      const rows = new Array(100).fill('John,Doe,2005-01-01');
-      const csv = [headers, ...rows].join('\n');
-
-      const parsed = parseCSV(csv);
-      expect(parsed.length).toBeLessThanOrEqual(MAX_CSV_ROWS);
-    });
-  });
-
+describe('CSV import parsing and validation', () => {
   describe('CSV Injection Prevention', () => {
     it('should sanitize formula injection attempts with = prefix', () => {
       const maliciousCSV = 'firstName,lastName,email\n=1+1,Doe,test@example.com';
@@ -437,52 +397,6 @@ describe('CSV Import Security Tests', () => {
         // Invalid phone numbers should generate warnings
         expect(result.warnings && result.warnings.length > 0).toBe(true);
       });
-    });
-  });
-
-  describe('MIME Type Validation', () => {
-    it('should accept valid CSV MIME types', () => {
-      const validMimeTypes = [
-        'text/csv',
-        'text/plain',
-        'application/vnd.ms-excel',
-      ];
-
-      validMimeTypes.forEach(mimeType => {
-        // In real implementation, server validates MIME type
-        expect(['text/csv', 'text/plain', 'application/vnd.ms-excel']).toContain(mimeType);
-      });
-    });
-
-    it('should reject invalid MIME types', () => {
-      const invalidMimeTypes = [
-        'application/pdf',
-        'image/png',
-        'application/x-executable',
-        'text/html',
-      ];
-
-      invalidMimeTypes.forEach(mimeType => {
-        const isValid = ['text/csv', 'text/plain', 'application/vnd.ms-excel'].includes(mimeType);
-        expect(isValid).toBe(false);
-      });
-    });
-  });
-
-  describe('Rate Limiting', () => {
-    it('should enforce upload rate limit (20 uploads per 15 minutes)', () => {
-      const UPLOAD_RATE_LIMIT = 20;
-      const uploadAttempts = 21;
-
-      expect(uploadAttempts).toBeGreaterThan(UPLOAD_RATE_LIMIT);
-      // Server should return 429 Too Many Requests
-    });
-
-    it('should allow uploads within rate limit', () => {
-      const UPLOAD_RATE_LIMIT = 20;
-      const uploadAttempts = 10;
-
-      expect(uploadAttempts).toBeLessThanOrEqual(UPLOAD_RATE_LIMIT);
     });
   });
 
