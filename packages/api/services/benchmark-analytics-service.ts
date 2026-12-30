@@ -16,6 +16,7 @@ import {
 } from '@shared/schema';
 import { eq, and, inArray, gte, lte, sql } from 'drizzle-orm';
 import { latestBestFirst } from './best-of-day-order';
+import { verifiedInOrg } from '../utils/measurement-scope';
 import { benchmarkAgeOn, benchmarkApplies, meetsTarget } from '@shared/benchmark-utils';
 
 // Query result size limits to prevent OOM errors with large datasets
@@ -193,7 +194,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
-                  eq(measurements.isVerified, true),
+                  verifiedInOrg(organizationId),
                   inArray(measurements.metric, metricCodes)
                 )
               )
@@ -551,7 +552,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
-                  eq(measurements.isVerified, true),
+                  verifiedInOrg(organizationId),
                   eq(measurements.metric, benchmark.metricCode),
                   gte(measurements.date, startDate.toISOString()),
                   lte(measurements.date, endDate.toISOString())
@@ -706,7 +707,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
-                  eq(measurements.isVerified, true),
+                  verifiedInOrg(organizationId),
                   eq(measurements.metric, benchmark.metricCode)
                 )
               )

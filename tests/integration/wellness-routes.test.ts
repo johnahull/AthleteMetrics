@@ -1291,7 +1291,7 @@ describe('Standing (anytime) Wellness Requests', () => {
         .set('Cookie', siteAdminCookie);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ completed: 0, total: 0, percentage: 0 });
+      expect(res.body).toEqual({ completed: 0, total: 0, percentage: 0, athletes: [] });
     });
 
     const insertEntry = async (requestId: string, date: string, superseded = false) => {
@@ -1330,6 +1330,7 @@ describe('Standing (anytime) Wellness Requests', () => {
         completed: 1,
         total: 1,
         percentage: 100,
+        athletes: [{ id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(0) }],
         standing: true,
         windows: {
           last7: {
@@ -1365,14 +1366,79 @@ describe('Standing (anytime) Wellness Requests', () => {
       }
     });
 
-    it('one-time request: response shape is unchanged', async () => {
+    it('one-time request: counts and athletes', async () => {
       const oneTime = await createStanding({ isStanding: false });
       expect((await submit(oneTime.id, utcDay(0), 6)).status).toBe(201);
 
       const res = await completionRate(oneTime.id);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ completed: 1, total: 1, percentage: 100 });
+      expect(res.body).toEqual({
+        completed: 1,
+        total: 1,
+        percentage: 100,
+        athletes: [{ id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(0) }],
+      });
+    });
+
+    const listRow = async (requestId: string) => {
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/requests`)
+        .set('Cookie', coachCookie);
+      expect(res.status).toBe(200);
+      return res.body.find((r: { id: string }) => r.id === requestId);
+    };
+
+    it('list and completion-rate give the same numbers for team, direct and mixed targets', async () => {
+      const targets = [
+        { targetAthleteIds: [], targetTeamIds: [testTeam.id] },
+        { targetAthleteIds: [testAthlete.id], targetTeamIds: [] },
+        { targetAthleteIds: [nonTargetedAthlete.id], targetTeamIds: [testTeam.id] },
+      ];
+      const requests = [];
+      for (const t of targets) requests.push(await createStanding({ ...t, isStanding: false }));
+      for (const r of requests) await insertEntry(r.id, utcDay(-1));
+
+      const expected = [{ completed: 1, total: 1 }, { completed: 1, total: 1 }, { completed: 1, total: 2 }];
+      for (const [i, r] of requests.entries()) {
+        expect((await listRow(r.id)).completion).toEqual(expected[i]);
+        expect((await completionRate(r.id)).body).toMatchObject(expected[i]);
+      }
+    });
+
+    it('athletes: latest live date, null without a response, sorted by name', async () => {
+      const oneTime = await createStanding({
+        isStanding: false,
+        targetAthleteIds: [testAthlete.id, nonTargetedAthlete.id],
+      });
+      await insertEntry(oneTime.id, utcDay(-5));
+      await insertEntry(oneTime.id, utcDay(-3));
+      await insertEntry(oneTime.id, utcDay(-1), true); // superseded: ignored
+
+      expect((await completionRate(oneTime.id)).body.athletes).toEqual([
+        { id: nonTargetedAthlete.id, name: nonTargetedAthlete.fullName, lastResponseDate: null },
+        { id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(-3) },
+      ]);
+    });
+
+    it('a deactivated athlete picked by name is not counted or listed', async () => {
+      const oneTime = await createStanding({
+        isStanding: false,
+        targetAthleteIds: [testAthlete.id, nonTargetedAthlete.id],
+      });
+      await db.update(users).set({ isActive: false }).where(eq(users.id, nonTargetedAthlete.id));
+      try {
+        const rate = (await completionRate(oneTime.id)).body;
+        expect(rate.athletes.map((a: { id: string }) => a.id)).toEqual([testAthlete.id]);
+        expect((await listRow(oneTime.id)).completion).toEqual({ completed: 0, total: 1 });
+      } finally {
+        await db.update(users).set({ isActive: true }).where(eq(users.id, nonTargetedAthlete.id));
+      }
+    });
+
+    it('list: an Anytime request carries no completion', async () => {
+      const standing = await createStanding();
+      expect(await listRow(standing.id)).not.toHaveProperty('completion');
     });
   });
 });

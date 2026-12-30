@@ -18,11 +18,19 @@ export interface DayCompliance {
   perAthlete: { userId: string; entryDays: number }[];
 }
 
-/** GET .../completion-rate: one-time requests return only the first three fields. */
+/** An athlete a request reaches now; lastResponseDate is the latest day answered for it (YYYY-MM-DD) */
+export interface RequestRecipient {
+  id: string;
+  name: string;
+  lastResponseDate: string | null;
+}
+
+/** GET .../completion-rate: only Anytime requests carry `standing` and `windows`. */
 export interface RequestCompletionRate {
   completed: number;
   total: number;
   percentage: number;
+  athletes?: RequestRecipient[];
   standing?: true;
   windows?: { last7: DayCompliance; last28: DayCompliance };
 }

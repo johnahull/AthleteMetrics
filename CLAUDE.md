@@ -575,6 +575,12 @@ Tests: `tests/integration/import-stored-rows.test.ts`.
 filter use `countsForTeams` (`packages/api/utils/current-roster.ts`): a row with a team counts for that team only; a
 verified row without one counts for the athlete's current teams in that organization.
 
+**Organization analytics count only the organization's own rows:** use `verifiedInOrg(orgId)`
+(`packages/api/utils/measurement-scope.ts`) for dashboard, leaderboard, trends, most-improved, at-risk, team stats, chart
+and benchmark analytics, never the athlete's memberships or teams; a row without an organization is in no organization view. An
+athlete's view of their own data stays cross-organization (own stats, and an individual analysis of themself in
+`POST /api/analytics/dashboard`). Tests: `tests/integration/org-scoped-analytics.test.ts`.
+
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.
 
 ### Database Schema Architecture
@@ -648,7 +654,7 @@ AthleteMetrics supports Google and Apple OAuth authentication via Passport.js as
 Org-wide saved metrics + benchmark sets/picks + chart choices that prefill the report wizard; wizard step 6 accepts several benchmark sets. Manage page + editor at `/reports/templates`. See `docs/REPORT_TEMPLATES.md`.
 
 ### Report Access
-**Rule: team and individual report reads (`GET /api/reports/:id`, generate, PDF) go through `resolveReportAccess` (`packages/api/routes/report-write-access.ts`). A writer (coach / org admin / site admin) of the report row's own organization has full access. A non-writer gets access only through a share to them, a share to their linked child, or as the creator of an individual report about themself, and only while that athlete is still a member of the report's organization; an individual report is then pinned to that athlete whatever `athleteId` is sent. Everyone else gets 404. For an individual report, a writer naming an athlete outside the report's organization gets 400, except the report's own configured athlete who has since left (team reports ignore `athleteId`). Any new route that reads reports must use it (eval rows keep `canAccessEvalRow` first).** The `GET /api/reports` list, `/api/my/reports`, its unread count and the parent's child report list follow the same rules; a non-writer creator may change or delete only their own individual report about themself. Tests: `tests/integration/report-access.test.ts`.
+**Rule: team and individual report reads (`GET /api/reports/:id`, generate, PDF) go through `resolveReportAccess` (`packages/api/routes/report-write-access.ts`). A writer (coach / org admin / site admin) of the report row's own organization has full access. A non-writer gets access only through a share to them, a share to their linked child, or as the creator of an individual report about themself, and only while that athlete is still a member of the report's organization; an individual report is then pinned to that athlete whatever `athleteId` is sent. Everyone else gets 404. For an individual report, a writer naming an athlete outside the report's organization gets 400, except the report's own configured athlete who has since left (team reports ignore `athleteId`). Any new route that reads reports must use it (eval rows keep `canAccessEvalRow` first).** An individual report about an athlete can be shared only with that athlete. The `GET /api/reports` list, `/api/my/reports`, its unread count and the parent's child report list follow the same rules; a non-writer creator may change or delete only their own individual report about themself. Tests: `tests/integration/report-access.test.ts`.
 
 ### Eval Report (AM-FEAT-019)
 Coach-generated, family-facing PDF for one athlete at one evaluation event. Each generation is a saved `reports` row with `reportType = 'eval'` whose `config` holds the frozen `EvalReportModel`; snapshots, shares and public links reuse the existing report plumbing. Data is event-, athlete-, organization- and verified-only; derived metrics are recomputed from per-leg bests; age-group sets are single "Average" rows, so the comparison is above/below average and the PDF never prints tier names. No wellness data; MQI is a band word only.

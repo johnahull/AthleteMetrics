@@ -7,7 +7,7 @@ process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
@@ -97,6 +97,20 @@ describe('COPPA and coach notes', () => {
     expect(bundle.coachNotes.find((r: any) => r.reportId === xUnshared).resultNotes).toEqual(resultEdit);
     const other = await (new CoppaExportService() as any).buildExportBundle(u.y.id);
     expect(other.coachNotes.map((r: any) => r.reportId)).toEqual([yReport]);
+  });
+
+  it("export lists no snapshot of another athlete's individual report, even with a stray share", async () => {
+    await db.insert(reportShares).values({ reportId: yReport, athleteId: u.x.id, sharedBy: u.coach.id, organizationId: orgA } as any);
+    await db.insert(reportSnapshots).values([xShared, yReport].map(reportId => ({
+      reportId, publicToken: `e-${reportId.slice(0, 18)}`, snapshotData: {}, createdBy: u.coach.id, expiresAt: new Date(Date.now() + 86_400_000),
+    })) as any);
+    try {
+      const bundle = await (new CoppaExportService() as any).buildExportBundle(u.x.id);
+      expect(bundle.reportSnapshots.map((s: any) => s.reportId)).toEqual([xShared]);
+    } finally {
+      await db.delete(reportSnapshots).where(inArray(reportSnapshots.reportId, [xShared, yReport]));
+      await db.delete(reportShares).where(and(eq(reportShares.reportId, yReport), eq(reportShares.athleteId, u.x.id)));
+    }
   });
 
   it('merge re-points every individual report of the source (any org, noted or not) to the target, and nothing else', async () => {

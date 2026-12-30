@@ -88,6 +88,7 @@ describe.skip('Metrics Availability', () => {
           userId: testUserId,
           submittedBy: testUserId,
           teamId: testTeamId,
+          organizationId: testOrgId,
           metric: m.metric,
           value: (1.0 + (i * 0.1)).toString(),
           date: measurementDate.toISOString().split('T')[0],

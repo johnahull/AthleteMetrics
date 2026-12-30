@@ -1163,6 +1163,7 @@ describe('User Soft Delete (Level 2 Immutability)', () => {
     const [measurement] = await db.insert(measurements).values({
       userId: athlete.id,
       teamId: testTeam.id,
+      organizationId: testOrg.id,
       metric: 'VERTICAL_JUMP',
       value: '30',
       units: 'in',

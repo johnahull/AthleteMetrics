@@ -258,9 +258,11 @@ describe('generic report routes cannot write coachNotes', () => {
 describe('coachNotes read strip', () => {
   it('GET /api/reports/:id: writers keep coachNotes, an athlete of the same org never gets the key', async () => {
     const r = await mkReport(orgB, 'individual', u.athlete.id);
+    // An individual report can be shared with its own athlete only, so mixed gets one of their own
+    const mixedReport = await mkReport(orgB, 'individual', u.mixed.id);
     // Non-writers read a report only once it is shared with them
-    await db.insert(reportShares).values(['athlete', 'mixed'].map((t) => ({
-      reportId: r.id, athleteId: u[t].id, sharedBy: u.coach.id, organizationId: orgB,
+    await db.insert(reportShares).values([[r.id, u.athlete.id], [mixedReport.id, u.mixed.id]].map(([reportId, athleteId]) => ({
+      reportId, athleteId, sharedBy: u.coach.id, organizationId: orgB,
     })));
     const coach = await request(app).get(`/api/reports/${r.id}`).set('Cookie', await login(u.coach.username));
     expect(coach.status).toBe(200);
@@ -271,7 +273,7 @@ describe('coachNotes read strip', () => {
     expect(ath.status).toBe(200);
     expect(JSON.stringify(ath.body)).not.toContain(SECRET);
     expect(ath.body).not.toHaveProperty('coachNotes');
-    const mixed = await request(app).get(`/api/reports/${r.id}`).set('Cookie', await login(u.mixed.username));
+    const mixed = await request(app).get(`/api/reports/${mixedReport.id}`).set('Cookie', await login(u.mixed.username));
     expect(mixed.status).toBe(200);
     expect(mixed.body).not.toHaveProperty('coachNotes');
   });
