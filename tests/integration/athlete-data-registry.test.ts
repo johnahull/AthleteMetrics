@@ -165,7 +165,7 @@ const BY_HAND: Record<string, Paths> = {
   'invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'report_snapshots.snapshot_data (team)': [YES, no('holds the results of other athletes'), gap('C4'), gap('C7')],
   'reports.config (eval)': [YES, YES, gap('C4'), gap('C7')],
-  'reports.config (individual)': [gap('C2a'), gap('C3'), YES, gap('C7')],
+  'reports.config (individual)': [YES, gap('C3'), YES, gap('C7')],
   'session_cancel_tokens.booking_id': [YES, SECRET, YES, YES],
   'users.id': [YES, gap('C3'), gap('C4'), YES],
   'wellness_requests.target_athlete_ids': [INTERNAL_ID, INTERNAL_ID, YES, INTERNAL_ID],

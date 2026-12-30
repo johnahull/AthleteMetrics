@@ -14,7 +14,8 @@
  * 2f. Goals
  * 3.  Event registrations / invitations
  * 4.  Report shares (removes athlete from shared reports)
- * 5.  AI coaching insights (nulled on report snapshots — not hard-deleted)
+ * 5.  AI coaching insights (nulled on team reports shared with the athlete — the report stays)
+ * 5a. Individual reports of the athlete (code STEP 4b-2; shares/snapshots cascade)
  * 5b. Eval reports (code STEP 4c; reports.report_type = 'eval' with config.athleteId = athlete; shares/snapshots cascade)
  * 6.  Global athlete links (unlink from cross-org profile)
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
@@ -52,7 +53,7 @@ import { userOrganizations, membershipRequests } from '@shared/schema/tables/mem
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
-import { reportShares, reportSnapshots, reports } from '@shared/schema/tables/reports';
+import { reportShares, reports } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
@@ -381,26 +382,18 @@ export class CoppaDeletionService extends BaseService {
           deletedCategories.push(`ai_coaching_insights_cleared (${affectedReportIds.length} reports)`);
         }
 
-        // STEP 4b-2: Coach notes and result-note edits (and any AI insights derived from them) on EVERY individual report of this athlete,
-        // shared or not. The athlete is named only in config.athleteId, so the shares above do not find them.
-        // Unlike STEP 4b (shared reports only), this covers unshared rows; the overlap on shared rows is harmless.
-        const clearedNotes = await tx.update(reports)
-          .set({
-            coachNotes: null,
-            resultNotes: null,
-            coachingInsights: null,
-            coachingInsightsGeneratedAt: null,
-            coachingInsightsModel: null,
-          })
+        // STEP 4b-2: Delete EVERY individual report of the athlete, shared or not: its name holds the athlete's name, and it holds
+        // coach notes, result notes and AI insights. The athlete is named only in the config: athleteId, or in older rows the
+        // only entry of athleteIds. Shares and public links cascade from reports.id.
+        const deletedIndividualReports = await tx.delete(reports)
           .where(and(
             eq(reports.reportType, 'individual'),
-            sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+            sql`(${reports.config}->>'athleteId' = ${athleteUserId}
+              OR (${reports.config}->>'athleteId' IS NULL AND ${reports.config}->'athleteIds' = jsonb_build_array(${athleteUserId}::text)))`,
           ))
           .returning({ id: reports.id });
-        if (clearedNotes.length > 0) {
-          deletedCategories.push(`coach_notes_cleared (${clearedNotes.length} reports)`);
-          // Public links serve a frozen copy (name, results, review videos) that clearing the report row does not reach
-          await tx.delete(reportSnapshots).where(inArray(reportSnapshots.reportId, clearedNotes.map(r => r.id)));
+        if (deletedIndividualReports.length > 0) {
+          deletedCategories.push(`individual_reports (${deletedIndividualReports.length})`);
         }
 
         // STEP 4c: Delete the athlete's eval reports, shared or not. The athlete is only named in
