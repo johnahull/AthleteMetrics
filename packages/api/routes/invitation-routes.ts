@@ -904,15 +904,11 @@ export function registerInvitationRoutes(app: Express) {
       const currentUser = req.session.user;
       const userIsSiteAdmin = isSiteAdmin(currentUser);
 
-      // Check if user has permission (Site Admin, Org Admin, or Coach)
+      // Same rule as resend and cancel: coaches manage athlete invitations only
       const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === invitation.organizationId);
-      const isOrgAdmin = userOrgRole?.role === "org_admin";
-      const isCoach = userOrgRole?.role === "coach";
-
-      // Allow Site Admins, Org Admins, and Coaches to delete invitations
-      if (!userIsSiteAdmin && !isOrgAdmin && !isCoach) {
-        return res.status(403).json({ message: "Insufficient permissions - only site admins, organization admins, and coaches can delete invitations" });
+      const role = userOrgs.find(org => org.organizationId === invitation.organizationId)?.role;
+      if (!canManageInvitation(role, userIsSiteAdmin, invitation.role)) {
+        return res.status(403).json({ message: "Insufficient permissions to delete this invitation" });
       }
 
       // Delete the invitation only - do not remove user from organization
@@ -920,10 +916,7 @@ export function registerInvitationRoutes(app: Express) {
       res.json({ success: true });
     } catch (error) {
       console.error("Error deleting invitation:", error);
-      res.status(500).json({
-        error: "Failed to delete invitation",
-        message: "Failed to delete invitation"
-      });
+      res.status(500).json({ message: "Failed to delete invitation" });
     }
   });
 

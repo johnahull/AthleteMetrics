@@ -109,7 +109,7 @@ describe('device import keeps every run', () => {
       { userId: coachId, organizationId: orgId, role: 'coach' },
     ]);
     const [team] = await db.insert(teams).values({ organizationId: orgId, name: `AllRuns Team ${suffix}` } as any).returning();
-    await db.insert(userTeams).values({ userId: athleteId, teamId: team.id } as any);
+    await db.insert(userTeams).values({ userId: athleteId, teamId: team.id, joinedAt: new Date('2026-01-01') } as any);
     [{ id: eventId }] = await db
       .insert(events)
       .values({ organizationId: orgId, name: `AllRuns ${suffix}`, startDate: new Date(`${DATE}T10:00:00Z`) } as any)
@@ -128,6 +128,40 @@ describe('device import keeps every run', () => {
     await db.delete(events).where(eq(events.id, eventId));
     await purgeTestRows({ userIds: [athleteId, coachId], orgIds: [orgId] });
     if (createdMetrics.length > 0) await db.delete(siteMetrics).where(inArray(siteMetrics.code, createdMetrics));
+  });
+
+  it('puts every imported row on the athlete only team in the organization, and on none when there are two', async () => {
+    await importFile([RUN_A]);
+    const [team] = await db.select().from(teams).where(eq(teams.organizationId, orgId));
+    const imported = await rows();
+    expect(imported.length).toBeGreaterThan(3);
+    expect(imported.every((r) => r.teamId === team.id && r.teamNameSnapshot === team.name)).toBe(true);
+
+
+    const noTeam = async (teamValues: object, joinedAt: string) => {
+      await clean();
+      const [extra] = await db.insert(teams).values({ organizationId: orgId, name: `AllRuns Extra ${suffix}`, ...teamValues } as any).returning();
+      await db.insert(userTeams).values({ userId: athleteId, teamId: extra.id, joinedAt: new Date(joinedAt) } as any);
+      try {
+        await importFile([RUN_A]);
+        const after = await rows();
+        expect(after.length).toBeGreaterThan(3);
+        return after.map((r) => r.teamId);
+      } finally {
+        await db.delete(userTeams).where(eq(userTeams.teamId, extra.id));
+        await db.delete(teams).where(eq(teams.id, extra.id));
+      }
+    };
+    // Two teams here: no team. An archived one, one joined after the session, or one elsewhere does not count.
+    expect(new Set(await noTeam({}, '2026-01-01'))).toEqual(new Set([null]));
+    expect(new Set(await noTeam({ isArchived: true }, '2026-01-01'))).toEqual(new Set([team.id]));
+    expect(new Set(await noTeam({}, '2026-12-01'))).toEqual(new Set([team.id]));
+    const [elsewhere] = await db.insert(organizations).values({ name: `AllRuns Elsewhere ${suffix}` }).returning();
+    try {
+      expect(new Set(await noTeam({ organizationId: elsewhere.id }, '2026-01-01'))).toEqual(new Set([team.id]));
+    } finally {
+      await db.delete(organizations).where(eq(organizations.id, elsewhere.id));
+    }
   });
 
   it('stores both runs, each with its own splits; best 30 yd is from A, best 10 / 20 yd from B', async () => {

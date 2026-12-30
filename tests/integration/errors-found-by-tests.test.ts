@@ -254,7 +254,7 @@ describe('invitation errors', () => {
     const res = await request(app).delete(`/api/invitations/${invitation.id}`).set('Cookie', cookie);
     spy.mockRestore();
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: 'Failed to delete invitation', message: 'Failed to delete invitation' });
+    expect(res.body).toEqual({ message: 'Failed to delete invitation' });
   });
 });
 

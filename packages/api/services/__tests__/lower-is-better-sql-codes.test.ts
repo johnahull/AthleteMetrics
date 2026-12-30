@@ -10,7 +10,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 const execute = vi.hoisted(() => vi.fn());
 vi.mock('../../db', () => ({
   db: {
-    select: () => ({ from: () => ({ where: async () => [] }) }),
+    select: () => ({ from: () => Object.assign(Promise.resolve([]), { where: async () => [] }) }),
     execute,
   },
 }));

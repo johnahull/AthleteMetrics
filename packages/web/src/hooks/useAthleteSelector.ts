@@ -64,15 +64,6 @@ export function useAthleteSelector({
     );
   }, [normalizedAthletes, searchTerm, searchEnabled]);
 
-  // Get athlete color mapping using chart config
-  const athleteColorMap = useMemo(() => {
-    const colorMap = new Map<string, string>();
-    selectedIds.forEach((id, index) => {
-      colorMap.set(id, CHART_CONFIG.COLORS.SERIES[index % CHART_CONFIG.COLORS.SERIES.length]);
-    });
-    return colorMap;
-  }, [selectedIds]);
-
   // Selection handlers
   const toggleAthlete = (athleteId: string) => {
     setSelectedIds(prev => {
@@ -126,7 +117,6 @@ export function useAthleteSelector({
     // Computed
     filteredAthletes,
     selectedAthletes,
-    athleteColorMap,
     canSelectMore,
     hasSelection,
 
