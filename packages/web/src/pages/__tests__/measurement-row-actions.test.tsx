@@ -76,7 +76,8 @@ describe.each(pages)('measurement row actions: %s', (_name, Page, authValue) => 
     fireEvent.click(screen.getByTestId('button-edit-measurement-m1'));
     expect(screen.getByTestId('input-edit-value')).toHaveValue('28.50');
     expect(screen.getByTestId('input-edit-date')).toHaveValue('2026-01-05');
-    expect(screen.getByTestId('input-edit-age')).toHaveValue(17);
+    // The server works the age out from the birth date and the result date
+    expect(screen.queryByText('Age', { selector: 'label' })).toBeNull();
     expect(screen.getByTestId('input-edit-notes')).toHaveValue('windy');
     fireEvent.change(screen.getByTestId('input-edit-value'), { target: { value: '30' } });
     fireEvent.change(screen.getByTestId('input-edit-notes'), { target: { value: '' } });
