@@ -120,6 +120,8 @@ export interface TeamReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations?: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
   /** Per-metric direction ('lower' = lower-is-better), so client components can
    *  evaluate tier standing without needing authenticated org-scoped metric
    *  config — required for the public/anonymous report view. */
@@ -185,10 +187,14 @@ export interface IndividualReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations?: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
   orgBranding?: OrgBranding;
   trends?: ReportTrends;
   distributions?: ReportDistributions;
   fvProfile?: ReportFvProfile; // present only when charts.fvProfile is selected and the sprint-FV flag is on
+  /** F-V was selected but no profile rests on verified results only; absent on older data */
+  fvProfileUnverified?: boolean;
   /** Verified dash rows in the report window; present only when charts.sprintRuns is selected and there are some */
   sprintRunMeasurements?: SprintRunMeasurement[];
   /** Verified fly rows (FLY10_TIME*, FLY10M_TIME, FLY20_TIME drills and Flying 20 split legs), not derived from dash gates, in the report window; present only when charts.flyRuns is selected and there are some */

@@ -4,6 +4,7 @@
  * and benchmark enablement with athlete attribute filtering
  */
 
+import { currentAge } from '@shared/age';
 import { BaseService } from "./base-service";
 import { retryAuditLog } from "../utils/audit-retry";
 import { positionRank, mayAliasFootballFor } from "./benchmark-tiers";
@@ -1177,16 +1178,7 @@ export class BenchmarkService extends BaseService {
       }
 
       // Calculate athlete age if birthDate is available
-      let athleteAge: number | null = null;
-      if (athlete.birthDate) {
-        const today = new Date();
-        const birthDate = new Date(athlete.birthDate);
-        athleteAge = today.getFullYear() - birthDate.getFullYear();
-        const monthDiff = today.getMonth() - birthDate.getMonth();
-        if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
-          athleteAge--;
-        }
-      }
+      const athleteAge = currentAge(athlete.birthDate);
 
       // Get all enabled benchmarks for the organization
       const orgBenchmarks = await this.storage.getOrganizationBenchmarks(organizationId);

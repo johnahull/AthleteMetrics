@@ -57,7 +57,7 @@ vi.mock('../../services/push-notification-service', () => ({
 
 // Organization filtering is covered by tests/integration/wellness-org-scoping.test.ts
 vi.mock('../../lib/wellness-org-scope', () => ({
-  filterTargetsToOrganization: async (_organizationId: string, athleteIds: string[] = [], teamIds: string[] = []) => ({ athleteIds, teamIds }),
+  getRequestTargetAthleteIds: async (request: { targetAthleteIds?: string[] }) => request.targetAthleteIds ?? [],
 }));
 
 import { sendWellnessRequestNotifications } from '../wellness-notification-service';

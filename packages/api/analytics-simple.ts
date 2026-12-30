@@ -461,6 +461,10 @@ export class AnalyticsService {
         inArray(measurements.metric, allMetrics),
       ];
 
+      if (request.filters.athleteIds && request.filters.athleteIds.length > 0) {
+        whereConditions.push(inArray(measurements.userId, request.filters.athleteIds));
+      }
+
       // Add team filtering if specified - filter by athlete team membership
       if (request.filters.teams && request.filters.teams.length > 0) {
         // Filter to only include measurements from athletes who belong to the selected teams

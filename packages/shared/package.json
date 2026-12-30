@@ -8,6 +8,7 @@
   "types": "./schema.ts",
   "exports": {
     "./schema": "./schema.ts",
+    "./age": "./age.ts",
     "./run-entry": "./run-entry.ts",
     "./outlier-ranges": "./outlier-ranges.ts",
     "./analytics-types": "./analytics-types.ts",

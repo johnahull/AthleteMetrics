@@ -48,7 +48,7 @@ export async function notifyNewMeasurement(data: NotifyNewMeasurementData): Prom
         .from(users).where(eq(users.id, data.submittedBy)),
       db.select({ label: siteMetrics.label })
         .from(siteMetrics).where(eq(siteMetrics.code, data.metric)),
-      db.select({ emailNewMeasurements: notificationPreferences.emailNewMeasurements })
+      db.select({ emailEnabled: notificationPreferences.emailEnabled, emailNewMeasurements: notificationPreferences.emailNewMeasurements })
         .from(notificationPreferences).where(eq(notificationPreferences.userId, data.userId)),
     ]);
 
@@ -57,7 +57,8 @@ export async function notifyNewMeasurement(data: NotifyNewMeasurementData): Prom
 
     const submitterName = submitterResult[0]?.fullName || 'A coach';
     const metricLabel = metricResult[0]?.label || data.metric;
-    const emailOptIn = prefsResult[0]?.emailNewMeasurements ?? false;
+    // The master email switch wins over the per-type opt-in (push checks its own in sendToUser)
+    const emailOptIn = (prefsResult[0]?.emailEnabled ?? true) && (prefsResult[0]?.emailNewMeasurements ?? false);
 
     // Send push notification
     try {

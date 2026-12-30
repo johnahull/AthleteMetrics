@@ -56,6 +56,7 @@ export interface EventInvitationWithEvent extends EventInvitation {
 export interface RegisterForEventParams {
   eventId: string;
   athleteNotes?: string;
+  eventCode?: string;
 }
 
 // ============================================================================
@@ -214,7 +215,7 @@ export async function registerForEvent(params: RegisterForEventParams): Promise<
   const response = await fetch(`/api/events/${params.eventId}/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ athleteNotes: params.athleteNotes }),
+    body: JSON.stringify({ athleteNotes: params.athleteNotes, eventCode: params.eventCode }),
   });
 
   if (!response.ok) {

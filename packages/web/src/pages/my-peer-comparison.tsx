@@ -11,6 +11,7 @@
  * not whether they contribute data.
  */
 
+import { currentAge } from '@shared/age';
 import { useState, useMemo, useCallback } from 'react';
 import { useAuth } from '@/lib/auth';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
@@ -284,7 +285,7 @@ export default function MyPeerComparisonPage() {
             onFilterChange={handleFilterChange}
             onScopeChange={handleScopeChange}
             onClearFilters={handleClearFilters}
-            athleteAge={athlete?.birthDate ? calculateAge(athlete.birthDate) : undefined}
+            athleteAge={currentAge(athlete?.birthDate) ?? undefined}
             athleteGender={athlete?.gender as 'Male' | 'Female' | undefined}
           />
         </div>
@@ -328,18 +329,4 @@ export default function MyPeerComparisonPage() {
       </div>
     </div>
   );
-}
-
-/**
- * Calculate age from birth date
- */
-function calculateAge(birthDate: string | Date): number {
-  const birth = new Date(birthDate);
-  const today = new Date();
-  let age = today.getFullYear() - birth.getFullYear();
-  const monthDiff = today.getMonth() - birth.getMonth();
-  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-    age--;
-  }
-  return age;
 }

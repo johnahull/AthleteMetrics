@@ -300,7 +300,7 @@
  "publish-date-filter.spec.ts › Publish Page - Date Filter E2E › should handle dates on 2nd of month",
  "publish-date-filter.spec.ts › Publish Page - Date Filter E2E › should not crash when selecting date on 1st of month",
  "publish-date-filter.spec.ts › Publish Page - Date Filter E2E › should reset date filters when Reset Filters is clicked",
- "publish-date-filter.spec.ts › Publish Page - Date Filter E2E › should send ISO datetime format to API",
+ "publish-date-filter.spec.ts › Publish Page - Date Filter E2E › should send calendar dates to API",
  "push-notifications.spec.ts › Push Notifications - Site Admin Controls › should display site admin notification settings",
  "push-notifications.spec.ts › Push Notifications - User Preferences › should allow configuring quiet hours",
  "push-notifications.spec.ts › Push Notifications - User Preferences › should display notification preference toggles",

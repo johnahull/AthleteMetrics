@@ -398,6 +398,18 @@ export function RadarChart({
     }
   };
 
+  // With group statistics the axes rank athletes against each other, which needs at least two
+  if (statistics && Object.keys(statistics).length > 0 && availableAthletes.length === 1) {
+    return (
+      <div className="flex items-center justify-center h-64 text-muted-foreground">
+        <div className="text-center">
+          <div className="text-lg font-medium mb-2">Radar Chart Unavailable</div>
+          <div className="text-sm">This comparison needs at least 2 athletes.</div>
+        </div>
+      </div>
+    );
+  }
+
   if (!radarData) {
     // Check if we have data but it doesn't meet radar chart requirements
     if (data && data.length > 0) {

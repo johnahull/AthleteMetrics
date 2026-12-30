@@ -72,6 +72,15 @@ async function getWeightMetricCodes(): Promise<string[]> {
   return codes.length > 0 ? codes : ['WEIGHT'];
 }
 
+/** Rows of these organizations only; null stands for rows without one */
+function inOrganizations(
+  column: typeof measurements.organizationId | typeof sprintFvProfiles.organizationId,
+  ids: ReadonlyArray<string | null>,
+) {
+  const listed = inArray(column, ids.filter((id): id is string => id !== null));
+  return ids.includes(null) ? or(isNull(column), listed)! : listed;
+}
+
 /** Thrown for user-facing validation errors (insufficient data, missing weight, etc.) */
 export class SprintFvValidationError extends Error {
   public readonly statusCode = 400;
@@ -227,6 +236,8 @@ export interface EligibleSession {
 }
 
 export interface GenerateProfileOptions {
+  /** Only use splits of these organizations (the caller's writer organizations); undefined = all */
+  organizationIds?: string[];
   eventId?: string;
   bodyMassLbsOverride?: number;
   notes?: string;
@@ -238,7 +249,7 @@ export class SprintFvService {
    */
   async findEligibleSessions(
     userId: string,
-    orgId?: string | string[],
+    organizationIds?: Array<string | null>,
     dateFrom?: string,
     dateTo?: string,
   ): Promise<EligibleSession[]> {
@@ -247,9 +258,8 @@ export class SprintFvService {
       eq(measurements.userId, userId),
       inArray(measurements.metric, SPLIT_METRIC_CODES),
     ];
-    // One organization, or any of several (callers never pass an empty list)
-    if (Array.isArray(orgId)) conditions.push(inArray(measurements.organizationId, orgId));
-    else if (orgId) conditions.push(eq(measurements.organizationId, orgId));
+    const orgCondition = organizationIds && inOrganizations(measurements.organizationId, organizationIds);
+    if (orgCondition) conditions.push(orgCondition);
     if (dateFrom) conditions.push(gte(measurements.date, dateFrom));
     if (dateTo) conditions.push(lte(measurements.date, dateTo));
 
@@ -272,7 +282,10 @@ export class SprintFvService {
     const existingProfiles = await db
       .select({ date: sprintFvProfiles.date, eventId: sprintFvProfiles.eventId })
       .from(sprintFvProfiles)
-      .where(eq(sprintFvProfiles.userId, userId));
+      .where(and(
+        eq(sprintFvProfiles.userId, userId),
+        organizationIds ? inOrganizations(sprintFvProfiles.organizationId, organizationIds) : undefined,
+      ));
 
     const existingKeys = new Set(
       existingProfiles.map(p => p.eventId || `date:${p.date}`)
@@ -286,6 +299,7 @@ export class SprintFvService {
       .where(and(
         eq(measurements.userId, userId),
         inArray(measurements.metric, weightCodes),
+        orgCondition,
       ))
       .orderBy(desc(measurements.date))
       .limit(1);
@@ -353,6 +367,9 @@ export class SprintFvService {
     } else {
       conditions.push(eq(measurements.date, date));
     }
+    if (options.organizationIds) {
+      conditions.push(inArray(measurements.organizationId, options.organizationIds));
+    }
 
     const splitMeasurements = await db
       .select()
@@ -361,6 +378,12 @@ export class SprintFvService {
 
     if (splitMeasurements.length === 0) {
       throw new SprintFvValidationError('No split measurements found for this athlete on this date');
+    }
+    // A profile belongs to one organization: never compute it from another one's splits
+    if (new Set(splitMeasurements.map(m => m.organizationId)).size > 1) {
+      throw new SprintFvValidationError(
+        `Splits from more than one organization found on ${date}. A profile can only use one organization's measurements.`,
+      );
     }
 
     // 1b. When querying by date (no eventId), check for mixed-event data.
@@ -395,6 +418,7 @@ export class SprintFvService {
         .where(and(
           eq(measurements.userId, userId),
           inArray(measurements.metric, weightCodes),
+          options.organizationIds && inArray(measurements.organizationId, options.organizationIds),
         ))
         .orderBy(desc(measurements.date))
         .limit(1);
@@ -481,6 +505,8 @@ export class SprintFvService {
         .from(sprintFvProfiles)
         .where(and(
           eq(sprintFvProfiles.userId, userId),
+          // Never compare against another organization's numbers
+          orgId ? eq(sprintFvProfiles.organizationId, orgId) : isNull(sprintFvProfiles.organizationId),
           lt(sprintFvProfiles.date, date),
         ))
         .orderBy(desc(sprintFvProfiles.date))
@@ -522,6 +548,7 @@ export class SprintFvService {
       const existingConditions = [
         eq(sprintFvProfiles.userId, userId),
         eq(sprintFvProfiles.date, date),
+        orgId ? eq(sprintFvProfiles.organizationId, orgId) : isNull(sprintFvProfiles.organizationId),
       ];
       if (resolvedEventId) {
         existingConditions.push(eq(sprintFvProfiles.eventId, resolvedEventId));
@@ -631,9 +658,10 @@ export class SprintFvService {
 
   async listByAthlete(
     userId: string,
-    filters: { dateFrom?: string; dateTo?: string; limit?: number; offset?: number } = {},
+    filters: { organizationIds?: Array<string | null>; dateFrom?: string; dateTo?: string; limit?: number; offset?: number } = {},
   ): Promise<{ profiles: SprintFvProfile[]; total: number }> {
     const conditions = [eq(sprintFvProfiles.userId, userId)];
+    if (filters.organizationIds) conditions.push(inOrganizations(sprintFvProfiles.organizationId, filters.organizationIds));
     if (filters.dateFrom) conditions.push(gte(sprintFvProfiles.date, filters.dateFrom));
     if (filters.dateTo) conditions.push(lte(sprintFvProfiles.date, filters.dateTo));
 
