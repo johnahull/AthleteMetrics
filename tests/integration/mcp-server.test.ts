@@ -576,12 +576,15 @@ describe('review hardening', () => {
       organizationId: orgOn, metricCode: 'FLY10_TIME', name: `${PREFIX}fly standard`, isActive: true, comparisonOperator: 'lte', benchmarkValue: '1.300',
     } as any).returning();
     await db.insert(organizationBenchmarks).values({ organizationId: orgOn, benchmarkId: b.id, benchmarkType: 'custom', isEnabled: true, displayOrder: 1 } as any);
+    // A newer, slower result in another organization does not count here
+    const [elsewhere] = await db.insert(measurements).values({ userId: u.athlete.id, submittedBy: u.mixed.id, isVerified: true, verifiedBy: u.mixed.id, date: '2026-12-01', age: 18, metric: 'FLY10_TIME', value: '9.900', units: 's', organizationId: orgOn2 } as any).returning();
     const client = await connect(tokens['coach:read']);
     const res = await call(client, 'get_benchmark_standing', { athleteId: u.athlete.id, metric: 'FLY10_TIME' });
     expect(res.isError).toBe(false);
     expect(res.json.benchmarks.find((x: any) => x.benchmarkId === b.id)).toMatchObject({ metricCode: 'FLY10_TIME', isMet: true });
     const foreign = await call(client, 'get_benchmark_standing', { athleteId: u.athleteOff.id });
     expect(foreign.isError).toBe(true);
+    await db.delete(measurements).where(eq(measurements.id, elsewhere.id));
     await db.delete(organizationBenchmarks).where(eq(organizationBenchmarks.benchmarkId, b.id));
     await db.delete(customBenchmarks).where(eq(customBenchmarks.id, b.id));
   });

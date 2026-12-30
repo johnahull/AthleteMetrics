@@ -607,7 +607,7 @@ export function registerBenchmarkRoutes(app: Express) {
       try {
         const { organizationId, athleteId } = req.params;
 
-        const status = await benchmarkService.getAthleteBenchmarkStatus(athleteId, organizationId);
+        const status = await benchmarkService.getAthleteBenchmarkStatus(athleteId, organizationId, req.session.user?.id === athleteId);
         res.json(status);
       } catch (error) {
         console.error("GET /api/organizations/:id/athletes/:id/benchmark-status error:", error);

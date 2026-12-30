@@ -112,9 +112,10 @@ export class AnalyticsService {
   /**
    * Get statistics for an athlete
    * @param userId Athlete user ID
+   * @param organizationIds Count only rows of these organizations; leave out only for the athlete themself or a site admin
    * @returns Athlete statistics
    */
-  async getAthleteStats(userId: string): Promise<AthleteStats> {
+  async getAthleteStats(userId: string, organizationIds?: string[]): Promise<AthleteStats> {
     // Get all verified measurements for the athlete
     const athleteMeasurements = await db
       .select()
@@ -122,7 +123,8 @@ export class AnalyticsService {
       .where(
         and(
           eq(measurements.userId, userId),
-          eq(measurements.isVerified, true)
+          eq(measurements.isVerified, true),
+          organizationIds && inArray(measurements.organizationId, organizationIds)
         )
       );
 
@@ -149,8 +151,8 @@ export class AnalyticsService {
   /**
    * Alias for getAthleteStats (backward compatibility)
    */
-  async getUserStats(userId: string): Promise<AthleteStats> {
-    return this.getAthleteStats(userId);
+  async getUserStats(userId: string, organizationIds?: string[]): Promise<AthleteStats> {
+    return this.getAthleteStats(userId, organizationIds);
   }
 
   /**
