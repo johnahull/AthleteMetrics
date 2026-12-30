@@ -2,10 +2,6 @@ name: 'Setup Node.js and Dependencies'
 description: 'Setup Node.js with caching and install dependencies (requires prior checkout)'
 
 inputs:
-  node-version:
-    description: 'Node.js version to use'
-    required: false
-    default: '24.21.0'
   cache-key-suffix:
     description: 'Optional suffix for cache key (useful for matrix builds)'
     required: false
@@ -15,9 +11,10 @@ runs:
   using: 'composite'
   steps:
     - name: Setup Node.js
+      id: setup-node
       uses: actions/setup-node@v4
       with:
-        node-version: ${{ inputs.node-version }}
+        node-version-file: '.nvmrc'
         cache: 'npm'
 
     - name: Cache node_modules
@@ -28,9 +25,9 @@ runs:
           node_modules
           packages/*/node_modules
         # v4 suffix invalidates caches with validator security update and wellness-repository addition
-        key: ${{ runner.os }}-node-${{ inputs.node-version }}-v4-${{ hashFiles('package-lock.json') }}${{ inputs.cache-key-suffix }}
+        key: ${{ runner.os }}-node-${{ steps.setup-node.outputs.node-version }}-v4-${{ hashFiles('package-lock.json') }}${{ inputs.cache-key-suffix }}
         restore-keys: |
-          ${{ runner.os }}-node-${{ inputs.node-version }}-v4-
+          ${{ runner.os }}-node-${{ steps.setup-node.outputs.node-version }}-v4-
 
     - name: Install dependencies
       if: steps.cache-node-modules.outputs.cache-hit != 'true'

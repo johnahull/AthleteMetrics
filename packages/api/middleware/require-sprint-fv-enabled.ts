@@ -10,6 +10,28 @@ import { db } from "../db";
 import { siteSettings, organizations, userOrganizations } from "@shared/schema";
 import { eq } from "drizzle-orm";
 
+/** Answers 403 and returns true when Sprint F-V is off for the whole site (no settings row = off) */
+async function refuseIfSiteDisabled(res: Response): Promise<boolean> {
+  const [settings] = await db.select().from(siteSettings).limit(1);
+  if (settings?.sprintFvEnabled) return false;
+  res.status(403).json({
+    message: settings ? "Sprint F-V profiling is disabled by site administrator" : "Sprint F-V profiling is not enabled",
+    featureDisabled: true,
+    disabledBy: 'site_admin'
+  });
+  return true;
+}
+
+/** Site switch only, for routes that check the switch of the data's own organization themselves */
+export async function requireSprintFvSiteEnabled(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    if (!(await refuseIfSiteDisabled(res))) next();
+  } catch (error) {
+    console.error("Error checking Sprint F-V feature flags:", error);
+    res.status(503).json({ message: "Unable to verify Sprint F-V feature access. Please try again later." });
+  }
+}
+
 /**
  * Middleware that checks if Sprint F-V profiling is enabled:
  * 1. Site-level: sprint_fv_enabled in site_settings
@@ -24,26 +46,7 @@ export async function requireSprintFvEnabled(
 ) {
   try {
     // Step 1: Check site-level setting
-    const siteSettingsResult = await db.select().from(siteSettings).limit(1);
-
-    if (siteSettingsResult.length > 0) {
-      const settings = siteSettingsResult[0];
-
-      if (!settings.sprintFvEnabled) {
-        return res.status(403).json({
-          message: "Sprint F-V profiling is disabled by site administrator",
-          featureDisabled: true,
-          disabledBy: 'site_admin'
-        });
-      }
-    } else {
-      // No site settings record — sprint F-V defaults to false, so block access
-      return res.status(403).json({
-        message: "Sprint F-V profiling is not enabled",
-        featureDisabled: true,
-        disabledBy: 'site_admin'
-      });
-    }
+    if (await refuseIfSiteDisabled(res)) return;
 
     // Step 2: Check organization-level setting
     let organizationId: string | undefined;

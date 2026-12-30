@@ -28,8 +28,8 @@ import {
   UserPlus,
   CalendarPlus,
 } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
-import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture } from "@/utils/date-utils";
+import { formatDistanceToNow } from "date-fns";
+import { toCalendarDate, isCalendarDatePast, isCalendarDateFuture, formatEventDateRange } from "@/utils/date-utils";
 import { buildEventICS, downloadICS } from "@/utils/event-calendar";
 
 export default function EventJoin() {
@@ -76,6 +76,7 @@ export default function EventJoin() {
       const result = await registerMutation.mutateAsync({
         eventId: event.id,
         athleteNotes,
+        eventCode: searchCode,
       });
 
       setRegistrationComplete(true);
@@ -102,10 +103,7 @@ export default function EventJoin() {
     const startDate = toCalendarDate(event.startDate)!;
     const endDate = toCalendarDate(event.endDate);
 
-    if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
-      return format(startDate, "EEEE, MMMM d, yyyy");
-    }
-    return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
+    return formatEventDateRange(startDate, endDate);
   };
 
   // Check registration status

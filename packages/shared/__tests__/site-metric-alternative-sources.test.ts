@@ -4,7 +4,7 @@
  * (fastest of FLY10_TIME and FLY10_TIME_RI30) off when an admin saves the metric.
  */
 import { describe, it, expect } from "vitest";
-import { insertSiteMetricSchema, updateSiteMetricSchema } from "../schema-original";
+import { insertSiteMetricSchema, updateSiteMetricSchema } from "../schema";
 import { withAlternativeSources } from "../derived-sources";
 
 const config = {

@@ -16,10 +16,28 @@ process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
+import { db } from '../../packages/api/db';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
+import type { InsertMeasurement } from '@shared/schema';
+import { auditLogs } from '@shared/schema';
+import { and, eq } from 'drizzle-orm';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User, Team } from '@shared/schema';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 
-describe.skip('Organization Deletion and Deactivation', () => {
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'athlete', undefined, { tx }));
+
+const auditLogsFor = (userId: string, action: string) =>
+  db.select().from(auditLogs).where(and(eq(auditLogs.userId, userId), eq(auditLogs.action, action)));
+
+// Runs after the suite's own cleanup, which cannot delete users that still have memberships
+afterAll(async () => {
+  await purgeTestRows({ usernameLike: ['preserve-user-%', 'block-user-%', 'meas-user-%', 'dep-user%', 'count-user%', 'test-%-del-%'] });
+});
+
+describe('Organization Deletion and Deactivation', () => {
   let testOrg: Organization;
   let siteAdminUser: User;
   let orgAdminUser: User;
@@ -363,10 +381,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await organizationService.deactivateOrganization(org.id, siteAdminUser.id);
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_deactivated',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_deactivated');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
@@ -392,10 +407,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await organizationService.reactivateOrganization(org.id, siteAdminUser.id);
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_reactivated',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_reactivated');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
@@ -533,7 +545,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await storage.addUserToOrganization(user.id, org.id, 'athlete');
 
       // Create measurement for user
-      const measurement = await storage.createMeasurement({
+      const measurement = await createMeasurement({
         userId: user.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',
@@ -658,10 +670,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       );
 
       // Check audit logs
-      const auditLogs = await storage.getAuditLogs({
-        userId: siteAdminUser.id,
-        action: 'organization_deleted',
-      });
+      const auditLogs = await auditLogsFor(siteAdminUser.id, 'organization_deleted');
 
       const relevantLog = auditLogs.find(log =>
         log.resourceId === org.id &&
@@ -698,7 +707,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
         level: 'Club',
       });
 
-      const measurement = await storage.createMeasurement({
+      const measurement = await createMeasurement({
         userId: user1.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',

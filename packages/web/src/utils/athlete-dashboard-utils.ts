@@ -2,6 +2,7 @@
  * Utility functions for athlete dashboard data preparation
  */
 
+import { metricFallbackLabel } from '@shared/metric-fallback-label';
 import { format } from 'date-fns';
 import { formatValueWithUnit } from '@/lib/metrics';
 import { isLowerBetterType, type MetricType } from '@shared/analytics-types';
@@ -113,7 +114,7 @@ export function calculatePersonalRecords(
 
     personalRecords.push({
       metric,
-      displayName: metricLabels?.[metric] ?? getMetricDisplayName(metric),
+      displayName: metricLabels?.[metric] ?? metricFallbackLabel(metric),
       value: bestValue,
       displayValue: metricFormats?.[metric] ? formatMeasurement(bestValue, metricFormats[metric]) : undefined,
       units: bestMeasurement.units,
@@ -189,7 +190,7 @@ export function generateActivityTimeline(
       id: measurement.id,
       date: measurement.date,
       metric: measurement.metric,
-      displayName: metricLabels?.[measurement.metric] ?? getMetricDisplayName(measurement.metric),
+      displayName: metricLabels?.[measurement.metric] ?? metricFallbackLabel(measurement.metric),
       value,
       displayValue: metricFormats?.[measurement.metric] ? formatMeasurement(value, metricFormats[measurement.metric]) : undefined,
       units: measurement.units,
@@ -197,29 +198,6 @@ export function generateActivityTimeline(
       insightType,
     };
   });
-}
-
-/**
- * Last-resort metric display name when the caller didn't supply a labels map
- * AND the code isn't one of the known built-ins. Underscore-split fallback
- * keeps unknown codes legible (e.g. CUSTOM_DEADLIFT_1RM → "CUSTOM DEADLIFT
- * 1RM"), matching the same fallback shape used by
- * resolveTimelineLabel in measurements-timeline.tsx.
- */
-function getMetricDisplayName(metric: string): string {
-  const displayNames: Record<string, string> = {
-    FLY10_TIME: '10-Yard Fly Time',
-    VERTICAL_JUMP: 'Vertical Jump',
-    DASH_40YD: '40-Yard Dash',
-    AGILITY_505_M: '5-0-5 Agility (m)',
-    AGILITY_505_YD: '5-0-5 Agility (yd)',
-    AGILITY_5105: '5-10-5 Agility',
-    T_TEST: 'T-Test Agility',
-    TOP_SPEED: 'Top Speed',
-    RSI: 'Reactive Strength Index',
-  };
-
-  return displayNames[metric] ?? metric.replace(/_/g, ' ');
 }
 
 // =============================================================================

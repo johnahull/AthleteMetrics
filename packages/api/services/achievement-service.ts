@@ -235,7 +235,8 @@ export class AchievementService {
       const improvement = Math.abs((latestValue - oldValue) / oldValue) * 100;
       const hasImproved = isLowerBetter ? latestValue < oldValue : latestValue > oldValue;
 
-      if (hasImproved && improvement >= 10) {
+      // tolerance: an exact 10% (1.2 to 1.08) computes as 9.999999999999998
+      if (hasImproved && improvement >= 10 - 1e-9) {
         achievements.push({
           code: 'RISING_STAR',
           metadata: { metric, improvement: improvement.toFixed(1) },

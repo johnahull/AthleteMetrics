@@ -16,6 +16,7 @@ import type {
   SitePositionUsage,
 } from "@shared/schema";
 import { STALE_TIME } from "@/lib/queryClient";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // Helper Functions
@@ -42,24 +43,14 @@ async function getErrorMessage(response: Response, fallback: string): Promise<st
  * Fetch all active sports
  */
 export async function fetchSports(): Promise<SiteSport[]> {
-  const response = await fetch('/api/sports');
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to fetch sports');
-    throw new Error(message);
-  }
-  return response.json();
+  return request('/api/sports', { fallback: 'Failed to fetch sports' });
 }
 
 /**
  * Fetch all sports including inactive (site admin only)
  */
 export async function fetchAllSports(): Promise<SiteSport[]> {
-  const response = await fetch('/api/site-sports');
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to fetch all sports');
-    throw new Error(message);
-  }
-  return response.json();
+  return request('/api/site-sports', { fallback: 'Failed to fetch all sports' });
 }
 
 /**
@@ -79,64 +70,36 @@ export async function fetchSport(code: string): Promise<SiteSportWithPositions> 
  * Fetch sport usage statistics (site admin only)
  */
 export async function fetchSportUsage(code: string): Promise<SiteSportUsage> {
-  const response = await fetch(`/api/sports/${code}/usage`);
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to fetch sport usage');
-    throw new Error(message);
-  }
-  return response.json();
+  return request(`/api/sports/${code}/usage`, { fallback: 'Failed to fetch sport usage' });
 }
 
 /**
  * Create a new sport (site admin only)
  */
 export async function createSport(data: InsertSiteSport): Promise<SiteSport> {
-  const response = await fetch('/api/sports', {
+  return request('/api/sports', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create sport',
   });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to create sport');
-    throw new Error(message);
-  }
-
-  return response.json();
 }
 
 /**
  * Update sport (site admin only)
  */
 export async function updateSport(code: string, data: Partial<UpdateSiteSport>): Promise<SiteSport> {
-  const response = await fetch(`/api/sports/${code}`, {
+  return request(`/api/sports/${code}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update sport',
   });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to update sport');
-    throw new Error(message);
-  }
-
-  return response.json();
 }
 
 /**
  * Delete sport (site admin only)
  */
 export async function deleteSport(code: string): Promise<{ success: boolean }> {
-  const response = await fetch(`/api/sports/${code}`, {
-    method: 'DELETE',
-  });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to delete sport');
-    throw new Error(message);
-  }
-
-  return response.json();
+  return request(`/api/sports/${code}`, { method: 'DELETE', fallback: 'Failed to delete sport' });
 }
 
 // ============================================================================
@@ -160,64 +123,36 @@ export async function fetchPositions(sportCode: string): Promise<SitePosition[]>
  * Fetch position usage (site admin only)
  */
 export async function fetchPositionUsage(id: string): Promise<SitePositionUsage> {
-  const response = await fetch(`/api/positions/${id}/usage`);
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to fetch position usage');
-    throw new Error(message);
-  }
-  return response.json();
+  return request(`/api/positions/${id}/usage`, { fallback: 'Failed to fetch position usage' });
 }
 
 /**
  * Create position for a sport (site admin only)
  */
 export async function createPosition(sportCode: string, data: Omit<InsertSitePosition, 'sportId'>): Promise<SitePosition> {
-  const response = await fetch(`/api/sports/${sportCode}/positions`, {
+  return request(`/api/sports/${sportCode}/positions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create position',
   });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to create position');
-    throw new Error(message);
-  }
-
-  return response.json();
 }
 
 /**
  * Update position (site admin only)
  */
 export async function updatePosition(id: string, data: Partial<UpdateSitePosition>): Promise<SitePosition> {
-  const response = await fetch(`/api/positions/${id}`, {
+  return request(`/api/positions/${id}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update position',
   });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to update position');
-    throw new Error(message);
-  }
-
-  return response.json();
 }
 
 /**
  * Delete position (site admin only)
  */
 export async function deletePosition(id: string): Promise<{ success: boolean }> {
-  const response = await fetch(`/api/positions/${id}`, {
-    method: 'DELETE',
-  });
-
-  if (!response.ok) {
-    const message = await getErrorMessage(response, 'Failed to delete position');
-    throw new Error(message);
-  }
-
-  return response.json();
+  return request(`/api/positions/${id}`, { method: 'DELETE', fallback: 'Failed to delete position' });
 }
 
 // ============================================================================

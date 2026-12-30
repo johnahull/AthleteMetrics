@@ -2,6 +2,9 @@
 node_modules
 npm-debug.log
 
+# Nested host installs; the build runs its own npm ci
+**/node_modules
+
 # Development files
 .git
 .github
@@ -24,6 +27,17 @@ coverage
 __tests__
 **/__tests__
 tests/
+test-data/
+playwright-report/
+test-results/
+screenshots/
+
+# Not used by the build
+docs/
+specs/
+eng.traineddata
+audit-results.json
+cookies.txt
 
 # Development tools
 .vscode
@@ -54,6 +68,9 @@ replit.nix
 
 # Claude AI
 .claude
+.claude-todo.json
+.omc
+.codegraph
 CLAUDE.md
 
 # CI/CD

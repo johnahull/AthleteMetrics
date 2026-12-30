@@ -17,6 +17,7 @@ import type {
   ReorderBenchmarkSetItems,
 } from "@shared/schema";
 import { STALE_TIME } from "@/lib/queryClient";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // Query Keys
@@ -61,16 +62,9 @@ export async function fetchBenchmarkSets(
     params.append('includeHiddenSiteSets', 'true');
   }
 
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets?${params.toString()}`
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to fetch benchmark sets' }));
-    throw new Error(error.message || 'Failed to fetch benchmark sets');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets?${params.toString()}`, {
+    fallback: 'Failed to fetch benchmark sets',
+  });
 }
 
 /** True for the error fetchBenchmarkSet throws when the set is gone (it attaches the HTTP status). */
@@ -85,17 +79,9 @@ export async function fetchBenchmarkSet(
   organizationId: string,
   setId: string
 ): Promise<BenchmarkSetWithItems> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}`
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to fetch benchmark set' }));
-    // status lets callers tell a deleted set (404) from a transient failure
-    throw Object.assign(new Error(error.message || 'Failed to fetch benchmark set'), { status: response.status });
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}`, {
+    fallback: 'Failed to fetch benchmark set',
+  });
 }
 
 /**
@@ -105,21 +91,11 @@ export async function createBenchmarkSet(
   organizationId: string,
   data: InsertBenchmarkSet
 ): Promise<BenchmarkSet> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to create benchmark set' }));
-    throw new Error(error.message || 'Failed to create benchmark set');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+    fallback: 'Failed to create benchmark set',
+  });
 }
 
 /**
@@ -130,21 +106,11 @@ export async function updateBenchmarkSet(
   setId: string,
   data: UpdateBenchmarkSet
 ): Promise<BenchmarkSet> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to update benchmark set' }));
-    throw new Error(error.message || 'Failed to update benchmark set');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+    fallback: 'Failed to update benchmark set',
+  });
 }
 
 /**
@@ -154,15 +120,10 @@ export async function deleteBenchmarkSet(
   organizationId: string,
   setId: string
 ): Promise<void> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}`,
-    { method: 'DELETE' }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to delete benchmark set' }));
-    throw new Error(error.message || 'Failed to delete benchmark set');
-  }
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}`, {
+    method: 'DELETE',
+    fallback: 'Failed to delete benchmark set',
+  });
 }
 
 /**
@@ -173,21 +134,11 @@ export async function addBenchmarkToSet(
   setId: string,
   data: InsertBenchmarkSetItem
 ): Promise<BenchmarkSetItem & { benchmark?: any }> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}/items`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to add benchmark to set' }));
-    throw new Error(error.message || 'Failed to add benchmark to set');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}/items`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+    fallback: 'Failed to add benchmark to set',
+  });
 }
 
 /**
@@ -198,15 +149,10 @@ export async function removeBenchmarkFromSet(
   setId: string,
   itemId: string
 ): Promise<void> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}/items/${itemId}`,
-    { method: 'DELETE' }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to remove benchmark from set' }));
-    throw new Error(error.message || 'Failed to remove benchmark from set');
-  }
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}/items/${itemId}`, {
+    method: 'DELETE',
+    fallback: 'Failed to remove benchmark from set',
+  });
 }
 
 /**
@@ -217,21 +163,11 @@ export async function reorderBenchmarkSetItems(
   setId: string,
   data: ReorderBenchmarkSetItems
 ): Promise<{ items: (BenchmarkSetItem & { benchmark?: any })[] }> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-sets/${setId}/items/reorder`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to reorder benchmarks' }));
-    throw new Error(error.message || 'Failed to reorder benchmarks');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-sets/${setId}/items/reorder`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+    fallback: 'Failed to reorder benchmarks',
+  });
 }
 
 // ============================================================================
@@ -376,14 +312,9 @@ export type BenchmarkMemberships = Record<
 export async function fetchBenchmarkMemberships(
   organizationId: string
 ): Promise<BenchmarkMemberships> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/benchmark-memberships`
-  );
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || 'Failed to fetch benchmark memberships');
-  }
-  return response.json();
+  return request(`/api/organizations/${organizationId}/benchmark-memberships`, {
+    fallback: 'Failed to fetch benchmark memberships',
+  });
 }
 
 /**
@@ -418,21 +349,11 @@ export async function toggleSiteBenchmarkSetVisibility(
   setId: string,
   isEnabled: boolean
 ): Promise<{ id: string; organizationId: string; siteSetId: string; isEnabled: boolean }> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/site-benchmark-sets/${setId}/visibility`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isEnabled }),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to toggle site benchmark set visibility' }));
-    throw new Error(error.message || 'Failed to toggle site benchmark set visibility');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/site-benchmark-sets/${setId}/visibility`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isEnabled }),
+    fallback: 'Failed to toggle site benchmark set visibility',
+  });
 }
 
 /**
@@ -441,16 +362,9 @@ export async function toggleSiteBenchmarkSetVisibility(
 export async function fetchSiteBenchmarkSetVisibility(
   organizationId: string
 ): Promise<SiteBenchmarkSetVisibility> {
-  const response = await fetch(
-    `/api/organizations/${organizationId}/site-benchmark-sets/visibility`
-  );
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to fetch site benchmark set visibility' }));
-    throw new Error(error.message || 'Failed to fetch site benchmark set visibility');
-  }
-
-  return response.json();
+  return request(`/api/organizations/${organizationId}/site-benchmark-sets/visibility`, {
+    fallback: 'Failed to fetch site benchmark set visibility',
+  });
 }
 
 /**
@@ -498,14 +412,7 @@ export async function fetchSiteBenchmarkSets(
     params.append('includeInactive', 'true');
   }
 
-  const response = await fetch(`/api/site-benchmark-sets?${params.toString()}`);
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to fetch site benchmark sets' }));
-    throw new Error(error.message || 'Failed to fetch site benchmark sets');
-  }
-
-  return response.json();
+  return request(`/api/site-benchmark-sets?${params.toString()}`, { fallback: 'Failed to fetch site benchmark sets' });
 }
 
 /**
@@ -514,14 +421,7 @@ export async function fetchSiteBenchmarkSets(
 export async function fetchSiteBenchmarkSet(
   setId: string
 ): Promise<BenchmarkSetWithItems> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}`);
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to fetch site benchmark set' }));
-    throw new Error(error.message || 'Failed to fetch site benchmark set');
-  }
-
-  return response.json();
+  return request(`/api/site-benchmark-sets/${setId}`, { fallback: 'Failed to fetch site benchmark set' });
 }
 
 /**
@@ -530,18 +430,11 @@ export async function fetchSiteBenchmarkSet(
 export async function createSiteBenchmarkSet(
   data: InsertBenchmarkSet
 ): Promise<BenchmarkSet> {
-  const response = await fetch('/api/site-benchmark-sets', {
+  return request('/api/site-benchmark-sets', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create site benchmark set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to create site benchmark set' }));
-    throw new Error(error.message || 'Failed to create site benchmark set');
-  }
-
-  return response.json();
 }
 
 /**
@@ -551,32 +444,21 @@ export async function updateSiteBenchmarkSet(
   setId: string,
   data: UpdateBenchmarkSet
 ): Promise<BenchmarkSet> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}`, {
+  return request(`/api/site-benchmark-sets/${setId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update site benchmark set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to update site benchmark set' }));
-    throw new Error(error.message || 'Failed to update site benchmark set');
-  }
-
-  return response.json();
 }
 
 /**
  * Delete a site-level benchmark set
  */
 export async function deleteSiteBenchmarkSet(setId: string): Promise<void> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}`, {
+  return request(`/api/site-benchmark-sets/${setId}`, {
     method: 'DELETE',
+    fallback: 'Failed to delete site benchmark set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to delete site benchmark set' }));
-    throw new Error(error.message || 'Failed to delete site benchmark set');
-  }
 }
 
 /**
@@ -586,18 +468,11 @@ export async function addBenchmarkToSiteSet(
   setId: string,
   data: InsertBenchmarkSetItem
 ): Promise<BenchmarkSetItem & { benchmark?: any }> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}/items`, {
+  return request(`/api/site-benchmark-sets/${setId}/items`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to add benchmark to site set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to add benchmark to site set' }));
-    throw new Error(error.message || 'Failed to add benchmark to site set');
-  }
-
-  return response.json();
 }
 
 /**
@@ -607,14 +482,10 @@ export async function removeBenchmarkFromSiteSet(
   setId: string,
   itemId: string
 ): Promise<void> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}/items/${itemId}`, {
+  return request(`/api/site-benchmark-sets/${setId}/items/${itemId}`, {
     method: 'DELETE',
+    fallback: 'Failed to remove benchmark from site set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to remove benchmark from site set' }));
-    throw new Error(error.message || 'Failed to remove benchmark from site set');
-  }
 }
 
 /**
@@ -624,18 +495,11 @@ export async function reorderSiteBenchmarkSetItems(
   setId: string,
   data: ReorderBenchmarkSetItems
 ): Promise<{ items: (BenchmarkSetItem & { benchmark?: any })[] }> {
-  const response = await fetch(`/api/site-benchmark-sets/${setId}/items/reorder`, {
+  return request(`/api/site-benchmark-sets/${setId}/items/reorder`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to reorder benchmarks in site set',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ message: 'Failed to reorder benchmarks in site set' }));
-    throw new Error(error.message || 'Failed to reorder benchmarks in site set');
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -645,11 +509,12 @@ export async function reorderSiteBenchmarkSetItems(
 /**
  * Hook to fetch all site-level benchmark sets
  */
-export function useSiteBenchmarkSets(includeInactive = false) {
+export function useSiteBenchmarkSets(includeInactive = false, enabled = true) {
   return useQuery({
     queryKey: [...benchmarkSetKeys.siteLists(), includeInactive],
     queryFn: () => fetchSiteBenchmarkSets(includeInactive),
     staleTime: STALE_TIME.STATIC,
+    enabled,
   });
 }
 
