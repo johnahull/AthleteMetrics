@@ -924,6 +924,45 @@ describe('Standing (anytime) Wellness Requests', () => {
     }
   });
 
+  it('GET .../wellness/dashboard - team trend is down when a lower-is-better score rises', async () => {
+    const template = await storage.createWellnessTemplate({
+      organizationId: testOrg.id,
+      name: 'Fatigue Template',
+      config: {
+        questions: [{ id: 'fatigue', type: 'scale', label: 'Fatigue', scaleMin: 1, scaleMax: 10, required: true }],
+        statusConfig: { scaleOrientation: 'lower_is_better', redThreshold: 8, yellowThreshold: 5, injuryQuestionIds: [] },
+      },
+      createdBy: testUser.id,
+    });
+    createdTemplateIds.push(template.id);
+    const [team] = await db.insert(teams).values({ organizationId: testOrg.id, name: `Fatigue Team ${Date.now()}` }).returning();
+    await storage.addUserToTeam(testAthlete.id, team.id);
+    const row = (day: number, value: number) => ({
+      organizationId: testOrg.id,
+      templateId: template.id,
+      userId: testAthlete.id,
+      userFullName: testAthlete.fullName,
+      submittedAt: new Date(),
+      date: utcDay(day),
+      responses: { fatigue: { value, label: 'Fatigue' } },
+    });
+
+    try {
+      await db.insert(wellnessResponses).values([row(-1, 3), row(0, 9)]);
+
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/dashboard?teamIds=${team.id}&date=${utcDay(0)}`)
+        .set('Cookie', coachCookie);
+
+      expect(res.status).toBe(200);
+      expect(res.body[0].trend).toBe('down');
+      expect(res.body[0].templateAggregates[0].trend).toBe('down');
+    } finally {
+      await db.delete(wellnessResponses).where(eq(wellnessResponses.templateId, template.id));
+      await purgeTestRows({ teamIds: [team.id] });
+    }
+  });
+
   it('POST /api/wellness/responses - a different date adds a second live row', async () => {
     const standing = await createStanding();
 

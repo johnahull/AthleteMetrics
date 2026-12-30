@@ -3,6 +3,7 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { measurementAge } from '../lib/measurement-age';
 import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY10_NEUTRAL_METRIC } from "@shared/fly-run-in";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
@@ -50,6 +51,31 @@ async function removeAutoCreatedAthlete(userId: string): Promise<void> {
   } catch (cleanupError) {
     console.warn(`[CSV IMPORT] Could not remove auto-created athlete ${userId} after a failed row:`, cleanupError);
   }
+}
+
+/**
+ * Match an imported name against the athletes of one organization (CSV measurements and photo OCR). With
+ * `holdAmbiguous`, a match that needs review (several athletes fit, or below 75 percent) comes back as a row error,
+ * so the caller never writes to a guessed athlete.
+ */
+async function resolveImportAthlete(
+  criteria: MatchingCriteria,
+  organizationId: string | undefined,
+  holdAmbiguous: boolean,
+): Promise<{ matchResult: MatchResult; error?: string; foundByName: boolean }> {
+  const { firstName, lastName } = criteria;
+  const athletes = await storage.getAthletes({ search: `${firstName} ${lastName}`, organizationId });
+  const matchResult = findBestAthleteMatch(criteria, athletes);
+  const ambiguous = holdAmbiguous && matchResult.type !== 'none' &&
+    (matchResult.requiresManualReview || matchResult.confidence < 75);
+  return {
+    matchResult,
+    // True when the name search found someone, even too weak a match to name
+    foundByName: athletes.length > 0,
+    error: ambiguous
+      ? `Ambiguous athlete match for ${firstName} ${lastName} (confidence: ${matchResult.confidence}%): resolve and re-import`
+      : undefined,
+  };
 }
 
 /**
@@ -435,27 +461,28 @@ export function registerImportExportRoutes(app: Express) {
           assertCanEnterMetric(photoRole, extracted.metric);
 
           // Find or create the athlete
-          const athletes = await storage.getAthletes({
-            organizationId: photoOrganizationId,
-            search: `${extracted.firstName} ${extracted.lastName}`
-          });
+          const { matchResult, error: matchError, foundByName } = await resolveImportAthlete(
+            { firstName: extracted.firstName, lastName: extracted.lastName },
+            photoOrganizationId,
+            true,
+          );
+          if (matchError) {
+            errors.push({ row: rowNum, error: matchError, data: extracted });
+            continue;
+          }
+          // Never create a second athlete beside a similar name: a person decides
+          if (matchResult.type === 'none' && measurementMode === 'create_athletes' && foundByName) {
+            errors.push({ row: rowNum, error: `Ambiguous athlete match for ${extracted.firstName} ${extracted.lastName}: similar names exist, resolve and re-import`, data: extracted });
+            continue;
+          }
 
-          let userId: string | null = null;
-          let athleteCreated = false;
+          let userId: string;
+          const match = matchResult.candidate;
 
-          if (athletes.length > 0) {
-            // Found existing athlete(s)
-            const exactMatch = athletes.find(a =>
-              a.firstName.toLowerCase() === extracted.firstName!.toLowerCase() &&
-              a.lastName.toLowerCase() === extracted.lastName!.toLowerCase()
-            );
-
-            if (exactMatch) {
-              userId = exactMatch.id;
-            } else {
-              // Partial match - suggest the closest one
-              userId = athletes[0].id;
-              warnings.push(`Using closest match for ${extracted.firstName} ${extracted.lastName}: ${athletes[0].firstName} ${athletes[0].lastName}`);
+          if (match) {
+            userId = match.id;
+            if (matchResult.confidence < 90) {
+              warnings.push(`${extracted.firstName} ${extracted.lastName} matched to ${match.firstName} ${match.lastName} (confidence: ${matchResult.confidence}%)`);
             }
           } else {
             // No match found - check if we should create
@@ -472,7 +499,6 @@ export function registerImportExportRoutes(app: Express) {
               });
 
               userId = newAthlete.id;
-              athleteCreated = true;
               rowAutoCreated = { id: newAthlete.id, name: `${newAthlete.firstName} ${newAthlete.lastName}` };
 
               // Add to the selected organization so a repeat import finds this athlete
@@ -497,12 +523,7 @@ export function registerImportExportRoutes(app: Express) {
           if (!age && extracted.date) {
             const user = await storage.getUser(userId);
             if (user?.birthDate) {
-              const measurementDate = new Date(extracted.date);
-              const birthDate = new Date(user.birthDate);
-              age = measurementDate.getFullYear() - birthDate.getFullYear();
-              if (measurementDate < new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate())) {
-                age -= 1;
-              }
+              age = measurementAge(user.birthDate, extracted.date);
             }
           }
 
@@ -1328,21 +1349,16 @@ export function registerImportExportRoutes(app: Express) {
             }
             assertCanEnterMetric(rowRole, metric);
 
-            // Use simplified athlete matching system with organization filtering
-            const athletes = await storage.getAthletes({
-              search: `${firstName} ${lastName}`,
-              organizationId: organizationId
-            });
-
-            // Build matching criteria
-            const matchingCriteria: MatchingCriteria = {
-              firstName,
-              lastName,
-              teamName
-            };
-
-            // Find best match using advanced matching algorithm
-            const matchResult: MatchResult = findBestAthleteMatch(matchingCriteria, athletes);
+            // Careful Import: hold ambiguous matches back instead of writing to a guessed athlete
+            const { matchResult, error: matchError } = await resolveImportAthlete(
+              { firstName, lastName, teamName },
+              organizationId,
+              Boolean(options.holdAmbiguousMatches),
+            );
+            if (matchError) {
+              errors.push({ row: rowNum, error: matchError });
+              continue;
+            }
 
             let matchedAthlete;
             const measurementMode = options.measurementMode || 'match_only';
@@ -1455,13 +1471,6 @@ export function registerImportExportRoutes(app: Express) {
 
             // Keep the athlete auto-created above (a 'none' match has no candidate)
             matchedAthlete = matchedAthlete ?? matchResult.candidate;
-
-            // Careful Import: hold ambiguous matches back instead of writing to a guessed athlete
-            if (options.holdAmbiguousMatches && matchResult.type !== 'none' &&
-                (matchResult.requiresManualReview || matchResult.confidence < 75)) {
-              errors.push({ row: rowNum, error: `Ambiguous athlete match for ${firstName} ${lastName} (confidence: ${matchResult.confidence}%): resolve and re-import` });
-              continue;
-            }
 
             if (!matchedAthlete) {
               errors.push({ row: rowNum, error: `No valid athlete match found for ${firstName} ${lastName}` });

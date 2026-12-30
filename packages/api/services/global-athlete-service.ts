@@ -17,6 +17,7 @@ import { BaseService } from "./base-service";
 import { emailService } from "./email-service";
 import { getPgErrorCode, getPgError, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { omitMediaUrlFromRows } from "../utils/measurement-redaction";
+import { appUrl } from "../utils/url-utils";
 
 export interface PrivacySettings {
   allowCrossOrgLinking?: boolean;
@@ -1147,12 +1148,7 @@ export class GlobalAthleteService extends BaseService {
     });
 
     // Send verification email
-    const baseUrl = process.env.BASE_URL;
-    if (!baseUrl) {
-      console.error("BASE_URL environment variable is not configured");
-      throw new Error("Email service is not properly configured");
-    }
-    const verificationLink = `${baseUrl}/verify-claim?token=${token}`;
+    const verificationLink = `${appUrl()}/verify-claim?token=${token}`;
 
     await emailService.sendClaimVerificationEmail({
       email: emailToClaim,

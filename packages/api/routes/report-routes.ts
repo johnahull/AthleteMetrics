@@ -8,7 +8,7 @@ import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import rateLimit from "express-rate-limit";
 import { sortCodesByGroups, isGenericReport } from "@shared/metric-order";
 import { reportGrowthLine } from "@shared/result-note-copy";
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
+import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, calculateBenchmarkAchievements, groupLabelFor } from "./pdf-metric-rows";
 import { ReportService } from "../services/report-service";
 import { BIGGEST_CHANGE_PREFIX } from "../services/ai-insights-service";
 import { aboveAverageResults, belowAverageResults } from "../services/ai-insights-meaning";
@@ -53,7 +53,6 @@ import { isLowerBetter, sortAthletesByMetric, getBenchmarkLabel, tierLegendRows,
 import { getMetricTypes } from "../utils/metric-type";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { calculateTierDistributions } from "@shared/benchmark-utils";
-import { requireRole } from "../permissions/middleware";
 import { emailService } from "../services/email-service";
 import { getPushNotificationService, type NotificationPayload } from "../services/push-notification-service";
 import { notificationPreferences } from "@shared/schema";
@@ -74,6 +73,7 @@ import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calenda
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
 import type { BenchmarkComparison } from "@shared/benchmark-types";
 import { mergePromptOverrides } from "../services/ai-prompt-overrides-service";
+import { appUrl } from "../utils/url-utils";
 
 const REPORT_NOT_FOUND = { message: "Report not found" };
 
@@ -1669,7 +1669,7 @@ export function registerReportRoutes(app: Express) {
    *
    * Requires: Coach or above role, AI enabled for organization (both flags)
    */
-  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireRole('coach'), requireAIEnabled, async (req: AuthenticatedRequest, res) => {
+  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireAIEnabled, async (req: AuthenticatedRequest, res) => {
     try {
       const reportId = req.params.id;
       const user = req.session?.user || req.user;
@@ -2230,7 +2230,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2380,14 +2379,13 @@ export function registerReportRoutes(app: Express) {
             // Send email notification if enabled
             if (emailEnabled && emailReportShared && athlete.emails && athlete.emails.length > 0) {
               try {
-                const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
                 emailSent = await emailService.sendReportSharedNotification(athlete.emails[0], {
                   athleteName: athlete.fullName || `${athlete.firstName} ${athlete.lastName}`,
                   coachName: coach?.fullName || 'Your coach',
                   organizationName: organization?.name || 'Your organization',
                   reportName: report.name,
                   message: message || undefined,
-                  viewUrl: `${appUrl}/my-reports`,
+                  viewUrl: `${appUrl()}/my-reports`,
                 });
               } catch (emailError) {
                 console.error(
@@ -2467,7 +2465,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to report's organization
    * - Athlete access: Validates all athletes belong to the same organization as report
    *
@@ -2501,7 +2499,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share-bulk",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2740,7 +2737,6 @@ export function registerReportRoutes(app: Express) {
                 .limit(1)
                 .then((rows) => rows[0]);
 
-              const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
               // Batch fetch notification preferences for all athletes to avoid N+1 query
               const uniqueAthleteIds = sharesToInsert.map((s) => s.athleteId);
@@ -2777,7 +2773,7 @@ export function registerReportRoutes(app: Express) {
                           organizationName: organization?.name || 'Your organization',
                           reportName: report.name,
                           message: share.message || undefined,
-                          viewUrl: `${appUrl}/my-reports`,
+                          viewUrl: `${appUrl()}/my-reports`,
                         });
                       } catch (emailError) {
                         console.error(
@@ -2873,7 +2869,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    * - Report validation: Only sends reports with valid athleteId (IndividualReportConfig)
    *
@@ -2906,7 +2902,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-distribute",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3015,6 +3010,13 @@ export function registerReportRoutes(app: Express) {
 
         const athleteMap = new Map(athletes.map((a) => [a.id, a]));
 
+        // "athleteId:organizationId" of every current athlete membership
+        const memberships = await db
+          .select({ userId: userOrganizations.userId, organizationId: userOrganizations.organizationId })
+          .from(userOrganizations)
+          .where(and(inArray(userOrganizations.userId, athleteIds), eq(userOrganizations.role, 'athlete')));
+        const athleteMemberSet = new Set(memberships.map((m) => `${m.userId}:${m.organizationId}`));
+
         // Check which report-athlete pairs already have shares
         const reportIdsToCheck = [...reportAthleteMap.keys()];
         const existingShares = await db
@@ -3074,6 +3076,18 @@ export function registerReportRoutes(app: Express) {
               athleteName,
               status: 'skipped',
               reason: 'Athlete not found',
+            });
+            continue;
+          }
+
+          if (!athleteMemberSet.has(`${reportInfo.athleteId}:${reportInfo.organizationId}`)) {
+            results.push({
+              reportId,
+              reportName: reportInfo.reportName,
+              athleteId: reportInfo.athleteId,
+              athleteName,
+              status: 'skipped',
+              reason: 'No longer an athlete of this organization',
             });
             continue;
           }
@@ -3152,7 +3166,6 @@ export function registerReportRoutes(app: Express) {
               .where(inArray(notificationPreferences.userId, uniqueAthleteIds));
             const prefsMap = new Map(prefsRecords.map(p => [p.userId, p]));
 
-            const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
             Promise.all(
               sharesToInsert.map(async (share) => {
@@ -3180,7 +3193,7 @@ export function registerReportRoutes(app: Express) {
                         organizationName,
                         reportName: reportInfo.reportName,
                         message: share.message || undefined,
-                        viewUrl: `${appUrl}/my-reports`,
+                        viewUrl: `${appUrl()}/my-reports`,
                       });
                     } catch (emailError) {
                       console.error(
@@ -3290,7 +3303,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3307,7 +3320,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-archive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3396,7 +3408,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3412,7 +3424,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-unarchive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3495,7 +3506,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-delete",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3913,7 +3923,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares/:shareId",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3988,7 +3997,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -5377,88 +5385,6 @@ function stripMarkdown(markdown: string): string {
     // Clean up extra whitespace
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-}
-
-/**
- * Helper function: Calculate benchmark achievements for PDF
- * Groups by metric + benchmark to show values for each metric
- */
-function calculateBenchmarkAchievements(athleteRankings: any[], teamStatistics?: any[]) {
-  if (!athleteRankings || athleteRankings.length === 0) {
-    return [];
-  }
-
-  // Build a map of metric -> benchmark -> { value, units } from teamStatistics
-  const benchmarkValuesMap = new Map<string, Map<string, { value: number; units: string }>>();
-  if (teamStatistics) {
-    teamStatistics.forEach((stat: any) => {
-      if (stat.benchmarks && Array.isArray(stat.benchmarks)) {
-        const metricBenchmarks = new Map<string, { value: number; units: string }>();
-        stat.benchmarks.forEach((benchmark: any) => {
-          metricBenchmarks.set(benchmark.name, {
-            value: benchmark.value,
-            units: stat.units || ''
-          });
-        });
-        benchmarkValuesMap.set(stat.metric, metricBenchmarks);
-      }
-    });
-  }
-
-  // Track achievements by metric + benchmark
-  const achievementMap = new Map<string, {
-    metric: string;
-    benchmarkName: string;
-    benchmarkValue: number;
-    units: string;
-    count: number;
-  }>();
-
-  // Count how many athletes meet each metric-benchmark combination
-  athleteRankings.forEach((athlete: any) => {
-    if (athlete.benchmarkComparisons) {
-      Object.entries(athlete.benchmarkComparisons).forEach(([metric, comparisons]: [string, any]) => {
-        comparisons.forEach((comp: any) => {
-          if (comp.meetsOrExceeds) {
-            const key = `${metric}:${comp.benchmarkName}`;
-
-            if (!achievementMap.has(key)) {
-              // Get benchmark value from teamStatistics if available
-              const metricBenchmarks = benchmarkValuesMap.get(metric);
-              const benchmarkInfo = metricBenchmarks?.get(comp.benchmarkName);
-
-              achievementMap.set(key, {
-                metric,
-                benchmarkName: comp.benchmarkName,
-                benchmarkValue: benchmarkInfo?.value ?? comp.benchmarkValue,
-                units: benchmarkInfo?.units ?? '',
-                count: 0
-              });
-            }
-
-            achievementMap.get(key)!.count++;
-          }
-        });
-      });
-    }
-  });
-
-  // Convert to array and calculate percentages
-  const achievements = Array.from(achievementMap.values())
-    .map((achievement) => ({
-      ...achievement,
-      percentage: (achievement.count / athleteRankings.length) * 100,
-    }))
-    .filter((achievement) => achievement.count > 0)
-    // Sort by metric first, then by count descending
-    .sort((a, b) => {
-      if (a.metric !== b.metric) {
-        return a.metric.localeCompare(b.metric);
-      }
-      return b.count - a.count;
-    });
-
-  return achievements;
 }
 
 /**

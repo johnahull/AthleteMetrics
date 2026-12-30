@@ -3,6 +3,7 @@
  * Provides analytics and aggregation functionality for benchmark tracking
  */
 
+import { currentAge } from '@shared/age';
 import { BaseService } from './base-service';
 import { db } from '../db';
 import {
@@ -807,11 +808,10 @@ export class BenchmarkAnalyticsService extends BaseService {
 
     // Age filter
     if (benchmark.ageMin !== null || benchmark.ageMax !== null) {
-      if (!athlete.birthDate) {
+      const age = currentAge(athlete.birthDate);
+      if (age === null) {
         return false; // Cannot determine age
       }
-
-      const age = this.calculateAge(athlete.birthDate);
 
       if (benchmark.ageMin !== null && age < benchmark.ageMin) {
         return false;
@@ -834,20 +834,6 @@ export class BenchmarkAnalyticsService extends BaseService {
     }
 
     return true;
-  }
-
-  /**
-   * Calculate age from birthDate
-   */
-  private calculateAge(birthDate: string): number {
-    const today = new Date();
-    const birth = new Date(birthDate);
-    let age = today.getFullYear() - birth.getFullYear();
-    const monthDiff = today.getMonth() - birth.getMonth();
-    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-      age--;
-    }
-    return age;
   }
 
   /**
