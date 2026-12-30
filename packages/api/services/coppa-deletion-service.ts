@@ -395,6 +395,9 @@ export class CoppaDeletionService extends BaseService {
         if (deletedIndividualReports.length > 0) {
           deletedCategories.push(`individual_reports (${deletedIndividualReports.length})`);
         }
+        // Older rows about several athletes stay: they hold the id only. Counted in the audit entry, not in the email.
+        const keptReports = await tx.select({ id: reports.id }).from(reports)
+          .where(and(eq(reports.reportType, 'individual'), sql`${reports.config}->'athleteIds' @> jsonb_build_array(${athleteUserId}::text)`));
 
         // STEP 4c: Delete the athlete's eval reports, shared or not. The athlete is only named in
         // config.athleteId (no FK), so the user cascade never reaches them; report_shares and
@@ -505,7 +508,7 @@ export class CoppaDeletionService extends BaseService {
           athleteUserId,
           actorUserId: processedBy,
           actorIp: ip ?? null,
-          details: JSON.stringify({ requestId, deletedCategories }),
+          details: JSON.stringify({ requestId, deletedCategories, keptReportsAboutSeveralAthletes: keptReports.length }),
           retainUntil,
         });
         deletedCategories.push('coppa_audit_log (retained)');

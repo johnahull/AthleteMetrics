@@ -15,6 +15,7 @@ import { CoppaExportService } from '../../packages/api/services/coppa-export-ser
 import {
   coppaAuditLog, dataDeletionRequests, organizations, reportShares, reportSnapshots, reports, userOrganizations, users,
 } from '@shared/schema';
+import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 vi.mock('../../packages/api/services/email-service', () => ({
@@ -146,6 +147,8 @@ describe('COPPA and coach notes', () => {
 
     for (const id of [xShared, xUnshared, xOrgB, xOld]) expect(await row(id)).toBeUndefined();
     expect(await row(several)).toBeDefined();
+    const [entry] = await db.select().from(coppaAuditLog).where(and(eq(coppaAuditLog.athleteUserId, u.x.id), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_COMPLETED)));
+    expect(JSON.parse(entry.details!).keptReportsAboutSeveralAthletes).toBe(1);
     const links = await db.select({ reportId: reportSnapshots.reportId }).from(reportSnapshots).where(inArray(reportSnapshots.reportId, [xUnshared, yReport]));
     expect(links).toEqual([{ reportId: yReport }]);
     const y = await row(yReport);
