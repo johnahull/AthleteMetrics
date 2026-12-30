@@ -3,6 +3,7 @@
  * Supports coach reports (team-level aggregations) and individual reports (athlete-level)
  */
 
+import { currentAge } from '@shared/age';
 import { db } from '../db';
 import {
   reports,
@@ -164,6 +165,8 @@ interface TeamReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
   eventContext?: EventContext; // Present when eventId filter is used
   orgBranding?: OrgBranding;
   teamTrends?: TeamReportTrends; // present only when chartSelection.trends is true
@@ -181,6 +184,10 @@ interface IndividualReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
+  /** F-V was selected and every profile in the window rests on unverified or deleted results */
+  fvProfileUnverified?: boolean;
   eventContext?: EventContext; // Present when eventId filter is used
   orgBranding?: OrgBranding;
   trends?: ReportTrends; // present only when reportConfig.showTrends is true
@@ -576,6 +583,7 @@ export class ReportService extends BaseService {
       metricFormats,
       metricExplanations,
       metricDirections,
+      metricsWithoutResults: config.metrics.filter(m => !teamStatistics.some(s => s.metric === m)),
       eventContext,
       teamTrends,
       teamDistributions,
@@ -600,6 +608,7 @@ export class ReportService extends BaseService {
     const conditions = [
       eq(measurements.userId, athleteId),
       eq(measurements.organizationId, report.organizationId),
+      eq(measurements.isVerified, true),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
       inArray(measurements.metric, config.metrics),
@@ -688,6 +697,7 @@ export class ReportService extends BaseService {
     const measurementConditions = [
       eq(measurements.userId, athleteId),
       eq(measurements.organizationId, report.organizationId),
+      eq(measurements.isVerified, true),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
       inArray(measurements.metric, config.metrics),
@@ -806,6 +816,7 @@ export class ReportService extends BaseService {
     // sprint-FV feature flag (site + org, fails closed) so a report can't
     // surface F-V data for an org that has the module off.
     let fvProfile: ReportFvProfile | undefined;
+    let fvProfileUnverified: boolean | undefined;
     if (chartSelection.fvProfile) {
       const flag = await checkSprintFvEnabled(report.organizationId);
       if (flag.enabled) {
@@ -813,9 +824,21 @@ export class ReportService extends BaseService {
           userId: athleteId,
           dateFrom: startDate,
           dateTo: endDate,
+          // shortcut: not the default page of 50, so unverified profiles cannot hide an older verified one;
+          // filter in SQL if one athlete ever nears this many
+          limit: 10_000,
         });
-        const latest = pickLatestInWindow(profiles, startDate, endDate);
+        // A profile is fitted from splits and a body weight: every source must still exist and be verified
+        const sourceIds = profiles.flatMap(p => [...p.sourceMeasurementIds, ...(p.weightMeasurementId ? [p.weightMeasurementId] : [])]);
+        const verified = new Set(sourceIds.length === 0 ? [] : (await db
+          .select({ id: measurements.id })
+          .from(measurements)
+          .where(and(inArray(measurements.id, sourceIds), eq(measurements.isVerified, true)))).map(m => m.id));
+        const verifiedProfiles = profiles.filter(p =>
+          p.sourceMeasurementIds.every(id => verified.has(id)) && (!p.weightMeasurementId || verified.has(p.weightMeasurementId)));
+        const latest = pickLatestInWindow(verifiedProfiles, startDate, endDate);
         if (latest) fvProfile = toReportFvProfile(latest);
+        if (profiles.length > 0 && verifiedProfiles.length === 0) fvProfileUnverified = true;
       }
     }
 
@@ -925,9 +948,7 @@ export class ReportService extends BaseService {
       userName: athlete.fullName,
       gender: athlete.gender || undefined,
       positions: athlete.positions || undefined,
-      age: athlete.birthYear
-        ? new Date().getFullYear() - athlete.birthYear
-        : undefined,
+      age: currentAge(athlete.birthDate, athlete.birthYear) ?? undefined,
       shareBlockedUnder13: isUnder13OrUnknownDob(athlete.birthDate),
       sports: athlete.sports || undefined,
       teams: teamNames.length > 0 ? teamNames : undefined,
@@ -968,7 +989,7 @@ export class ReportService extends BaseService {
         const participantCount = await db
           .select({ count: sql<number>`count(distinct ${measurements.userId})` })
           .from(measurements)
-          .where(eq(measurements.eventId, config.eventId))
+          .where(and(eq(measurements.eventId, config.eventId), eq(measurements.isVerified, true)))
           .then((rows) => rows[0]?.count || 0);
 
         eventContext = {
@@ -989,10 +1010,12 @@ export class ReportService extends BaseService {
       metricUnits,
       metricFormats,
       metricExplanations,
+      metricsWithoutResults: config.metrics.filter(m => bestPerformances[m] === undefined),
       eventContext,
       trends,
       distributions,
       fvProfile,
+      fvProfileUnverified,
       sprintRunMeasurements,
       flyRunMeasurements,
       sprintRunsCapped,
@@ -1145,7 +1168,8 @@ export class ReportService extends BaseService {
         .where(
           and(
             eq(measurements.eventId, eventId),
-            eq(measurements.metric, metric)
+            eq(measurements.metric, metric),
+            eq(measurements.isVerified, true)
           )
         );
 
@@ -1686,6 +1710,7 @@ export class ReportService extends BaseService {
   ) {
     let whereConditions = [
       eq(measurements.organizationId, organizationId),
+      eq(measurements.isVerified, true),
       inArray(measurements.metric, metrics),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
@@ -1882,9 +1907,7 @@ export class ReportService extends BaseService {
           userName: item.user?.fullName || 'Unknown',
           gender: item.user?.gender,
           positions: item.user?.positions,
-          age: item.user?.birthYear
-            ? new Date().getFullYear() - item.user?.birthYear
-            : undefined,
+          age: currentAge(item.user?.birthDate, item.user?.birthYear) ?? undefined,
           measurements: {},
           percentiles: {},
           eventPercentiles: {}, // Will be populated if includeEventPercentiles is true

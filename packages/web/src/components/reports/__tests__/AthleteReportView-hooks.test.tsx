@@ -52,6 +52,17 @@ describe('AthleteReportView hook order', () => {
     expect(screen.queryByText('Loading report...')).not.toBeInTheDocument();
   });
 
+  it('names the metrics without a verified result, and nothing for older data without the field', async () => {
+    payload = { ...individualData, metricLabels: { RSI: 'Reactive Strength' }, metricsWithoutResults: ['RSI', 'T_TEST'] };
+    const { unmount } = render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('No verified results for: Reactive Strength, T_TEST')).toBeInTheDocument());
+    unmount();
+    payload = individualData;
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('Lucy Ortiz')).toBeInTheDocument());
+    expect(screen.queryByText(/No verified results/)).not.toBeInTheDocument();
+  });
+
   it('shows the sprint runs card to the athlete when the report selected it', async () => {
     const row = (metric: string, value: string, extra: Record<string, unknown> = {}) => ({
       metric, value, date: '2026-09-01', isVerified: true, organizationId: 'o1', importBatchId: null, notes: null,

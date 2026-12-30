@@ -75,11 +75,14 @@ describe('storage.createMeasurement value validation (import paths)', () => {
     await expect(create('FLY10_TIME', NaN)).rejects.toThrow(/finite number/);
   });
 
-  // The storage path validated nothing before AM-FEAT-015: the range/zero rule is
-  // scoped to MQ metrics so standard metrics behave exactly as on develop.
-  it('stores 0 and negative values for a standard metric as before (no range rule outside MQ)', async () => {
-    expect(Number((await create('FLY10_TIME', 0)).value)).toBe(0);
-    expect(Number((await create('RSI_ASYM', -5)).value)).toBe(-5);
+  it.each([
+    ['FLY10_TIME', 0],
+    ['RSI_ASYM', -5],
+    ['NO_SUCH_METRIC', 0],
+  ])('rejects non-positive %s (%s), as MeasurementService does', async (metric, value) => {
+    await expect(create(metric, value)).rejects.toThrow(/positive/i);
+    const rows = await db.select().from(measurements).where(eq(measurements.userId, athleteId));
+    expect(rows).toHaveLength(0);
   });
 
   it('rejects a manual MQ total (MQI_TOTAL / MQ_TRANSITION_TOTAL) and writes nothing', async () => {

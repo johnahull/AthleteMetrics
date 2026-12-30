@@ -9,11 +9,12 @@ import { storage } from "../storage";
 import { db } from "../db";
 import { emailService } from "./email-service";
 import { WellnessAccessService } from "../auth/wellness-access";
-import { filterTargetsToOrganization } from "../lib/wellness-org-scope";
+import { getRequestTargetAthleteIds } from "../lib/wellness-org-scope";
 import { getPushNotificationService } from "./push-notification-service";
 import type { NotificationPayload } from "./push-notification-service";
 import { WELLNESS_CONSTANTS } from "@shared/wellness-constants";
 import type { DistributionMethod } from "@shared/wellness-types";
+import { appUrl } from "../utils/url-utils";
 
 export interface EmailNotificationResults {
   sent: number;
@@ -130,17 +131,15 @@ export async function sendWellnessRequestNotifications(
         magicLinks = await WellnessAccessService.generateMagicLinksForRequest(request.id);
       }
 
-      // Magic links are already limited to the organization; direct targets are limited here
+      // Direct targets and members of targeted teams, limited to the organization (as the magic links are)
       const athleteIds = magicLinks
         ? Array.from(magicLinks.keys())
-        : (await filterTargetsToOrganization(organizationId, data.targetAthleteIds || [])).athleteIds;
+        : await getRequestTargetAthleteIds({ organizationId, targetAthleteIds: data.targetAthleteIds, targetTeamIds: data.targetTeamIds });
 
       const athletes = await storage.getUsersByIds(athleteIds);
       const athleteMap = new Map(athletes.map(a => [a.id, a]));
 
-      // Same base-URL chain as password reset and email links; BASE_URL is the magic-link base
-      const appUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
-      const athleteAccountUrl = `${appUrl}/wellness/my-requests`;
+      const athleteAccountUrl = `${appUrl()}/wellness/my-requests`;
 
       for (const athleteId of athleteIds) {
         const athlete = athleteMap.get(athleteId);

@@ -81,7 +81,7 @@ export async function getAthleteTierStandings(
       .select({ gender: users.gender, birthDate: users.birthDate, positions: users.positions, sports: users.sports })
       .from(users)
       .where(eq(users.id, athleteId)),
-    // Verified only (the report path does not filter by verified, so a report may show another tier)
+    // Verified only, like the reports
     db
       .select({ metric: measurements.metric, value: measurements.value, date: measurements.date })
       .from(measurements)
