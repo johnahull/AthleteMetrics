@@ -42,7 +42,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { user } = useAuth();
+  const { user, organizationContext } = useAuth();
 
   // Get available metrics using centralized hook (filters by active+enabled).
   // Movement Quality scores are coach-entered: athletes are not offered them.
@@ -66,7 +66,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
 
   const createMeasurementMutation = useMutation({
     mutationFn: async (data: DynamicInsertMeasurement) => {
-      const response = await apiRequest("POST", "/api/measurements", data);
+      const response = await apiRequest("POST", "/api/measurements", { ...data, organizationId: organizationContext ?? undefined });
       return response.json();
     },
     onSuccess: () => {

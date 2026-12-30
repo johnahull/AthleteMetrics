@@ -330,6 +330,20 @@ export class MeasurementService {
     return { organizationId, ambiguous: !organizationId && activeTeams.length > 0 };
   }
 
+  /** A member of the organization, or on one of its active teams */
+  async athleteBelongsTo(athleteId: string, organizationId: string, database: DbTransaction | typeof db = db): Promise<boolean> {
+    const rows = await database
+      .select({ id: userOrganizations.organizationId })
+      .from(userOrganizations)
+      .where(eq(userOrganizations.userId, athleteId))
+      .union(database
+        .select({ id: teams.organizationId })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
+    return rows.some((r) => r.id === organizationId);
+  }
+
   /**
    * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
    * admin (authorized for all), the athlete's only one. "Only" counts every membership and every team not left before
@@ -343,18 +357,7 @@ export class MeasurementService {
   ): Promise<string | null> {
     const authorized = options.authorizedOrganizationId;
     if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
-    if (authorized) {
-      const rows = await tx
-        .select({ id: userOrganizations.organizationId })
-        .from(userOrganizations)
-        .where(eq(userOrganizations.userId, athleteId))
-        .union(tx
-          .select({ id: teams.organizationId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
-      return rows.some((r) => r.id === authorized) ? authorized : null;
-    }
+    if (authorized) return (await this.athleteBelongsTo(athleteId, authorized, tx)) ? authorized : null;
 
     const day = measurementDate.toISOString().slice(0, 10);
     const ties = await tx
@@ -850,7 +853,8 @@ export class MeasurementService {
   async createMeasurementsBatch(
     measurements: InsertMeasurement[],
     user: { id: string; role: string; primaryOrganizationId?: string },
-    isSiteAdmin: boolean = false
+    isSiteAdmin: boolean = false,
+    workingOrganizationId?: string
   ): Promise<{ created: number; failed: number; errors: Array<{ index: number; message: string }> }> {
     const errors: Array<{ index: number; message: string }> = [];
     let created = 0;
@@ -961,8 +965,14 @@ export class MeasurementService {
       }
 
       try {
+        // A site admin has no primary scope: the organization they are working in, unless a team decides or
+        // the athlete does not belong to it
+        const { userId: athleteId, teamId } = measurements[i];
+        const chosen = isSiteAdmin && !teamId?.trim() && workingOrganizationId &&
+          await this.athleteBelongsTo(athleteId, workingOrganizationId)
+          ? workingOrganizationId : undefined;
         await this.createMeasurement(measurements[i], user.id, user.role, undefined, {
-          authorizedOrganizationId: isSiteAdmin ? undefined : user.primaryOrganizationId,
+          authorizedOrganizationId: isSiteAdmin ? chosen : user.primaryOrganizationId,
         });
         created++;
       } catch (error) {

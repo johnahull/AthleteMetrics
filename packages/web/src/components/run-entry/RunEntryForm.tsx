@@ -46,7 +46,7 @@ export function RunEntryForm({
 }: RunEntryFormProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, organizationContext } = useAuth();
   // Kept across retries so the server can refuse a second copy; replaced once the run is saved
   const [runId, setRunId] = useState(() => crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +134,7 @@ export function RunEntryForm({
       teamId: needsTeam && values.teamId ? values.teamId : undefined,
     });
     if (!parsed.success) return setError(parsed.error.issues[0].message);
-    save.mutate(parsed.data);
+    save.mutate({ ...parsed.data, organizationId: organizationContext ?? undefined });
   });
 
   return (

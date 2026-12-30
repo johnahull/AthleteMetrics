@@ -114,7 +114,7 @@ export default function MeasurementForm() {
   const createMeasurementMutation = useMutation({
     mutationFn: async (data: DynamicInsertMeasurement) => {
       // Backend will set submittedBy automatically based on session
-      const response = await apiRequest("POST", "/api/measurements", data);
+      const response = await apiRequest("POST", "/api/measurements", { ...data, organizationId: organizationContext ?? undefined });
       return response.json();
     },
     onSuccess: () => {

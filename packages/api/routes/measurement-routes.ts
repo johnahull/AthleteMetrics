@@ -192,6 +192,10 @@ async function roleForExistingRow(
   return (await getOrgRole(user, row.organizationId)) ?? (row.userId === user.id ? 'athlete' : undefined);
 }
 
+/** The organization the writer has selected; not part of the row's schema, and verified before use */
+const workingOrganization = (body: unknown) =>
+  z.string().uuid().safeParse((body as { organizationId?: unknown } | null)?.organizationId).data;
+
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
   const runEntryService = new RunEntryService(measurementService);
@@ -588,14 +592,16 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedData = insertMeasurementSchema.parse(req.body);
 
       // SECURITY (issues #514, #515): the role in the organization the row will belong to decides, not session.user.role
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, validatedData);
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(
+        user, memberships, validatedData, workingOrganization(req.body)
+      );
 
       const measurement = await measurementService.createMeasurement(
         validatedData,
         user.id,
         writerRole,
         undefined,
-        { expectedOrganizationId }
+        { expectedOrganizationId, authorizedOrganizationId }
       );
       res.status(201).json(measurement);
     } catch (error) {
@@ -633,15 +639,16 @@ export function registerMeasurementRoutes(app: Express) {
       }
       const memberships = await loadMeasurementWriterMemberships(user);
       const run = runEntrySchema.parse(req.body);
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
         userId: run.athleteId,
         date: run.date,
         teamId: run.teamId,
-      });
+      }, workingOrganization(req.body));
       const result = await runEntryService.createRun(run, {
         submittedBy: user.id,
         submitterRole: writerRole,
         expectedOrganizationId,
+        authorizedOrganizationId,
       });
       res.status(201).json(result);
     } catch (error) {
@@ -697,7 +704,8 @@ export function registerMeasurementRoutes(app: Express) {
       const result = await measurementService.createMeasurementsBatch(
         measurements,
         user,
-        canQueryCrossOrganization(user)
+        canQueryCrossOrganization(user),
+        workingOrganization(req.body)
       );
 
       // Return appropriate HTTP status code

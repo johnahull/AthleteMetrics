@@ -46,12 +46,17 @@ export async function loadMeasurementWriterMemberships(user: SessionUser): Promi
  * writerRole goes to the service (Movement Quality / clip rules, auto-verification). expectedOrganizationId is the
  * organization the write is authorized against; the service re-checks it inside its transaction.
  * undefined: no restriction (site admin); null: a personal row.
+ *
+ * workingOrganizationId is the organization the writer has selected. It decides a row for someone else when no team
+ * is picked, if the writer may write there and the athlete belongs to it; otherwise it is ignored and the athlete's
+ * teams decide. authorizedOrganizationId is returned when it was used.
  */
 export async function authorizeMeasurementCreate(
   user: SessionUser,
   memberships: WriterMemberships,
   data: Pick<InsertMeasurement, 'userId' | 'date' | 'teamId'>,
-): Promise<{ writerRole: string; expectedOrganizationId: string | null | undefined }> {
+  workingOrganizationId?: string,
+): Promise<{ writerRole: string; expectedOrganizationId: string | null | undefined; authorizedOrganizationId?: string }> {
   // SECURITY: Validate teamId exists (applies to all users)
   if (data.teamId) {
     const [team] = await db
@@ -67,10 +72,18 @@ export async function authorizeMeasurementCreate(
     }
   }
 
-  if (isSiteAdmin(user)) return { writerRole: 'site_admin', expectedOrganizationId: undefined };
-
   const isSelf = data.userId === user.id;
   const hasTeam = !!data.teamId && data.teamId.trim() !== '';
+
+  const chosen = async () =>
+    !isSelf && !hasTeam && workingOrganizationId &&
+    await measurementService.athleteBelongsTo(data.userId, workingOrganizationId)
+      ? workingOrganizationId : undefined;
+
+  if (isSiteAdmin(user)) {
+    const organizationId = await chosen();
+    return { writerRole: 'site_admin', expectedOrganizationId: organizationId, authorizedOrganizationId: organizationId };
+  }
 
   // Writing for someone else needs a coach / org_admin role somewhere. Refuse everyone else before any
   // lookup that depends on the target: a 404 or 400 about the target's teams would reveal who is on one.
@@ -97,6 +110,15 @@ export async function authorizeMeasurementCreate(
       ));
 
     if (targetUserTeams.length === 0) throw new MeasurementCreateDenied(404, "User not found or not on any team");
+
+    const organizationId = await chosen();
+    if (organizationId) {
+      const role = await getOrgRole(user, organizationId);
+      // A writer role elsewhere, or none here: fall through to the teams
+      if (isMeasurementWriterRole(role)) {
+        return { writerRole: role!, expectedOrganizationId: organizationId, authorizedOrganizationId: organizationId };
+      }
+    }
 
     const target = await measurementService.resolveMeasurementOrganization(data);
     if (!target.organizationId) {

@@ -31,7 +31,7 @@ const STORAGE_KEY = 'batch-measurement-draft';
 const AUTO_SAVE_INTERVAL = 30000; // 30 seconds
 
 export function useBatchMeasurementForm() {
-  const { user } = useAuth();
+  const { user, organizationContext } = useAuth();
 
   const form = useForm<BatchMeasurementForm>({
     resolver: zodResolver(batchMeasurementSchema),
@@ -160,6 +160,7 @@ export function useBatchMeasurementForm() {
     mutationFn: async (data: BatchMeasurementForm) => {
       // Transform athleteId -> userId for backend
       const transformedData = {
+        organizationId: organizationContext ?? undefined,
         measurements: data.measurements.map(m => ({
           userId: m.athleteId, // Map athleteId to userId for backend schema
           date: m.date,
