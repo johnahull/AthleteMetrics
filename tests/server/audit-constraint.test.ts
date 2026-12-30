@@ -11,11 +11,10 @@ const root = path.resolve(__dirname, '../..');
 
 /**
  * Writes the database rejects today. Remove an entry when it is fixed.
- * - org_sprint_fv_*: PATCH of an organization's Sprint F-V switch saves the change, then answers 500 on the audit row.
  * - waiver_submission*: neither value is allowed, and the write passes a null user_id to a NOT NULL column.
  */
 const KNOWN_UNCOVERED = {
-  action: ['org_sprint_fv_disabled', 'org_sprint_fv_enabled', 'waiver_submission_received'],
+  action: ['waiver_submission_received'],
   resourceType: ['waiver_submission'],
 };
 
