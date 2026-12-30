@@ -20,6 +20,8 @@
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
  * 6f. Session and program data (code STEP 5c): bookings, attendance, history, enrollments, pause settings, safety info,
  *     waiver records, queued emails; EVERY organization; see athlete-session-data.ts (retention question V5)
+ * 6g. Identity data (code STEP 5d): the global athlete is emptied, not deleted; invitations, sign-in tokens, parent link
+ *     requests, sprint profiles and public links of team reports that show the athlete; see athlete-identity-data.ts
  * 7.  Organization memberships + membership requests (code STEP 6a) + team memberships
  * 8.  Parent-athlete links
  * 9.  Parental consent records (marked revoked — NOT deleted; retained for audit)
@@ -65,6 +67,7 @@ import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData } from './athlete-session-data';
+import { deleteAthleteIdentityData, globalAthleteIdsOf } from './athlete-identity-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
@@ -274,6 +277,8 @@ export class CoppaDeletionService extends BaseService {
         // transaction clears them or wait and then see the athlete deleted
         await tx.select({ id: users.id }).from(users).where(eq(users.id, athleteUserId)).for('update');
 
+        const globalAthleteIds = await globalAthleteIdsOf(tx, athleteUserId); // for STEP 5d, before its sources are deleted
+
         // STEP 1: Delete measurements
         const deletedMeasurements = await tx.delete(measurements)
           .where(eq(measurements.userId, athleteUserId))
@@ -423,6 +428,9 @@ export class CoppaDeletionService extends BaseService {
         // links, which tell which evaluation requests are the athlete's.
         deletedCategories.push(...await deleteAthleteSessionData(tx, athleteUserId));
 
+        // STEP 5d: Delete identity data. After STEP 5c, which needs the proof in the verification tokens.
+        deletedCategories.push(...await deleteAthleteIdentityData(tx, athleteUserId, globalAthleteIds));
+
         // STEP 6: Delete organization memberships
         const deletedOrgMemberships = await tx.delete(userOrganizations)
           .where(eq(userOrganizations.userId, athleteUserId))
@@ -529,6 +537,8 @@ export class CoppaDeletionService extends BaseService {
             phoneNumbers: null,
             birthDate: null,
             birthYear: null,
+            graduationYear: null,
+            gender: null,
             school: null,
             sports: null,
             positions: null,
