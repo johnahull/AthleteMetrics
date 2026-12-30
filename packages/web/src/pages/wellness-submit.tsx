@@ -16,7 +16,6 @@ import { TextQuestionInput } from '@/components/wellness/TextQuestionInput';
 import { BooleanQuestionInput } from '@/components/wellness/BooleanQuestionInput';
 import { BodyMapInput } from '@/components/wellness/BodyMapInput';
 import { MultipleChoiceQuestionInput } from '@/components/wellness/MultipleChoiceQuestionInput';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type {
   WellnessRequest,
@@ -78,8 +77,6 @@ export default function WellnessSubmit() {
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
   const [showDraftRestored, setShowDraftRestored] = useState(false);
   const [selectedAthleteId, setSelectedAthleteId] = useState<string | null>(null);
-  const [showManualEntry, setShowManualEntry] = useState(false);
-  const [athleteName, setAthleteName] = useState('');
 
   // Debounce responses for auto-save
   const debouncedResponses = useDebounce(responses, 1000);
@@ -172,7 +169,7 @@ export default function WellnessSubmit() {
 
   // Submit mutation
   const submitMutation = useMutation({
-    mutationFn: async (data: { responses: WellnessResponseData; selectedAthleteId?: string | null; athleteName?: string }) => {
+    mutationFn: async (data: { responses: WellnessResponseData; selectedAthleteId?: string | null }) => {
       const res = await fetch(`${API_BASE}/api/wellness/responses`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -192,7 +189,6 @@ export default function WellnessSubmit() {
                 responses: data.responses,
                 athlete: data.selectedAthleteId, // Middleware expects 'athlete' parameter
                 selectedAthleteId: data.selectedAthleteId,
-                athleteName: data.athleteName,
                 date: format(new Date(), 'yyyy-MM-dd'),
               }
         ),
@@ -318,11 +314,9 @@ export default function WellnessSubmit() {
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    // Validate athlete selection OR manual name (standing requests use the signed-in athlete)
-    if (!isStanding && !showManualEntry && !selectedAthleteId) {
-      newErrors['athleteSelection'] = 'Please select your name or choose manual entry';
-    } else if (!isStanding && showManualEntry && (!athleteName || athleteName.trim().length === 0)) {
-      newErrors['athleteName'] = 'Please enter your name';
+    // Validate athlete selection (standing requests use the signed-in athlete)
+    if (!isStanding && !selectedAthleteId) {
+      newErrors['athleteSelection'] = 'Please select your name';
     }
 
     questions.forEach((question) => {
@@ -377,8 +371,7 @@ export default function WellnessSubmit() {
 
     submitMutation.mutate({
       responses: formattedResponses,
-      selectedAthleteId: showManualEntry ? null : selectedAthleteId,
-      athleteName: showManualEntry ? athleteName.trim() : undefined
+      selectedAthleteId,
     });
   };
 
@@ -560,24 +553,19 @@ export default function WellnessSubmit() {
 
             {isLoadingAthletes ? (
               <Skeleton className="h-10 w-full" />
-            ) : !showManualEntry ? (
+            ) : (
               <>
                 <Select
                   value={selectedAthleteId || ""}
                   onValueChange={(value) => {
-                    if (value === "manual-entry") {
-                      setShowManualEntry(true);
-                      setSelectedAthleteId(null);
-                    } else {
-                      setSelectedAthleteId(value);
-                      // Clear error when athlete is selected
-                      if (errors['athleteSelection']) {
-                        setErrors((prev) => {
-                          const newErrors = { ...prev };
-                          delete newErrors['athleteSelection'];
-                          return newErrors;
-                        });
-                      }
+                    setSelectedAthleteId(value);
+                    // Clear error when athlete is selected
+                    if (errors['athleteSelection']) {
+                      setErrors((prev) => {
+                        const newErrors = { ...prev };
+                        delete newErrors['athleteSelection'];
+                        return newErrors;
+                      });
                     }
                   }}
                 >
@@ -590,56 +578,10 @@ export default function WellnessSubmit() {
                         {athlete.fullName}{athlete.teamName ? ` (${athlete.teamName})` : ''}
                       </SelectItem>
                     ))}
-                    <SelectItem value="manual-entry" className="border-t mt-2">
-                      <span className="italic">Not listed? Enter manually</span>
-                    </SelectItem>
                   </SelectContent>
                 </Select>
                 {errors['athleteSelection'] && (
                   <p className="text-sm text-red-500 mt-1">{errors['athleteSelection']}</p>
-                )}
-              </>
-            ) : (
-              <>
-                <Input
-                  type="text"
-                  placeholder="Enter your full name"
-                  value={athleteName}
-                  onChange={(e) => {
-                    setAthleteName(e.target.value);
-                    // Clear error when user starts typing
-                    if (errors['athleteName']) {
-                      setErrors((prev) => {
-                        const newErrors = { ...prev };
-                        delete newErrors['athleteName'];
-                        return newErrors;
-                      });
-                    }
-                  }}
-                  data-testid="manual-name-input"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setShowManualEntry(false);
-                    setAthleteName('');
-                    // Clear error
-                    if (errors['athleteName']) {
-                      setErrors((prev) => {
-                        const newErrors = { ...prev };
-                        delete newErrors['athleteName'];
-                        return newErrors;
-                      });
-                    }
-                  }}
-                  className="mt-2"
-                >
-                  ← Back to athlete list
-                </Button>
-                {errors['athleteName'] && (
-                  <p className="text-sm text-red-500 mt-1">{errors['athleteName']}</p>
                 )}
               </>
             )}

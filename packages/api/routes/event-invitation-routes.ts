@@ -19,6 +19,7 @@ import { requireAuth } from "../middleware";
 import { type SessionUser } from "../utils/auth-helpers";
 import { canManageEvent } from "../permissions/event-helpers";
 import { storage } from "../storage";
+import { EventService, type IEventStorage } from "../services/event-service";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Token security constants
@@ -55,6 +56,7 @@ const tokenValidationLimiter = rateLimit({
 
 export function registerEventInvitationRoutes(app: Express) {
   const invitationService = new EventInvitationService(storage as IInvitationStorage);
+  const eventService = new EventService(storage as IEventStorage);
 
   // ============================================================
   // PUBLIC TOKEN-BASED ROUTES (no auth required)
@@ -407,7 +409,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       const invitations = await storage.getUserPendingInvitations(user.id);
-      res.json(invitations);
+      res.json(await eventService.hideCodesFromOutsiders(invitations, user.id));
     } catch (error) {
       console.error("Get my event invitations error:", error);
       const message = error instanceof Error ? error.message : "Failed to get invitations";

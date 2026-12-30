@@ -1,11 +1,11 @@
 /**
- * Plausibility ranges for measured values: a value outside them is flagged, never refused.
- * Used by the Dashr CSV parser and by manual run entry (dialog warnings). Hard limits live in
- * site_metrics.validationMin / validationMax.
+ * Plausibility ranges for measured values: a value outside OUTLIER_RANGES is flagged, never refused.
+ * Used by the Dashr CSV parser, manual run entry (dialog warnings) and photo (OCR) import. Hard limits live in
+ * site_metrics.validationMin / validationMax, and for photo import in OCR_ACCEPT_RANGES.
  */
 
 // Outlier ranges: values outside these bounds are flagged
-export const OUTLIER_RANGES: Record<string, { min: number; max: number; label: string; mph?: true }> = {
+export const OUTLIER_RANGES: Record<string, { min: number; max: number; label: string; unit?: string }> = {
   DASH_5YD: { min: 0.8, max: 2.5, label: '5yd split' },
   DASH_10YD: { min: 1.0, max: 4.0, label: '10yd dash' },
   DASH_20YD: { min: 2.0, max: 6.0, label: '20yd dash' },
@@ -34,8 +34,27 @@ export const OUTLIER_RANGES: Record<string, { min: number; max: number; label: s
   AGILITY_5105: { min: 3.5, max: 8.0, label: '5-10-5 agility' },
   AGILITY_5105_L: { min: 3.5, max: 8.0, label: '5-10-5 agility (L)' },
   AGILITY_5105_R: { min: 3.5, max: 8.0, label: '5-10-5 agility (R)' },
-  RSI: { min: 0.1, max: 4.0, label: 'RSI' },
-  TOP_SPEED_MPH: { min: 10, max: 25, label: 'top speed', mph: true },
+  T_TEST: { min: 8.0, max: 14.0, label: 'T-test' },
+  RSI: { min: 0.1, max: 4.0, label: 'RSI', unit: '' },
+  VERTICAL_JUMP: { min: 12, max: 40, label: 'vertical jump', unit: ' in' },
+  TOP_SPEED_MPH: { min: 10, max: 25, label: 'top speed', unit: ' mph' },
+  // Photo import's codes: legacy top speed, and readings whose protocol or run-in is not chosen yet
+  TOP_SPEED: { min: 10, max: 25, label: 'top speed', unit: ' mph' },
+  FLY10_TIME_UNRESOLVED: { min: 0.8, max: 3.0, label: '10yd fly' },
+  AGILITY_505_UNRESOLVED: { min: 1.3, max: 5.0, label: '505 agility' },
+};
+
+/** Photo import drops or rejects a reading outside these (they also tell values apart from other numbers) */
+export const OCR_ACCEPT_RANGES: Record<string, { min: number; max: number }> = {
+  DASH_40YD: { min: 3.0, max: 8.0 },
+  FLY10_TIME: { min: 0.8, max: 3.0 },
+  FLY10_TIME_UNRESOLVED: { min: 0.8, max: 3.0 },
+  VERTICAL_JUMP: { min: 10, max: 50 },
+  AGILITY_505_UNRESOLVED: { min: 1.3, max: 4.0 },
+  AGILITY_5105: { min: 2.0, max: 8.0 },
+  T_TEST: { min: 7.0, max: 15.0 },
+  RSI: { min: 0.5, max: 5.0 },
+  TOP_SPEED: { min: 10, max: 25 },
 };
 
 /**
@@ -44,12 +63,12 @@ export const OUTLIER_RANGES: Record<string, { min: number; max: number; label: s
 export function checkOutlier(metric: string, value: number): string | null {
   const range = OUTLIER_RANGES[metric];
   if (!range) return null;
-  if (range.mph) {
-    if (value < range.min) return `${range.label} ${value} mph is unusually slow (< ${range.min} mph)`;
-    if (value > range.max) return `${range.label} ${value} mph is unusually fast (> ${range.max} mph)`;
-    return null;
-  }
-  if (value < range.min) return `${range.label} time ${value}s is unusually fast (< ${range.min}s)`;
-  if (value > range.max) return `${range.label} time ${value}s is unusually slow (> ${range.max}s)`;
-  return null;
+  const { min, max, label, unit } = range;
+  if (value >= min && value <= max) return null;
+  const low = value < min;
+  const limit = low ? min : max;
+  // Times carry no unit entry: lower is faster
+  if (unit === undefined) return `${label} time ${value}s is unusually ${low ? 'fast' : 'slow'} (${low ? '<' : '>'} ${limit}s)`;
+  const word = unit === ' mph' ? (low ? 'slow' : 'fast') : (low ? 'low' : 'high');
+  return `${label} ${value}${unit} is unusually ${word} (${low ? '<' : '>'} ${limit}${unit})`;
 }
