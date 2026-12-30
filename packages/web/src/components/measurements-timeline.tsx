@@ -135,14 +135,14 @@ export function MeasurementsTimeline({ measurements }: MeasurementsTimelineProps
             className="hover:shadow-md transition-shadow"
           >
             <CardHeader className="pb-3">
-              <div className="flex items-start justify-between">
-                <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 max-w-full">
                   <CardTitle className="text-base flex items-center gap-2">
                     <User className="h-4 w-4 text-muted-foreground shrink-0" />
-                    <Link href={`/athletes/${measurement.athleteId}`}>
+                    <Link href={`/athletes/${measurement.athleteId}`} className="min-w-0">
                       <span
                         data-testid="measurement-athlete"
-                        className="text-primary hover:underline cursor-pointer truncate"
+                        className="block text-primary hover:underline cursor-pointer truncate"
                       >
                         {measurement.athleteName}
                       </span>
@@ -156,7 +156,7 @@ export function MeasurementsTimeline({ measurements }: MeasurementsTimelineProps
                 </div>
                 <Badge
                   data-testid="measurement-metric"
-                  className={`${metricColor} shrink-0 ml-2`}
+                  className={`${metricColor} shrink-0`}
                   variant="secondary"
                 >
                   <Icon className="h-3 w-3 mr-1" />

@@ -19,6 +19,7 @@ import { athleteNotes, events, organizations, users } from "@shared/schema";
 import { athleteNoteCreateSchema, athleteNoteUpdateSchema } from "@shared/athlete-notes";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { writerOrgIds } from "./report-coach-notes-access";
+import { eventInOrganization } from "../services/athlete-form-review-service";
 import { listAthleteNotes } from "../services/athlete-note-service";
 
 const NOT_FOUND = { message: "Note not found" };
@@ -26,12 +27,6 @@ const NOT_FOUND = { message: "Note not found" };
 /** The only part of a membership row this route reads (storage.getUserOrganizations is typed any[]) */
 type Membership = { organizationId: string };
 const uuid = z.string().uuid();
-
-/** An event may be linked only when it belongs to the note's own organization (a null-org event never matches). */
-async function eventInOrganization(eventId: string, organizationId: string): Promise<boolean> {
-  const [event] = await db.select({ organizationId: events.organizationId }).from(events).where(eq(events.id, eventId));
-  return event?.organizationId === organizationId;
-}
 
 function sendError(res: Response, error: unknown, what: string) {
   if (error instanceof z.ZodError) {

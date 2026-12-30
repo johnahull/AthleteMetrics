@@ -40,6 +40,7 @@ import { storage } from "../storage";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { clipViewer, omitClipsHiddenFromViewer } from "../utils/measurement-redaction";
 import type { MeasurementVisibilityScope } from "../services/derived-metric-calculator";
+import { isUuid } from "../lib/validation-utils";
 
 // Rate limiting for measurement endpoints
 const measurementLimiter = rateLimit({
@@ -95,7 +96,6 @@ const orgSpecificLimiter = rateLimit({
 });
 
 // Shared UUID validation pattern (RFC 4122 format: 8-4-4-4-12 hex pattern)
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Maximum number of organizations that can be queried in a single request
 const MAX_ORG_IDS = 100;
@@ -108,7 +108,7 @@ const measurementQuerySchema = z.object({
   // Accept any metric code - supports derived metrics and custom metrics
   metric: z.string().regex(/^[A-Z0-9_]+$/, "Invalid metric code format").optional(),
   teamIds: z.string().optional().refine(
-    (val) => !val || val.split(',').every(id => UUID_PATTERN.test(id.trim())),
+    (val) => !val || val.split(',').every(id => isUuid(id.trim())),
     { message: "teamIds must be comma-separated valid UUIDs" }
   ), // Comma-separated UUIDs
   sport: z.string().min(1).max(100).optional(),
@@ -139,7 +139,7 @@ const measurementQuerySchema = z.object({
       { message: `orgIds cannot exceed ${MAX_ORG_IDS} organizations` }
     )
     .refine(
-      (val) => !val || val.split(',').every(id => UUID_PATTERN.test(id.trim())),
+      (val) => !val || val.split(',').every(id => isUuid(id.trim())),
       { message: "orgIds must be comma-separated valid UUIDs" }
     ),
 }).refine(

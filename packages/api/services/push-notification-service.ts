@@ -19,6 +19,7 @@ import {
   NotificationType,
 } from '@shared/schema';
 import { getPgErrorCode, getPgError, PG_UNIQUE_VIOLATION } from '../lib/pg-error';
+import { isUuid } from "../lib/validation-utils";
 
 // Web Push payload size limit (4KB as per spec)
 // Reserve 200 bytes for ECDH encryption overhead and padding
@@ -474,7 +475,7 @@ export class PushNotificationService {
     }
 
     // Validate orgId format if provided (UUID format)
-    if (orgId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) {
+    if (orgId && !isUuid(orgId)) {
       console.error(`Invalid orgId format: ${orgId}`);
       return { successful: 0, failed: 0, skipped: true, reason: 'invalid_org_id' };
     }

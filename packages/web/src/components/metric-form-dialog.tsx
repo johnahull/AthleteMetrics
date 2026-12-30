@@ -91,6 +91,11 @@ interface MetricFormDialogProps {
 // Prevents excessive API calls while user is typing
 const FORMULA_VALIDATION_DEBOUNCE_MS = 500;
 
+/** POST /api/metrics/validate-formula answers { valid, errors, referencedMetrics } */
+export function toFormulaCheck(data: { valid: boolean; errors?: string[]; referencedMetrics?: string[] }) {
+  return { valid: data.valid, dependentMetrics: data.referencedMetrics, error: data.errors?.join(', ') };
+}
+
 // Hook for formula validation with debounce
 function useValidateFormula(formula: string, excludeCode?: string) {
   const debouncedFormula = useDebounce(formula, FORMULA_VALIDATION_DEBOUNCE_MS);
@@ -107,7 +112,7 @@ function useValidateFormula(formula: string, excludeCode?: string) {
         const error = await res.json();
         throw new Error(error.message || 'Validation failed');
       }
-      return res.json() as Promise<{ valid: boolean; dependentMetrics?: string[]; error?: string }>;
+      return toFormulaCheck(await res.json());
     },
     enabled: debouncedFormula.length > 0,
     staleTime: 30000,

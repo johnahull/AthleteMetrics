@@ -371,7 +371,11 @@ async function cleanupDatabase(
     console.log('  🏢 Deleting test organization...');
     try {
       await retryDatabaseOperation(
-        async () => await db.delete(schema.organizations).where(eq(schema.organizations.id, organization.id)),
+        async () => {
+          // Invitations do not cascade with their organization
+          await db.delete(schema.invitations).where(eq(schema.invitations.organizationId, organization.id));
+          await db.delete(schema.organizations).where(eq(schema.organizations.id, organization.id));
+        },
         'Delete test organization'
       );
       console.log(`    ✓ Deleted organization: ${organization.name}`);

@@ -8,6 +8,7 @@ import Athletes from '../athletes';
 const mockSetLocation = vi.fn();
 vi.mock('wouter', () => ({
   useLocation: () => ['/athletes', mockSetLocation],
+  useSearch: () => window.location.search,
 }));
 
 // Mock the auth hook

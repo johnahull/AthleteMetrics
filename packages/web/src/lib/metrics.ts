@@ -14,3 +14,8 @@ export function formatValueWithUnit(value: string | number, unit?: string | null
 export function formatMetricValue(value: number, unit?: string | null, durationFormat?: MeasurementFormat): string {
   return durationFormat ? formatMeasurement(value, durationFormat) : formatValueWithUnit(value.toFixed(2), unit);
 }
+
+/** A recorded result as stored: its duration format when the metric has one, else the value as entered and its unit. */
+export function formatRecordedValue(value: string | number, unit?: string | null, durationFormat?: MeasurementFormat): string {
+  return durationFormat ? formatMeasurement(Number(value), durationFormat) : formatValueWithUnit(value, unit);
+}

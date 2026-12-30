@@ -50,6 +50,7 @@ export function resetFormReviewNotificationThrottle(): void {
   lastNotifiedAt.clear();
 }
 
+/** An event may be linked only when it belongs to the row's own organization (a null-org event never matches). */
 export async function eventInOrganization(eventId: string, organizationId: string): Promise<boolean> {
   const [event] = await db.select({ organizationId: events.organizationId }).from(events).where(eq(events.id, eventId));
   return event?.organizationId === organizationId;

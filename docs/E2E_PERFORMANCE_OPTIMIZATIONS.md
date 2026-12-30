@@ -101,7 +101,7 @@ This eliminates redundant logins and prevents rate limiting.
 npm run test:staging
 
 # Validate environment only (~1 minute)
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 ```
 
 ### Testing Environment
@@ -110,7 +110,7 @@ npm run test:staging:validate
 npm run test:testing
 
 # Validate environment only (~1 minute)
-npm run test:testing:validate
+npm run test:testing -- auth-flows.spec.ts
 ```
 
 ### CI Environment

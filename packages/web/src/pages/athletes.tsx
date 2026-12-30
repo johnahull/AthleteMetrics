@@ -2,19 +2,21 @@ import { useState, useEffect, useMemo } from "react";
 import { format } from "date-fns";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Eye, Edit, Trash2, FileUp, UsersRound, Mail, Clock, AlertCircle, Copy, RotateCcw, UserMinus, Power, X, ArrowUpDown, ArrowUp, ArrowDown, GitMerge, Download } from "lucide-react";
+import { Plus, Search, Eye, Edit, Trash2, FileUp, UsersRound, Mail, Clock, AlertCircle, Copy, RotateCcw, UserMinus, Power, X, GitMerge, Download } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SortableTh } from "@/components/ui/sortable-head";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import AthleteModal from "@/components/athlete-modal";
 import { InvitationModal } from "@/components/invitation-modal";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/lib/auth";
+import { getOrgRole } from "@/lib/org-roles";
 import type { Team } from "@shared/schema";
 import { PaginationControls } from "@/components/team-athletes/PaginationControls";
 import { TableSkeleton } from "@/components/ui/loading-states";
@@ -66,7 +68,8 @@ function AthletesManagement() {
   const responsiveMode = useResponsiveMode();
   const labels = useContextualLabels();
   const { user, organizationContext, userOrganizations } = useAuth();
-  const [location, setLocation] = useLocation();
+  const [, setLocation] = useLocation();
+  const searchString = useSearch();
 
   // Get effective organization ID - same pattern as dashboard and other pages
   const getEffectiveOrganizationId = () => {
@@ -79,6 +82,9 @@ function AthletesManagement() {
   };
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
+  // The merge API takes org admins of this organization (and site admins) only
+  const orgRole = getOrgRole(user, userOrganizations, effectiveOrganizationId);
+  const canMerge = orgRole === 'org_admin' || orgRole === 'site_admin';
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -101,18 +107,19 @@ function AthletesManagement() {
   // Debounce search to avoid excessive API calls
   const debouncedSearch = useDebounce(filters.search, 300);
 
-  // Check for URL parameters on load
+  // URL parameters: ?teamId= filters, ?action=add ("Add Athlete" in the command palette) opens the form
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
+    const urlParams = new URLSearchParams(searchString);
+    if (urlParams.get('action') === 'add') {
+      setShowAddModal(true);
+      setLocation('/athletes', { replace: true });
+    }
     const teamIdParam = urlParams.get('teamId');
 
     if (teamIdParam) {
-      setFilters(prev => ({
-        ...prev,
-        teamId: teamIdParam
-      }));
+      setFilters(prev => prev.teamId === teamIdParam ? prev : { ...prev, teamId: teamIdParam });
     }
-  }, [location]);
+  }, [searchString, setLocation]);
 
   // Reset to page 1 when filters or sort changes
   useEffect(() => {
@@ -672,6 +679,7 @@ function AthletesManagement() {
       setSortDirection('asc');
     }
   };
+  const sortHead = { sortColumn, sortDirection, onSort: handleSort, className: "px-6 py-3" };
 
   // Sort athletes before pagination (memoized for performance)
   const sortedAthletes = useMemo(() => {
@@ -1093,8 +1101,7 @@ function AthletesManagement() {
             <AthletesCardView
               athletes={athletes.map((athlete: any) => ({
                 ...athlete,
-                teamName: athlete.team?.name,
-                measurementCount: athlete.measurementCount || 0,
+                teamName: athlete.teams?.map((team: any) => team.name).join(', '),
               }))}
               renderStatus={(athleteId) => <ClearanceBadge organizationId={effectiveOrganizationId} athleteId={athleteId} />}
               onAthleteClick={(athleteId) => {
@@ -1117,139 +1124,13 @@ function AthletesManagement() {
                         data-testid="checkbox-select-all"
                       />
                     </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('athlete')}
-                      data-testid="sort-header-athlete"
-                      aria-sort={sortColumn === 'athlete' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Athlete
-                        {sortColumn === 'athlete' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('team')}
-                      data-testid="sort-header-team"
-                      aria-sort={sortColumn === 'team' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        {labels.team}
-                        {sortColumn === 'team' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('birthYear')}
-                      data-testid="sort-header-birthYear"
-                      aria-sort={sortColumn === 'birthYear' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Birth Year
-                        {sortColumn === 'birthYear' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('gender')}
-                      data-testid="sort-header-gender"
-                      aria-sort={sortColumn === 'gender' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Gender
-                        {sortColumn === 'gender' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('position')}
-                      data-testid="sort-header-position"
-                      aria-sort={sortColumn === 'position' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Position(s)
-                        {sortColumn === 'position' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('sport')}
-                      data-testid="sort-header-sport"
-                      aria-sort={sortColumn === 'sport' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Sport
-                        {sortColumn === 'sport' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-6 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('status')}
-                      data-testid="sort-header-status"
-                      aria-sort={sortColumn === 'status' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Status
-                        {sortColumn === 'status' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
+                    <SortableTh column="athlete" {...sortHead}>Athlete</SortableTh>
+                    <SortableTh column="team" {...sortHead}>{labels.team}</SortableTh>
+                    <SortableTh column="birthYear" {...sortHead}>Birth Year</SortableTh>
+                    <SortableTh column="gender" {...sortHead}>Gender</SortableTh>
+                    <SortableTh column="position" {...sortHead}>Position(s)</SortableTh>
+                    <SortableTh column="sport" {...sortHead}>Sport</SortableTh>
+                    <SortableTh column="status" {...sortHead}>Status</SortableTh>
                     <th className="px-6 py-3">Invitation</th>
                     <th className="px-6 py-3">Actions</th>
                   </tr>
@@ -1525,7 +1406,7 @@ function AthletesManagement() {
               <X className="h-4 w-4 mr-2" />
               Clear
             </Button>
-            {selectedAthletes.size === 2 && (
+            {canMerge && selectedAthletes.size === 2 && (
               <Button
                 variant="ghost"
                 size="sm"

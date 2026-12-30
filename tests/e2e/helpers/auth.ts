@@ -6,7 +6,7 @@
 
 import { Page, expect } from '@playwright/test';
 import { getUserByRole } from '../fixtures/test-users';
-import { clickWithFallback, clickWithMultipleFallbacks } from './selectors';
+import { ownIp } from './own-ip';
 
 const TESTING_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
 
@@ -20,11 +20,13 @@ const TESTING_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http:
  * but — unlike the app's own React client — never fetch or attach a CSRF token on
  * their own, so without this every page.request.post/put/patch/delete call would
  * be rejected with 403 "CSRF token missing".
+ *
+ * It also gives the test an address of its own (see own-ip.ts).
  */
 export async function setCsrfHeader(page: Page): Promise<void> {
   const response = await page.request.get(`${TESTING_URL}/api/csrf-token`);
   const { csrfToken } = await response.json();
-  await page.context().setExtraHTTPHeaders({ 'x-csrf-token': csrfToken });
+  await page.context().setExtraHTTPHeaders({ 'x-csrf-token': csrfToken, ...ownIp() });
 }
 
 /**
@@ -50,6 +52,7 @@ export async function loginWithCredentials(
   // cookie silently destroys that shared session as a side effect, breaking every other
   // test relying on it.
   await page.context().clearCookies();
+  await page.context().setExtraHTTPHeaders(ownIp());
 
   // Navigate to login page
   await page.goto(`${TESTING_URL}/login`);
@@ -116,6 +119,7 @@ export async function loginAsDefaultUser(page: Page): Promise<void> {
   // 2. Session might not exist on the server even if cookie is present
   // 3. StorageState loading timing issues in Playwright
 
+  await page.context().setExtraHTTPHeaders(ownIp());
   // Navigate to a protected page to check auth status
   await page.goto(`${TESTING_URL}/dashboard`, { timeout: 30000 });
   await page.waitForLoadState('domcontentloaded');
@@ -155,41 +159,7 @@ export async function loginAsDefaultUser(page: Page): Promise<void> {
  * @returns Promise<void>
  */
 export async function logout(page: Page): Promise<void> {
-  try {
-    // Try multiple logout strategies in order
-    await clickWithMultipleFallbacks(
-      page,
-      [
-        '[data-testid="logout-button"]',
-        'button:has-text("Logout")',
-        '[data-testid="user-menu"]' // User menu dropdown, then click logout
-      ],
-      'Logout button',
-      { timeout: 2000 }
-    );
-
-    // If user menu was clicked, also click the logout option
-    const isOnLoginPage = page.url().includes('/login');
-    if (!isOnLoginPage) {
-      try {
-        await page.click('text=Logout', { timeout: 2000 });
-      } catch (error) {
-        console.debug('Logout: text=Logout not found, assuming already logged out or using different flow',
-          error instanceof Error ? error.message : error
-        );
-      }
-    }
-  } catch (error) {
-    console.warn('Logout: all button selectors failed, using API endpoint:',
-      error instanceof Error ? error.message : error
-    );
-    // If no logout button found, navigate to logout endpoint directly
-    await page.goto(`${TESTING_URL}/api/auth/logout`);
-  }
-
-  await page.waitForLoadState('networkidle');
-
-  // Verify we're on login page
+  await page.getByTestId('logout-button').last().click();
   await expect(page).toHaveURL(/\/login/);
 }
 
