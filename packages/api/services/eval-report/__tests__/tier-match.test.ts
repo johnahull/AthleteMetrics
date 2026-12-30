@@ -3,10 +3,10 @@ import {
   matchTierGroup,
   matchCollegeStandard,
   hasLsiTierSet,
-  ageAtDate,
   type AgeGroupMatch,
   type TierCandidateRow,
 } from '../tier-match';
+import { ageAtDate } from '@shared/age';
 
 // Row shapes copied from migration 0129: a single "Average" threshold per age band, no tier group or order.
 const avgRow = (over: Partial<TierCandidateRow> = {}): TierCandidateRow => ({

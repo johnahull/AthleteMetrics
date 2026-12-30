@@ -19,6 +19,7 @@ import { canManageEvent } from "@/lib/event-permissions";
 import { AddRunButton } from "@/components/run-entry/AddRunButton";
 import { LlmExportButton } from "@/components/athletes/LlmExportButton";
 import { useAuth } from "@/lib/auth";
+import { athleteMeasurementOrgs, fetchAthleteMeasurements } from "@/lib/measurement-scope";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -104,13 +105,10 @@ export default function AthleteProfile() {
     enabled: !!athleteId,
   });
 
+  const measurementOrgs = athleteMeasurementOrgs(athleteId, user, userOrganizations);
   const { data: measurements = [], isLoading: measurementsLoading } = useQuery<Measurement[]>({
-    queryKey: ["/api/measurements", { athleteId }],
-    queryFn: async () => {
-      const response = await fetch(`/api/measurements?athleteId=${athleteId}`);
-      if (!response.ok) throw new Error('Failed to fetch measurements');
-      return response.json();
-    },
+    queryKey: ["/api/measurements", { athleteId }, ...measurementOrgs],
+    queryFn: () => fetchAthleteMeasurements<Measurement>({ athleteId: athleteId! }, measurementOrgs),
   });
 
   const { data: teams = [] } = useQuery({

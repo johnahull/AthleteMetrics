@@ -98,6 +98,11 @@ export class MeasurementAccessDeniedError extends Error {
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** The organization every one of these teams belongs to, or null when there are none or they differ. */
+function soleOrganizationId(rows: Array<{ organizationId: string }>): string | null {
+  return new Set(rows.map((r) => r.organizationId)).size === 1 ? rows[0].organizationId : null;
+}
+
 /**
  * The team membership had started by the measurement's calendar day. joined_at is the (UTC) moment of the add, the
  * measurement date a calendar day in the entering client's unknown timezone, so the membership counts from the UTC day
@@ -186,6 +191,11 @@ export interface MeasurementFilters {
    * Required for filterMode queries unless allowCrossOrganization (site admin).
    */
   personalOwnerId?: string;
+  /**
+   * Who is asking, when not a site admin: rows of organizations in readerOrgIds (coach / org admin there), and in
+   * any other organization only the viewer's own rows.
+   */
+  viewer?: { userId: string; readerOrgIds: string[] };
 }
 
 export interface PaginatedMeasurements {
@@ -266,8 +276,9 @@ export class MeasurementService {
    */
   /**
    * The organization a new measurement would belong to, using the same rules createMeasurement applies:
-   * an explicit team gives that team's organization; otherwise the single team the athlete was active on at
-   * the measurement date; several teams, or none, give null (createMeasurement then uses organizationWithoutTeam).
+   * an explicit team gives that team's organization; otherwise the organization of the teams the athlete was active
+   * on at the measurement date, when it is one. No team, or teams of several organizations (`ambiguous`), give null
+   * (createMeasurement then uses organizationWithoutTeam).
    * Routes use this to authorize a write against the row's real organization before creating it (issue #514).
    */
   async resolveMeasurementOrganization(
@@ -296,8 +307,8 @@ export class MeasurementService {
         )
       );
 
-    if (activeTeams.length === 1) return { organizationId: activeTeams[0].organizationId, ambiguous: false };
-    return { organizationId: null, ambiguous: activeTeams.length > 1 };
+    const organizationId = soleOrganizationId(activeTeams);
+    return { organizationId, ambiguous: !organizationId && activeTeams.length > 0 };
   }
 
   /**
@@ -505,9 +516,10 @@ export class MeasurementService {
             teamContextAuto = true;
             // Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})
           } else if (activeTeams.length > 1) {
-            // Multiple teams - cannot auto-assign
+            // Multiple teams - cannot auto-assign a team; the organization is set when they share one
             // Athlete is on ${activeTeams.length} teams - team context not auto-assigned
             teamContextAuto = false;
+            organizationId = soleOrganizationId(activeTeams);
           } else {
             // No active teams - measurement without team context
             teamContextAuto = false;
@@ -1804,6 +1816,16 @@ export class MeasurementService {
 
     if (filters?.metric) {
       conditions.push(eq(measurements.metric, filters.metric));
+    }
+
+    // SECURITY: ANDed with every other filter, so no query parameter can widen it
+    if (filters?.viewer) {
+      conditions.push(
+        or(
+          eq(measurements.userId, filters.viewer.userId),
+          inArray(measurements.organizationId, filters.viewer.readerOrgIds)
+        )!
+      );
     }
 
     // CROSS-ORG MEASUREMENT QUERIES (filterMode parameter)

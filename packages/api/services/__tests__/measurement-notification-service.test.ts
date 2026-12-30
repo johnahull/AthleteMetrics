@@ -358,7 +358,7 @@ describe('Measurement Notification Service', () => {
   });
 
   describe('email notification', () => {
-    const setupMocksWithEmail = (emailPref: boolean) => {
+    const setupMocksWithEmail = (emailPref: boolean, emailEnabled = true) => {
       // athlete
       mockDb.where.mockResolvedValueOnce([{
         id: 'athlete-1', firstName: 'John', lastName: 'Doe', emails: ['john@test.com'],
@@ -372,7 +372,7 @@ describe('Measurement Notification Service', () => {
         code: 'VERTICAL_JUMP', label: 'Vertical Jump', unit: 'in',
       }]);
       // prefs
-      mockDb.where.mockResolvedValueOnce([{ emailNewMeasurements: emailPref }]);
+      mockDb.where.mockResolvedValueOnce([{ emailEnabled, emailNewMeasurements: emailPref }]);
 
       mockPushSendToUser.mockResolvedValue({ successful: 1, failed: 0 });
       mockEmailSendNewMeasurement.mockResolvedValue(true);
@@ -420,6 +420,24 @@ describe('Measurement Notification Service', () => {
           date: '2025-01-15',
         })
       );
+    });
+
+    it('should skip email when the master email switch is off', async () => {
+      setupMocksWithEmail(true, false);
+
+      await notifyNewMeasurement({
+        measurementId: 'meas-1',
+        userId: 'athlete-1',
+        submittedBy: 'coach-1',
+        metric: 'VERTICAL_JUMP',
+        value: '32.5',
+        units: 'in',
+        organizationId: 'org-1',
+        date: '2025-01-15',
+      });
+
+      expect(mockEmailSendNewMeasurement).not.toHaveBeenCalled();
+      expect(mockPushSendToUser).toHaveBeenCalled(); // push has its own switch
     });
 
     it('should catch and log email errors without throwing', async () => {

@@ -23,11 +23,13 @@ import {
   requireAthleteManagementAccess,
   getAthleteAuthority,
   managesWholeAccount,
+  isAthleteOnlyAccount,
   isClaimedAccount,
   type AthleteAuthority,
 } from "../middleware/athlete-permissions";
 import { getOrgRole } from "../permissions/index";
 import { toSafeUser } from "../lib/safe-user";
+import { setUserActive } from "../lib/session-helpers";
 import { athleteQuerySchema } from "../validation/athlete-validation";
 import { ZodError } from "zod";
 import { isSiteAdmin } from "../utils/auth-helpers";
@@ -596,7 +598,7 @@ export function registerAthleteRoutes(app: Express) {
       }
 
       // Update user's active status
-      const updatedUser = await storage.updateUser(athleteId, { isActive });
+      const updatedUser = await setUserActive(athleteId, isActive);
 
       res.json({
         id: updatedUser.id,
@@ -604,9 +606,9 @@ export function registerAthleteRoutes(app: Express) {
         message: isActive ? "Athlete activated successfully" : "Athlete deactivated successfully"
       });
     } catch (error) {
-      console.error("Toggle athlete status error:", error);
-      const message = error instanceof Error ? error.message : "Failed to toggle athlete status";
-      res.status(500).json({ message });
+      // A failed revocation carries the query and its parameters: log the code only
+      console.error("Toggle athlete status error:", (error as { code?: string })?.code ?? "unknown");
+      res.status(500).json({ message: "Failed to toggle athlete status" });
     }
   });
 
@@ -616,6 +618,10 @@ export function registerAthleteRoutes(app: Express) {
   app.delete("/api/athletes/:id", athleteDeleteLimiter, requireAuth, requireAthleteManagementAccess, async (req, res) => {
     try {
       const athleteId = req.params.id;
+
+      if (!(await isAthleteOnlyAccount(athleteId))) {
+        return res.status(403).json({ message: "Only athlete accounts can be deleted here" });
+      }
 
       console.log('[DELETE ATHLETE] Starting deletion for athlete:', athleteId);
       await storage.deleteAthlete(athleteId);
@@ -654,6 +660,11 @@ export function registerAthleteRoutes(app: Express) {
       let deletedCount = 0;
       let failedCount = 0;
 
+      const deleteAthleteAccount = async (athleteId: string) => {
+        if (!(await isAthleteOnlyAccount(athleteId))) throw new Error("Not an athlete account");
+        return storage.deleteAthlete(athleteId);
+      };
+
       // PERFORMANCE FIX: Batch permission checks upfront to avoid N+1 queries
       if (!userIsSiteAdmin) {
         // Deleting removes the whole account, so the caller must manage the user in every organization they belong
@@ -680,7 +691,7 @@ export function registerAthleteRoutes(app: Express) {
 
         // Delete authorized athletes in parallel
         const deleteResults = await Promise.allSettled(
-          authorizedAthleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          authorizedAthleteIds.map(deleteAthleteAccount)
         );
 
         // Count successes and failures
@@ -695,7 +706,7 @@ export function registerAthleteRoutes(app: Express) {
       } else {
         // Site admin can delete all - process in parallel
         const deleteResults = await Promise.allSettled(
-          athleteIds.map(athleteId => storage.deleteAthlete(athleteId))
+          athleteIds.map(deleteAthleteAccount)
         );
 
         deleteResults.forEach((result, index) => {

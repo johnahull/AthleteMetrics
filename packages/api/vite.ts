@@ -6,13 +6,11 @@ import { log } from "./utils/logger.js";
 
 export async function setupVite(app: Express, server: Server) {
   // Dynamic imports for dev-only dependencies (with @vite-ignore to prevent bundling)
-  const { createServer: createViteServer, createLogger } = await import(/* @vite-ignore */ "vite");
+  const { createServer: createViteServer } = await import(/* @vite-ignore */ "vite");
   // Use dynamic string import to prevent esbuild from bundling vite.config.ts
   const configPath = "../web/vite.config.ts";
   const viteConfig = await import(/* @vite-ignore */ configPath);
   const { nanoid } = await import(/* @vite-ignore */ "nanoid");
-
-  const viteLogger = createLogger();
 
   const serverOptions = {
     middlewareMode: true,
@@ -31,13 +29,6 @@ export async function setupVite(app: Express, server: Server) {
     ...viteConfig.default,
     root: webRoot,
     configFile: false,
-    customLogger: {
-      ...viteLogger,
-      error: (msg, options) => {
-        viteLogger.error(msg, options);
-        process.exit(1);
-      },
-    },
     server: serverOptions,
     appType: "custom",
   });

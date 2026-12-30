@@ -135,11 +135,12 @@ describe('Measurement team context for an athlete who joined the team today', ()
     expect(created.teamId ?? null).toBeNull();
   });
 
-  it('on two teams (one joined that day): ambiguous, no team auto-assigned', async () => {
+  it('on two teams of one organization (one joined that day): the organization, no team auto-assigned', async () => {
     await join(new Date(`${D}T12:00:00Z`));
     await join(new Date('2020-01-01'), otherTeamId);
     const { resolved, created } = await resolveAndCreate(D);
-    expect(resolved).toEqual({ organizationId: null, ambiguous: true });
+    expect(resolved).toEqual({ organizationId: orgId, ambiguous: false });
+    expect(created.organizationId).toBe(orgId);
     expect(created.teamId ?? null).toBeNull();
   });
 });

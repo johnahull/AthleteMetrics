@@ -5,6 +5,7 @@
 
 import { Resend } from 'resend';
 import { consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
+import { appUrl } from '../utils/url-utils';
 
 /**
  * HTML escape function to prevent XSS in email templates
@@ -595,7 +596,7 @@ export class EmailService {
               <table width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td align="center">
-                    <a href="${sanitizeUrl(`${process.env.APP_URL || 'https://athletemetrics.app'}/my-measurements`)}" style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 16px;">
+                    <a href="${sanitizeUrl(`${appUrl()}/my-measurements`)}" style="display: inline-block; padding: 14px 32px; background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 16px;">
                       View Your Measurements
                     </a>
                   </td>
@@ -948,7 +949,7 @@ export class EmailService {
   private generateAccountLinkingTemplate(data: { email: string, firstName: string, provider: 'google' | 'apple', token: string }): string {
     try {
       const providerName = data.provider === 'google' ? 'Google' : 'Apple';
-      const linkUrl = `${process.env.APP_URL}/api/auth/link-account/${data.token}`;
+      const linkUrl = `${appUrl()}/api/auth/link-account/${data.token}`;
       const sanitizedLinkUrl = sanitizeUrl(linkUrl);
 
       return `
@@ -1742,7 +1743,7 @@ export class EmailService {
       return false;
     }
 
-    const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+    const baseUrl = appUrl();
     const consentPageUrl = sanitizeUrl(`${baseUrl}/consent/${data.consentToken}`);
     const expiryStr = escapeHtml(data.expiresAt.toLocaleDateString('en-US', {
       year: 'numeric', month: 'long', day: 'numeric'
@@ -1945,7 +1946,7 @@ export class EmailService {
       return false;
     }
 
-    const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+    const baseUrl = appUrl();
     const downloadUrl = sanitizeUrl(data.downloadUrl);
     const expiryStr = escapeHtml(data.expiresAt.toLocaleDateString('en-US', {
       year: 'numeric', month: 'long', day: 'numeric'
@@ -2312,7 +2313,7 @@ export class EmailService {
       return false;
     }
 
-    const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+    const baseUrl = appUrl();
     const athleteFirstName = escapeHtml(data.athleteFirstName);
     const registrationLink = `${baseUrl}/register?role=parent&email=${encodeURIComponent(data.parentEmail)}`;
 
