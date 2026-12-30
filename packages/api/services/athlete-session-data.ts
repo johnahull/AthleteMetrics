@@ -97,6 +97,9 @@ export async function exportAthleteSessionData(athleteId: string) {
     endReason: sessionBookings.endReason,
     checkedInAt: sessionBookings.checkedInAt,
     checkedInBy: sessionBookings.checkedInBy,
+    reply: sessionBookings.reply,
+    replyStartsAt: sessionBookings.replyStartsAt,
+    repliedAt: sessionBookings.repliedAt,
   })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
@@ -263,12 +266,16 @@ export async function mergeAthleteSessionData(tx: Tx, sourceId: string, targetId
   // A check-in in progress holds only the booking, so wait for it here
   await tx.select({ id: sessionBookings.id }).from(sessionBookings)
     .where(or(ofSource(sessionBookings), eq(sessionBookings.athleteId, targetId))).orderBy(sessionBookings.id).for('update');
-  // Both on the same session: one active booking, attended if either was checked in
+  // Both on the same session: one active booking, attended if either was checked in, with the newer answer
+  const sourceAnsweredLater = sql`s.replied_at IS NOT NULL AND (t.replied_at IS NULL OR s.replied_at > t.replied_at)`;
   await tx.execute(sql`
     UPDATE session_bookings t SET
       checked_in_at = COALESCE(t.checked_in_at, s.checked_in_at),
       checked_in_by = CASE WHEN t.checked_in_at IS NULL THEN s.checked_in_by ELSE t.checked_in_by END,
       enrollment_id = COALESCE(t.enrollment_id, s.enrollment_id),
+      reply = CASE WHEN ${sourceAnsweredLater} THEN s.reply ELSE t.reply END,
+      reply_starts_at = CASE WHEN ${sourceAnsweredLater} THEN s.reply_starts_at ELSE t.reply_starts_at END,
+      replied_at = CASE WHEN ${sourceAnsweredLater} THEN s.replied_at ELSE t.replied_at END,
       overrides = ARRAY(SELECT DISTINCT unnest(s.overrides || t.overrides))
     FROM session_bookings s
     WHERE s.session_id = t.session_id AND s.status = 'active' AND t.status = 'active'

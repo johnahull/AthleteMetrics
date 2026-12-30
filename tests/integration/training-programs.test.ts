@@ -605,7 +605,7 @@ describe('the email (G6, G7)', () => {
     await db.update(sessionLocations).set({ address: null, mapUrl }).where(eq(sessionLocations.id, location));
     await enroll(await mkProgram(), await mkAthlete('mapped'));
     const mail = (await deliver()).find((m) => m.to === PARENT)!;
-    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time)\n[Map]\n[Cancel Tuesday, January 5, 5:00 PM]\n[Add Tuesday, January 5, 5:00 PM to Google Calendar]\nTuesday, January 12');
+    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time)\n[Map]\n[Answer for Tuesday, January 5, 5:00 PM]\n[Add Tuesday, January 5, 5:00 PM to Google Calendar]\nTuesday, January 12');
     expect(mail.links.filter((l) => l.label === 'Map').map((l) => l.url)).toEqual([mapUrl, mapUrl, mapUrl]);
   });
 
@@ -613,7 +613,7 @@ describe('the email (G6, G7)', () => {
     await enroll(await mkProgram({ weeks: 31 }), await mkAthlete('long'));
     const mail = (await deliver()).find((m) => m.to === PARENT)!;
     expect(mail.subject).toBe('Enrolled: Founding 8-Week, 31 sessions');
-    expect(mail.links.filter((l) => l.label.startsWith('Cancel'))).toHaveLength(31);
+    expect(mail.links.filter((l) => l.label.startsWith('Answer for'))).toHaveLength(31);
     expect(mail.links.filter((l) => l.label.endsWith('to Google Calendar'))).toEqual([]);
     expect(mail.links.filter((l) => l.label === 'Add dates to your calendar')).toEqual([{ label: 'Add dates to your calendar', url: expect.stringMatching(/\/my-sessions$/) }]);
   });
@@ -627,16 +627,23 @@ describe('the email (G6, G7)', () => {
     const mail = mails.find((m) => m.to === PARENT)!;
     expect(mail.subject).toBe('Enrolled: Founding 8-Week, 3 sessions');
     expect(mail.text).toContain('Your athlete is enrolled in Founding 8-Week:');
-    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time), 1 Track Rd\n[Cancel Tuesday, January 5, 5:00 PM]\n[Add Tuesday, January 5, 5:00 PM to Google Calendar]\nTuesday, January 12');
+    expect(mail.text).toContain('Tuesday, January 5, 5:00 PM to 6:00 PM (Central Time), 1 Track Rd\n[Answer for Tuesday, January 5, 5:00 PM]\n[Add Tuesday, January 5, 5:00 PM to Google Calendar]\nTuesday, January 12');
     expect(mail.text).toContain('Sign the waiver before training:');
     expect(mail.text).not.toContain('Firstmail');
-    expect(mail.links.filter((l) => l.label.startsWith('Cancel'))).toHaveLength(3);
+    expect(mail.links.filter((l) => l.label.startsWith('Answer for'))).toHaveLength(3);
 
-    // One date is cancelled, the program goes on
-    const token = new URL(mail.links.find((l) => l.label.includes('January 12'))!.url).searchParams.get('token');
-    expect((await request(app).post('/api/public/session-cancel').send({ token })).status).toBe(200);
-    expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-19']);
-    expect((await enrollmentsOf(athlete))[0].endedOn).toBeNull();
+    expect(mail.text).not.toContain('Cancel');
+
+    // A No for one date keeps the spot; the link cannot cancel it
+    const url = new URL(mail.links.find((l) => l.label === 'Answer for Tuesday, January 12, 5:00 PM')!.url);
+    expect(url.pathname).toBe('/session-reply');
+    const token = url.searchParams.get('token');
+    const { id: bookingId, date } = (await bookingsOf(athlete))[1];
+    expect(date).toBe('2027-01-12');
+    expect((await request(app).post('/api/public/session-cancel').send({ token, bookingId })).status).toBe(404);
+    expect((await request(app).post('/api/public/session-cancel/reply').send({ token, bookingId, reply: 'no', startsAt: '2027-01-12T23:00:00.000Z' })).status).toBe(200);
+    expect(await activeDates(athlete)).toEqual(['2027-01-05', '2027-01-12', '2027-01-19']);
+    expect((await bookingsOf(athlete)).map((b) => b.reply)).toEqual([null, 'no', null]);
   });
 
   it('under 13: the parent only; at night the athlete copy of a minor waits until 7:00', async () => {
@@ -797,7 +804,8 @@ const ok = async (call: Promise<any>) => {
 };
 const clearMail = () => db.delete(sessionEmailOutbox).where(inArray(sessionEmailOutbox.organizationId, orgIds));
 const cancel = (session: any) => ok(send(u.coach, 'post', `/api/sessions/${session.id}/cancel`, {}));
-const familyCancels = (booking: any) => db.transaction((tx) => endBooking(tx, { sessionId: booking.sessionId, bookingId: booking.id, reason: 'cancelled_by_family', actor: { type: 'email_link', id: null } }));
+/** Before families answered Yes or No they could cancel a program date; those rows exist and still count */
+const familyCancels = (booking: any) => db.update(sessionBookings).set({ status: 'ended', endedAt: new Date(), endReason: 'cancelled_by_family' }).where(eq(sessionBookings.id, booking.id));
 const coachRemoves = (booking: any) => ok(send(u.coach, 'post', `/api/sessions/${booking.sessionId}/bookings/${booking.id}/remove`, {}));
 const outcomes = async (athlete: any) => (await bookingsOf(athlete)).map((b) => `${b.date} ${b.endReason ?? 'active'}`);
 
@@ -833,7 +841,7 @@ describe('remove from a program (G10)', () => {
     expect(await db.select().from(sessionHistory).where(and(eq(sessionHistory.entityId, id), eq(sessionHistory.action, 'ended')))).toMatchObject([{ actorId: u.coach.id, newValues: { endedOn: '2027-01-10', endReason: 'removed_by_coach' } }]);
     const mails = (await deliver()).filter((m) => m.to === PARENT);
     expect(mails).toHaveLength(1);
-    expect(mails[0].text).toContain('Your athlete is no longer booked:');
+    expect(mails[0].text).toContain('Your athlete is no longer signed up:');
     expect(mails[0].text).toContain('January 19');
     expect(mails[0].text).toContain('January 28');
     expect(mails[0].text).not.toContain('January 20');
@@ -959,7 +967,7 @@ describe("change an athlete's weekly times (G8)", () => {
     expect(mails[0].subject).toBe('New dates: Founding 8-Week, 2 sessions');
     expect(mails[0].text).toContain('January 14');
     expect(mails[0].text).not.toContain('January 12');
-    expect(mails[0].links.filter((l) => l.label.startsWith('Cancel'))).toHaveLength(2);
+    expect(mails[0].links.filter((l) => l.label.startsWith('Answer for'))).toHaveLength(2);
     expect(mails[0].links.filter((l) => l.label.endsWith('to Google Calendar'))).toHaveLength(2);
     expect(mails[0].text).toContain('delete the old entry.');
   });
@@ -1204,6 +1212,10 @@ describe('change or end a weekly time (G14)', () => {
     const rows = await bookingsOf(athlete);
     await familyCancels(rows[2]);
     await coachRemoves(rows[3]);
+    for (const { id, sessionId } of [rows[0], rows[1]]) {
+      const { startsAt } = (await sessionsOf(program)).find((s) => s.id === sessionId)!;
+      await db.update(sessionBookings).set({ reply: 'yes', replyStartsAt: startsAt, repliedAt: new Date() }).where(eq(sessionBookings.id, id));
+    }
     await clearMail();
     travel('2027-01-06T15:00:00Z');
     const body = { fromWeek: '2027-01-13', weeklyTime: { ...WED, locationId: location } }; // any day of the week of January 11
@@ -1214,6 +1226,9 @@ describe('change or end a weekly time (G14)', () => {
 
     await ok(post(program, url(program.tue), { ...body, planId: p.planId }));
     expect(await outcomes(athlete)).toEqual(['2027-01-05 active', '2027-01-13 active', '2027-01-20 cancelled_by_family', '2027-01-27 removed_by_coach', '2027-02-03 active']);
+    // The answer for the time that moved does not count any more
+    const week = async (date: string) => (await ok(send(u.coach, 'get', `/api/organizations/${org}/sessions?week=${date}`))).sessions.find((s: any) => s.startTime === (date === '2027-01-05' ? '17:00' : '18:00')).replies;
+    expect([await week('2027-01-05'), await week('2027-01-13')]).toEqual([{ yes: 1, no: 0, none: 0 }, { yes: 0, no: 0, none: 1 }]);
     expect(await activeDates(other)).toHaveLength(5);
     const wed = await newest(program);
     expect(wed).toMatchObject({ dayOfWeek: 3, startTime: '18:00', startsOn: '2027-01-11', endsOn: null, groupId: program.tue });

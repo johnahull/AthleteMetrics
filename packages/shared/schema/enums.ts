@@ -176,6 +176,8 @@ export const injuryAnswerEnum = ['yes', 'no', 'not_sure'] as const;
 export const trainingSessionStatusEnum = ['draft', 'published', 'cancelled'] as const;
 export const trainingProgramStatusEnum = ['draft', 'published', 'retired'] as const;
 export const bookingStatusEnum = ['active', 'ended'] as const;
+/** Is the athlete coming? */
+export const bookingReplyEnum = ['yes', 'no'] as const;
 export const bookingEndReasonEnum = ['cancelled_by_family', 'session_cancelled', 'removed_by_coach', 'times_changed', 'left_organization', 'consent_revoked'] as const;
 export const enrollmentEndReasonEnum = ['removed_by_coach', 'left_organization', 'consent_revoked'] as const;
 export const bookingOverrideEnum = ['over_capacity', 'paused', 'no_parent_email', 'wrong_level'] as const;
