@@ -244,4 +244,53 @@ describe('CSV import and export security', () => {
       expect(res.text).toContain(`'=1+1 ${suffix}`);
     });
   });
+
+  describe('column mapping', () => {
+    const send = (type: 'athletes' | 'measurements', content: string, options: Record<string, unknown>, fields: Record<string, string> = {}) =>
+      request(app).post(`/api/import/${type}`).set('Cookie', cookies.coach)
+        .field('options', JSON.stringify({ organizationId: orgA, ...options }))
+        .field(fields)
+        .attach('file', Buffer.from(content), { filename: 'rows.csv', contentType: 'text/csv' });
+
+    it('imports renamed athlete columns as mapped and leaves out the others', async () => {
+      const res = await send('athletes', `Given,Family,Squad,school,gender\nMapped,${lastName},${teamNameA},Not Wanted,Female`, {
+        columnMappings: { Given: 'firstName', Family: 'lastName', Squad: 'teamName', school: '' },
+      });
+      expect(res.body.errors).toEqual([]);
+      const [row] = await db.select().from(users).where(eq(users.firstName, 'Mapped'));
+      expect(row).toMatchObject({ lastName, school: null, gender: null });
+    });
+
+    it('checks the teams of the mapped column in the preview', async () => {
+      const res = await send('athletes', `Given,Family,Squad\nPreview,${lastName},No Such ${suffix}`, {
+        columnMappings: { Given: 'firstName', Family: 'lastName', Squad: 'teamName' },
+      }, { preview: 'true' });
+      expect(res.body.missingTeams).toMatchObject([{ teamName: `No Such ${suffix}`, athleteNames: [`Preview ${lastName}`] }]);
+      expect(await namesInDb()).not.toContain('Preview');
+    });
+
+    it('imports renamed measurement columns', async () => {
+      const res = await send('measurements', `Given,Family,Squad,Day,Test,Result\nAthlete,${lastName},${teamNameA},2025-04-02,VERTICAL_JUMP,27`, {
+        columnMappings: { Given: 'firstName', Family: 'lastName', Squad: 'teamName', Day: 'date', Test: 'metric', Result: 'value' },
+      });
+      expect(res.body.errors).toEqual([]);
+      expect((await rowsOf(athlete.id)).map(r => [r.date, Number(r.value)])).toContainEqual(['2025-04-02', 27]);
+    });
+
+    it.each([
+      ['two columns for one field', { firstName: 'firstName', Given: 'firstName' }],
+      ['a list', ['firstName']],
+      ['a field that is not text', { Given: 1 }],
+    ])('refuses %s', async (_label, columnMappings) => {
+      const res = await send('athletes', `firstName,Given,lastName\nRefused,Refused,${lastName}`, { columnMappings });
+      expect(res.status).toBe(400);
+      expect(await namesInDb()).not.toContain('Refused');
+    });
+
+    it('suggests each field once, for the exact name first', async () => {
+      const res = await request(app).post('/api/import/parse-csv').set('Cookie', cookies.coach).field('type', 'measurements')
+        .attach('file', Buffer.from('birthDate,Date,First Name,\n2008-01-01,2025-01-01,Al,'), { filename: 'rows.csv', contentType: 'text/csv' });
+      expect(res.body.suggestedMappings.map((m: any) => [m.csvColumn, m.systemField])).toEqual([['Date', 'date'], ['First Name', 'firstName']]);
+    });
+  });
 });

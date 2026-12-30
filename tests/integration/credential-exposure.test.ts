@@ -4,7 +4,7 @@
  * Several org/user endpoints used to return whole `users` rows (password hash, MFA secret, backup
  * codes, parent email, OAuth ids) and whole `invitations` rows (bearer tokens) to ordinary org
  * members. These tests plant recognisable sentinel values and assert they never appear in any
- * response, and that invitation tokens are only returned to people who manage that invitation.
+ * response, and that no list returns an invitation token.
  *
  * Run:
  *   npx dotenv -e <env file> -- npx vitest run --config vitest.integration.config.ts tests/integration/credential-exposure.test.ts
@@ -192,6 +192,12 @@ afterAll(async () => {
   }
 });
 
+/** Exactly these invitations (keys of TOKEN), and never the stored token of any */
+function expectInvitations(rows: Array<{ email: string }>, keys: Array<keyof typeof TOKEN>) {
+  expect(rows.map((r) => r.email).sort()).toEqual(keys.map((k) => `${TEST_PREFIX}${k}_${id}@example.com`).sort());
+  for (const row of rows) expect(row).not.toHaveProperty('token');
+}
+
 describe('GET /api/organizations/:id/profile', () => {
   it('an athlete gets no credentials, no tokens, and no invitations at all', async () => {
     const res = await get(`/api/organizations/${orgA.id}/profile`, 'athlete');
@@ -207,25 +213,18 @@ describe('GET /api/organizations/:id/profile', () => {
     expect(JSON.stringify(res.body)).not.toContain(SECRET.birthDate);
   });
 
-  it('a coach gets no credentials and only athlete invitation tokens', async () => {
+  it('a coach gets only athlete invitations, without tokens', async () => {
     const res = await get(`/api/organizations/${orgA.id}/profile`, 'coach');
     expect(res.status).toBe(200);
     expectNoCredentials(res.body);
-    const text = JSON.stringify(res.body);
-    expect(text).toContain(TOKEN.athleteA);
-    expect(text).not.toContain(TOKEN.adminA);
-    expect(text).not.toContain(TOKEN.coachA);
+    expectInvitations(res.body.invitations, ['athleteA']);
   });
 
-  it('an org admin gets no credentials but keeps the tokens needed for "copy invite link"', async () => {
+  it('an org admin gets the invitations of the organization, without credentials or tokens', async () => {
     const res = await get(`/api/organizations/${orgA.id}/profile`, 'orgAdmin');
     expect(res.status).toBe(200);
     expectNoCredentials(res.body);
-    const text = JSON.stringify(res.body);
-    expect(text).toContain(TOKEN.adminA);
-    expect(text).toContain(TOKEN.coachA);
-    expect(text).toContain(TOKEN.athleteA);
-    expect(text).not.toContain(TOKEN.adminB); // other organization
+    expectInvitations(res.body.invitations, ['adminA', 'coachA', 'athleteA']);
     // the screen still has what it renders
     const member = [...res.body.coaches, ...res.body.athletes][0];
     expect(member.user.fullName).toEqual(expect.any(String));
@@ -234,13 +233,11 @@ describe('GET /api/organizations/:id/profile', () => {
 });
 
 describe('GET /api/organizations-with-users', () => {
-  it('an org admin gets no credentials, keeps own-org tokens, and sees no other org\'s tokens', async () => {
+  it('an org admin gets no credentials or tokens, and no other org\'s invitations', async () => {
     const res = await get('/api/organizations-with-users', 'orgAdmin');
     expect(res.status).toBe(200);
     expectNoCredentials(res.body);
-    const text = JSON.stringify(res.body);
-    expect(text).toContain(TOKEN.adminA);
-    expect(text).not.toContain(TOKEN.adminB);
+    expectInvitations(res.body.flatMap((o: any) => o.invitations), ['adminA', 'coachA', 'athleteA']);
   });
 
   it('a site admin gets no credentials', async () => {
@@ -341,17 +338,13 @@ describe('invitation lists', () => {
   it('GET /api/invitations/athletes gives a coach only athlete invitations', async () => {
     const res = await get('/api/invitations/athletes', 'coach');
     expect(res.status).toBe(200);
-    const text = JSON.stringify(res.body);
-    expect(text).toContain(TOKEN.athleteA);
-    expect(text).not.toContain(TOKEN.adminA);
+    expectInvitations(res.body, ['athleteA']);
     expectNoCredentials(res.body);
   });
 
   it('GET /api/invitations does not apply an org_admin role in org A to org B', async () => {
     const res = await get('/api/invitations', 'mixed');
     expect(res.status).toBe(200);
-    const text = JSON.stringify(res.body);
-    expect(text).toContain(TOKEN.adminA); // org admin in A: allowed
-    expect(text).not.toContain(TOKEN.adminB); // only an athlete in B: not allowed
+    expectInvitations(res.body, ['adminA', 'coachA', 'athleteA']); // org admin in A, only an athlete in B
   });
 });

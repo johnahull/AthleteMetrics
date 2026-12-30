@@ -201,6 +201,7 @@ export interface IStorage {
   getInvitationByToken(token: string): Promise<Invitation | undefined>;
   getPendingInvitationsByEmail(email: string): Promise<Invitation[]>;
   updateInvitation(id: string, invitation: Partial<Omit<Invitation, 'id' | 'createdAt'>>): Promise<Invitation>;
+  replaceInvitationToken(invitation: Pick<Invitation, 'id' | 'token'>, tokenHash: string, expiresAt: Date): Promise<boolean>;
   acceptInvitation(token: string, userInfo: { email: string; username: string; password: string; firstName: string; lastName: string; actingUserId?: string }): Promise<{ user: User }>;
   getInvitationAccount(invitation: Pick<Invitation, 'playerId' | 'role' | 'email'>): Promise<{ user: User; organizationIds: string[] } | undefined>;
 
@@ -1373,6 +1374,18 @@ export class DatabaseStorage implements IStorage {
   async updateInvitation(id: string, invitation: Partial<Omit<Invitation, 'id' | 'createdAt'>>): Promise<Invitation> {
     const [updated] = await db.update(invitations).set(invitation as any).where(eq(invitations.id, id)).returning();
     return updated;
+  }
+
+  /** False when the invitation was resent, accepted or cancelled since it was read: then nothing is written. */
+  async replaceInvitationToken(invitation: Pick<Invitation, 'id' | 'token'>, tokenHash: string, expiresAt: Date): Promise<boolean> {
+    const updated = await db.update(invitations).set({ token: tokenHash, expiresAt, status: 'pending' })
+      .where(and(
+        eq(invitations.id, invitation.id),
+        eq(invitations.token, invitation.token),
+        eq(invitations.isUsed, false),
+        sql`${invitations.status} IS DISTINCT FROM 'cancelled'`,
+      )).returning({ id: invitations.id });
+    return updated.length > 0;
   }
 
   async deleteInvitation(invitationId: string): Promise<void> {
