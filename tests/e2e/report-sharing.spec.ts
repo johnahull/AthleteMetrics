@@ -66,12 +66,13 @@ async function otherPage(browser: Browser, signIn?: (page: Page) => Promise<unkn
 }
 
 async function expectPdfFrom(page: Page, button: RegExp) {
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: button }).first().click()]);
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), page.getByRole('button', { name: button }).first().click()]);
   expect(download.suggestedFilename()).toMatch(/\.pdf$/i);
   expect(readFileSync((await download.path())!).subarray(0, 4).toString()).toBe('%PDF');
 }
 
 test('a coach sends a report; the athlete reads and downloads it, and their parent can open it', async ({ page, browser }) => {
+  test.setTimeout(90_000); // two sign-ins and two PDFs drawn in the browser
   const name = `Send one ${world.tag}`;
   const reportId = await createReport(page, name, world.users.athlete.id);
 

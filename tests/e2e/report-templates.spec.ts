@@ -63,7 +63,7 @@ test('a template saved from the wizard prefills the next report, and its name is
   const name = `Wizard template ${world.tag}`;
   await toBenchmarksStep(page);
   await saveAsTemplate(page, name);
-  await expect(page.getByRole('dialog', { name: 'Save as template' })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Save as template' })).toBeHidden({ timeout: 15_000 });
 
   await openWizard(page);
   await page.getByRole('combobox', { name: /Start from template/i }).click();

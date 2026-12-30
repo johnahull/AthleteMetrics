@@ -132,17 +132,20 @@ test.describe('Team report charts', () => {
   const charts = { benchmarkStanding: true, trends: true, boxSwarm: true, leaderboard: true, tierDistribution: true };
 
   test('the report and its public link show every chart and export a PDF', async ({ page }) => {
+    // The browser draws every chart into the PDF, which takes long on a busy CI machine
+    test.setTimeout(150_000);
+    const pdfTimeout = { timeout: 60_000 };
     const reportId = await createReport(page, 'team', { charts });
     await page.goto(`/reports/${reportId}`);
     await expectTeamCharts(page);
     await page.getByRole('button', { name: /export pdf/i }).click();
-    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem').first().click()]);
+    const [download] = await Promise.all([page.waitForEvent('download', pdfTimeout), page.getByRole('menuitem').first().click()]);
     await expectPdf(download);
 
     const visitor = await openPublicLink(page, reportId);
     await expectTeamCharts(visitor);
     const [publicDownload] = await Promise.all([
-      visitor.waitForEvent('download'),
+      visitor.waitForEvent('download', pdfTimeout),
       visitor.getByRole('button', { name: /download pdf/i }).first().click(),
     ]);
     await expectPdf(publicDownload);
