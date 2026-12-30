@@ -19,6 +19,16 @@ function validateNumbers(values: number[]): number[] {
 }
 
 /**
+ * Percentile rank of `value` within a group: the share of the others it beats, 0-100, higher = better.
+ * A group of one is 50.
+ */
+export function percentileRank(value: number, values: number[], lowerIsBetter = false): number {
+  if (values.length <= 1) return 50;
+  const beaten = values.filter(other => (lowerIsBetter ? other > value : other < value)).length;
+  return (beaten / (values.length - 1)) * 100;
+}
+
+/**
  * Calculates robust statistical summary with error handling
  */
 export function calculateStatistics(values: number[]): StatisticalSummary {

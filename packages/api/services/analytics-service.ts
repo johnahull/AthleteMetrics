@@ -4,7 +4,7 @@
  */
 
 import { db } from '../db';
-import { measurements, teams, organizations, users, userTeams, siteMetrics, organizationMetrics, VALID_METRICS, INVITATION_PENDING_PASSWORD } from '@shared/schema';
+import { measurements, teams, organizations, users, userTeams, siteMetrics, organizationMetrics, INVITATION_PENDING_PASSWORD } from '@shared/schema';
 import { isPeerComparisonExcludedMetric, isRankableMetric, PeerComparisonExcludedMetricError } from '@shared/peer-comparison-exclusions';
 import { eq, and, gte, lte, lt, ne, desc, inArray, sql } from 'drizzle-orm';
 import { getAthleteIdsForScope } from '../utils/athlete-filters';
@@ -1076,8 +1076,7 @@ export class AnalyticsService {
         label: siteMetrics.label,
         metricType: siteMetrics.metricType,
       })
-      .from(siteMetrics)
-      .where(inArray(siteMetrics.code, VALID_METRICS.map(m => m.key)));
+      .from(siteMetrics);
 
     const metricMap = new Map<string, { label: string; metricType: string }>();
     metricsMetadata.forEach(m => metricMap.set(m.code, { label: m.label, metricType: m.metricType }));

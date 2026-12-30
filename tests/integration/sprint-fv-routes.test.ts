@@ -13,8 +13,9 @@ process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
 process.env.ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@test.com';
 process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
+import bcrypt from 'bcrypt';
 import express from 'express';
 import type { Express } from 'express';
 import { randomUUID } from 'crypto';
@@ -314,6 +315,170 @@ describe('Sprint F-V Profile Integration Tests', () => {
 
       // Cleanup
       await adminAgent.delete(`/api/sprint-fv-profiles/${res.body.id}`);
+    });
+  });
+
+  describe('generate: the role in the organization of the measurements decides', () => {
+    const PASSWORD = 'SprintRole123!x';
+    let primaryOrgId: string; // sorts first, so it is the session's primary organization
+    const userIds: string[] = [];
+
+    const loginAs = async (tag: string, primaryRole: string, testOrgRole: string) => {
+      const username = `fv_${tag}_${uniqueSuffix()}`;
+      const [u] = await db.insert(users).values({
+        username, emails: [`${username}@test.com`], password: await bcrypt.hash(PASSWORD, 4),
+        firstName: 'Fv', lastName: tag, fullName: `Fv ${tag}`, birthDate: '1990-01-01', isActive: true,
+      } as any).returning();
+      userIds.push(u.id);
+      await db.insert(userOrganizations).values([
+        { userId: u.id, organizationId: primaryOrgId, role: primaryRole },
+        { userId: u.id, organizationId: testOrgId, role: testOrgRole },
+      ]);
+      const agent = request.agent(app);
+      await agent.post('/api/auth/login').send({ username, password: PASSWORD }).expect(200);
+      return agent;
+    };
+    const generate = (agent: ReturnType<typeof request.agent>) =>
+      agent.post('/api/sprint-fv-profiles/generate').send({ userId: testAthleteId, date: TEST_DATE });
+    const profiles = () => db.select().from(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+
+    beforeAll(async () => {
+      const [org] = await db.insert(organizations).values({
+        name: `AAA Sprint FV Primary ${uniqueSuffix()}`, sprintFvEnabled: true,
+      } as any).returning();
+      primaryOrgId = org.id;
+      await db.delete(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+    });
+
+    afterAll(async () => {
+      await db.delete(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+      await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, primaryOrgId));
+      for (const id of userIds) {
+        await db.delete(userOrganizations).where(eq(userOrganizations.userId, id));
+        await db.delete(users).where(eq(users.id, id));
+      }
+      await db.delete(organizations).where(eq(organizations.id, primaryOrgId));
+    });
+
+    it('a coach there who is an athlete in their primary organization can generate', async () => {
+      const agent = await loginAs('coach_elsewhere', 'athlete', 'coach');
+      const res = await generate(agent).expect(201);
+      expect(res.body.organizationId).toBe(testOrgId);
+      await db.delete(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+    });
+
+    it('a coach elsewhere who is an athlete there is refused, also for an athlete they coach elsewhere', async () => {
+      const agent = await loginAs('athlete_there', 'coach', 'athlete');
+      await generate(agent).expect(403);
+      // Now they coach this athlete in the primary organization, but the splits belong to the test organization
+      await db.insert(userOrganizations).values({ userId: testAthleteId, organizationId: primaryOrgId, role: 'athlete' });
+      const res = await generate(agent);
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(await profiles()).toEqual([]);
+    });
+  });
+
+  describe('the feature switch and the data of the row\'s own organization decide', () => {
+    const PASSWORD = 'SprintOrg123!x';
+    let otherOrgId: string; // sorts first: the session (primary) organization
+    let coachId: string;
+    let coach: ReturnType<typeof request.agent>;
+
+    const setSwitch = (id: string, on: boolean) => db.update(organizations).set({ sprintFvEnabled: on }).where(eq(organizations.id, id));
+    const profiles = () => db.select().from(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+    const generate = (agent: any) => agent.post('/api/sprint-fv-profiles/generate').send({ userId: testAthleteId, date: TEST_DATE });
+    const otherRows: string[] = [];
+    const addOtherOrgRow = async (metric: string, value: string, units: string, date = TEST_DATE) => {
+      const [m] = await db.insert(measurements).values({
+        userId: testAthleteId, submittedBy: testCoachId, date, age: 24, metric, value, units, organizationId: otherOrgId,
+      } as any).returning();
+      otherRows.push(m.id);
+    };
+
+    beforeAll(async () => {
+      const [org] = await db.insert(organizations).values({ name: `AAA Sprint FV Other ${uniqueSuffix()}`, sprintFvEnabled: true } as any).returning();
+      otherOrgId = org.id;
+      const username = `fv_switch_${uniqueSuffix()}`;
+      const [u] = await db.insert(users).values({
+        username, emails: [`${username}@test.com`], password: await bcrypt.hash(PASSWORD, 4),
+        firstName: 'Fv', lastName: 'Switch', fullName: 'Fv Switch', birthDate: '1990-01-01', isActive: true,
+      } as any).returning();
+      coachId = u.id;
+      // Athlete in the primary organization, coach in the test organization
+      await db.insert(userOrganizations).values([
+        { userId: coachId, organizationId: otherOrgId, role: 'athlete' },
+        { userId: coachId, organizationId: testOrgId, role: 'coach' },
+      ]);
+      coach = request.agent(app);
+      await coach.post('/api/auth/login').send({ username, password: PASSWORD }).expect(200);
+    });
+
+    afterEach(async () => {
+      await db.delete(sprintFvProfiles).where(eq(sprintFvProfiles.userId, testAthleteId));
+      for (const id of otherRows.splice(0)) await db.delete(measurements).where(eq(measurements.id, id));
+      await setSwitch(testOrgId, true);
+      await setSwitch(otherOrgId, true);
+    });
+
+    afterAll(async () => {
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, coachId));
+      await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, otherOrgId));
+      await db.delete(users).where(eq(users.id, coachId));
+      await db.delete(organizations).where(eq(organizations.id, otherOrgId));
+    });
+
+    it('refuses every route when the organization of the row is off, whatever the primary one says', async () => {
+      const { body } = await generate(coach).expect(201);
+      await setSwitch(testOrgId, false);
+      for (const res of [
+        await generate(coach),
+        await coach.get(`/api/sprint-fv-profiles/eligible/${testAthleteId}`),
+        await coach.get(`/api/sprint-fv-profiles/athlete/${testAthleteId}`),
+        await coach.get(`/api/sprint-fv-profiles/${body.id}`),
+        await coach.delete(`/api/sprint-fv-profiles/${body.id}`),
+      ]) {
+        expect(res.status, JSON.stringify(res.body)).toBe(403);
+        expect(res.body.featureDisabled).toBe(true);
+      }
+      expect(await profiles()).toHaveLength(1);
+    });
+
+    it('works when the organization of the row is on and the primary one is off', async () => {
+      await setSwitch(otherOrgId, false);
+      const { body } = await generate(coach).expect(201);
+      await coach.get(`/api/sprint-fv-profiles/${body.id}`).expect(200);
+      const list = await coach.get(`/api/sprint-fv-profiles/athlete/${testAthleteId}`).expect(200);
+      expect(list.body.total).toBe(1);
+      await coach.get(`/api/sprint-fv-profiles/eligible/${testAthleteId}`).expect(200);
+      await coach.delete(`/api/sprint-fv-profiles/${body.id}`).expect(200);
+    });
+
+    it('a coach does not list or read a profile of an organization they do not coach', async () => {
+      const { body } = await generate(coach).expect(201);
+      await db.update(sprintFvProfiles).set({ organizationId: otherOrgId }).where(eq(sprintFvProfiles.id, body.id));
+      const list = await coach.get(`/api/sprint-fv-profiles/athlete/${testAthleteId}`).expect(200);
+      expect(list.body).toEqual({ profiles: [], total: 0 });
+      await coach.get(`/api/sprint-fv-profiles/${body.id}`).expect(403);
+    });
+
+    it('regenerating does not delete the same-day profile of another organization', async () => {
+      const { body } = await generate(coach).expect(201);
+      await db.update(sprintFvProfiles).set({ organizationId: otherOrgId }).where(eq(sprintFvProfiles.id, body.id));
+      await generate(coach).expect(201);
+      expect((await profiles()).map((p) => p.organizationId).sort()).toEqual([otherOrgId, testOrgId].sort());
+    });
+
+    it('refuses splits from more than one organization', async () => {
+      await addOtherOrgRow('DASH_10YD', '1.60', 's');
+      const res = await generate(adminAgent);
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(await profiles()).toEqual([]);
+    });
+
+    it('takes the body weight from the organizations of the caller only', async () => {
+      await addOtherOrgRow('WEIGHT', '300', 'lbs', '2026-04-01');
+      const { body } = await generate(coach).expect(201);
+      expect(parseFloat(body.bodyMassKg)).toBeCloseTo(176 * 0.453592, 1);
     });
   });
 

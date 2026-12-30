@@ -28,6 +28,7 @@ import { isLowerBetterType } from "@shared/analytics-types";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { formatMeasurement } from "@shared/duration-format";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Edit measurement form schema
 const editMeasurementSchema = z.object({
@@ -165,7 +166,7 @@ export default function Analytics() {
   const updateMeasurementMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement updated successfully" });
       setShowEditDialog(false);
       setEditingMeasurement(null);
@@ -222,7 +223,7 @@ export default function Analytics() {
       return { success: true };
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement deleted successfully" });
       setDeleteConfirmId(null);
     },
