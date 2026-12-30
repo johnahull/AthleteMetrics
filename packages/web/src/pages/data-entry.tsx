@@ -30,6 +30,7 @@ import { formatMeasurement } from '@shared/duration-format';
 import { RESPONSIVE_BREAKPOINTS } from '@shared/constants';
 import type { UserOrganization } from '@shared/schema';
 import { formatValueWithUnit } from "@/lib/metrics";
+import { initials } from '@/utils/initials';
 import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 
 // Lazy load the Import/Export panel to keep initial page load fast
@@ -419,7 +420,7 @@ export default function DataEntry() {
                   <div className="flex items-center gap-x-4">
                     <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center">
                       <span className="text-white text-sm font-medium">
-                        {measurement.user.firstName.charAt(0)}{measurement.user.lastName.charAt(0)}
+                        {initials(measurement.user.firstName, measurement.user.lastName)}
                       </span>
                     </div>
                     <div>
