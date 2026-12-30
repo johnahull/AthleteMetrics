@@ -184,7 +184,7 @@ export class TemplateGeneratorService {
         const sanitized = sanitizeCSVValue(value);
 
         // Escape values with commas, quotes, or newlines
-        if (sanitized.includes(',') || sanitized.includes('"') || sanitized.includes('\n')) {
+        if (/[",;\r\n]/.test(sanitized)) {
           return `"${sanitized.replace(/"/g, '""')}"`;
         }
 

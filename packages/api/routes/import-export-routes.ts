@@ -3,6 +3,7 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { csvCell } from "@shared/csv-sanitize";
 import { measurementAge } from '../lib/measurement-age';
 import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY10_NEUTRAL_METRIC } from "@shared/fly-run-in";
 import type { Express, Request, Response } from "express";
@@ -1635,15 +1636,8 @@ export function registerImportExportRoutes(app: Express) {
           athlete.school || '',
           teamName
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1772,15 +1766,8 @@ export function registerImportExportRoutes(app: Express) {
             ? formatMeasurement(Number(measurement.value), durationFormat)
             : measurement.value || ''
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1850,12 +1837,8 @@ export function registerImportExportRoutes(app: Express) {
           team.notes || '',
           team.createdAt
         ].map(field => {
-          // Escape commas and quotes for CSV
           const value = String(field || '');
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          return csvCell(value);
         }).join(',');
       });
 
