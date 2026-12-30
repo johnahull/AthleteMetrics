@@ -39,8 +39,8 @@ const limiter = [
 
 const tokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
 /** Without a booking: that of the link itself. A page that was open during the deploy of the weekly email does not send it. */
-const cancelSchema = tokenSchema.extend({ bookingId: z.string().optional() });
-const answerSchema = cancelSchema.extend({ bookingId: z.string() }).merge(replySchema);
+const cancelSchema = tokenSchema.extend({ bookingId: z.string().uuid().optional() });
+const answerSchema = cancelSchema.extend({ bookingId: z.string().uuid() }).merge(replySchema);
 
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
   const input = schema.safeParse(body);

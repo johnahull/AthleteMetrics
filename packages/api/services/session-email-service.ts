@@ -17,6 +17,7 @@
  * and the account of the athlete or of another minor, or a request the athlete made, never proves the parent address.
  */
 
+import { appUrl } from "../utils/url-utils";
 import crypto from "crypto";
 import { and, asc, eq, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -332,7 +333,7 @@ export async function queueReminderEmails(): Promise<void> {
 
 // Content
 
-export const appUrl = () => (process.env.APP_URL || process.env.BASE_URL || "https://athletemetrics.app").replace(/\/$/, "");
+export { appUrl };
 
 /** Derived, not random: every try of an email has the same link, so no unsent ones stay valid and one that did arrive works */
 async function tokenLink(path: "/cancel-booking" | "/session-reply", bookingId: string, emailId: string): Promise<string> {
