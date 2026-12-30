@@ -4,10 +4,9 @@
  * and benchmark enablement with athlete attribute filtering
  */
 
-import { currentAge } from '@shared/age';
 import { BaseService } from "./base-service";
 import { retryAuditLog } from "../utils/audit-retry";
-import { positionRank, mayAliasFootballFor } from "./benchmark-tiers";
+import { benchmarkAgeOn, benchmarkApplies, meetsTarget } from "@shared/benchmark-utils";
 import { getMetricTypes } from "../utils/metric-type";
 import { db } from "../db";
 import crypto from "crypto";
@@ -917,16 +916,7 @@ export class BenchmarkService extends BaseService {
     benchmarkValue: number,
     operator: 'lte' | 'gte' | 'eq'
   ): boolean {
-    switch (operator) {
-      case 'lte':
-        return athleteValue <= benchmarkValue;
-      case 'gte':
-        return athleteValue >= benchmarkValue;
-      case 'eq':
-        return athleteValue === benchmarkValue;
-      default:
-        throw new Error(`Invalid comparison operator: ${operator}`);
-    }
+    return meetsTarget(athleteValue, benchmarkValue, operator);
   }
 
   /**
@@ -941,7 +931,7 @@ export class BenchmarkService extends BaseService {
   ): number {
     if (operator === 'eq') {
       // For exact match, return 100 if met, 0 if not met
-      return athleteValue === benchmarkValue ? 100 : 0;
+      return meetsTarget(athleteValue, benchmarkValue, operator) ? 100 : 0;
     }
 
     if (benchmarkValue === 0) {
@@ -1177,9 +1167,6 @@ export class BenchmarkService extends BaseService {
         throw new Error(`Athlete with id ${athleteId} not found`);
       }
 
-      // Calculate athlete age if birthDate is available
-      const athleteAge = currentAge(athlete.birthDate);
-
       // Get all enabled benchmarks for the organization
       const orgBenchmarks = await this.storage.getOrganizationBenchmarks(organizationId);
 
@@ -1212,37 +1199,14 @@ export class BenchmarkService extends BaseService {
       ];
 
       // Filter benchmarks by athlete attributes
-      const applicableBenchmarks = allBenchmarks.filter(benchmark => {
-        // Age filter
-        if (benchmark.ageMin !== null && athleteAge !== null && athleteAge < benchmark.ageMin) {
-          return false;
-        }
-        if (benchmark.ageMax !== null && athleteAge !== null && athleteAge > benchmark.ageMax) {
-          return false;
-        }
-
-        // Gender filter
-        if (benchmark.gender !== null && athlete.gender !== null && benchmark.gender !== athlete.gender) {
-          return false;
-        }
-
-        // Position filter (athlete.positions is array): a position-specific benchmark applies only to athletes who
-        // play it (trimmed, case-insensitive, football aliases), same rule as filterTierRowsForAthlete
-        if (
-          benchmark.position !== null &&
-          positionRank(benchmark.position, benchmark.sport, athlete.positions, mayAliasFootballFor(athlete.sports)) === -1
-        ) {
-          return false;
-        }
-
-        // Level filter (not currently in users table - skip for now)
-        // TODO: Add level field to users table if needed
-        // if (benchmark.level !== null && athlete.level !== null && benchmark.level !== athlete.level) {
-        //   return false;
-        // }
-
-        return true;
-      });
+      // Level is not on the users table, so it is not filtered
+      const attributes = {
+        gender: athlete.gender,
+        age: benchmarkAgeOn(athlete.birthDate),
+        positions: athlete.positions,
+        sports: athlete.sports,
+      };
+      const applicableBenchmarks = allBenchmarks.filter(benchmark => benchmarkApplies(benchmark, attributes));
 
       // Get latest measurements for each metric
       const measurements = await this.storage.getMeasurements({ userId: athleteId });
