@@ -3,10 +3,11 @@
  * sign-in tokens, sprint profiles and public team links. The session tables are in athlete-session-data.ts.
  */
 
-import { and, eq, getTableName, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { db } from '../db';
 import {
-  accountLinkingTokens, apiTokens, emailVerificationTokens, globalAthleteClaims, globalAthletes, invitations, measurements, parentLinkRequests,
+  accountLinkingTokens, apiTokens, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements, parentLinkRequests,
   passwordResetTokens, reports, reportSnapshots, sprintFvProfiles, userGlobalAthleteLinks, users,
 } from '@shared/schema';
 
@@ -15,23 +16,39 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 /**
  * The global athletes that may describe this athlete: linked, made for them, or named on their results (a profile merge drops
  * the link of the merged profile, not its global athlete). Call it before the results and the link are deleted.
+ * Not one of somebody else: made for another account, which is linked to it, while the athlete's own link was never confirmed
+ * (a sibling with the same address gets such a link).
  */
 export async function globalAthleteIdsOf(tx: Tx, athleteId: string): Promise<string[]> {
   const linked = await tx.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.userId, athleteId));
   const made = await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(eq(globalAthletes.createdBy, athleteId));
   const onResults = await tx.selectDistinct({ id: sql<string>`${measurements.globalAthleteId}` }).from(measurements)
     .where(and(eq(measurements.userId, athleteId), isNotNull(measurements.globalAthleteId)));
-  return [...new Set([...linked, ...made, ...onResults].map((row) => row.id))];
+  const otherLink = alias(userGlobalAthleteLinks, 'other_link');
+  const ofSomebodyElse = await tx.select({ id: globalAthletes.id }).from(userGlobalAthleteLinks)
+    .innerJoin(globalAthletes, eq(globalAthletes.id, userGlobalAthleteLinks.globalAthleteId))
+    .where(and(
+      eq(userGlobalAthleteLinks.userId, athleteId), inArray(userGlobalAthleteLinks.linkStatus, ['pending', 'rejected']), isNull(userGlobalAthleteLinks.confirmedAt),
+      sql`${globalAthletes.createdBy} IS DISTINCT FROM ${athleteId}`,
+      exists(tx.select({ id: otherLink.id }).from(otherLink).innerJoin(users, eq(users.id, otherLink.userId)).where(and(
+        eq(otherLink.globalAthleteId, globalAthletes.id), ne(otherLink.userId, athleteId), eq(otherLink.linkStatus, 'confirmed'), isNull(users.deletedAt),
+      ))),
+    ));
+  const skip = new Set(ofSomebodyElse.map((row) => row.id));
+  return [...new Set([...linked, ...made, ...onResults].map((row) => row.id))].filter((id) => !skip.has(id));
 }
+
+const normal = (email: string) => email.trim().toLowerCase();
 
 /**
  * Emptied, never deleted: the audit log would go with the row. If another account is still linked, the row describes that
- * account from now on and keeps only the addresses that account has. The claims go in both cases: they do not say who made them.
+ * account from now on and keeps only the addresses that account has or claimed. A claim does not say who made it, the audit
+ * log does: a claim that the athlete also made, or that nobody linked made, goes.
  */
 async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Promise<number> {
   const rows = await tx.select().from(globalAthletes).where(inArray(globalAthletes.id, ids)).orderBy(globalAthletes.id).for('update');
   for (const row of rows) {
-    const others = await tx.select({ firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate, emails: users.emails })
+    const others = await tx.select({ id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate, emails: users.emails })
       .from(userGlobalAthleteLinks)
       .innerJoin(users, eq(users.id, userGlobalAthleteLinks.userId))
       .where(and(
@@ -39,8 +56,16 @@ async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Pr
         inArray(userGlobalAthleteLinks.linkStatus, ['confirmed', 'pending']),
       ))
       .orderBy(sql`${userGlobalAthleteLinks.linkStatus} <> 'confirmed'`, userGlobalAthleteLinks.proposedAt, users.id);
-    const theirs = new Set(others.flatMap((other) => other.emails.map((email) => email.trim().toLowerCase())));
-    const stays = (email: string) => theirs.has(email.trim().toLowerCase());
+    const claimed = await tx.select({ by: globalAthleteAuditLog.actorId, email: sql<string>`${globalAthleteAuditLog.details}->>'claimedEmail'` })
+      .from(globalAthleteAuditLog)
+      .where(and(
+        eq(globalAthleteAuditLog.globalAthleteId, row.id), eq(globalAthleteAuditLog.action, 'claim_initiated'),
+        inArray(globalAthleteAuditLog.actorId, [athleteId, ...others.map((other) => other.id)]),
+      ));
+    const byAthlete = new Set(claimed.filter((c) => c.by === athleteId).map((c) => normal(c.email)));
+    const byOthers = new Set(claimed.map((c) => normal(c.email)).filter((email) => !byAthlete.has(email)));
+    const theirs = new Set([...others.flatMap((other) => other.emails.map(normal)), ...byOthers]);
+    const stays = (email: string) => theirs.has(normal(email));
     const [other] = others;
     await tx.update(globalAthletes).set({
       canonicalFirstName: other?.firstName ?? '[Deleted]',
@@ -51,8 +76,10 @@ async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Pr
       verifiedEmails: row.verifiedEmails.filter(stays),
       updatedAt: new Date(),
     }).where(eq(globalAthletes.id, row.id));
+    const claims = await tx.select({ id: globalAthleteClaims.id, email: globalAthleteClaims.claimedEmail }).from(globalAthleteClaims).where(eq(globalAthleteClaims.globalAthleteId, row.id));
+    const gone = claims.filter((c) => !byOthers.has(normal(c.email))).map((c) => c.id);
+    if (gone.length > 0) await tx.delete(globalAthleteClaims).where(inArray(globalAthleteClaims.id, gone));
   }
-  await tx.delete(globalAthleteClaims).where(inArray(globalAthleteClaims.globalAthleteId, ids));
   return rows.length;
 }
 

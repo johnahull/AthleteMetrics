@@ -6,7 +6,7 @@ process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
@@ -15,6 +15,8 @@ import {
   invitations, measurements, organizations, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reportSnapshots, reports, sprintFvProfiles,
   userGlobalAthleteLinks, userOrganizations, users, waiverSubmissions,
 } from '@shared/schema';
+import { globalAthleteService } from '../../packages/api/services/global-athlete-service';
+import { ReportService } from '../../packages/api/services/report-service';
 import { userColumns } from '../../scripts/clean-orphan-rows';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -55,6 +57,12 @@ const mkIdentity = async (tag: string, createdBy: string, name: string, verified
 
 const link = (tag: string, identityTag: string, linkStatus: 'confirmed' | 'pending' | 'revoked') =>
   db.insert(userGlobalAthleteLinks).values({ userId: u[tag], globalAthleteId: identity[identityTag], linkStatus, linkType: 'org_proposed' });
+
+/** A claim of an extra address, with the audit row that says who made it */
+const claim = async (identityTag: string, by: string, claimedEmail: string, status: 'pending' | 'verified', token: string = randomUUID()) => {
+  await db.insert(globalAthleteClaims).values({ globalAthleteId: identity[identityTag], claimedEmail, token, status, expiresAt: tomorrow });
+  await db.insert(globalAthleteAuditLog).values({ globalAthleteId: identity[identityTag], action: 'claim_initiated', actorId: u[by], actorType: 'athlete', details: { claimedEmail } });
+};
 
 const mkInvitation = async (tag: string, values: Partial<typeof invitations.$inferInsert>) => {
   const [row] = await db.insert(invitations).values({
@@ -227,6 +235,66 @@ describe('privacy deletion coverage', () => {
     });
     const [other] = await db.select().from(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.userId, u[stays]));
     expect(other.linkStatus).toBe(status);
+  });
+
+  it.each(['pending', 'rejected'] as const)('leaves the identity of a sibling alone when the own link was only %s', async (status) => {
+    const [gone, owner, tag] = [`sibling-${status}`, `owner-${status}`, `own-${status}`];
+    await mkUser(gone, [mail(owner)]);
+    await mkUser(owner, [mail(owner)]);
+    await mkIdentity(tag, u[owner], owner, [mail(owner), mail(`extra-${status}`)], mail(owner));
+    await link(owner, tag, 'confirmed');
+    await link(gone, tag, status);
+    await claim(tag, owner, mail(`extra-${status}`), 'verified');
+    const before = [await identityRow(tag), await claimsOf(tag)];
+    const deleted = await remove(gone);
+    expect([await identityRow(tag), await claimsOf(tag)]).toEqual(before);
+    expect(deleted.join()).not.toContain('global_athlete_identities');
+  });
+
+  it('keeps what the remaining account claimed on a shared identity and drops what the athlete claimed', async () => {
+    const [theirs, open, his, both] = ['their-claim', 'their-open', 'his-claim', 'both-claim'].map(mail);
+    await mkUser('leaver', [mail('leaver')]);
+    await mkUser('keeper', [mail('keeper')]);
+    await mkIdentity('shared', u.leaver, 'leaver', [mail('leaver'), mail('keeper'), theirs, his, both], mail('keeper'));
+    await link('leaver', 'shared', 'confirmed');
+    await link('keeper', 'shared', 'confirmed');
+    await claim('shared', 'keeper', theirs, 'verified');
+    await claim('shared', 'keeper', open, 'pending');
+    await claim('shared', 'leaver', his, 'verified');
+    await claim('shared', 'leaver', both, 'verified');
+    await claim('shared', 'keeper', both, 'pending');
+    await remove('leaver');
+    expect(await identityRow('shared')).toMatchObject({ canonicalFirstName: 'keeper', primaryEmail: mail('keeper'), verifiedEmails: [mail('keeper'), theirs] });
+    expect((await claimsOf('shared')).map((c) => c.claimedEmail).sort()).toEqual([open, theirs].sort());
+  });
+
+  it('a claim that is confirmed during the deletion does not bring its address back', async () => {
+    await mkUser('claimer', [mail('claimer')]);
+    await mkIdentity('claimed', u.claimer, 'claimer', [mail('claimer')]);
+    const token = randomUUID();
+    await claim('claimed', 'claimer', mail('late'), 'pending', createHash('sha256').update(token).digest('hex'));
+    let confirming!: ReturnType<typeof globalAthleteService.verifyClaim>;
+    await db.transaction(async (tx) => {
+      await tx.update(globalAthletes).set({ verifiedEmails: [] }).where(eq(globalAthletes.id, identity.claimed));
+      await tx.delete(globalAthleteClaims).where(eq(globalAthleteClaims.globalAthleteId, identity.claimed));
+      confirming = globalAthleteService.verifyClaim(token);
+      await new Promise((resolve) => setTimeout(resolve, 300)); // it has read the claim and waits for the row
+    });
+    expect((await confirming).success).toBe(false);
+    expect((await identityRow('claimed')).verifiedEmails).toEqual([]);
+  });
+
+  it('a public team link that is made during the deletion does not show the athlete', async () => {
+    await mkUser('racer', [mail('racer')]);
+    await db.insert(userOrganizations).values({ userId: u.coach, organizationId: orgId, role: 'coach' });
+    const [report] = await db.insert(reports).values({ organizationId: orgId, name: `Race ${suffix}`, reportType: 'team', config: {} }).returning({ id: reports.id });
+    const service = new ReportService();
+    vi.spyOn(service, 'generateTeamReport').mockImplementation(async () => {
+      await remove('racer'); // the data below was read before
+      return { reportType: 'team', athleteRankings: [{ userId: u.racer, userName: 'racer Delcov' }] } as any;
+    });
+    await expect(service.createSnapshot(report.id, u.coach)).rejects.toThrow('deleted');
+    expect(await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id))).toEqual([]);
   });
 
   it('does not rebuild an identity from a link that was ended', async () => {
