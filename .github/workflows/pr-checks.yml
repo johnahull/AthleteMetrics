@@ -62,20 +62,10 @@ jobs:
       - name: Setup project
         uses: ./.github/actions/setup
 
-      - name: Run database migrations
-        run: npm run db:push
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Seed default metrics
-        run: npx tsx scripts/seed-default-metrics.ts
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Apply cascade delete triggers
-        run: ./scripts/apply-cascade-triggers.sh
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
+      - name: Set up test database
+        uses: ./.github/actions/setup-ci-db
+        with:
+          database-url: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
 
       - name: Run unit tests
         run: npm run test:unit
@@ -176,7 +166,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '24.21.0'
+          node-version-file: '.nvmrc'
 
       - name: Check for modified migrations
         id: check-migrations
@@ -257,20 +247,10 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium --with-deps
 
-      - name: Run database migrations
-        run: npm run db:push
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Seed default metrics
-        run: npx tsx scripts/seed-default-metrics.ts
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
-
-      - name: Apply cascade delete triggers
-        run: ./scripts/apply-cascade-triggers.sh
-        env:
-          DATABASE_URL: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
+      - name: Set up test database
+        uses: ./.github/actions/setup-ci-db
+        with:
+          database-url: postgresql://${{ secrets.CI_POSTGRES_USER || 'postgres' }}:${{ secrets.CI_POSTGRES_PASSWORD || 'postgres' }}@localhost:5432/${{ secrets.CI_POSTGRES_DB || 'test_db' }}
 
       - name: Create admin user for E2E tests
         run: npx tsx scripts/ci-create-admin.ts
@@ -397,6 +377,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      # FROM cannot read a file, and Dependabot needs the literal tag, so check it instead
+      - name: Check Dockerfile Node version matches .nvmrc
+        run: |
+          version=$(sed 's/^v//' .nvmrc)
+          if grep '^FROM node:' Dockerfile | grep -v "^FROM node:${version}-"; then
+            echo "Error: Dockerfile Node version differs from .nvmrc ($version)"
+            exit 1
+          fi
 
       - name: Install actionlint
         run: bash <(curl https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
