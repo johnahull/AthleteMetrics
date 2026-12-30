@@ -16,6 +16,7 @@ import { insertGoalSchema, updateGoalSchema, goalStatusEnum } from "@shared/sche
 import { ZodError } from "zod";
 import { isAthleteReader } from "../permissions/measurement-helpers";
 import { isLowerBetter } from "../utils/metric-type";
+import { isUuid } from "../lib/validation-utils";
 
 /**
  * A target value goal must aim past the baseline, in the metric's direction.
@@ -37,11 +38,7 @@ async function targetNotBetterMessage(goal: { goalType?: string; metric: string;
 }
 
 // UUID validation regex
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isValidUUID(id: string): boolean {
-  return UUID_REGEX.test(id);
-}
 
 // Rate limiting for goal endpoints
 const goalLimiter = rateLimit({
@@ -81,7 +78,7 @@ export function registerGoalRoutes(app: Express) {
 
       if (userId && typeof userId === 'string') {
         // Validate UUID format
-        if (!isValidUUID(userId)) {
+        if (!isUuid(userId)) {
           return res.status(400).json({ message: "Invalid user ID format" });
         }
 
@@ -127,7 +124,7 @@ export function registerGoalRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      if (!isValidUUID(goalId)) {
+      if (!isUuid(goalId)) {
         return res.status(400).json({ message: "Invalid goal ID format" });
       }
 
@@ -250,7 +247,7 @@ export function registerGoalRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      if (!isValidUUID(goalId)) {
+      if (!isUuid(goalId)) {
         return res.status(400).json({ message: "Invalid goal ID format" });
       }
 
@@ -316,7 +313,7 @@ export function registerGoalRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      if (!isValidUUID(goalId)) {
+      if (!isUuid(goalId)) {
         return res.status(400).json({ message: "Invalid goal ID format" });
       }
 
@@ -373,7 +370,7 @@ export function registerGoalRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      if (!isValidUUID(goalId)) {
+      if (!isUuid(goalId)) {
         return res.status(400).json({ message: "Invalid goal ID format" });
       }
 

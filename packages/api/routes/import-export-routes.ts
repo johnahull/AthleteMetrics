@@ -33,6 +33,8 @@ import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, typ
 import { assertCanEnterMetric, MeasurementService, MovementQualityPermissionError } from "../services/measurement-service";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { db } from "../db";
+import { isUuid } from "../lib/validation-utils";
+import { placeContactData } from "@shared/contact-data";
 
 /**
  * Remove an athlete that a CSV row auto-created (create_athletes) when the same row then failed, so a failed
@@ -192,56 +194,6 @@ const getDefaultUnit = (metric: string, metricsMap?: Map<string, SiteMetric>): s
     if (siteMetric && siteMetric.unit !== null) return siteMetric.unit;
   }
   return 's'; // Default to seconds if metric not found
-};
-
-// Phone number validation function
-const isValidPhoneNumber = (value: string): boolean => {
-  // Remove all non-digit characters for validation
-  const cleaned = value.replace(/\D/g, '');
-  // Support various formats:
-  // - US/Canada: 10 digits or 1 + 10 digits
-  // - International: 7-15 digits, optionally starting with +
-  // - Extensions are not supported in this simplified version
-  return /^(\+?1?\d{10}|\+?\d{7,15})$/.test(cleaned) && cleaned.length >= 7 && cleaned.length <= 15;
-};
-
-// Smart data placement function - detects emails and phone numbers regardless of column
-const smartPlaceContactData = (row: any): { emails: string[], phoneNumbers: string[], warnings: string[] } => {
-  const emails: string[] = [];
-  const phoneNumbers: string[] = [];
-  const warnings: string[] = [];
-
-  // Check all possible contact fields for smart detection
-  const contactFields = ['emails', 'phoneNumbers', 'email', 'phone', 'contact', 'contactInfo'];
-
-  contactFields.forEach(field => {
-    if (row[field] && row[field].trim()) {
-      const values = row[field].split(/[,;]/).map((v: string) => v.trim()).filter(Boolean);
-
-      values.forEach((value: string) => {
-        if (isValidEmail(value)) {
-          if (!emails.includes(value)) {
-            emails.push(value);
-            if (field === 'phoneNumbers' || field === 'phone') {
-              warnings.push(`Found email "${value}" in phone number field, moved to emails`);
-            }
-          }
-        } else if (isValidPhoneNumber(value)) {
-          if (!phoneNumbers.includes(value)) {
-            phoneNumbers.push(value);
-            if (field === 'emails' || field === 'email') {
-              warnings.push(`Found phone number "${value}" in email field, moved to phone numbers`);
-            }
-          }
-        } else if (value.length > 0) {
-          // If it's not empty but doesn't match either format, warn about it
-          warnings.push(`Unrecognized contact format: "${value}" in ${field} field`);
-        }
-      });
-    }
-  });
-
-  return { emails, phoneNumbers, warnings };
 };
 
 // Rate limiting for upload endpoints
@@ -905,7 +857,7 @@ export function registerImportExportRoutes(app: Express) {
             }
 
             // Smart contact data detection and placement
-            const contactData = smartPlaceContactData(row);
+            const contactData = placeContactData(row, isValidEmail);
             const emailArray = contactData.emails;
             const phoneArray = contactData.phoneNumbers;
 
@@ -1878,8 +1830,7 @@ export function registerImportExportRoutes(app: Express) {
       }
 
       // Validate UUID format for all teamIds
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !uuidRegex.test(id));
+      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !isUuid(id));
       if (invalidTeamIds.length > 0) {
         return res.status(400).json({ message: "Invalid team ID format" });
       }
