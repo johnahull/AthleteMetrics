@@ -426,10 +426,7 @@ export interface IStorage {
   getRecentPasswordResets(email: string, timeWindow: number): Promise<any[]>;
   createPasswordResetToken(token: any): Promise<void>;
   findPasswordResetToken(token: string): Promise<any>;
-  markPasswordResetTokenUsed(token: string): Promise<void>;
-  updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
-  updatePasswordChangedAt(userId: string): Promise<void>;
-  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   getEmailVerificationToken(token: string): Promise<any>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
@@ -3865,15 +3862,9 @@ export class DatabaseStorage implements IStorage {
       // Delete all user-organization relationships
       await tx.delete(userOrganizations).where(eq(userOrganizations.userId, id));
 
-      // Delete measurements where user is subject OR submitter
-      // Note: submittedBy is NOT NULL, so we must delete rather than set to null
-      // This covers both self-submitted measurements and measurements submitted by this user for others
-      await tx.delete(measurements).where(
-        or(
-          eq(measurements.userId, id),
-          eq(measurements.submittedBy, id)
-        )
-      );
+      // Only the rows about this user. Rows they entered for others stay: submittedBy has no foreign key
+      // (migration 0004), so the old id is left in place, as deleteUser does.
+      await tx.delete(measurements).where(eq(measurements.userId, id));
 
       // Update measurements verified by this user (verifiedBy is nullable)
       await tx.update(measurements)
@@ -4350,10 +4341,8 @@ export class DatabaseStorage implements IStorage {
     // writes go through MeasurementService, which enforces it itself).
     //
     // Value validation (CSV/OCR imports and other callers write through here
-    // without the service). Every metric must be a finite number. The
-    // metric-aware range rule (0-3 scores) applies to MQ metrics only: this path
-    // did no range/zero validation before AM-FEAT-015, so other metrics keep
-    // accepting 0 and negative values. Paired-input metrics validate their own inputs.
+    // without the service), same rule as MeasurementService: positive, or the
+    // configured range for MQ scores. Paired-input metrics validate their own inputs.
     // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
     const metricConfig = options.metricConfig !== undefined
       ? options.metricConfig
@@ -4368,7 +4357,7 @@ export class DatabaseStorage implements IStorage {
     if (!Number.isFinite(Number(measurement.value))) {
       throw new MeasurementValueValidationError('Value must be a finite number');
     }
-    if (isMovementQualityMetric(measurement.metric) && !metricConfig?.auxiliaryInputConfig) {
+    if (!metricConfig?.auxiliaryInputConfig) {
       const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
       if (valueError) throw new MeasurementValueValidationError(valueError);
     }
@@ -4941,38 +4930,43 @@ export class DatabaseStorage implements IStorage {
     return row ?? null;
   }
 
-  async markPasswordResetTokenUsed(token: string): Promise<void> {
-    await db
-      .update(passwordResetTokens)
-      .set({ isUsed: true })
-      .where(eq(passwordResetTokens.tokenHash, hashToken(token)));
-  }
-
-  async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    // One transaction: the password write takes the users row lock first, so a token being created against the old
-    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
-    await db.transaction(async (tx) => {
-      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
-      await revokeAllApiTokensForUser(userId, tx);
-    });
-  }
-
   /**
    * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
    * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   * The password write takes the users row lock first, so an API token being created against the old password waits,
+   * then sees the new hash and is refused.
+   * With resetToken, the token is claimed first in the same transaction (false, nothing written, if it is used or
+   * expired) and any login lock is cleared.
    */
-  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
-    await db.transaction(async (tx: any) => {
-      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean> {
+    return db.transaction(async (tx: any) => {
+      // One password change per user at a time, so two reset links cannot deadlock on each other below
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
+      if (options?.resetToken) {
+        // Conditional update: a concurrent reset waits on the row lock, then matches nothing
+        const claimed = await tx.update(passwordResetTokens).set({ isUsed: true })
+          .where(and(
+            eq(passwordResetTokens.tokenHash, hashToken(options.resetToken)),
+            eq(passwordResetTokens.userId, userId),
+            eq(passwordResetTokens.isUsed, false),
+            gt(passwordResetTokens.expiresAt, new Date()),
+          ))
+          .returning({ id: passwordResetTokens.id });
+        if (claimed.length === 0) return false;
+      }
+      await tx.update(users).set({
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        // A reset proves control of the account: clear any active login lock
+        ...(options?.resetToken ? { loginAttempts: 0, lockedUntil: null } : {}),
+      }).where(eq(users.id, userId));
+      // A new password ends every reset link already sent
+      await tx.update(passwordResetTokens).set({ isUsed: true })
+        .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.isUsed, false)));
       await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
       await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+      return true;
     });
-  }
-
-  async updatePasswordChangedAt(userId: string): Promise<void> {
-    await db.update(users)
-      .set({ passwordChangedAt: new Date() })
-      .where(eq(users.id, userId));
   }
 
   async updateUserRole(userId: string, organizationId: string, role: string): Promise<boolean> {
@@ -5899,6 +5893,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(

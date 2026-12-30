@@ -26,6 +26,7 @@ import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
 import { DraftResultNotesButton } from "@/components/reports/ResultNoteDraftButton";
@@ -203,7 +204,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
       {measurementCodes.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">
-            No measurements recorded for this athlete in this report yet.
+            No verified results for this athlete in this report yet.
           </CardContent>
         </Card>
       ) : (
@@ -219,6 +220,8 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
           metricOptions={measurementCodes.map((code) => ({ code, label: metricLabels?.[code] || code }))}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={(code) => metricLabels?.[code] || code} />
 
       {/* Performance Table */}
       {athlete.measurements && Object.keys(athlete.measurements).length > 0 && (
@@ -429,6 +432,10 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
           comparisonLabel={reportData.comparisonLabel}
           unrankedMetrics={reportData.unrankedMetrics}
         />
+      )}
+
+      {sel.fvProfile && reportData.fvProfileUnverified && (
+        <p className="text-sm text-muted-foreground">No force-velocity profile from verified results</p>
       )}
 
       {sel.fvProfile && reportData.fvProfile && (

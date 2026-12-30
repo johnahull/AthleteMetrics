@@ -58,6 +58,7 @@ export interface CommitOptions {
   }>;
   committedBy: string;
   organizationId: string;
+  isSiteAdmin?: boolean; // Required for an event without an organization
 }
 
 export interface CommitResult {
@@ -96,7 +97,10 @@ export class DeviceImportService {
     userId: string,
     eventId?: string,
     sessionDate?: string,
+    isSiteAdmin = false,
   ): Promise<ParseResult> {
+    const event = eventId ? await this.getScopedEvent(eventId, organizationId, isSiteAdmin) : undefined;
+
     // Resolve parser
     const parser = PARSERS[source];
     if (!parser) {
@@ -193,11 +197,7 @@ export class DeviceImportService {
     };
 
     // Get event name for snapshot
-    let eventNameSnapshot: string | null = null;
-    if (eventId) {
-      const [event] = await db.select({ name: events.name }).from(events).where(eq(events.id, eventId));
-      eventNameSnapshot = event?.name ?? null;
-    }
+    const eventNameSnapshot = event?.name ?? null;
 
     // Store in import_batches
     const expiresAt = new Date(Date.now() + PARSE_SESSION_TTL_MS);
@@ -271,12 +271,10 @@ export class DeviceImportService {
     const sessionDate = batch.sessionDate;
     if (!sessionDate) throw new Error('This import has no session date. Upload the file again.');
 
-    // Check event not frozen (if linked)
+    // Check the linked event is in scope and not frozen
     if (batch.eventId) {
-      const [event] = await db.select({ isFrozen: events.isFrozen })
-        .from(events)
-        .where(eq(events.id, batch.eventId));
-      if (event?.isFrozen) throw new Error('Cannot import to a frozen event');
+      const event = await this.getScopedEvent(batch.eventId, organizationId, options.isSiteAdmin ?? false);
+      if (event.isFrozen) throw new Error('Cannot import to a frozen event');
     }
 
     // Build athlete override map from client selections
@@ -428,6 +426,8 @@ export class DeviceImportService {
           .where(and(
             inArray(measurements.userId, [...affectedAthleteIds]),
             inArray(measurements.date, [...affectedDates]),
+            // An athlete can be in several organizations: another one's rows are never a duplicate
+            eq(measurements.organizationId, organizationId),
             batch.eventId
               ? eq(measurements.eventId, batch.eventId)
               : isNull(measurements.eventId),
@@ -757,6 +757,20 @@ export class DeviceImportService {
   }
 
   // ────────────────── Private helpers ──────────────────
+
+  /**
+   * The event an import may link to: one of this organization, or one without an organization for a site admin.
+   * Anything else reads as not found.
+   */
+  private async getScopedEvent(eventId: string, organizationId: string, isSiteAdmin: boolean) {
+    const [event] = await db
+      .select({ name: events.name, organizationId: events.organizationId, isFrozen: events.isFrozen })
+      .from(events)
+      .where(eq(events.id, eventId));
+    const allowed = event && (event.organizationId === null ? isSiteAdmin : event.organizationId === organizationId);
+    if (!allowed) throw new Error('Event not found');
+    return event;
+  }
 
   /**
    * Get athletes registered for a specific event

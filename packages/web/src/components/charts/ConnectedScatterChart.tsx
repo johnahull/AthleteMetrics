@@ -213,6 +213,8 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
 }: ConnectedScatterChartProps) {
   const { getMetricConfig } = useMetricConfig();
   const [showGroupAverage, setShowGroupAverage] = useState(true);
+  // An average of one athlete is not a group comparison
+  const hasGroup = new Set(data?.map(trend => trend.athleteId)).size > 1;
   const [showQuadrants, setShowQuadrants] = useState(true);
 
   // Get all available athletes
@@ -345,7 +347,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
     });
 
     // Add group averages if statistics available and enabled
-    if (showGroupAverage && statistics && statistics[xMetric]?.mean && statistics[yMetric]?.mean) {
+    if (hasGroup && showGroupAverage && statistics && statistics[xMetric]?.mean && statistics[yMetric]?.mean) {
       datasets.push({
         label: 'Group Average',
         data: [{
@@ -634,8 +636,8 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
             onSelectAll={handleSelectAll}
             onClearAll={handleClearAll}
             maxAthletes={maxAthletes}
-            showGroupAverage={showGroupAverage}
-            onToggleGroupAverage={setShowGroupAverage}
+            showGroupAverage={hasGroup ? showGroupAverage : undefined}
+            onToggleGroupAverage={hasGroup ? setShowGroupAverage : undefined}
             collapsible={true}
             defaultCollapsed={true}
             className="mb-4"

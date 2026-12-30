@@ -52,6 +52,8 @@ export function LineChart({
   // State for athlete visibility toggles
   const [athleteToggles, setAthleteToggles] = useState<Record<string, boolean>>({});
   const [showGroupAverage, setShowGroupAverage] = useState(true);
+  // An average of one athlete is not a group comparison
+  const hasGroup = new Set(data?.map(trend => trend.athleteId)).size > 1;
   const [isSelectionExpanded, setIsSelectionExpanded] = useState(false);
 
   // Smart default selection for athletes when not controlled by parent
@@ -198,7 +200,7 @@ export function LineChart({
     });
 
     // Add group average line if available and enabled
-    if (showGroupAverage && trendsToShow.length > 0 && trendsToShow[0].data[0]?.groupAverage !== undefined) {
+    if (hasGroup && showGroupAverage && trendsToShow.length > 0 && trendsToShow[0].data[0]?.groupAverage !== undefined) {
       const groupAverageData = sortedDates.map(dateStr => {
         // Find the group average for this specific date from any athlete's data
         // Since group average is per-date, we can use any athlete that has data for this date
@@ -248,7 +250,7 @@ export function LineChart({
       metricLabel,
       sortedDates
     };
-  }, [data, highlightAthlete, selectedAthleteIdsSet, showGroupAverage, getMetricConfig]);
+  }, [data, highlightAthlete, selectedAthleteIdsSet, hasGroup, showGroupAverage, getMetricConfig]);
 
   // Find personal bests - calculate actual best value based on metric type
   const personalBests = useMemo(() => {
@@ -630,17 +632,19 @@ export function LineChart({
               </div>
 
               {/* Group Average Toggle */}
-              <div className="flex items-center gap-x-2 pt-2 border-t">
-                <Checkbox
-                  id="group-average"
-                  checked={showGroupAverage}
-                  onCheckedChange={(checked) => setShowGroupAverage(checked === true)}
-                />
-                <div className="w-3 h-3 rounded-full shrink-0 bg-gray-400" />
-                <label htmlFor="group-average" className="text-sm cursor-pointer">
-                  Group Average
-                </label>
-              </div>
+              {hasGroup && (
+                <div className="flex items-center gap-x-2 pt-2 border-t">
+                  <Checkbox
+                    id="group-average"
+                    checked={showGroupAverage}
+                    onCheckedChange={(checked) => setShowGroupAverage(checked === true)}
+                  />
+                  <div className="w-3 h-3 rounded-full shrink-0 bg-gray-400" />
+                  <label htmlFor="group-average" className="text-sm cursor-pointer">
+                    Group Average
+                  </label>
+                </div>
+              )}
             </div>
           )}
         </div>

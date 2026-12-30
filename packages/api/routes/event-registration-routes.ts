@@ -21,6 +21,7 @@ import { EventRegistrationService, EventRegistrationConflictError, EventNotFound
 import { requireAuth } from "../middleware";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import { storage } from "../storage";
+import { EventService, type IEventStorage } from "../services/event-service";
 import { z } from "zod";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
@@ -65,6 +66,7 @@ const bulkAddSchema = z.object({
 
 export function registerEventRegistrationRoutes(app: Express) {
   const registrationService = new EventRegistrationService(storage as IRegistrationStorage);
+  const eventService = new EventService(storage as IEventStorage);
 
   /**
    * Get user's own registrations across all events
@@ -80,7 +82,7 @@ export function registerEventRegistrationRoutes(app: Express) {
 
       // Get all registrations for the current user
       const registrations = await storage.getUserEventRegistrations(user.id);
-      res.json(registrations);
+      res.json(await eventService.hideCodesFromOutsiders(registrations, user.id));
     } catch (error) {
       console.error("List my registrations error:", error);
       const message = error instanceof Error ? error.message : "Failed to list registrations";
@@ -100,10 +102,10 @@ export function registerEventRegistrationRoutes(app: Express) {
       }
 
       const { eventId } = req.params;
-      const { discoveryMethod, athleteNotes } = req.body;
+      const { discoveryMethod, athleteNotes, eventCode } = req.body;
 
       // Validate discoveryMethod enum
-      const validDiscoveryMethods = ['event_code', 'direct_link', 'invitation', 'org_roster', null];
+      const validDiscoveryMethods = ['event_code', 'direct_link', 'org_roster', null] // 'invitation' is set only by the token accept route;
       if (discoveryMethod && !validDiscoveryMethods.includes(discoveryMethod)) {
         return res.status(400).json({ message: "Invalid discovery method" });
       }
@@ -116,6 +118,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       const options: RegisterOptions = {
         discoveryMethod: discoveryMethod || 'direct_link',
         athleteNotes: athleteNotes || null,
+        eventCode: typeof eventCode === 'string' ? eventCode : null,
       };
 
       const registration = await registrationService.registerForEvent(eventId, user.id, options);
@@ -130,7 +133,7 @@ export function registerEventRegistrationRoutes(app: Express) {
       if (message.toLowerCase().includes('already registered')) {
         return res.status(409).json({ message });
       }
-      if (message.toLowerCase().includes('invite-only')) {
+      if (message.toLowerCase().includes('invite-only') || message.toLowerCase().includes('access denied')) {
         return res.status(403).json({ message });
       }
       if (message.toLowerCase().includes('not found')) {
