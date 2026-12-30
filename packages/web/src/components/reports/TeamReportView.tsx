@@ -183,7 +183,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
@@ -193,7 +193,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                 Generated on {format(new Date(generatedAt), "PPP")}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" disabled={isPdfDownloading}>

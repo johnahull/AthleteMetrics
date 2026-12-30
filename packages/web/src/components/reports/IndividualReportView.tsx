@@ -141,7 +141,7 @@ export function IndividualReportView({ report, readOnly = false }: IndividualRep
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
