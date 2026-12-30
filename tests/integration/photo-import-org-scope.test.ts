@@ -220,6 +220,55 @@ describe('Photo import organization scoping', () => {
     expect(await measurementCount(athleteA.id)).toBe(beforeA);
   });
 
+  describe('uncertain athlete matches are never written', () => {
+    const dupFirst = `Dup${ts}`;
+    let dupOne: User;
+    let dupTwo: User;
+    let nearName: User;
+
+    beforeAll(async () => {
+      dupOne = await mkUser(`photodupone${ts}`, dupFirst, 'Twin', { role: 'athlete' });
+      dupTwo = await mkUser(`photoduptwo${ts}`, dupFirst, 'Twin', { role: 'athlete' });
+      nearName = await mkUser(`photonear${ts}`, `Lee${ts}`, 'Smithson', { role: 'athlete' });
+      for (const u of [dupOne, dupTwo, nearName]) await storage.addUserToOrganization(u.id, orgA.id, 'athlete');
+    });
+
+    const importOne = async (firstName: string, lastName: string, measurementMode: string) => {
+      vi.spyOn(ocrService, 'extractTextFromImage').mockResolvedValue(ocrRows([{ firstName, lastName }]) as any);
+      const res = await postPhoto(agentCoachA, { organizationId: orgA.id, measurementMode });
+      expect(res.status).toBe(200);
+      expect(res.body.results.successful).toBe(0);
+      expect(res.body.results.createdAthletes).toBeUndefined();
+      return res.body.results.errors as Array<{ row: number; error: string }>;
+    };
+
+    it.each(['match_only', 'create_athletes'])('reports a name shared by two athletes as a row error (%s)', async (mode) => {
+      const errors = await importOne(dupFirst, 'Twin', mode);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].error).toMatch(/ambiguous athlete match/i);
+      expect(await measurementCount(dupOne.id)).toBe(0);
+      expect(await measurementCount(dupTwo.id)).toBe(0);
+    });
+
+    it('reports a below-threshold near match as a row error', async () => {
+      const errors = await importOne(`Lee${ts}`, 'Smithso', 'create_athletes');
+      expect(errors[0].error).toMatch(/ambiguous athlete match/i);
+      expect(await measurementCount(nearName.id)).toBe(0);
+    });
+
+    it('does not create a second athlete beside a similar name', async () => {
+      const errors = await importOne(`Lee${ts}`, 'Smith', 'create_athletes');
+      expect(errors[0].error).toMatch(/similar names/i);
+      expect(await measurementCount(nearName.id)).toBe(0);
+    });
+
+    it('does not write to a weak partial match', async () => {
+      const errors = await importOne(`Lee${ts}`, 'Smith', 'match_only');
+      expect(errors[0].error).toMatch(/athlete not found/i);
+      expect(await measurementCount(nearName.id)).toBe(0);
+    });
+  });
+
   it('requires an organization when the caller has none to default to', async () => {
     const spy = vi.spyOn(ocrService, 'extractTextFromImage').mockResolvedValue(
       ocrRows([{ firstName: sameFirst, lastName: sameLast }]) as any,
