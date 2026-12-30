@@ -128,6 +128,7 @@ describe('AnalyticsService - Date Range Filtering', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: date5DaysAgo.toISOString(),
           metric: 'FLY10_TIME',
           value: '1.40',
@@ -138,6 +139,7 @@ describe('AnalyticsService - Date Range Filtering', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: date5DaysAgo.toISOString(),
           metric: 'VERTICAL_JUMP',
           value: '34.0',
@@ -155,6 +157,7 @@ describe('AnalyticsService - Date Range Filtering', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: date35DaysAgo.toISOString(),
           metric: 'FLY10_TIME',
           value: '1.50',
@@ -165,6 +168,7 @@ describe('AnalyticsService - Date Range Filtering', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: date35DaysAgo.toISOString(),
           metric: 'VERTICAL_JUMP',
           value: '32.0',

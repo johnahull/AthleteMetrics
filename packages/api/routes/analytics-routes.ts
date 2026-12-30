@@ -258,7 +258,9 @@ export function registerAnalyticsRoutes(app: Express) {
       }
 
       // Call the advanced analytics service
-      const analyticsData = await advancedAnalyticsService.getAnalyticsData(request);
+      // An athlete's view of their own data stays cross-organization; every other view counts the organization's rows only
+      const isOwnView = request.analysisType === 'individual' && (request.athleteId ?? validation.data.filters.athleteId) === user.id;
+      const analyticsData = await advancedAnalyticsService.getAnalyticsData(request, isOwnView ? user.id : undefined);
       res.json(analyticsData);
     } catch (error) {
       console.error("POST analytics dashboard error:", error);

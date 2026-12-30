@@ -280,8 +280,8 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
   }, async (args, scope) => {
     const org = await resolveOrganization(args.organizationId, scope);
     try {
-      const board = await analyticsService.getLeaderboard(org.id, args.metric, { teamId: args.teamId, limit: args.limit, onlyOrganizationRows: true });
-      // isPersonalBest compares with results from every organization: not sent
+      const board = await analyticsService.getLeaderboard(org.id, args.metric, { teamId: args.teamId, limit: args.limit });
+      // isPersonalBest (the best in this organization, not overall) could mislead an agent: not sent
       return { ...board, rankings: board.rankings.map(({ isPersonalBest: _pb, ...entry }) => entry) };
     } catch (error) {
       if (error instanceof InvalidMetricError) throw new McpToolError("Unknown metric: take a code from list_metrics");

@@ -10,6 +10,7 @@ import rateLimit from "express-rate-limit";
 import { requireAuth } from "../middleware";
 import { isSiteAdmin } from "../utils/auth-helpers";
 import { hasOrgRole } from "../permissions/measurement-helpers";
+import { verifiedInOrg } from "../utils/measurement-scope";
 import { db } from "../db";
 import { isUuid } from "../lib/validation-utils";
 import { isOnTeamOfOrganization } from "./analytics-filters";
@@ -323,7 +324,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
               inArray(measurements.userId, athleteIds),
               gte(measurements.date, currentMonthStartStr),
               lt(measurements.date, currentMonthEndStr),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 
@@ -338,7 +339,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
               inArray(measurements.userId, athleteIds),
               gte(measurements.date, previousMonthStartStr),
               lt(measurements.date, previousMonthEndStr),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 
@@ -357,7 +358,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
           .where(
             and(
               inArray(measurements.userId, athleteIds),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 

@@ -578,6 +578,12 @@ Tests: `tests/integration/import-stored-rows.test.ts`.
 filter use `countsForTeams` (`packages/api/utils/current-roster.ts`): a row with a team counts for that team only; a
 verified row without one counts for the athlete's current teams in that organization.
 
+**Organization analytics count only the organization's own rows:** use `verifiedInOrg(orgId)`
+(`packages/api/utils/measurement-scope.ts`) for dashboard, leaderboard, trends, most-improved, at-risk, team stats and
+chart analytics, never the athlete's memberships or teams; a row without an organization is in no organization view. An
+athlete's view of their own data stays cross-organization (own stats, and an individual analysis of themself in
+`POST /api/analytics/dashboard`). Tests: `tests/integration/org-scoped-analytics.test.ts`.
+
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.
 
 ### Database Schema Architecture
