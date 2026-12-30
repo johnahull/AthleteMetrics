@@ -76,6 +76,7 @@ export default function EventJoin() {
       const result = await registerMutation.mutateAsync({
         eventId: event.id,
         athleteNotes,
+        eventCode: searchCode,
       });
 
       setRegistrationComplete(true);

@@ -3,7 +3,8 @@ import { NO_MEANING, PENDING_MEANING } from "@shared/metric-explanations/meaning
 import { UNDER_16_AGE, UNDER_16_LINE } from "@shared/result-note-copy";
 import { positionOf } from "./eval-report/limiter";
 import type { BenchmarkComparison } from "@shared/benchmark-types";
-import { ageAtDate, type AgeGroupMatch } from "./eval-report/tier-match";
+import { ageAtDate } from "@shared/age";
+import type { AgeGroupMatch } from "./eval-report/tier-match";
 import type { RetestTrend } from "./eval-report/retest";
 
 /**

@@ -1,3 +1,4 @@
+import { currentAge } from '@shared/age';
 import type { ReactNode } from 'react';
 import { User, Calendar, School, Mail, Phone, ChevronRight } from 'lucide-react';
 import { Link } from 'wouter';
@@ -16,6 +17,7 @@ interface Athlete {
   firstName: string;
   lastName: string;
   fullName: string;
+  birthDate?: string | null;
   birthYear: number | null;
   gender: 'M' | 'F' | null;
   graduationYear: number | null;
@@ -35,12 +37,6 @@ interface AthletesCardViewProps {
 }
 
 export function AthletesCardView({ athletes, onAthleteClick, getSportName, renderStatus }: AthletesCardViewProps) {
-  const calculateAge = (birthYear: number | null) => {
-    if (!birthYear) return null;
-    const currentYear = new Date().getFullYear();
-    return currentYear - birthYear;
-  };
-
   const formatDate = (dateStr: string | null | undefined) => {
     if (!dateStr) return 'Never';
     const date = new Date(dateStr);
@@ -74,7 +70,7 @@ export function AthletesCardView({ athletes, onAthleteClick, getSportName, rende
       className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4"
     >
       {athletes.map((athlete) => {
-        const age = calculateAge(athlete.birthYear);
+        const age = currentAge(athlete.birthDate, athlete.birthYear);
         const lastMeasured = formatDate(athlete.lastMeasurementDate);
 
         return (

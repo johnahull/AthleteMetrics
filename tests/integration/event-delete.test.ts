@@ -174,3 +174,30 @@ describe('DELETE /api/events/:eventId', () => {
     expect(await eventExists(event.id)).toBe(true);
   });
 });
+
+describe('events without an organization are site admin only', () => {
+  const send = (method: 'put' | 'patch' | 'post', url: string, cookie: string, body: object = {}) =>
+    request(app)[method](url).set('Cookie', cookie).set('X-Forwarded-For', uniqueIp()).send(body);
+
+  it.each([
+    ['update', 'patch', '', { name: 'Taken over' }],
+    ['freeze', 'post', '/freeze', { reason: 'x' }],
+    ['unfreeze', 'post', '/unfreeze', {}],
+    ['regenerate code', 'post', '/regenerate-code', {}],
+  ] as const)('refuses %s by a user who is not a site admin', async (_name, method, path, body) => {
+    const event = await createEvent(null, path === '/unfreeze');
+
+    const res = await send(method as any, `/api/events/${event.id}${path}`, cookies.orgAdmin, body);
+
+    expect(res.status).toBe(403);
+  });
+
+  it('refuses creating one', async () => {
+    const res = await send('post', '/api/events', cookies.orgAdmin, {
+      name: `Orgless ${Date.now()}`,
+      startDate: '2026-05-01T00:00:00.000Z',
+    });
+
+    expect(res.status).toBe(403);
+  });
+});

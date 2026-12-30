@@ -7,6 +7,7 @@ import { BaseService } from "./base-service";
 import { users, teams, measurements, userOrganizations, userTeams } from "@shared/schema";
 import { sql, or, and, ilike, desc, asc, eq, isNull } from "drizzle-orm";
 import { db } from "../db";
+import { hasOrgRole } from "../permissions/measurement-helpers";
 
 export interface GlobalSearchResult {
   results: {
@@ -49,11 +50,13 @@ export class GlobalSearchService extends BaseService {
   }
 
   /**
-   * Perform global search across athletes, teams, and measurements
+   * Perform global search across athletes, teams, and measurements.
+   * Coaches / org admins of organizationId (and site admins) see the whole organization;
+   * everyone else only their own row, teams and measurements.
    */
   async globalSearch(
     query: string,
-    userId: string,
+    user: { id: string; isSiteAdmin?: boolean },
     organizationId: string,
     options: {
       limit?: number;
@@ -71,11 +74,13 @@ export class GlobalSearchService extends BaseService {
 
     const resultsPerCategory = Math.ceil(limit / 3); // Distribute limit across categories
 
+    const ownUserId = (await hasOrgRole(user, organizationId, "coach")) ? undefined : user.id;
+
     // Execute searches in parallel
     const [athleteResults, teamResults, measurementResults] = await Promise.all([
-      includeAthletes ? this.searchAthletes(query, organizationId, resultsPerCategory) : Promise.resolve([]),
-      includeTeams ? this.searchTeams(query, organizationId, resultsPerCategory) : Promise.resolve([]),
-      includeMeasurements ? this.searchMeasurements(query, organizationId, resultsPerCategory) : Promise.resolve([]),
+      includeAthletes ? this.searchAthletes(query, organizationId, resultsPerCategory, ownUserId) : Promise.resolve([]),
+      includeTeams ? this.searchTeams(query, organizationId, resultsPerCategory, ownUserId) : Promise.resolve([]),
+      includeMeasurements ? this.searchMeasurements(query, organizationId, resultsPerCategory, ownUserId) : Promise.resolve([]),
     ]);
 
     const total = athleteResults.length + teamResults.length + measurementResults.length;
@@ -98,7 +103,8 @@ export class GlobalSearchService extends BaseService {
   private async searchAthletes(
     query: string,
     organizationId: string,
-    limit: number
+    limit: number,
+    ownUserId?: string
   ): Promise<AthleteSearchResult[]> {
     try {
       // Use ILIKE for pattern matching with trigram GIN indexes
@@ -117,6 +123,7 @@ export class GlobalSearchService extends BaseService {
             FROM user_teams ut
             INNER JOIN teams t ON ut.team_id = t.id
             WHERE ut.user_id = ${users.id}
+              AND t.organization_id = ${organizationId}
               AND ut.is_active = true
               AND ut.left_at IS NULL
             ORDER BY ut.joined_at DESC
@@ -129,6 +136,7 @@ export class GlobalSearchService extends BaseService {
           and(
             eq(userOrganizations.organizationId, organizationId),
             isNull(users.deletedAt), // Exclude soft-deleted users
+            ownUserId ? eq(users.id, ownUserId) : undefined,
             or(
               ilike(users.fullName, searchPattern),
               ilike(users.firstName, searchPattern),
@@ -160,7 +168,8 @@ export class GlobalSearchService extends BaseService {
   private async searchTeams(
     query: string,
     organizationId: string,
-    limit: number
+    limit: number,
+    ownUserId?: string
   ): Promise<TeamSearchResult[]> {
     try {
       const searchPattern = `%${query}%`;
@@ -184,6 +193,15 @@ export class GlobalSearchService extends BaseService {
           and(
             eq(teams.organizationId, organizationId),
             eq(teams.isArchived, false), // Only active teams
+            ownUserId
+              ? sql`EXISTS (
+                  SELECT 1 FROM user_teams own
+                  WHERE own.team_id = ${teams.id}
+                    AND own.user_id = ${ownUserId}
+                    AND own.is_active = true
+                    AND own.left_at IS NULL
+                )`
+              : undefined,
             ilike(teams.name, searchPattern)
           )
         )
@@ -210,7 +228,8 @@ export class GlobalSearchService extends BaseService {
   private async searchMeasurements(
     query: string,
     organizationId: string,
-    limit: number
+    limit: number,
+    ownUserId?: string
   ): Promise<MeasurementSearchResult[]> {
     try {
       const searchPattern = `%${query}%`;
@@ -233,6 +252,7 @@ export class GlobalSearchService extends BaseService {
             eq(userOrganizations.organizationId, organizationId),
             // Only this org's rows: not the athlete's personal or other-org measurements
             eq(measurements.organizationId, organizationId),
+            ownUserId ? eq(measurements.userId, ownUserId) : undefined,
             isNull(users.deletedAt), // Exclude soft-deleted users
             or(
               ilike(users.fullName, searchPattern),

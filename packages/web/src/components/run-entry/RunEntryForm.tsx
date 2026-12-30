@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { teamIsOptional } from '@/hooks/use-measurement-form';
+import { useAuth } from '@/lib/auth';
 import { AthleteSelector } from '@/components/ui/athlete-selector';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
@@ -44,6 +46,7 @@ export function RunEntryForm({
 }: RunEntryFormProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   // Kept across retries so the server can refuse a second copy; replaced once the run is saved
   const [runId, setRunId] = useState(() => crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
@@ -72,8 +75,8 @@ export function RunEntryForm({
         .map((r) => ({ id: r.userId, fullName: r.userFullNameSnapshot }))
     : (allAthletes ?? []).map((a) => ({ ...a, fullName: a.fullName || 'Unknown' }));
 
-  // Only asked when the athlete is on several teams: the server cannot pick one
-  const { data: activeTeams } = useQuery<Array<{ teamId: string; teamName: string }>>({
+  // Only asked when the athlete is on several teams: the server does not pick one
+  const { data: activeTeams } = useQuery<Array<{ teamId: string; teamName: string; organizationId: string }>>({
     queryKey: [`/api/athletes/${values.athleteId}/active-teams?date=${values.date}`],
     enabled: !eventId && !!values.athleteId && !!values.date,
   });
@@ -174,7 +177,7 @@ export function RunEntryForm({
 
       {needsTeam && (
         <div className="space-y-1">
-          <Label htmlFor="run-team">Team</Label>
+          <Label htmlFor="run-team">{teamIsOptional(activeTeams!, !!selfEntry || values.athleteId === user?.id) ? 'Team (optional)' : 'Team'}</Label>
           <Select value={values.teamId} onValueChange={(v) => setValue('teamId', v)}>
             <SelectTrigger id="run-team"><SelectValue placeholder="Choose a team" /></SelectTrigger>
             <SelectContent>

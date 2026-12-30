@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
-import { useSiteBenchmarks } from "@/lib/benchmarks-api";
+import { useCustomBenchmarks, useSiteBenchmarks } from "@/lib/benchmarks-api";
 import { useSiteMetrics } from "@/lib/metrics-api";
+import { useMetricCategoryLookup } from "@/hooks/use-metric-category-lookup";
+import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { CategoryGroup } from "@/components/ui/category-group";
 import { groupByCategoryThenMetric } from "@/lib/category-grouping";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,26 +10,39 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Plus, Search, Filter, Layers } from "lucide-react";
+import { Plus, Search, Filter, Layers, AlertCircle } from "lucide-react";
 import { BenchmarkCard } from "./BenchmarkCard";
 import { CategoriesUnavailableNotice } from "./CategoriesUnavailableNotice";
 import { BenchmarkForm } from "./BenchmarkForm";
 import { TierGroupWizard } from "./TierGroupWizard";
-import type { SiteBenchmark } from "@shared/schema";
+import type { CustomBenchmark, SiteBenchmark } from "@shared/schema";
+import type { BenchmarkScope } from "./benchmark-scope";
 
-export function BenchmarkList() {
+type Benchmark = SiteBenchmark | CustomBenchmark;
+
+export function BenchmarkList(props: BenchmarkScope) {
+  const { organizationId } = props;
+  const isSite = props.scope === "site";
   const [showForm, setShowForm] = useState(false);
   const [showTierGroupWizard, setShowTierGroupWizard] = useState(false);
-  const [editingBenchmark, setEditingBenchmark] = useState<SiteBenchmark | null>(null);
+  const [editingBenchmark, setEditingBenchmark] = useState<Benchmark | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
-  // Fetch benchmarks with includeInactive filter
-  const { data: benchmarks, isLoading: benchmarksLoading, error } = useSiteBenchmarks(includeInactive);
-  // Every benchmark's metric_code is an FK to site_metrics, so the full list (inactive included) always resolves its category
-  const { data: metrics, isLoading: metricsLoading, isError: metricsError } = useSiteMetrics(true);
-  const isLoading = benchmarksLoading || metricsLoading;
+  // Fetch benchmarks with includeInactive filter (only the query of this scope is enabled)
+  const siteQuery = useSiteBenchmarks(includeInactive, isSite);
+  const customQuery = useCustomBenchmarks(organizationId ?? "", includeInactive);
+  const { isLoading: benchmarksLoading, error } = isSite ? siteQuery : customQuery;
+  const benchmarks: Benchmark[] | undefined = isSite ? siteQuery.data : customQuery.data;
+  const { getCategory, isLoading: categoriesLoading, isError: categoriesError } = useMetricCategoryLookup(organizationId);
+  const isLoading = benchmarksLoading || categoriesLoading;
+
+  // An organization sees its own metric labels; the site list shows the site's, inactive metrics included
+  const { getLabel } = useMetricLabels();
+  const { data: siteMetrics } = useSiteMetrics(true, organizationId);
+  const siteLabels = useMemo(() => new Map((siteMetrics ?? []).map((m) => [m.code, m.label])), [siteMetrics]);
+  const metricLabel = (code: string) => (isSite ? siteLabels.get(code) ?? code : getLabel(code));
 
   // Filter benchmarks by search query
   const filteredBenchmarks = benchmarks?.filter((benchmark) => {
@@ -40,16 +55,9 @@ export function BenchmarkList() {
     );
   });
 
-  const metricsByCode = useMemo(() => new Map((metrics ?? []).map((m) => [m.code, m])), [metrics]);
-
   const categoryGroups = useMemo(
-    () =>
-      groupByCategoryThenMetric(
-        filteredBenchmarks ?? [],
-        (b) => b.metricCode,
-        (code) => metricsByCode.get(code)?.category,
-      ),
-    [filteredBenchmarks, metricsByCode],
+    () => groupByCategoryThenMetric(filteredBenchmarks ?? [], (b) => b.metricCode, getCategory),
+    [filteredBenchmarks, getCategory],
   );
 
   const setGroupOpen = useCallback((id: string, open: boolean) => {
@@ -61,7 +69,7 @@ export function BenchmarkList() {
     });
   }, []);
 
-  const handleEdit = (benchmark: SiteBenchmark) => {
+  const handleEdit = (benchmark: Benchmark) => {
     setEditingBenchmark(benchmark);
     setShowForm(true);
   };
@@ -76,16 +84,18 @@ export function BenchmarkList() {
     setShowForm(true);
   };
 
+  const includeInactiveId = isSite ? "include-inactive" : "include-inactive-custom";
+
   if (error) {
     return (
       <div className="container mx-auto p-6">
         <Card>
           <CardHeader>
-            <CardTitle className="text-destructive">Error Loading Benchmarks</CardTitle>
+            <CardTitle className="text-destructive">Error Loading {isSite ? "Benchmarks" : "Custom Benchmarks"}</CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-muted-foreground">
-              {error instanceof Error ? error.message : "Failed to load benchmarks. Please try again."}
+              {error instanceof Error ? error.message : `Failed to load ${isSite ? "" : "custom "}benchmarks. Please try again.`}
             </p>
           </CardContent>
         </Card>
@@ -98,26 +108,51 @@ export function BenchmarkList() {
       {/* Header */}
       <div className="flex justify-between items-center mb-6">
         <div>
-          <h1 className="text-3xl font-bold">Site Benchmarks</h1>
+          <h1 className="text-3xl font-bold">{isSite ? "Site Benchmarks" : "Custom Benchmarks"}</h1>
           <p className="text-muted-foreground mt-1">
-            Manage global benchmark catalog for all organizations
+            {isSite
+              ? "Manage global benchmark catalog for all organizations"
+              : "Create organization-specific benchmarks tailored to your needs"}
           </p>
         </div>
         <div className="flex gap-2">
+          {isSite && (
+            <Button
+              variant="outline"
+              onClick={() => setShowTierGroupWizard(true)}
+              data-testid="tier-group-wizard-button"
+            >
+              <Layers className="mr-2 h-4 w-4" />
+              Create Tier Group
+            </Button>
+          )}
           <Button
-            variant="outline"
-            onClick={() => setShowTierGroupWizard(true)}
-            data-testid="tier-group-wizard-button"
+            onClick={handleNewBenchmark}
+            data-testid={isSite ? "new-benchmark-button" : "new-custom-benchmark-button"}
           >
-            <Layers className="mr-2 h-4 w-4" />
-            Create Tier Group
-          </Button>
-          <Button onClick={handleNewBenchmark} data-testid="new-benchmark-button">
             <Plus className="mr-2 h-4 w-4" />
-            New Benchmark
+            {isSite ? "New Benchmark" : "New Custom Benchmark"}
           </Button>
         </div>
       </div>
+
+      {/* Info Banner */}
+      {!isSite && (
+        <Card className="mb-6 bg-blue-50 border-blue-200">
+          <CardContent className="pt-6">
+            <div className="flex gap-3">
+              <AlertCircle className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-blue-900">Organization-Specific Benchmarks</p>
+                <p className="text-sm text-blue-700 mt-1">
+                  Custom benchmarks are only visible to your organization and can be tailored to your specific
+                  performance goals and athlete groups.
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Filters */}
       <Card className="mb-6">
@@ -128,7 +163,7 @@ export function BenchmarkList() {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 type="text"
-                placeholder="Search benchmarks by name, metric, or description..."
+                placeholder={isSite ? "Search benchmarks by name, metric, or description..." : "Search custom benchmarks..."}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -138,12 +173,12 @@ export function BenchmarkList() {
             {/* Include Inactive Toggle */}
             <div className="flex items-center gap-2">
               <Switch
-                id="include-inactive"
+                id={includeInactiveId}
                 checked={includeInactive}
                 onCheckedChange={setIncludeInactive}
               />
               <label
-                htmlFor="include-inactive"
+                htmlFor={includeInactiveId}
                 className="text-sm font-medium cursor-pointer"
               >
                 Show Inactive
@@ -153,26 +188,30 @@ export function BenchmarkList() {
         </CardContent>
       </Card>
 
-      {metricsError && <CategoriesUnavailableNotice />}
+      {categoriesError && <CategoriesUnavailableNotice />}
 
       {/* Benchmarks List */}
       {isLoading ? (
-        <LoadingSpinner text="Loading benchmarks..." />
+        <LoadingSpinner text={`Loading ${isSite ? "" : "custom "}benchmarks...`} />
       ) : !filteredBenchmarks || filteredBenchmarks.length === 0 ? (
         <Card>
           <CardContent className="pt-6">
             <div className="text-center py-12">
               <Filter className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-              <h3 className="text-lg font-semibold mb-2">No Benchmarks Found</h3>
+              <h3 className="text-lg font-semibold mb-2">No {isSite ? "Benchmarks" : "Custom Benchmarks"} Found</h3>
               <p className="text-muted-foreground mb-4">
                 {searchQuery
-                  ? "No benchmarks match your search criteria. Try a different search term."
-                  : "Get started by creating your first benchmark."}
+                  ? isSite
+                    ? "No benchmarks match your search criteria. Try a different search term."
+                    : "No custom benchmarks match your search criteria."
+                  : isSite
+                    ? "Get started by creating your first benchmark."
+                    : "Create your first custom benchmark to get started."}
               </p>
               {!searchQuery && (
                 <Button onClick={handleNewBenchmark}>
                   <Plus className="mr-2 h-4 w-4" />
-                  Create First Benchmark
+                  Create First {isSite ? "Benchmark" : "Custom Benchmark"}
                 </Button>
               )}
             </div>
@@ -193,12 +232,12 @@ export function BenchmarkList() {
               {group.items.map((metricGroup) => (
                 <section key={metricGroup.metricCode} className="mb-6">
                   <p className="mb-2 text-sm font-medium text-muted-foreground">
-                    {metricsByCode.get(metricGroup.metricCode)?.label ?? metricGroup.metricCode}
+                    {metricLabel(metricGroup.metricCode)}
                     <span className="ml-2 font-normal" aria-hidden>{metricGroup.items.length}</span>
                   </p>
                   <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     {metricGroup.items.map((benchmark) => (
-                      <BenchmarkCard key={benchmark.id} benchmark={benchmark} onEdit={handleEdit} />
+                      <BenchmarkCard key={benchmark.id} {...props} benchmark={benchmark} onEdit={handleEdit} />
                     ))}
                   </div>
                 </section>
@@ -210,18 +249,16 @@ export function BenchmarkList() {
 
       {/* Benchmark Form Modal */}
       {showForm && (
-        <BenchmarkForm
-          open={showForm}
-          onClose={handleCloseForm}
-          benchmark={editingBenchmark}
-        />
+        <BenchmarkForm {...props} open={showForm} onClose={handleCloseForm} benchmark={editingBenchmark} />
       )}
 
       {/* Tier Group Wizard Modal */}
-      <TierGroupWizard
-        open={showTierGroupWizard}
-        onClose={() => setShowTierGroupWizard(false)}
-      />
+      {isSite && (
+        <TierGroupWizard
+          open={showTierGroupWizard}
+          onClose={() => setShowTierGroupWizard(false)}
+        />
+      )}
     </div>
   );
 }

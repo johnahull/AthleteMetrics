@@ -2,8 +2,8 @@
  * Clip (mediaUrl) read visibility (AM-FEAT-015, decided rule):
  * inside organization-scoped views a measurement's mediaUrl is returned only to
  * coaches / org admins of the row's organization, site admins, and the athlete
- * who owns the row. A teammate athlete, a parent or any other role gets the row
- * without mediaUrl.
+ * who owns the row. A teammate athlete, a parent or any other role does not get
+ * the row at all (measurement-read-scope.test.ts).
  *
  * Covers GET /api/measurements (org list and filterMode=all history),
  * GET /api/measurements/:id and GET /api/events/:eventId/measurements.
@@ -152,12 +152,10 @@ describe('clip (mediaUrl) read visibility', () => {
       expect(row?.mediaUrl).toBe(CLIP);
     });
 
-    it('a teammate athlete gets the row without its clip', async () => {
+    it('a teammate athlete gets neither the row nor its clip', async () => {
       const res = await list('teammate');
       expect(res.status).toBe(200);
-      const row = res.body.find((m: any) => m.id === rowId);
-      expect(row).toBeDefined();
-      expect(row).not.toHaveProperty('mediaUrl');
+      expect(res.body.map((m: any) => m.id)).not.toContain(rowId);
       expect(JSON.stringify(res.body)).not.toContain(CLIP);
     });
 
@@ -176,11 +174,10 @@ describe('clip (mediaUrl) read visibility', () => {
       expect(res.body.mediaUrl).toBe(CLIP);
     });
 
-    it('a teammate athlete gets the row without its clip', async () => {
+    it('a teammate athlete is refused', async () => {
       const res = await one('teammate');
-      expect(res.status).toBe(200);
-      expect(res.body.id).toBe(rowId);
-      expect(res.body).not.toHaveProperty('mediaUrl');
+      expect(res.status).toBe(403);
+      expect(JSON.stringify(res.body)).not.toContain(CLIP);
     });
 
     it('a parent never receives the clip', async () => {
