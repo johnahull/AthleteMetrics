@@ -27,7 +27,6 @@ export function useMeasurementRowActions() {
     defaultValues: {
       value: "",
       date: "",
-      age: "",
       notes: "",
     },
   });
@@ -71,7 +70,6 @@ export function useMeasurementRowActions() {
     editForm.reset({
       value: measurement.value.toString(),
       date: measurement.date,
-      age: measurement.age.toString(),
       notes: measurement.notes || "",
     });
     setShowEditDialog(true);
@@ -154,24 +152,6 @@ export function useMeasurementRowActions() {
                         min="1970-01-01"
                         {...field}
                         data-testid="input-edit-date"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="age"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Age</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        placeholder="Age at time of measurement"
-                        {...field}
-                        data-testid="input-edit-age"
                       />
                     </FormControl>
                     <FormMessage />
