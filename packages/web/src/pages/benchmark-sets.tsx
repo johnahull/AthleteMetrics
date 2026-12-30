@@ -16,5 +16,5 @@ export default function BenchmarkSetsPage() {
     return <LoadingSpinner text="Loading benchmark sets..." />;
   }
 
-  return <BenchmarkSetList organizationId={id} />;
+  return <BenchmarkSetList scope="organization" organizationId={id} />;
 }

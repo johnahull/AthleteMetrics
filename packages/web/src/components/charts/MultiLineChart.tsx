@@ -29,6 +29,7 @@ import {
   NORMALIZED_MIN_VALUE,
   NORMALIZED_MAX_VALUE,
   getAthleteColor,
+  getAthleteColorIndexes,
   getMetricStyle
 } from '@/utils/chart-constants';
 import { useAthleteSelection } from '@/hooks/useAthleteSelection';
@@ -213,7 +214,12 @@ export function MultiLineChart({
     const datasets: any[] = [];
 
     // Create dataset for each athlete-metric combination
-    athletesToShow.forEach((athlete: any, athleteIndex) => {
+    const colorIndexes = getAthleteColorIndexes(
+      availableAthletes.map(a => a.id),
+      athletesToShow.map((a: any) => a.athleteId)
+    );
+
+    athletesToShow.forEach((athlete: any) => {
       metrics.forEach((metric, metricIndex) => {
         const metricData = athlete.metrics[metric];
         if (!metricData) return;
@@ -252,7 +258,7 @@ export function MultiLineChart({
           borderDash = [...style.dash]; // Use line styles to distinguish metrics
         } else {
           // Multi-athlete analysis: different colors for athletes, dash patterns for metrics
-          const baseColor = getAthleteColor(athleteIndex);
+          const baseColor = getAthleteColor(colorIndexes.get(athlete.athleteId) ?? 0);
           const style = getMetricStyle(metricIndex);
           borderColor = baseColor; // Keep full opacity for clarity
           label = `${athlete.athleteName} - ${metricLabel}`;
@@ -284,7 +290,8 @@ export function MultiLineChart({
       datasets,
       metrics,
       sortedDates,
-      athletesToShow
+      athletesToShow,
+      colorIndexes
     };
   }, [data, statistics, highlightAthlete, debouncedSelectedAthleteIds, isDataProcessing, effectiveSelectedAthleteIds]);
 
@@ -441,7 +448,7 @@ export function MultiLineChart({
       {/* Athlete Selector - only show for multi-athlete scenarios */}
       {availableAthletes.length > 1 && !highlightAthlete && (
         <AthleteSelector
-          athletes={availableAthletes}
+          athletes={availableAthletes.map(a => ({ ...a, color: multiLineData?.colorIndexes.get(a.id) ?? a.color }))}
           athleteToggles={athleteToggles}
           onToggleAthlete={handleToggleAthlete}
           onSelectAll={handleSelectAll}
@@ -478,8 +485,8 @@ export function MultiLineChart({
               defaultExpanded={multiLineData.athletesToShow.length <= 5}
             >
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {multiLineData.athletesToShow.map((athlete, index) => {
-                  const color = getAthleteColor(index);
+                {multiLineData.athletesToShow.map((athlete: any) => {
+                  const color = getAthleteColor(multiLineData.colorIndexes.get(athlete.athleteId) ?? 0);
                   return (
                     <div key={athlete.athleteId} className="flex items-center gap-x-2">
                       <div

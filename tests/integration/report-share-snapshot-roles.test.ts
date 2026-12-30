@@ -76,13 +76,15 @@ beforeAll(async () => {
     (await db.insert(organizations).values({ name: `sharegate_${label}_${stamp}`, isActive: true, aiEnabledBySiteAdmin: true, aiEnabled: true } as any).returning())[0].id;
   orgA = await mkOrg('a');
   orgB = await mkOrg('b');
-  for (const tag of ['coach', 'orgadmin', 'athlete', 'mixed']) u[tag] = await mkUser(tag);
+  for (const tag of ['coach', 'orgadmin', 'athlete', 'mixed', 'reverse']) u[tag] = await mkUser(tag);
   u.site = await mkUser('site', { isSiteAdmin: true });
   await join(u.coach.id, orgB, 'coach');
   await join(u.orgadmin.id, orgB, 'org_admin');
   await join(u.athlete.id, orgB, 'athlete');
   await join(u.mixed.id, orgA, 'coach'); // coach in the primary org ...
   await join(u.mixed.id, orgB, 'athlete'); // ... but an athlete in the report org
+  await join(u.reverse.id, orgA, 'athlete'); // athlete in the primary org ...
+  await join(u.reverse.id, orgB, 'coach'); // ... but a coach in the report org
   await loginAll();
 });
 
@@ -131,7 +133,7 @@ describe('a member who is not a writer of the report organization', () => {
 });
 
 describe('writers of the report organization', () => {
-  it.each(['coach', 'orgadmin', 'site'])('%s can create, list and delete snapshots, share, and use the bulk routes (real effects)', async (who) => {
+  it.each(['coach', 'orgadmin', 'site', 'reverse'])('%s can create, list and delete snapshots, share, and use the bulk routes (real effects)', async (who) => {
     const r = await mkReport('individual');
     const created = await call(who, 'post', `/api/reports/${r.id}/snapshots`, {});
     expect(created.status, `snapshot as ${who}: ${JSON.stringify(created.body)}`).toBe(201);
@@ -147,6 +149,7 @@ describe('writers of the report organization', () => {
     const shares = await call(who, 'get', `/api/reports/${r.id}/shares`);
     expect(shares.status).toBe(200);
     expect(shares.body.shares).toHaveLength(1);
+    expect((await call(who, 'delete', `/api/reports/${r.id}/shares/${shares.body.shares[0].shareId}`)).status).toBe(200);
 
     const archived = await call(who, 'post', '/api/reports/bulk-archive', { reportIds: [r.id] });
     expect(archived.status, JSON.stringify(archived.body)).toBe(200);

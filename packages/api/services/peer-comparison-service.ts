@@ -380,7 +380,8 @@ export class PeerComparisonService extends BaseService {
         .where(
           and(
             ...userConditions,
-            inArray(userTeams.teamId, filters.teamIds)
+            inArray(userTeams.teamId, filters.teamIds),
+            eq(userTeams.isActive, true)
           )
         );
       eligibleUserIds = eligibleUsers.map(u => u.userId);

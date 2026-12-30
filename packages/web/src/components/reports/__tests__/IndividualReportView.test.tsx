@@ -45,10 +45,11 @@ const report = {
 function renderWith(
   reportConfig: Record<string, unknown>,
   measurements: Record<string, number> = { VERTICAL_JUMP: 27.5 },
-  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; runMedia?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; unratedNotes?: Record<string, unknown>; stored?: Record<string, unknown>; resultNotesGrowthLine?: boolean } = {},
+  extra: { metricFormats?: Record<string, unknown>; teamAverages?: Record<string, number>; sprintRunMeasurements?: unknown[]; flyRunMeasurements?: unknown[]; sprintRunsCapped?: boolean; sprintRunsFrom?: string; flyRunsCapped?: boolean; flyRunsFrom?: string; runMedia?: unknown[]; unrankedMetrics?: string[]; distributions?: unknown; percentiles?: Record<string, number>; benchmarkComparisons?: Record<string, unknown[]>; resultNotes?: Record<string, unknown>; unratedNotes?: Record<string, unknown>; stored?: Record<string, unknown>; resultNotesGrowthLine?: boolean; fvProfileUnverified?: boolean } = {},
 ) {
   const data = {
     metricFormats: extra.metricFormats,
+    fvProfileUnverified: extra.fvProfileUnverified,
     sprintRunMeasurements: extra.sprintRunMeasurements,
     flyRunMeasurements: extra.flyRunMeasurements,
     sprintRunsCapped: extra.sprintRunsCapped,
@@ -150,14 +151,14 @@ describe('IndividualReportView — group comparison columns', () => {
 describe('IndividualReportView — no measurements', () => {
   it('shows an empty state instead of insights and glossary', () => {
     renderWith({}, {});
-    expect(screen.getByText(/no measurements recorded/i)).toBeInTheDocument();
+    expect(screen.getByText(/no verified results/i)).toBeInTheDocument();
     expect(screen.queryByTestId('insights')).not.toBeInTheDocument();
     expect(screen.queryByTestId('glossary')).not.toBeInTheDocument();
   });
 
   it('shows insights and glossary when there are measurements', () => {
     renderWith({});
-    expect(screen.queryByText(/no measurements recorded/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no verified results/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('insights')).toBeInTheDocument();
     expect(screen.getByTestId('glossary')).toBeInTheDocument();
   });
@@ -577,5 +578,17 @@ describe('IndividualReportView — form reviews section (AM-FEAT-035)', () => {
     unmount();
     renderWith({ charts: { sprintRuns: true } });
     expect(screen.queryByRole('heading', { name: 'Form reviews' })).not.toBeInTheDocument();
+  });
+});
+
+describe('IndividualReportView: force-velocity profile filtered out', () => {
+  it('says there is no profile from verified results, only when flagged', () => {
+    renderWith({ charts: { fvProfile: true } }, undefined, { fvProfileUnverified: true });
+    expect(screen.getByText('No force-velocity profile from verified results')).toBeInTheDocument();
+  });
+
+  it('says nothing for older data without the flag', () => {
+    renderWith({ charts: { fvProfile: true } });
+    expect(screen.queryByText(/force-velocity profile/i)).not.toBeInTheDocument();
   });
 });

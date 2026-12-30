@@ -16,9 +16,8 @@ import { resolveGateDecision } from '../middleware/profile-completion-gate';
 import { isPlaceholderEmail } from '@shared/email-utils';
 import { verifyLiveSession } from '../auth/live-session';
 
-// Per-IP throttle for the sensitive enhanced-auth endpoints. These previously
-// had no rate limiting, allowing credential stuffing / reset-token probing that
-// bypassed the protections on the primary /api/auth/* flow.
+// Per-IP throttle for /login, against credential stuffing that would bypass the
+// protections on the primary /api/auth/login.
 const enhancedAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 5,
@@ -29,8 +28,8 @@ const enhancedAuthLimiter = rateLimit({
 });
 
 // Looser limiter for /change-password: it's an authenticated, post-login action
-// (not a credential-stuffing/token-probing target), so it shouldn't share the
-// 5/15min budget with unauthenticated login and reset attempts.
+// (not a credential-stuffing target), so it shouldn't share the 5/15min budget
+// with unauthenticated login attempts.
 const changePasswordLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -113,6 +112,17 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
         coppaStatus: user.coppaStatus,
         message: 'This account cannot sign in until parental consent is in place'
       });
+    }
+
+    if (user.isSiteAdmin !== true) {
+      const memberships = await storage.getUserOrganizations(user.id);
+      if (memberships.length > 0 && !memberships.some((m) => m.organization?.isActive === true)) {
+        await AuthSecurity.releaseLoginAttempt(user);
+        return res.status(403).json({
+          success: false,
+          message: 'All your organizations have been deactivated. Please contact your administrator.'
+        });
+      }
     }
 
     // Check if email verification is required
@@ -212,112 +222,6 @@ router.post('/login', enhancedAuthLimiter, async (req: Request, res: Response) =
     });
   } catch (error) {
     console.error('Login error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error'
-    });
-  }
-});
-
-// Enhanced logout with session revocation
-router.post('/logout', async (req: Request, res: Response) => {
-  try {
-    const sessionToken = req.session?.sessionToken;
-    
-    if (sessionToken) {
-      await AuthSecurity.revokeSession(sessionToken);
-    }
-    
-    req.session.destroy((err) => {
-      if (err) {
-        console.error('Session destruction error:', err);
-      }
-    });
-
-    res.clearCookie('connect.sid');
-    
-    return res.status(200).json({
-      success: true,
-      message: 'Logged out successfully'
-    });
-  } catch (error) {
-    console.error('Logout error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Error during logout'
-    });
-  }
-});
-
-// Password reset request
-router.post('/forgot-password', enhancedAuthLimiter, async (req: Request, res: Response) => {
-  try {
-    const { email } = req.body;
-    const ipAddress = req.ip || req.connection.remoteAddress || '0.0.0.0';
-    const userAgent = req.get('User-Agent');
-
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email is required'
-      });
-    }
-
-    const result = await PasswordResetService.requestPasswordReset(email, ipAddress, userAgent);
-    
-    return res.status(200).json(result);
-  } catch (error) {
-    console.error('Password reset request error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error'
-    });
-  }
-});
-
-// Validate password reset token
-router.post('/validate-reset-token', enhancedAuthLimiter, async (req: Request, res: Response) => {
-  try {
-    const { token } = req.body;
-
-    if (!token) {
-      return res.status(400).json({
-        valid: false,
-        message: 'Token is required'
-      });
-    }
-
-    const validation = await PasswordResetService.validateResetToken(token);
-    
-    return res.status(200).json(validation);
-  } catch (error) {
-    console.error('Token validation error:', error);
-    return res.status(500).json({
-      valid: false,
-      message: 'Internal server error'
-    });
-  }
-});
-
-// Complete password reset
-router.post('/reset-password', enhancedAuthLimiter, async (req: Request, res: Response) => {
-  try {
-    const { token, newPassword } = req.body;
-    const ipAddress = req.ip || req.connection.remoteAddress || '0.0.0.0';
-    const userAgent = req.get('User-Agent');
-
-    if (!token || !newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'Token and new password are required'
-      });
-    }
-
-    const result = await PasswordResetService.resetPassword(token, newPassword, ipAddress, userAgent);
-    
-    return res.status(200).json(result);
-  } catch (error) {
-    console.error('Password reset error:', error);
     return res.status(500).json({
       success: false,
       message: 'Internal server error'

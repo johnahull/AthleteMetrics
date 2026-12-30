@@ -69,7 +69,7 @@ function mockFetch(
     }
     if (u.includes('/check-submission')) return { ok: true, json: async () => submission } as Response;
     if (u.endsWith('/template')) return { ok: true, json: async () => template } as Response;
-    if (u.includes('/targeted-athletes')) return { ok: true, json: async () => ({ athletes: [] }) } as Response;
+    if (u.includes('/targeted-athletes')) return { ok: true, json: async () => ({ athletes: [{ id: 'athlete-1', fullName: 'Ann Lee', teamName: null, teamId: null }] }) } as Response;
     if (u.includes('/by-token/')) return { ok: true, json: async () => request } as Response;
     throw new Error(`Unexpected fetch ${u}`);
   }) as any;
@@ -258,5 +258,15 @@ describe('WellnessSubmit - standing requests', () => {
     renderPage();
 
     expect(await screen.findByText('You have already submitted this questionnaire')).toBeInTheDocument();
+  });
+
+  it('offers only the athletes of a one-time request, no free-text name', async () => {
+    vi.mocked(authModule.useAuth).mockReturnValue({ user: null, isLoading: false } as any);
+    mockFetch({ ...baseRequest, isStanding: false });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByTestId('athlete-selector'));
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Ann Lee']);
   });
 });
