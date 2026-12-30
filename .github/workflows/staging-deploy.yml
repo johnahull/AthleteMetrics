@@ -164,8 +164,13 @@ jobs:
 
       - name: Deploy to Railway Staging
         if: steps.migrate.outcome == 'success' && steps.verify-migrations.outcome == 'success'
+        id: deploy
         run: |
           echo "🚀 Deploying to Railway Staging..."
+
+          # Deployment running before this deploy, so the wait step never reports the old build as the result
+          CURRENT_DEPLOYMENT=$(railway deployment list --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --json | jq -r 'if type == "array" then .[0].id else .data[0].id end // empty' || echo "")
+          echo "current_deployment_id=$CURRENT_DEPLOYMENT" >> "$GITHUB_OUTPUT"
 
           # Deploy with retry logic for transient failures
           MAX_ATTEMPTS=3
@@ -174,11 +179,20 @@ jobs:
           while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
             echo "Deployment attempt $ATTEMPT of $MAX_ATTEMPTS..."
 
-            if railway up --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --detach; then
+            if UP_OUTPUT=$(railway up --service "${{ secrets.RAILWAY_STAGING_SERVICE_ID }}" --detach 2>&1); then
+              echo "$UP_OUTPUT"
+              # `railway up` prints the new deployment's URL (...?id=<uuid>); the wait step follows exactly that deployment
+              DEPLOYMENT_ID=$(echo "$UP_OUTPUT" | grep -oE '[?&]id=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1 | cut -d= -f2 || true)
+              if [ -z "$DEPLOYMENT_ID" ]; then
+                echo "::error::Could not read the deployment id from railway up; check the deployment in Railway"
+                exit 1
+              fi
+              echo "deployment_id=$DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
               echo "✅ Deployment initiated successfully"
               exit 0
             else
               EXIT_CODE=$?
+              echo "$UP_OUTPUT"
               echo "❌ Deployment attempt $ATTEMPT failed with exit code $EXIT_CODE"
 
               if [ $ATTEMPT -lt $MAX_ATTEMPTS ]; then
@@ -196,12 +210,28 @@ jobs:
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
 
+      - name: Wait for Railway deployment
+        run: node scripts/wait-for-deployment.js
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_STAGING_SERVICE_ID }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+          PREVIOUS_DEPLOYMENT_ID: ${{ steps.deploy.outputs.current_deployment_id }}
+          DEPLOYMENT_POLL_INTERVAL: 5
+          DEPLOYMENT_TIMEOUT: 900
+
+      # /api/health reports the root package.json version
+      - name: Read expected version
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Run health check
         run: node scripts/health-check.js
         env:
           HEALTH_CHECK_URL: ${{ secrets.STAGING_URL }}
           HEALTH_CHECK_TIMEOUT: 60000
           HEALTH_CHECK_RETRIES: 5
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Notify deployment success
         if: success()
