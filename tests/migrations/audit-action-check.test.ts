@@ -15,10 +15,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 /**
  * Written by the code but rejected by the CHECK. Do not add to this list: add a migration.
- * - org_sprint_fv_*: the Sprint F-V switch in the organization settings (routes/organization-routes.ts)
  * - waiver_submission_received: also needs resource_type 'waiver_submission' (see the 0173 test)
  */
-const KNOWN_REJECTED = ['org_sprint_fv_disabled', 'org_sprint_fv_enabled', 'waiver_submission_received'];
+const KNOWN_REJECTED = ['waiver_submission_received'];
 
 /** Functions that only pass on a row their caller made; the callers are read instead */
 const PASSED_ON = ['services/waiver-service.ts: data', 'storage.ts: auditLog', 'storage.ts: log'];
