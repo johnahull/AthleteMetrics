@@ -40,9 +40,7 @@ import { endFutureBookings, lockUsersAndMemberships } from "./services/session-b
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate } from "@shared/wellness-compliance";
-import { validateMeasurementValue, MeasurementValueValidationError } from "@shared/measurement-value-validation";
-import { isMovementQualityMetric } from "@shared/peer-comparison-exclusions";
-import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
+import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
 import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
@@ -53,7 +51,7 @@ import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
 import { isPlaceholderEmail } from "@shared/email-utils";
 import { firstVerifiedAddress, verifiedAfterEmailChange } from "./services/verified-address";
-import { measurementAge, recalculateMeasurementAges } from "./lib/measurement-age";
+import { recalculateMeasurementAges } from "./lib/measurement-age";
 import { assertMayAcceptFor, InvitationAccountError } from "./lib/invitation-account";
 import { BCRYPT_SALT_ROUNDS } from "@shared/constants";
 import { INVITATION_PENDING_PASSWORD } from "@shared/schema/constants";
@@ -72,35 +70,8 @@ function whereUserNotDeleted(): SQL {
   return sql`${users.deletedAt} IS NULL`;
 }
 
-/** InsertMeasurement omits `units`; import callers may supply it to override the metric's configured unit. */
 /** What the unauthenticated public directory may show about an organization (the join-organization page's fields). */
 export type PublicOrganization = Pick<Organization, 'id' | 'name' | 'description' | 'location' | 'orgType'> & { memberCount: number };
-
-export type CreateMeasurementInput = InsertMeasurement & { units?: string | null };
-
-/** Optional behavior of storage.createMeasurement (the storage-based import paths). */
-export interface CreateMeasurementOptions {
-  /**
-   * The submitter's role in the organization the caller authorized the import against (an import route has
-   * already checked it). When given it decides auto-verification instead of a lookup on the row's organization.
-   */
-  submitterRole?: string;
-  /**
-   * The organization the caller authorized this import against (their role there is `submitterRole`). The
-   * athlete's team is then taken only from that organization, like event writes, so a row can never be
-   * attributed to (and auto-verified in) another organization where the caller has no such role: an athlete
-   * who belongs to the authorized organization but whose only team is in another one gets no team context.
-   */
-  authorizedOrganizationId?: string;
-  /**
-   * The site_metrics row of measurement.metric, fetched ONCE by a bulk import (getMetricWriteConfigs) instead of
-   * once per row (issue #527). null means "looked up, no such metric"; undefined means "not prefetched", and the
-   * row is looked up here as before.
-   */
-  metricConfig?: MetricWriteConfig | null;
-  /** The submitting user, fetched once by a bulk import (null: looked up, not found); undefined: look it up here. */
-  submitter?: User | null;
-}
 
 /** The part of a site_metrics row that a measurement write needs (validation range, precision, unit, derived flag). */
 export type MetricWriteConfig = Pick<
@@ -222,7 +193,7 @@ export interface IStorage {
     role: string;
     invitedBy: string;
     playerId?: string;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation>;
   getInvitation(token: string): Promise<Invitation | undefined>;
   getInvitationById(id: string): Promise<Invitation | undefined>;
@@ -355,10 +326,7 @@ export interface IStorage {
     verifiedBy?: User;
   })[]>;
   getMeasurement(id: string): Promise<Measurement | undefined>;
-  createMeasurement(measurement: CreateMeasurementInput, submittedBy: string, eventContext?: { eventId: string; eventNameSnapshot: string; eventDateSnapshot: string; organizationId?: string | null; }, options?: CreateMeasurementOptions): Promise<Measurement>;
-  getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null>;
   getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>>;
-  getActiveUserById(id: string): Promise<User | undefined>;
   updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement>;
   deleteMeasurement(id: string): Promise<void>;
 
@@ -370,7 +338,6 @@ export interface IStorage {
   createLoginSession(session: any): Promise<void>;
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
-  revokeLoginSession(token: string): Promise<void>;
   revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
   revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
@@ -381,10 +348,7 @@ export interface IStorage {
   getRecentPasswordResets(email: string, timeWindow: number): Promise<any[]>;
   createPasswordResetToken(token: any): Promise<void>;
   findPasswordResetToken(token: string): Promise<any>;
-  markPasswordResetTokenUsed(token: string): Promise<void>;
-  updateUserPassword(userId: string, hashedPassword: string): Promise<void>;
-  updatePasswordChangedAt(userId: string): Promise<void>;
-  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void>;
+  changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean>;
   createEmailVerificationToken(userId: string, email: string): Promise<{ token: string; expiresAt: Date }>;
   verifyEmailToken(token: string, signedInUserId?: string): Promise<{ success: boolean; userId?: string; email?: string; identityProof?: boolean }>;
   getUserRole(userId: string, organizationId: string): Promise<string | null>;
@@ -1657,11 +1621,10 @@ export class DatabaseStorage implements IStorage {
     playerId?: string;
     birthDate?: string | null;
     parentEmail?: string | null;
-    expiresAt: Date;
+    expiresAt?: Date;
   }): Promise<Invitation> {
     const token = crypto.randomUUID();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // Expires in 7 days
+    const expiresAt = data.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const [invitation] = await db.insert(invitations).values({
       email: data.email,
@@ -1688,6 +1651,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(invitations.token, hashToken(token)),
         eq(invitations.isUsed, false),
+        sql`${invitations.status} IS DISTINCT FROM 'cancelled'`,
         gte(invitations.expiresAt, new Date())
       ));
     return invitation || undefined;
@@ -1779,6 +1743,7 @@ export class DatabaseStorage implements IStorage {
         .where(and(
           eq(invitations.token, hashToken(token)),
           eq(invitations.isUsed, false),
+          sql`${invitations.status} IS DISTINCT FROM 'cancelled'`, // cancelled after the route's check
           gte(invitations.expiresAt, new Date())
         ))
         .for('update');
@@ -3594,15 +3559,9 @@ export class DatabaseStorage implements IStorage {
       // Delete all user-organization relationships
       await tx.delete(userOrganizations).where(eq(userOrganizations.userId, id));
 
-      // Delete measurements where user is subject OR submitter
-      // Note: submittedBy is NOT NULL, so we must delete rather than set to null
-      // This covers both self-submitted measurements and measurements submitted by this user for others
-      await tx.delete(measurements).where(
-        or(
-          eq(measurements.userId, id),
-          eq(measurements.submittedBy, id)
-        )
-      );
+      // Only the rows about this user. Rows they entered for others stay: submittedBy has no foreign key
+      // (migration 0004), so the old id is left in place, as deleteUser does.
+      await tx.delete(measurements).where(eq(measurements.userId, id));
 
       // Update measurements verified by this user (verifiedBy is nullable)
       await tx.update(measurements)
@@ -3966,45 +3925,11 @@ export class DatabaseStorage implements IStorage {
     return measurement || undefined;
   }
 
-  async getAthleteActiveTeamsAtDate(userId: string, measurementDate: Date): Promise<Array<{
-    teamId: string;
-    teamName: string;
-    season: string | null;
-    organizationId: string;
-    organizationName: string;
-  }>> {
-    const activeTeams = await db.select({
-      teamId: teams.id,
-      teamName: teams.name,
-      season: teams.season,
-      organizationId: teams.organizationId,
-      organizationName: organizations.name,
-    })
-    .from(userTeams)
-    .innerJoin(teams, eq(userTeams.teamId, teams.id))
-    .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-    .where(and(
-      eq(userTeams.userId, userId),
-      or(
-        isNull(userTeams.leftAt),
-        gte(userTeams.leftAt, measurementDate)
-      ),
-      eq(userTeams.isActive, true),
-      eq(teams.isArchived, false) // Only include non-archived teams
-    ));
-
-    return activeTeams;
-  }
-
-  /** The site_metrics columns a measurement write needs, for one metric code (null: no such metric). */
-  async getMetricWriteConfig(code: string): Promise<MetricWriteConfig | null> {
-    return (await this.getMetricWriteConfigs([code])).get(code) ?? null;
-  }
-
   /**
-   * The same for many codes in ONE query (a bulk import calls this once, not once per row).
+   * The site_metrics columns a measurement write needs, for many codes in ONE query (a bulk import calls this once,
+   * not once per row).
    * The map has an entry for EVERY requested code: the config, or null when no such metric exists. So
-   * `map.get(code) === undefined` can only mean "this code was never requested", and createMeasurement then
+   * `map.get(code) === undefined` can only mean "this code was never requested", and MeasurementService then
    * looks the metric up itself; a caller must pass `map.get(code)` as is, never turn undefined into null.
    */
   async getMetricWriteConfigs(codes: string[]): Promise<Map<string, MetricWriteConfig | null>> {
@@ -4025,174 +3950,6 @@ export class DatabaseStorage implements IStorage {
       .where(inArray(siteMetrics.code, unique));
     for (const { code, ...config } of rows) found.set(code, config);
     return found;
-  }
-
-  /** A user that exists and is not soft-deleted (the submitter of a measurement). */
-  async getActiveUserById(id: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(and(eq(users.id, id), isNull(users.deletedAt)));
-    return user;
-  }
-
-  async createMeasurement(
-    measurement: CreateMeasurementInput,
-    submittedBy: string,
-    eventContext?: {
-      eventId: string;
-      eventNameSnapshot: string;
-      eventDateSnapshot: string;  // String in 'YYYY-MM-DD' format for Drizzle's date() type
-      // The event's organization: an event measurement always belongs to it, and
-      // team context is only taken from the athlete's teams in that organization.
-      organizationId?: string | null;
-    },
-    options: CreateMeasurementOptions = {}
-  ): Promise<Measurement> {
-    // Trust boundary: this method validates values only and performs NO role
-    // check. Callers must enforce who may enter a metric (Movement Quality is
-    // coach/admin-only) before calling: today the only callers are the CSV/OCR
-    // import routes, which call assertCanEnterMetric per row (other
-    // writes go through MeasurementService, which enforces it itself).
-    //
-    // Value validation (CSV/OCR imports and other callers write through here
-    // without the service). Every metric must be a finite number. The
-    // metric-aware range rule (0-3 scores) applies to MQ metrics only: this path
-    // did no range/zero validation before AM-FEAT-015, so other metrics keep
-    // accepting 0 and negative values. Paired-input metrics validate their own inputs.
-    // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
-    const metricConfig = options.metricConfig !== undefined
-      ? options.metricConfig
-      : await this.getMetricWriteConfig(measurement.metric);
-    // MQ totals (MQI_TOTAL, MQ_TRANSITION_TOTAL) are only ever calculated from
-    // the base scores; a manual entry would shadow the calculated total.
-    if (metricConfig?.isDerived && isMovementQualityMetric(measurement.metric)) {
-      throw new MeasurementValueValidationError(
-        `${measurement.metric} is calculated automatically and cannot be entered manually`
-      );
-    }
-    if (!Number.isFinite(Number(measurement.value))) {
-      throw new MeasurementValueValidationError('Value must be a finite number');
-    }
-    if (isMovementQualityMetric(measurement.metric) && !metricConfig?.auxiliaryInputConfig) {
-      const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
-      if (valueError) throw new MeasurementValueValidationError(valueError);
-    }
-
-    assertFlyInDistanceMatches(measurement.metric, measurement.flyInDistance);
-
-    // Calculate age and units based on metric
-    const user = await this.getUser(measurement.userId);
-    if (!user) throw new Error("User not found");
-
-    const measurementDate = new Date(measurement.date);
-    const age = measurementAge(user.birthDate, measurement.date);
-
-    // Units: caller-supplied (non-empty) > site_metrics.unit (non-empty) > legacy hard-coded mapping.
-    // Exception: an MQ score always takes its configured unit ('score'); import
-    // callers fill a missing unit with a non-MQ default (e.g. 's' on review approval).
-    const callerUnits = measurement.units?.trim() ? measurement.units : "";
-    const configuredUnit = metricConfig?.unit || "";
-    const units =
-      (isMovementQualityMetric(measurement.metric) && configuredUnit) ||
-      callerUnits ||
-      configuredUnit ||
-      (measurement.metric === "FLY10_TIME" || measurement.metric === "T_TEST" || measurement.metric === "DASH_40YD" ? "s" :
-       measurement.metric === "RSI" ? "ratio" : "in");
-
-    // Auto-populate team context if not explicitly provided
-    let teamId = measurement.teamId;
-    let season = measurement.season;
-    let teamContextAuto = true;
-    let teamNameSnapshot: string | null = null;
-    let organizationId: string | null = null;
-    const eventOrganizationId = eventContext?.organizationId ?? null;
-
-    if (!teamId || teamId.trim() === "") {
-      // Get athlete's active teams at measurement date (only the event's org for event writes)
-      const activeTeams = (await this.getAthleteActiveTeamsAtDate(measurement.userId, measurementDate))
-        .filter(t => !eventOrganizationId || t.organizationId === eventOrganizationId)
-        .filter(t => !options.authorizedOrganizationId || t.organizationId === options.authorizedOrganizationId);
-
-      if (activeTeams.length === 1) {
-        // Single team - auto-assign
-        teamId = activeTeams[0].teamId;
-        season = activeTeams[0].season || undefined;
-        teamContextAuto = true;
-
-        // Fetch team details for snapshot
-        const team = await this.getTeam(teamId);
-        if (team) {
-          teamNameSnapshot = team.name;
-          organizationId = team.organizationId;
-        }
-
-        console.log(`Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})`);
-      } else if (activeTeams.length > 1) {
-        // Multiple teams - cannot auto-assign, will need manual selection
-        console.log(`Athlete is on ${activeTeams.length} teams - team context not auto-assigned`);
-        teamContextAuto = false;
-      } else {
-        // No active teams - measurement without team context
-        console.log('Athlete has no active teams - measurement created without team context');
-        teamContextAuto = false;
-      }
-    } else {
-      // Team was explicitly provided - fetch team details for snapshot
-      teamContextAuto = false;
-      const team = await this.getTeam(teamId);
-      if (team) {
-        teamNameSnapshot = team.name;
-        organizationId = team.organizationId;
-      }
-      if (options.authorizedOrganizationId && organizationId && organizationId !== options.authorizedOrganizationId) {
-        throw new Error('The team belongs to a different organization than the one this import is authorized for');
-      }
-    }
-
-    // Get submitter info to determine if auto-verify
-    const submitter = options.submitter !== undefined
-      ? options.submitter ?? undefined
-      : await this.getActiveUserById(submittedBy);
-
-    // Auto-verify (issue #514). Being a coach in some OTHER organization must not verify a row: a user who
-    // coaches in one organization and is only an athlete in another would otherwise get verified rows in both.
-    const rowOrganizationId = eventOrganizationId || organizationId || null;
-    let isCoach = submitter?.isSiteAdmin === true;
-    if (!isCoach && options.submitterRole !== undefined) {
-      // The caller (an import route) already established the submitter's role in the organization it matched
-      // the athlete in. The row's own organization can still be null (an athlete on no team), so that role,
-      // not a lookup on the row, decides.
-      isCoach = ['site_admin', 'coach', 'org_admin'].includes(options.submitterRole);
-    } else if (!isCoach && submitter && rowOrganizationId) {
-      // Otherwise: coach / org_admin in the organization the row belongs to. A row with no organization has no
-      // role to check, so only a site admin verifies it.
-      const submitterRoles = await this.getUserRoles(submitter.id, rowOrganizationId);
-      isCoach = submitterRoles.includes("coach") || submitterRoles.includes("org_admin");
-    }
-
-    const [newMeasurement] = await db.insert(measurements).values({
-      userId: measurement.userId,
-      submittedBy: submittedBy,
-      date: measurement.date,
-      metric: measurement.metric,
-      value: measurement.value.toString(),
-      notes: measurement.notes,
-      mediaUrl: measurement.mediaUrl ?? null,
-      flyInDistance: measurement.flyInDistance?.toString(),
-      age,
-      units,
-      isVerified: isCoach ? true : false,
-      verifiedBy: isCoach ? submittedBy : undefined,
-      teamId: teamId || null,
-      teamNameSnapshot: teamNameSnapshot || null,
-      organizationId: rowOrganizationId,
-      season: season || null,
-      teamContextAuto: teamContextAuto,
-      // Event context (for measurements taken at events), passed by EventMeasurementsService
-      eventId: eventContext?.eventId ?? null,
-      eventNameSnapshot: eventContext?.eventNameSnapshot ?? null,
-      eventDateSnapshot: eventContext?.eventDateSnapshot ?? null,
-    }).returning();
-
-    return newMeasurement;
   }
 
   async updateMeasurement(id: string, measurement: Partial<InsertMeasurement>): Promise<Measurement> {
@@ -4311,11 +4068,6 @@ export class DatabaseStorage implements IStorage {
   async updateSessionActivity(sessionId: string): Promise<void> {
     // Would need loginSessions table implementation
     console.log('Updating session activity:', sessionId);
-  }
-
-  async revokeLoginSession(token: string): Promise<void> {
-    // Would need loginSessions table implementation
-    console.log('Revoking login session:', token);
   }
 
   async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
@@ -4461,38 +4213,43 @@ export class DatabaseStorage implements IStorage {
     return row ?? null;
   }
 
-  async markPasswordResetTokenUsed(token: string): Promise<void> {
-    await db
-      .update(passwordResetTokens)
-      .set({ isUsed: true })
-      .where(eq(passwordResetTokens.tokenHash, hashToken(token)));
-  }
-
-  async updateUserPassword(userId: string, hashedPassword: string): Promise<void> {
-    // One transaction: the password write takes the users row lock first, so a token being created against the old
-    // password waits for it, then sees the new hash and is refused; and tokens are never revoked without the new password.
-    await db.transaction(async (tx) => {
-      await tx.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
-      await revokeAllApiTokensForUser(userId, tx);
-    });
-  }
-
   /**
    * Set a new password hash and passwordChangedAt, and revoke every session except exceptSid, in one transaction:
    * if revoking fails nothing is written, so the caller's own session (checked against passwordChangedAt) survives.
+   * The password write takes the users row lock first, so an API token being created against the old password waits,
+   * then sees the new hash and is refused.
+   * With resetToken, the token is claimed first in the same transaction (false, nothing written, if it is used or
+   * expired) and any login lock is cleared.
    */
-  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string }): Promise<void> {
-    await db.transaction(async (tx: any) => {
-      await tx.update(users).set({ password: hashedPassword, passwordChangedAt: new Date() }).where(eq(users.id, userId));
+  async changeUserPassword(userId: string, hashedPassword: string, options?: { exceptSid?: string; resetToken?: string }): Promise<boolean> {
+    return db.transaction(async (tx: any) => {
+      // One password change per user at a time, so two reset links cannot deadlock on each other below
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
+      if (options?.resetToken) {
+        // Conditional update: a concurrent reset waits on the row lock, then matches nothing
+        const claimed = await tx.update(passwordResetTokens).set({ isUsed: true })
+          .where(and(
+            eq(passwordResetTokens.tokenHash, hashToken(options.resetToken)),
+            eq(passwordResetTokens.userId, userId),
+            eq(passwordResetTokens.isUsed, false),
+            gt(passwordResetTokens.expiresAt, new Date()),
+          ))
+          .returning({ id: passwordResetTokens.id });
+        if (claimed.length === 0) return false;
+      }
+      await tx.update(users).set({
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        // A reset proves control of the account: clear any active login lock
+        ...(options?.resetToken ? { loginAttempts: 0, lockedUntil: null } : {}),
+      }).where(eq(users.id, userId));
+      // A new password ends every reset link already sent
+      await tx.update(passwordResetTokens).set({ isUsed: true })
+        .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.isUsed, false)));
       await this.revokeAllUserSessions(userId, { exceptSid: options?.exceptSid, tx });
       await revokeAllApiTokensForUser(userId, tx); // AM-FEAT-036: a new password ends every API token
+      return true;
     });
-  }
-
-  async updatePasswordChangedAt(userId: string): Promise<void> {
-    await db.update(users)
-      .set({ passwordChangedAt: new Date() })
-      .where(eq(users.id, userId));
   }
 
   async updateUserRole(userId: string, organizationId: string, role: string): Promise<boolean> {
@@ -5250,6 +5007,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(siteBenchmarks.id, id))
@@ -5369,6 +5129,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(

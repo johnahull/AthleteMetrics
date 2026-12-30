@@ -18,6 +18,7 @@ import { eq } from "drizzle-orm";
 import { hasOrgRole } from "../permissions/index";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
+import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Rate limiting for team endpoints
@@ -37,6 +38,10 @@ const teamMutationLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 });
+
+const DUPLICATE_TEAM_NAME = "A team with this name already exists in this organization";
+// Service messages that are safe to show; anything else (e.g. database errors) is only logged
+const UPDATE_TEAM_ERRORS = ["No valid fields to update", "Team not found", "Access denied - team belongs to different organization"];
 
 const bulkAthleteIdsSchema = z.object({
   athleteIds: z.array(z.string().uuid()).min(1).max(200),
@@ -225,8 +230,10 @@ export function registerTeamRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
-      const message = error instanceof Error ? error.message : "Failed to create team";
-      res.status(400).json({ message });
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME });
+      }
+      res.status(400).json({ message: "Failed to create team" });
     }
   });
 
@@ -261,8 +268,11 @@ export function registerTeamRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
-      const message = error instanceof Error ? error.message : "Failed to update team";
-      res.status(400).json({ message });
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME });
+      }
+      const known = error instanceof Error && UPDATE_TEAM_ERRORS.includes(error.message);
+      res.status(400).json({ message: known ? error.message : "Failed to update team" });
     }
   });
 

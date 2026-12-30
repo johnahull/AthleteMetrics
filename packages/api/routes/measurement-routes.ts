@@ -21,6 +21,8 @@ import { MeasurementValueValidationError } from "@shared/measurement-value-valid
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import {
   getOrgRole,
+  hasOrgRole,
+  readerOrgIds,
   isMeasurementWriterRole,
   canVerifyMeasurement,
   canUseBatchEndpoint,
@@ -174,6 +176,7 @@ interface MeasurementFilters {
   filterMode?: 'all' | 'personal' | 'org';
   orgIds?: string;
   personalOwnerId?: string;
+  viewer?: { userId: string; readerOrgIds: string[] };
 }
 
 /**
@@ -217,7 +220,9 @@ export function registerMeasurementRoutes(app: Express) {
    * @param {number} [offset] - Pagination offset
    *
    * @rateLimit 200 req/15min (general), 10 req/15min per orgIds combination (cross-org)
-   * @security Non-admins can only query organizations they belong to
+   * @security Non-admins can only query organizations they belong to, and get other athletes' rows only from
+   *   organizations where they are coach / org admin; everyone else (athlete, parent, guest) gets their own rows.
+   *   Parents read a linked child through GET /api/parent/children/:athleteId/measurements.
    * @returns {Measurement[]} Array of measurement objects
    */
   // Two-tier rate limiting strategy:
@@ -315,9 +320,17 @@ export function registerMeasurementRoutes(app: Express) {
       if (filters.filterMode && !allowCrossOrganization) {
         filters.personalOwnerId = user.id;
       }
+      const memberships = allowCrossOrganization ? [] : await storage.getUserOrganizations(user.id);
+      // SECURITY: other athletes' rows only from organizations where the caller is coach / org admin
+      if (!allowCrossOrganization) {
+        filters.viewer = {
+          userId: user.id,
+          readerOrgIds: [...await readerOrgIds(user, memberships.map(m => m.organizationId))],
+        };
+      }
       const result = await measurementService.getMeasurements(filters, allowCrossOrganization);
       // Clips only for coaches / org admins of the row's org, the owning athlete and site admins
-      const viewer = clipViewer(user, allowCrossOrganization ? [] : await storage.getUserOrganizations(user.id));
+      const viewer = clipViewer(user, memberships);
       // Return just the measurements array for backwards compatibility
       res.json(omitClipsHiddenFromViewer(result.measurements, viewer));
     } catch (error) {
@@ -369,14 +382,16 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(404).json({ message: "Athlete not found or not on any team" });
       }
 
-      // Validate user has access to at least one of the athlete's organizations
+      // Validate user may read at least one of the athlete's organizations
       // SECURITY: the preview reads only rows the caller could read one by one via
-      // GET /api/measurements/:id: rows in the caller's organizations, and personal (no-org)
-      // rows only for the athlete themself. Site admins see every row (scope undefined).
+      // GET /api/measurements/:id: for the athlete themself, rows in their organizations and personal
+      // (no-org) rows; for anyone else, rows in organizations where they are coach / org admin.
+      // Site admins see every row (scope undefined).
       let scope: MeasurementVisibilityScope | undefined;
       if (!canQueryCrossOrganization(user)) {
         const userOrgs = await storage.getUserOrganizations(user.id);
-        const userOrgIds = new Set(userOrgs.map(o => o.organizationId));
+        const memberOrgIds = userOrgs.map(o => o.organizationId);
+        const userOrgIds = athleteId === user.id ? new Set(memberOrgIds) : await readerOrgIds(user, memberOrgIds);
         const hasOrgAccess = targetUserTeams.some(t => userOrgIds.has(t.organizationId));
         if (!hasOrgAccess) {
           return res.status(403).json({
@@ -532,9 +547,11 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(404).json({ message: "Measurement not found" });
       }
 
-      // SECURITY: Validate user has access to measurement's organization via database membership
+      // SECURITY: a member reads their own row; anyone else's needs coach / org admin in the ROW's organization
       if (measurement.organizationId) {
-        const hasAccess = await hasOrganizationAccess(user, measurement.organizationId);
+        const hasAccess = measurement.userId === user.id
+          ? await hasOrganizationAccess(user, measurement.organizationId)
+          : await hasOrgRole(user, measurement.organizationId, 'coach');
         if (!hasAccess) {
           return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.MEASUREMENT_ACCESS_DENIED) });
         }

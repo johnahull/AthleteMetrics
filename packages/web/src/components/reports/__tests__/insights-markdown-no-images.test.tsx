@@ -29,6 +29,8 @@ vi.mock('@/hooks/use-report-pdf', () => ({ useReportPdf: () => ({ downloadPdf: v
 vi.mock('@/hooks/use-metric-labels', () => ({ useMetricLabels: () => ({ getLabel: (c: string) => c, types: {} }) }));
 vi.mock('@/hooks/useContextualLabels', () => ({ useContextualLabels: () => ({ athlete: 'Athlete', athletes: 'Athletes' }) }));
 vi.mock('@/hooks/use-teams', () => ({ useTeams: () => ({ data: [] }) }));
+vi.mock('@/hooks/use-organization-details', () => ({ useOrganizationDetails: () => ({ data: undefined }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'a1', role: 'athlete' }, userOrganizations: [] }) }));
 
 describe('insights markdown never renders images', () => {
   it('CoachingInsightsCard drops <img>', () => {

@@ -21,11 +21,17 @@ import { auditLogs } from '@shared/schema';
 import { and, eq } from 'drizzle-orm';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User, Team } from '@shared/schema';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 
 const auditLogsFor = (userId: string, action: string) =>
   db.select().from(auditLogs).where(and(eq(auditLogs.userId, userId), eq(auditLogs.action, action)));
 
-describe.skip('Organization Deletion and Deactivation', () => {
+// Runs after the suite's own cleanup, which cannot delete users that still have memberships
+afterAll(async () => {
+  await purgeTestRows({ usernameLike: ['preserve-user-%', 'block-user-%', 'meas-user-%', 'dep-user%', 'count-user%', 'test-%-del-%'] });
+});
+
+describe('Organization Deletion and Deactivation', () => {
   let testOrg: Organization;
   let siteAdminUser: User;
   let orgAdminUser: User;

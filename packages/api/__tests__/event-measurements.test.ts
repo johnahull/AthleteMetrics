@@ -265,7 +265,7 @@ describe("Event Measurements Service", () => {
     });
 
     it("should return partial success with errors for invalid measurements", async () => {
-      // Note: This test depends on validation in storage.createMeasurement
+      // Note: This test depends on validation in MeasurementService.createMeasurement
       // For now, both should succeed if metric codes are valid
       const result = await eventMeasurementsService.createEventMeasurementsBulk(
         testEventId,

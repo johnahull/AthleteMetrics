@@ -97,22 +97,8 @@ describe('Organization Deletion Rate Limiting', () => {
     return agent;
   }
 
-  describe.skip('Organization Deletion Rate Limiting', () => {
-    // NOTE: Rate limiting enforcement tests have been removed due to rate limiter state isolation issues.
-    // See rate-limiting-security.test.ts for production safeguard tests that verify rate limits
-    // cannot be bypassed in production environments.
-    //
-    // To test organization-specific rate limiting in isolation, the route files would need
-    // to be refactored to use a factory pattern. See file header for more details.
-  });
-
-  describe.skip('Organization Status Update Rate Limiting', () => {
-    // NOTE: Rate limiting enforcement tests have been removed due to rate limiter state isolation issues.
-    // See rate-limiting-security.test.ts for production safeguard tests.
-  });
-
   describe('Dependency Count Rate Limiting', () => {
-    it.skip('should NOT rate limit dependency count fetches (read operation)', async () => {
+    it('should NOT rate limit dependency count fetches (read operation)', async () => {
       const agent = await createAuthenticatedAgent();
       const timestamp = Date.now();
       const org = await storage.createOrganization({
@@ -141,16 +127,6 @@ describe('Organization Deletion Rate Limiting', () => {
     }, 30000); // 30 second timeout
   });
 
-  describe.skip('Composite Key Rate Limiting (IP + User ID)', () => {
-    // NOTE: Composite key tests have been removed due to rate limiter state isolation issues.
-    // The keyGenerator function implementation can be reviewed in organization-routes.ts.
-  });
-
-  describe.skip('Rate Limit Bypasses (Development Mode)', () => {
-    // NOTE: Production safeguard tests have been moved to rate-limiting-security.test.ts
-    // which verifies that rate limits cannot be bypassed in production environments.
-  });
-
   describe('Rate Limit Window Expiry', () => {
     it('should reset rate limit after window expires (15 minutes)', async () => {
       // NOTE: This test would take 15 minutes to run in real-time
@@ -169,10 +145,5 @@ describe('Organization Deletion Rate Limiting', () => {
       // This test documents the expected behavior without actually waiting 15 minutes
       expect(true).toBe(true);
     });
-  });
-
-  describe.skip('Rate Limit Error Messages', () => {
-    // NOTE: Error message tests have been removed due to rate limiter state isolation issues.
-    // Rate limit error messages can be verified in rate-limiting-security.test.ts.
   });
 });

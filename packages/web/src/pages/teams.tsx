@@ -63,7 +63,8 @@ export default function Teams() {
         ? `/api/analytics/teams/stats?organizationId=${effectiveOrganizationId}`
         : `/api/analytics/teams/stats`;
       const response = await fetch(url);
-      return response.json();
+      // Athletes get 403: the page then shows teams without statistics
+      return response.ok ? response.json() : null;
     }
   });
 
@@ -331,10 +332,12 @@ export default function Teams() {
                 )}
 
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600">{labels.athletes}</span>
-                    <span className="text-sm font-medium">{stats.athleteCount}</span>
-                  </div>
+                  {Array.isArray(teamStats) && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">{labels.athletes}</span>
+                      <span className="text-sm font-medium">{stats.athleteCount}</span>
+                    </div>
+                  )}
                   {stats.latestTest && (
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Latest Test</span>

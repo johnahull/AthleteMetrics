@@ -221,6 +221,7 @@ describe("Event Reports", () => {
         eventNameSnapshot: "Spring Combine 2025",
         eventDateSnapshot: "2025-03-15",
         submittedBy: testCoachId,
+        isVerified: true,
       },
       {
         organizationId: testOrgId,
@@ -234,6 +235,7 @@ describe("Event Reports", () => {
         eventNameSnapshot: "Spring Combine 2025",
         eventDateSnapshot: "2025-03-15",
         submittedBy: testCoachId,
+        isVerified: true,
       },
       {
         organizationId: testOrgId,
@@ -247,6 +249,7 @@ describe("Event Reports", () => {
         eventNameSnapshot: "Spring Combine 2025",
         eventDateSnapshot: "2025-03-15",
         submittedBy: testCoachId,
+        isVerified: true,
       },
     ]);
 
@@ -262,6 +265,7 @@ describe("Event Reports", () => {
         date: "2025-02-01",
         age: 20,
         submittedBy: testCoachId,
+        isVerified: true,
       },
       {
         organizationId: testOrgId,
@@ -272,6 +276,7 @@ describe("Event Reports", () => {
         date: "2025-02-01",
         age: 20,
         submittedBy: testCoachId,
+        isVerified: true,
       },
     ]);
   });

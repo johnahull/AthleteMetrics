@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { neutralizeCsvFormula } from "@shared/csv-sanitize";
 import { useAuth } from "@/lib/auth";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
@@ -557,12 +558,7 @@ export default function AdminMeasurementsPage() {
       const csvContent = [
         headers.join(','),
         ...rows.map(row => row.map(cell => {
-          // Sanitize formula injection (CSV Injection vulnerability)
-          // Cells starting with =, +, -, @, or tab can execute as formulas in Excel/Google Sheets
-          let sanitized = String(cell);
-          if (/^[=+\-@\t]/.test(sanitized)) {
-            sanitized = "'" + sanitized; // Prefix with single quote to prevent formula execution
-          }
+          const sanitized = neutralizeCsvFormula(String(cell));
 
           // Escape double quotes, newlines, and carriage returns for CSV
           const escaped = sanitized

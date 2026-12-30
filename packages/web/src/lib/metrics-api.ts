@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryO
 import type { DynamicMetricConfig, OrganizationMetricConfig } from "@shared/analytics-types";
 import type { SiteMetric, InsertSiteMetric, UpdateSiteMetric, OrganizationMetric, UpdateOrganizationMetric } from "@shared/schema";
 import { STALE_TIME } from "@/lib/queryClient";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // API Client Functions
@@ -60,68 +61,40 @@ export async function fetchSiteMetric(code: string): Promise<SiteMetric> {
  * Create a new site metric (site admin only)
  */
 export async function createSiteMetric(data: InsertSiteMetric): Promise<SiteMetric> {
-  const response = await fetch('/api/metrics', {
+  return request('/api/metrics', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create metric',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to create metric');
-  }
-
-  return response.json();
 }
 
 /**
  * Update site metric (site admin only)
  */
 export async function updateSiteMetric(code: string, data: Partial<UpdateSiteMetric>): Promise<SiteMetric> {
-  const response = await fetch(`/api/metrics/${code}`, {
+  return request(`/api/metrics/${code}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update metric',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update metric');
-  }
-
-  return response.json();
 }
 
 /**
  * Toggle metric active status (site admin only)
  */
 export async function toggleSiteMetricStatus(code: string, isActive: boolean): Promise<SiteMetric> {
-  const response = await fetch(`/api/metrics/${code}/status`, {
+  return request(`/api/metrics/${code}/status`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ isActive }),
+    fallback: 'Failed to toggle metric status',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to toggle metric status');
-  }
-
-  return response.json();
 }
 
 /**
  * Delete site metric (site admin only)
  */
 export async function deleteSiteMetric(code: string): Promise<void> {
-  const response = await fetch(`/api/metrics/${code}`, {
-    method: 'DELETE',
-  });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to delete metric');
-  }
+  return request(`/api/metrics/${code}`, { method: 'DELETE', fallback: 'Failed to delete metric' });
 }
 
 /**
@@ -150,16 +123,10 @@ export async function enableMetricForOrganization(
   organizationId: string,
   metricCode: string
 ): Promise<OrganizationMetric> {
-  const response = await fetch(`/api/organizations/${organizationId}/metrics/${metricCode}/enable`, {
+  return request(`/api/organizations/${organizationId}/metrics/${metricCode}/enable`, {
     method: 'POST',
+    fallback: 'Failed to enable metric',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to enable metric');
-  }
-
-  return response.json();
 }
 
 /**
@@ -169,16 +136,10 @@ export async function disableMetricForOrganization(
   organizationId: string,
   metricCode: string
 ): Promise<OrganizationMetric> {
-  const response = await fetch(`/api/organizations/${organizationId}/metrics/${metricCode}/disable`, {
+  return request(`/api/organizations/${organizationId}/metrics/${metricCode}/disable`, {
     method: 'POST',
+    fallback: 'Failed to disable metric',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to disable metric');
-  }
-
-  return response.json();
 }
 
 /**
@@ -189,18 +150,11 @@ export async function updateOrganizationMetric(
   metricCode: string,
   data: Partial<UpdateOrganizationMetric>
 ): Promise<OrganizationMetric> {
-  const response = await fetch(`/api/organizations/${organizationId}/metrics/${metricCode}`, {
+  return request(`/api/organizations/${organizationId}/metrics/${metricCode}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update organization metric',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update organization metric');
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -339,18 +293,11 @@ export async function bulkUpdateOrganizationMetrics(
   organizationId: string,
   changes: { enable: string[]; disable: string[] }
 ): Promise<OrganizationMetric[]> {
-  const response = await fetch(`/api/organizations/${organizationId}/metrics/bulk-update`, {
+  return request(`/api/organizations/${organizationId}/metrics/bulk-update`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(changes),
+    fallback: 'Failed to update metrics',
   });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || 'Failed to update metrics');
-  }
-
-  return response.json();
 }
 
 /**
