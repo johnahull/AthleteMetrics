@@ -177,7 +177,7 @@ describe('who may see and book (B3)', () => {
       const session = await mkSession();
       const res = await book(who, session, u.ana);
       expect(res.status, JSON.stringify(res.body)).toBe(201);
-      expect((await bookingsOf(u.ana)).at(-1)).toMatchObject({ sessionId: session.id, status: 'active', bookedBy: who.id, overrides: [] });
+      expect((await bookingsOf(u.ana)).find((b) => b.sessionId === session.id)).toMatchObject({ sessionId: session.id, status: 'active', bookedBy: who.id, overrides: [] });
       expect((await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, session.id)))[0]).toMatchObject({ actorType: 'family', actorId: who.id, action: 'booked' });
     }
   });

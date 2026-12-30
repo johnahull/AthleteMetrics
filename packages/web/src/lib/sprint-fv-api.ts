@@ -1,16 +1,10 @@
+import type { EligibleSession } from "@shared/sprint-fv-types";
+import type { SprintFvAnalysisJson } from "@shared/schema/tables/sprint-fv-profiles";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { STALE_TIME } from "@/lib/queryClient";
+import { request } from "@/lib/request";
 
-export interface EligibleSession {
-  date: string;
-  eventId: string | null;
-  eventName: string | null;
-  availableSplits: string[];
-  hasWeight: boolean;
-  profileExists: boolean;
-  measurementIds: string[];
-  duplicateSplits: number;
-}
+export type { EligibleSession };
 
 export interface SprintFvProfile {
   id: string;
@@ -41,67 +35,9 @@ export interface SprintFvProfile {
     predictedTime: number;
     residual: number;
   }> | null;
-  analysisJson: {
-    parameterWarnings?: string[];
-    classification: {
-      classification: 'force-deficit' | 'velocity-deficit' | 'well-balanced';
-      imbalancePercent: number;
-      dominantQuality: 'force' | 'velocity' | 'balanced';
-      trainingRecommendations: string[];
-      explanation: string;
-    };
-    optimalGap: {
-      optimalF0: number;
-      optimalV0: number;
-      optimalSlope: number;
-      f0Gap: number;
-      v0Gap: number;
-      f0GapPercent: number;
-      v0GapPercent: number;
-      estimatedTimeImprovement: number;
-      sprintDistanceM: number;
-      recommendation: string;
-    };
-    accelerationProfile: {
-      tau: number;
-      timeTo90Pct: number;
-      timeTo95Pct: number;
-      accelerationPhaseM: number;
-      tauRating: 'explosive' | 'fast' | 'average' | 'slow';
-      trainingInsights: string[];
-    };
-    powerProfile: {
-      pmaxRel: number;
-      velocityAtPmax: number;
-      rfPeak: number;
-      rfPeakRating: 'excellent' | 'good' | 'average' | 'poor';
-      drf: number;
-      drfRating: 'excellent' | 'good' | 'average' | 'poor';
-      trainingInsights: string[];
-    };
-    deltas?: {
-      f0Delta: { absolute: number; percent: number; direction: string };
-      v0Delta: { absolute: number; percent: number; direction: string };
-      pmaxDelta: { absolute: number; percent: number; direction: string };
-      slopeDelta: { absolute: number; percent: number; direction: string };
-      rfPeakDelta: { absolute: number; percent: number; direction: string };
-      drfDelta: { absolute: number; percent: number; direction: string };
-      overallTrend: string;
-      alerts: string[];
-      daysBetweenSessions: number;
-    };
-  } | null;
+  analysisJson: SprintFvAnalysisJson | null;
   notes: string | null;
   createdAt: string;
-}
-
-async function getErrorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const data = await response.json();
-    return data.message || fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 export interface EligibleAthleteSummary {
@@ -113,35 +49,33 @@ export interface EligibleAthleteSummary {
 // ─── Fetch Functions ────────────────────────────────────────────────────────
 
 async function fetchEligibleSummary(orgId: string): Promise<EligibleAthleteSummary[]> {
-  const response = await fetch(`/api/sprint-fv-profiles/eligible-summary/${encodeURIComponent(orgId)}`);
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to fetch eligible summary'));
-  const data = await response.json();
+  const data = await request<{ athletes: EligibleAthleteSummary[] }>(`/api/sprint-fv-profiles/eligible-summary/${encodeURIComponent(orgId)}`, {
+    fallback: 'Failed to fetch eligible summary',
+  });
   return data.athletes;
 }
 
 async function fetchEligibleSessions(userId: string): Promise<EligibleSession[]> {
-  const response = await fetch(`/api/sprint-fv-profiles/eligible/${encodeURIComponent(userId)}`);
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to fetch eligible sessions'));
-  const data = await response.json();
+  const data = await request<{ sessions: EligibleSession[] }>(`/api/sprint-fv-profiles/eligible/${encodeURIComponent(userId)}`, {
+    fallback: 'Failed to fetch eligible sessions',
+  });
   return data.sessions;
 }
 
 async function fetchAthleteProfiles(userId: string): Promise<{ profiles: SprintFvProfile[]; total: number }> {
-  const response = await fetch(`/api/sprint-fv-profiles/athlete/${encodeURIComponent(userId)}`);
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to fetch profiles'));
-  return response.json();
+  return request(`/api/sprint-fv-profiles/athlete/${encodeURIComponent(userId)}`, {
+    fallback: 'Failed to fetch profiles',
+  });
 }
 
 async function fetchOrgProfiles(orgId: string): Promise<{ profiles: SprintFvProfile[]; total: number }> {
-  const response = await fetch(`/api/sprint-fv-profiles/organization/${encodeURIComponent(orgId)}`);
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to fetch profiles'));
-  return response.json();
+  return request(`/api/sprint-fv-profiles/organization/${encodeURIComponent(orgId)}`, {
+    fallback: 'Failed to fetch profiles',
+  });
 }
 
 async function fetchProfile(id: string): Promise<SprintFvProfile> {
-  const response = await fetch(`/api/sprint-fv-profiles/${encodeURIComponent(id)}`);
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to fetch profile'));
-  return response.json();
+  return request(`/api/sprint-fv-profiles/${encodeURIComponent(id)}`, { fallback: 'Failed to fetch profile' });
 }
 
 async function generateProfile(data: {
@@ -151,20 +85,18 @@ async function generateProfile(data: {
   bodyMassLbsOverride?: number;
   notes?: string;
 }): Promise<SprintFvProfile> {
-  const response = await fetch('/api/sprint-fv-profiles/generate', {
+  return request('/api/sprint-fv-profiles/generate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to generate profile',
   });
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to generate profile'));
-  return response.json();
 }
 
 async function deleteProfile(id: string): Promise<void> {
-  const response = await fetch(`/api/sprint-fv-profiles/${encodeURIComponent(id)}`, {
+  return request(`/api/sprint-fv-profiles/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    fallback: 'Failed to delete profile',
   });
-  if (!response.ok) throw new Error(await getErrorMessage(response, 'Failed to delete profile'));
 }
 
 // ─── React Query Hooks ──────────────────────────────────────────────────────

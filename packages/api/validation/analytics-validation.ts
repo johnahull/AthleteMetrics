@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UUID_REGEX } from "../lib/validation-utils";
 
 // Metric code validation pattern - allows any valid metric code format
 // Supports derived metrics and custom metrics (e.g., TOP_SPEED_CALC, CUSTOM_METRIC_1)
@@ -55,7 +56,6 @@ const ALLOWED_TIMEFRAME_PERIODS = [
 const ALLOWED_GENDERS = ['Male', 'Female', 'Not Specified'] as const;
 
 // UUID validation pattern
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Analytics filters schema
 const analyticsFiltersSchema = z.object({

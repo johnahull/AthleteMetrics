@@ -19,11 +19,10 @@ import { Scatter } from 'react-chartjs-2';
 import type {
   TrendData,
   ChartConfiguration,
-  StatisticalSummary,
-  MetricType
+  StatisticalSummary
 } from '@shared/analytics-types';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { getPerformanceQuadrantLabels as getTrackingQuadrantLabels } from '@/utils/chart-calculations';
+import { getMetricQuadrantLabels } from '@/utils/chart-calculations';
 import { durationAxis } from './utils/durationAxis';
 import { formatMeasurement } from '@shared/duration-format';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -31,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { AthleteSelector } from './components/AthleteSelector';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { useAthleteSelection } from '@/hooks/useAthleteSelection';
 import {
   parseValue,
@@ -41,7 +41,6 @@ import {
   hasDate,
   safeDate
 } from '@/utils/data-safety';
-import { getChartColor, getChartBackgroundColor } from '@/utils/chart-colors';
 import { CHART_CONFIG } from '@/constants/chart-config';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 
@@ -100,106 +99,6 @@ interface ConnectedScatterChartProps {
   selectedAthleteIds?: string[];
   onAthleteSelectionChange?: (athleteIds: string[]) => void;
   maxAthletes?: number;
-}
-
-// Performance quadrant labels based on metric types
-function getPerformanceQuadrantLabels(xMetric: string, yMetric: string, getMetricConfig: (code: string) => { label: string; unit: string; lowerIsBetter: boolean; metricType?: MetricType; category?: string } | null) {
-  const xConfig = getMetricConfig(xMetric);
-  const yConfig = getMetricConfig(yMetric);
-
-  const xLowerIsBetter = xConfig?.lowerIsBetter || false;
-  const yLowerIsBetter = yConfig?.lowerIsBetter || false;
-
-  // Get clean metric names (remove common suffixes)
-  const xName = xConfig?.label.replace(/ (Time|Test|Jump|Dash|Index)$/, '') || xMetric;
-  const yName = yConfig?.label.replace(/ (Time|Test|Jump|Dash|Index)$/, '') || yMetric;
-
-  // A tracking axis has no better direction: neutral High/Low labels (names stand in for the codes)
-  if (xConfig?.metricType === 'tracking' || yConfig?.metricType === 'tracking') {
-    return getTrackingQuadrantLabels(xName, yName, xConfig?.metricType, yConfig?.metricType);
-  }
-
-  // Generate contextual descriptions based on metric combination
-  const getDescriptions = () => {
-    // Speed vs Power combinations
-    if ((xMetric.includes('DASH') || xMetric.includes('FLY')) && yMetric.includes('VERTICAL')) {
-      return { elite: 'Fast + Explosive', xGood: 'Strong Speed', yGood: 'Strong Power', development: 'Needs Speed & Power' };
-    }
-    if ((yMetric.includes('DASH') || yMetric.includes('FLY')) && xMetric.includes('VERTICAL')) {
-      return { elite: 'Explosive + Fast', xGood: 'Strong Power', yGood: 'Strong Speed', development: 'Needs Power & Speed' };
-    }
-
-    // Speed vs Agility combinations
-    if ((xMetric.includes('DASH') || xMetric.includes('FLY')) && (yMetric.includes('AGILITY') || yMetric.includes('T_TEST'))) {
-      return { elite: 'Fast + Agile', xGood: 'Strong Speed', yGood: 'Strong Agility', development: 'Needs Speed & Agility' };
-    }
-    if ((yMetric.includes('DASH') || yMetric.includes('FLY')) && (xMetric.includes('AGILITY') || xMetric.includes('T_TEST'))) {
-      return { elite: 'Agile + Fast', xGood: 'Strong Agility', yGood: 'Strong Speed', development: 'Needs Agility & Speed' };
-    }
-
-    // Power vs Agility combinations
-    if (xMetric.includes('VERTICAL') && (yMetric.includes('AGILITY') || yMetric.includes('T_TEST'))) {
-      return { elite: 'Explosive + Agile', xGood: 'Strong Power', yGood: 'Strong Agility', development: 'Needs Power & Agility' };
-    }
-    if (yMetric.includes('VERTICAL') && (xMetric.includes('AGILITY') || xMetric.includes('T_TEST'))) {
-      return { elite: 'Agile + Explosive', xGood: 'Strong Agility', yGood: 'Strong Power', development: 'Needs Agility & Power' };
-    }
-
-    // Agility vs Agility combinations
-    if ((xMetric.includes('AGILITY') || xMetric.includes('T_TEST')) && (yMetric.includes('AGILITY') || yMetric.includes('T_TEST'))) {
-      return { elite: 'Multi-Directional Elite', xGood: `Strong ${xName}`, yGood: `Strong ${yName}`, development: 'Needs Agility Work' };
-    }
-
-    // Speed vs Speed combinations
-    if ((xMetric.includes('DASH') || xMetric.includes('FLY')) && (yMetric.includes('DASH') || yMetric.includes('FLY'))) {
-      return { elite: 'Speed Elite', xGood: `Strong ${xName}`, yGood: `Strong ${yName}`, development: 'Needs Speed Work' };
-    }
-
-    // RSI combinations
-    if (xMetric.includes('RSI') || yMetric.includes('RSI')) {
-      const nonRSI = xMetric.includes('RSI') ? yName : xName;
-      return { elite: `Reactive + ${nonRSI} Elite`, xGood: `Strong ${xName}`, yGood: `Strong ${yName}`, development: `Needs ${xName} & ${yName}` };
-    }
-
-    // Default generic descriptions with metric names
-    return { elite: `${xName} + ${yName} Elite`, xGood: `Strong ${xName}`, yGood: `Strong ${yName}`, development: `Needs ${xName} & ${yName}` };
-  };
-
-  const descriptions = getDescriptions();
-
-  if (!xLowerIsBetter && !yLowerIsBetter) {
-    // Both higher is better (e.g., vertical jump vs RSI)
-    return {
-      topRight: { label: descriptions.elite, color: 'green' },
-      topLeft: { label: descriptions.yGood, color: 'yellow' },
-      bottomRight: { label: descriptions.xGood, color: 'yellow' },
-      bottomLeft: { label: descriptions.development, color: 'red' }
-    };
-  } else if (xLowerIsBetter && !yLowerIsBetter) {
-    // X lower is better, Y higher is better (e.g., 40-yard dash vs vertical jump)
-    return {
-      topLeft: { label: descriptions.elite, color: 'green' },
-      topRight: { label: descriptions.yGood, color: 'yellow' },
-      bottomLeft: { label: descriptions.xGood, color: 'yellow' },
-      bottomRight: { label: descriptions.development, color: 'red' }
-    };
-  } else if (!xLowerIsBetter && yLowerIsBetter) {
-    // X higher is better, Y lower is better (e.g., vertical jump vs 40-yard dash)
-    return {
-      bottomRight: { label: descriptions.elite, color: 'green' },
-      bottomLeft: { label: descriptions.yGood, color: 'yellow' },
-      topRight: { label: descriptions.xGood, color: 'yellow' },
-      topLeft: { label: descriptions.development, color: 'red' }
-    };
-  } else {
-    // Both lower is better (e.g., 40-yard dash vs agility time)
-    return {
-      bottomLeft: { label: descriptions.elite, color: 'green' },
-      bottomRight: { label: descriptions.yGood, color: 'yellow' },
-      topLeft: { label: descriptions.xGood, color: 'yellow' },
-      topRight: { label: descriptions.development, color: 'red' }
-    };
-  }
 }
 
 export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
@@ -284,9 +183,12 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
       return acc;
     }, {} as Record<string, AthleteData>);
 
-    const colors = [getChartColor(0), getChartColor(1), getChartColor(2)];
+    const colorIndexes = getAthleteColorIndexes(
+      allAthletes.map(a => a.id),
+      Object.keys(athleteTrends)
+    );
 
-    const datasets = Object.values(athleteTrends).map((athlete: AthleteData, index) => {
+    const datasets = Object.values(athleteTrends).map((athlete: AthleteData) => {
       const xData = athlete.metrics[xMetric] || [];
       const yData = athlete.metrics[yMetric] || [];
 
@@ -319,7 +221,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
           return dateA.getTime() - dateB.getTime();
         });
 
-      const color = colors[index % colors.length];
+      const color = getAthleteColor(colorIndexes.get(athlete.athleteId) ?? 0);
       const isHighlighted = athlete.athleteId === highlightAthlete;
 
       return {
@@ -375,6 +277,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
 
     return {
       datasets,
+      colorIndexes,
       xMetric,
       yMetric,
       xUnit,
@@ -478,7 +381,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
 
           const xMean = statistics?.[scatterData.xMetric]?.mean || 0;
           const yMean = statistics?.[scatterData.yMetric]?.mean || 0;
-          const labels = getPerformanceQuadrantLabels(scatterData.xMetric, scatterData.yMetric, getMetricConfig);
+          const labels = getMetricQuadrantLabels(scatterData.xMetric, scatterData.yMetric, getMetricConfig);
 
           // Calculate chart bounds for full background coverage
           const allPoints = scatterData.datasets.map((dataset: any) => dataset.data).flat();
@@ -630,7 +533,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
       {!highlightAthlete && allAthletes.length > 0 && (
         <>
           <AthleteSelector
-            athletes={allAthletes}
+            athletes={allAthletes.map(a => ({ ...a, color: scatterData?.colorIndexes.get(a.id) ?? a.color }))}
             athleteToggles={athleteToggles}
             onToggleAthlete={handleToggleAthlete}
             onSelectAll={handleSelectAll}
@@ -661,7 +564,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
 
       {/* Quadrant Legend */}
       {showQuadrants && scatterData && (() => {
-        const labels = getPerformanceQuadrantLabels(scatterData.xMetric, scatterData.yMetric, getMetricConfig);
+        const labels = getMetricQuadrantLabels(scatterData.xMetric, scatterData.yMetric, getMetricConfig);
 
         const quadrantLegend = [
           {

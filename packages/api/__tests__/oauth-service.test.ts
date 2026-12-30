@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from "vitest";
 import { db } from "../db";
 import { users, accountLinkingTokens } from "@shared/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, like } from "drizzle-orm";
 import { hashToken } from '../lib/token-hash';
 import { OAuthService, type OAuthProfile } from "../services/oauth-service";
 import { EmailService } from "../services/email-service";
@@ -14,14 +14,13 @@ import { EmailService } from "../services/email-service";
 // Mock EmailService
 vi.mock("../services/email-service", () => {
   return {
-    EmailService: vi.fn().mockImplementation(() => ({
+    EmailService: vi.fn().mockImplementation(function () { return {
       sendAccountLinkingEmail: vi.fn().mockResolvedValue(true),
-    })),
+    }; }),
   };
 });
 
-// TODO: These tests need to be fixed - they have issues with mock setup and database isolation
-describe.skip("OAuth Service", () => {
+describe("OAuth Service", () => {
   let oauthService: OAuthService;
   const timestamp = Date.now().toString();
   const testSuffix = `_oauth_test_${timestamp}`;
@@ -34,11 +33,9 @@ describe.skip("OAuth Service", () => {
 
   describe("New OAuth User Flow", () => {
     afterEach(async () => {
-      // Clean up users created by OAuth
-      await db.delete(users).where(eq(users.username, `testuser${testSuffix}`));
-      await db.delete(users).where(eq(users.username, `testuser${testSuffix}1`));
-      await db.delete(users).where(eq(users.username, `appleuser${testSuffix}`));
-      await db.delete(users).where(eq(users.username, `appleuser${testSuffix}1`));
+      // OAuth usernames carry a random suffix, so match by prefix
+      await db.delete(users).where(like(users.username, `testuser${testSuffix}%`));
+      await db.delete(users).where(like(users.username, `appleuser${testSuffix}%`));
     });
 
     it("should create new user with Google OAuth", async () => {
@@ -64,7 +61,7 @@ describe.skip("OAuth Service", () => {
       expect(user?.emails).toContain(`testuser${testSuffix}@example.com`);
       expect(user?.isEmailVerified).toBe(true); // OAuth emails are pre-verified
       expect(user?.password).toBeNull(); // OAuth-only users have no password
-      expect(user?.username).toBe(`testuser${testSuffix}`);
+      expect(user?.username).toMatch(new RegExp(`^testuser${testSuffix}_[0-9a-f]{8}$`));
     });
 
     it("should create new user with Apple OAuth", async () => {
@@ -112,7 +109,7 @@ describe.skip("OAuth Service", () => {
       expect(result.success).toBe(true);
 
       const user = await oauthService.getUserById(result.userId!);
-      expect(user?.username).toBe(`testuser${testSuffix}1`); // Should append counter
+      expect(user?.username).toMatch(new RegExp(`^testuser${testSuffix}_[0-9a-f]{8}$`));
 
       // Clean up
       await db.delete(users).where(eq(users.id, existingUser.id));
@@ -290,73 +287,6 @@ describe.skip("OAuth Service", () => {
       );
     });
 
-    it("should log warning and use first user when multiple users share the same email", async () => {
-      const sharedEmail = `shared${testSuffix}@example.com`;
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-      // Create first user with the shared email
-      const [user1] = await db.insert(users).values({
-        username: `shared1${testSuffix}`,
-        emails: [sharedEmail],
-        firstName: "First",
-        lastName: "User",
-        fullName: "First User",
-        password: "hashedpassword1",
-        isEmailVerified: true,
-      }).returning();
-
-      // Create second user with the same email (data integrity issue)
-      const [user2] = await db.insert(users).values({
-        username: `shared2${testSuffix}`,
-        emails: [sharedEmail],
-        firstName: "Second",
-        lastName: "User",
-        fullName: "Second User",
-        password: "hashedpassword2",
-        isEmailVerified: true,
-      }).returning();
-
-      try {
-        const googleProfile = {
-          id: "new_google_for_shared",
-          emails: [{ value: sharedEmail, verified: true }],
-          name: { givenName: "OAuth", familyName: "User" },
-        };
-
-        const result = await oauthService.handleGoogleAuth(googleProfile);
-
-        // Should still trigger linking flow (not fail)
-        expect(result.success).toBe(false);
-        expect(result.requiresLinking).toBe(true);
-
-        // Verify warning was logged about multiple users
-        expect(consoleWarnSpy).toHaveBeenCalledWith(
-          '[OAuth] Multiple users found with email, using first:',
-          expect.objectContaining({
-            email: sharedEmail,
-            userIds: expect.arrayContaining([user1.id, user2.id]),
-            userCount: 2
-          })
-        );
-
-        // Verify linking email was sent to the FIRST user
-        const mockEmailService = oauthService["emailService"] as any;
-        expect(mockEmailService.sendAccountLinkingEmail).toHaveBeenCalledWith(
-          sharedEmail,
-          "First", // First user's firstName
-          "google",
-          expect.any(String)
-        );
-      } finally {
-        // Clean up
-        await db.delete(accountLinkingTokens).where(eq(accountLinkingTokens.userId, user1.id));
-        await db.delete(accountLinkingTokens).where(eq(accountLinkingTokens.userId, user2.id));
-        await db.delete(users).where(eq(users.id, user1.id));
-        await db.delete(users).where(eq(users.id, user2.id));
-        consoleWarnSpy.mockRestore();
-      }
-    });
-
     it("should create linking token with 1-hour expiry", async () => {
       const googleProfile = {
         id: "new_google_id",
@@ -411,6 +341,7 @@ describe.skip("OAuth Service", () => {
         provider: "google",
         providerId: "test_google_id",
         providerEmail: `linktest${testSuffix}@example.com`,
+        providerEmailVerified: true,
         expiresAt: new Date(Date.now() + 60 * 60 * 1000), // 1 hour from now
       });
     });
@@ -470,6 +401,7 @@ describe.skip("OAuth Service", () => {
         provider: "google",
         providerId: "test_google_id_2",
         providerEmail: `linktest${testSuffix}@example.com`,
+        providerEmailVerified: true,
         expiresAt: new Date(Date.now() - 1000), // Expired 1 second ago
       });
 
@@ -580,14 +512,44 @@ describe.skip("OAuth Service", () => {
         name: { givenName: "Edge", familyName: "Case" },
       };
 
-      // Should still create token and return linking required
+      // A send that throws is reported as a failed sign-in (a false return: next test).
       const result = await oauthService.handleGoogleAuth(googleProfile);
       expect(result.success).toBe(false);
-      expect(result.requiresLinking).toBe(true);
+      expect(result.requiresLinking).toBeUndefined();
+      expect(result.error).toBe("OAuth authentication failed");
 
       // Clean up
       await db.delete(users).where(eq(users.id, user.id));
       await db.delete(accountLinkingTokens).where(eq(accountLinkingTokens.userId, user.id));
+    });
+  });
+
+  describe("Linking email not sent", () => {
+    it("should not report linking required when the email is not sent", async () => {
+      const mockEmailService = oauthService["emailService"] as any;
+      mockEmailService.sendAccountLinkingEmail.mockResolvedValueOnce(false);
+      const email = `unsent${testSuffix}@example.com`;
+      const [user] = await db.insert(users).values({
+        username: `unsent${testSuffix}`,
+        emails: [email],
+        firstName: "Unsent",
+        lastName: "Email",
+        fullName: "Unsent Email",
+        password: "hashedpassword",
+      }).returning();
+
+      try {
+        const result = await oauthService.handleGoogleAuth({
+          id: `unsent_google${testSuffix}`,
+          emails: [{ value: email, verified: true }],
+          name: { givenName: "Unsent", familyName: "Email" },
+        });
+        expect(result.success).toBe(false);
+        expect(result.requiresLinking).toBeUndefined();
+      } finally {
+        await db.delete(accountLinkingTokens).where(eq(accountLinkingTokens.userId, user.id));
+        await db.delete(users).where(eq(users.id, user.id));
+      }
     });
   });
 

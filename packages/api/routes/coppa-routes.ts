@@ -12,12 +12,14 @@ import { requireAuth, requireSiteAdmin } from "../middleware";
 import { coppaService, restrictPublicLinks } from "../services/coppa-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { storage } from "../storage";
+import { isOrgAdminOfMember } from "../helpers/org-access";
 import { db } from "../db";
 import { consumeParentEmailToken } from "../services/coppa-email-token-store";
 import { generateRegistrationToken } from "../services/registration-token-store";
 import { users } from "@shared/schema/tables/core";
 import { eq, and, inArray } from "drizzle-orm";
 import { isUnder13, wasUnder13At, COPPA_ACTIONS } from "@shared/coppa-utils";
+import { EMAIL_SHAPE_REGEX } from "@shared/email-validation";
 
 // Small delay between consent emails to avoid rate-limit bursts
 const RETROACTIVE_EMAIL_DELAY_MS = 100;
@@ -78,8 +80,7 @@ export function registerCoppaRoutes(app: Express) {
 
       const parentEmail = rawParentEmail.toLowerCase().trim();
 
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 
@@ -266,13 +267,7 @@ export function registerCoppaRoutes(app: Express) {
 
       // Verify actor has authority: site admin OR org_admin sharing an org with the athlete
       if (!actor.isSiteAdmin) {
-        const actorOrgs = await storage.getUserOrganizations(actor.id);
-        const athleteOrgs = await storage.getUserOrganizations(athleteUserId);
-        const authorizedOrg = actorOrgs.some(ao =>
-          ao.role === 'org_admin' &&
-          athleteOrgs.some(eo => eo.organizationId === ao.organizationId)
-        );
-        if (!authorizedOrg) {
+        if (!(await isOrgAdminOfMember(actor.id, athleteUserId))) {
           return res.status(403).json({ message: "Insufficient permissions" });
         }
       }
@@ -301,13 +296,7 @@ export function registerCoppaRoutes(app: Express) {
 
       // Authorization: site admin OR org_admin sharing an org with the athlete
       if (!actor.isSiteAdmin) {
-        const actorOrgs = await storage.getUserOrganizations(actor.id);
-        const athleteOrgs = await storage.getUserOrganizations(athleteUserId);
-        const authorizedOrg = actorOrgs.some(ao =>
-          ao.role === 'org_admin' &&
-          athleteOrgs.some(eo => eo.organizationId === ao.organizationId)
-        );
-        if (!authorizedOrg) {
+        if (!(await isOrgAdminOfMember(actor.id, athleteUserId))) {
           return res.status(403).json({ message: "Insufficient permissions" });
         }
       }
@@ -481,8 +470,7 @@ export function registerCoppaRoutes(app: Express) {
 
       const parentEmail = rawParentEmail.toLowerCase().trim();
 
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 
@@ -500,13 +488,7 @@ export function registerCoppaRoutes(app: Express) {
 
       // Verify actor has access: must be site admin OR org admin of the athlete's org
       if (!actorUser.isSiteAdmin) {
-        const actorOrgs = await storage.getUserOrganizations(actorUser.id);
-        const athleteOrgs = await storage.getUserOrganizations(athleteId);
-        const sharedOrg = actorOrgs.find(ao =>
-          ao.role === 'org_admin' &&
-          athleteOrgs.some(eo => eo.organizationId === ao.organizationId)
-        );
-        if (!sharedOrg) {
+        if (!(await isOrgAdminOfMember(actorUser.id, athleteId))) {
           return res.status(403).json({ message: "You do not have permission to manage this athlete's consent." });
         }
       }
@@ -567,8 +549,7 @@ export function registerCoppaRoutes(app: Express) {
       }
 
       // Basic email format validation
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(parentEmail)) {
+      if (!EMAIL_SHAPE_REGEX.test(parentEmail)) {
         return res.status(400).json({ message: "parentEmail must be a valid email address" });
       }
 

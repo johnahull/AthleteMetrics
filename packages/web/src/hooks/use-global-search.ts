@@ -7,37 +7,9 @@ import { useQuery } from '@tanstack/react-query';
 import { apiRequest, STALE_TIME } from '@/lib/queryClient';
 import { useDebounce } from './useDebounce';
 
-export interface GlobalSearchResult {
-  results: {
-    athletes: AthleteSearchResult[];
-    teams: TeamSearchResult[];
-    measurements: MeasurementSearchResult[];
-  };
-  total: number;
-}
+import type { AthleteSearchResult, GlobalSearchResult, MeasurementSearchResult, TeamSearchResult } from '@shared/global-search-types';
 
-export interface AthleteSearchResult {
-  id: string;
-  name: string;
-  team: string | null;
-  birthYear: number | null;
-  gender: string | null;
-}
-
-export interface TeamSearchResult {
-  id: string;
-  name: string;
-  level: string | null;
-  athleteCount: number;
-}
-
-export interface MeasurementSearchResult {
-  id: string;
-  athleteName: string;
-  metric: string;
-  date: string;
-  value: number;
-}
+export type { AthleteSearchResult, GlobalSearchResult, MeasurementSearchResult, TeamSearchResult };
 
 export interface UseGlobalSearchOptions {
   query: string;

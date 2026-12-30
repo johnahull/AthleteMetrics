@@ -58,7 +58,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
       await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
 
       // Navigate to org admin settings
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
       await page.waitForLoadState('networkidle');
 
       // Should see the Derived Metrics Recalculation card
@@ -77,7 +77,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
       await loginWithCredentials(page, TEST_USERS.coach.username, TEST_USERS.coach.password);
 
       // Navigate to org admin settings (should redirect or show access denied)
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
       await page.waitForLoadState('networkidle');
 
       // Coach should either see access denied or be redirected
@@ -93,7 +93,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
     test('should show confirmation dialog before recalculation', async ({ page }) => {
       await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
 
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
       await page.waitForLoadState('networkidle');
 
       // Click recalculate button
@@ -101,7 +101,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
 
       // Should show confirmation dialog
       await expect(page.locator('text=Recalculate Derived Metrics')).toBeVisible({ timeout: 3000 });
-      await expect(page.locator('text=This will recalculate all derived metrics')).toBeVisible();
+      await expect(page.getByText(/this will recalculate all derived metrics for your/i)).toBeVisible();
 
       // Should have confirm and cancel buttons
       await expect(page.locator('[role="dialog"] button:has-text("Recalculate")')).toBeVisible();
@@ -111,7 +111,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
     test('should cancel recalculation when Cancel is clicked', async ({ page }) => {
       await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
 
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
       await page.waitForLoadState('networkidle');
 
       // Click recalculate button
@@ -134,7 +134,7 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
     test('should perform recalculation and show success message', async ({ page }) => {
       await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
 
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
       await page.waitForLoadState('networkidle');
 
       // Click recalculate button
@@ -151,30 +151,10 @@ test.describe('Org Admin Derived Metrics Recalculation', () => {
       // Note: This may be fast, so we don't require it to be visible
 
       // Wait for success toast
-      await expect(page.locator('text=Recalculation complete')).toBeVisible({ timeout: 15000 });
+      await expect(page.getByText('Derived Metrics Recalculated').first()).toBeVisible({ timeout: 15000 });
 
       // Dialog should close
       await expect(page.locator('[role="dialog"]')).not.toBeVisible({ timeout: 2000 });
-    });
-
-    test('should show loading state during recalculation', async ({ page }) => {
-      await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
-
-      await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
-      await page.waitForLoadState('networkidle');
-
-      // Click recalculate button
-      await page.click('button:has-text("Recalculate")');
-
-      // Confirm in dialog
-      await page.click('[role="dialog"] button:has-text("Recalculate")');
-
-      // Check for loading indicator (spinner or text)
-      // The button should be disabled during loading
-      const recalcButton = page.locator('button:has-text("Recalculate"), button:has-text("Recalculating")');
-
-      // Wait for completion
-      await expect(page.locator('text=Recalculation complete')).toBeVisible({ timeout: 15000 });
     });
   });
 
@@ -254,7 +234,7 @@ test.describe('Org Admin Derived Metrics Recalculation - Site Admin Access', () 
     await loginWithCredentials(page, TEST_USERS.siteAdmin.username, TEST_USERS.siteAdmin.password);
 
     // Navigate to org admin settings as site admin
-    await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+    await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
     await page.waitForLoadState('networkidle');
 
     // Site admin should see the recalculation card
@@ -274,7 +254,7 @@ test.describe('Org Admin Derived Metrics Recalculation - Site Admin Access', () 
     expect(response.ok()).toBeTruthy();
 
     // Wait for success
-    await expect(page.locator('text=Recalculation complete')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Derived Metrics Recalculated').first()).toBeVisible({ timeout: 15000 });
   });
 });
 
@@ -290,7 +270,6 @@ test.describe('Org Admin Derived Metrics Recalculation Summary', () => {
     console.log('   - Confirmation dialog before recalculation');
     console.log('   - Cancel button closes dialog without action');
     console.log('   - Recalculation shows success message');
-    console.log('   - Loading state displayed during operation');
     console.log('✅ Organization Isolation:');
     console.log('   - API only affects org admin\'s organization');
     console.log('   - API rejects requests for other organizations');

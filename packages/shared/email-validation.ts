@@ -43,3 +43,6 @@ export function isValidEmail(email: string | undefined | null): boolean {
 
   return EMAIL_REGEX.test(email);
 }
+
+/** Loose "something@something.tld" shape check. Much weaker than isValidEmail; do not swap one for the other. */
+export const EMAIL_SHAPE_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

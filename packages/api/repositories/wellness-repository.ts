@@ -23,6 +23,7 @@ import {
 } from "@shared/schema";
 import type { WellnessResponseData } from "@shared/wellness-types";
 import { computeDayCompliance, type RequestCompletionRate } from "@shared/wellness-compliance";
+import { isUuid } from "../lib/validation-utils";
 
 // Wellness trend data structure
 export interface WellnessTrend {
@@ -58,16 +59,41 @@ export interface AthleteWellnessSummary {
 }
 
 // UUID validation regex
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Data point limits for wellness trends to prevent memory exhaustion
 const MAX_TOTAL_DATA_POINTS = 1000; // With 365-day max range, provides ~3x safety margin
 const MAX_DATA_POINTS_PER_QUESTION = 365; // Ensures balanced data distribution
 
 function validateUUID(id: string, fieldName: string): void {
-  if (!UUID_REGEX.test(id)) {
+  if (!isUuid(id)) {
     throw new Error(`Invalid UUID format for ${fieldName}: ${id}`);
   }
+}
+
+/** Average of the numeric answers per question */
+function averageScoresByQuestion(responses: Array<{ responses: unknown }>): Record<string, number> {
+  const averageScores: Record<string, number> = {};
+  const questionCounts: Record<string, number> = {};
+
+  responses.forEach(response => {
+    const responseData = response.responses as WellnessResponseData;
+    Object.entries(responseData).forEach(([questionId, data]) => {
+      if (typeof data.value === 'number') {
+        averageScores[questionId] = (averageScores[questionId] || 0) + data.value;
+        questionCounts[questionId] = (questionCounts[questionId] || 0) + 1;
+      }
+    });
+  });
+
+  // Calculate averages with division-by-zero protection
+  Object.keys(averageScores).forEach(questionId => {
+    const count = questionCounts[questionId];
+    if (count > 0) {
+      averageScores[questionId] = averageScores[questionId] / count;
+    }
+  });
+
+  return averageScores;
 }
 
 export class WellnessRepository {
@@ -647,27 +673,7 @@ export class WellnessRepository {
     const uniqueAthletes = new Set(responses.map(r => r.userId)).size;
     const totalResponses = responses.length;
 
-    // Calculate average scores per question
-    const averageScores: Record<string, number> = {};
-    const questionCounts: Record<string, number> = {};
-
-    responses.forEach(response => {
-      const responseData = response.responses as WellnessResponseData;
-      Object.entries(responseData).forEach(([questionId, data]) => {
-        if (typeof data.value === 'number') {
-          averageScores[questionId] = (averageScores[questionId] || 0) + data.value;
-          questionCounts[questionId] = (questionCounts[questionId] || 0) + 1;
-        }
-      });
-    });
-
-    // Calculate averages with division-by-zero protection
-    Object.keys(averageScores).forEach(questionId => {
-      const count = questionCounts[questionId];
-      if (count > 0) {
-        averageScores[questionId] = averageScores[questionId] / count;
-      }
-    });
+    const averageScores = averageScoresByQuestion(responses);
 
     return {
       teamId,
@@ -687,27 +693,7 @@ export class WellnessRepository {
 
     const totalResponses = responses.length;
 
-    // Calculate average scores per question
-    const averageScores: Record<string, number> = {};
-    const questionCounts: Record<string, number> = {};
-
-    responses.forEach(response => {
-      const responseData = response.responses as WellnessResponseData;
-      Object.entries(responseData).forEach(([questionId, data]) => {
-        if (typeof data.value === 'number') {
-          averageScores[questionId] = (averageScores[questionId] || 0) + data.value;
-          questionCounts[questionId] = (questionCounts[questionId] || 0) + 1;
-        }
-      });
-    });
-
-    // Calculate averages with division-by-zero protection
-    Object.keys(averageScores).forEach(questionId => {
-      const count = questionCounts[questionId];
-      if (count > 0) {
-        averageScores[questionId] = averageScores[questionId] / count;
-      }
-    });
+    const averageScores = averageScoresByQuestion(responses);
 
     return {
       userId,

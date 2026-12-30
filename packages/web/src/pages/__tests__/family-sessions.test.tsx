@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route } from "wouter";
 import type { FamilyAthlete, FamilyBooking, FamilyPlace, FamilySession } from "@shared/family-sessions";
 import MySession from "../my-session";
 import MySessions from "../my-sessions";
 import MySessionsSchedule from "../my-sessions-schedule";
+import { renderWithClient } from "@/test-utils/render";
 
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
@@ -38,12 +38,12 @@ const refused = (status: number, message: string) => Object.assign(new Error(mes
 let answers: Record<string, unknown>;
 const show = (path: string) => {
   window.history.replaceState(null, "", path);
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  renderWithClient(
+    <>
       <Route path="/my-sessions"><MySessions /></Route>
       <Route path="/my-sessions/schedule"><MySessionsSchedule /></Route>
       {path !== "/my-sessions/schedule" && <Route path="/my-sessions/:id"><MySession /></Route>}
-    </QueryClientProvider>,
+    </>,
   );
 };
 

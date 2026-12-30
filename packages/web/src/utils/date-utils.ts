@@ -6,6 +6,7 @@
  * formatting functions with proper error handling.
  */
 
+import { format } from 'date-fns';
 import type { DateParseResult, DateRange } from '@/types/chart-types';
 
 // =============================================================================
@@ -474,4 +475,17 @@ export function getAllDayCalendarRange(
   const lastDay = endInstant && endInstant.getTime() >= startInstant.getTime() ? endInstant : startInstant;
   const next = new Date(Date.UTC(lastDay.getUTCFullYear(), lastDay.getUTCMonth(), lastDay.getUTCDate() + 1));
   return { start: toYmd(startInstant), endExclusive: toYmd(next) };
+}
+
+/** A stored calendar date as "Mar 1, 2026"; text that is no date is shown as it is. */
+export function formatCalendarDate(date: string): string {
+  return toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
+}
+
+/** Date line of an event: the full weekday date for one day, otherwise "Mar 1 - Mar 3, 2026". */
+export function formatEventDateRange(startDate: Date, endDate: Date | null | undefined): string {
+  if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
+    return format(startDate, "EEEE, MMMM d, yyyy");
+  }
+  return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
 }

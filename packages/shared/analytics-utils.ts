@@ -5,6 +5,7 @@
 
 import type { StatisticalSummary, ChartDataPoint, MetricType } from './analytics-types';
 import { resolveMetricType } from './analytics-types';
+import { percentile } from './utils/statistics';
 
 /**
  * Validates that input values are valid numbers
@@ -25,25 +26,6 @@ export function percentileRank(value: number, values: number[], lowerIsBetter = 
   if (values.length <= 1) return 50;
   const beaten = values.filter(other => (lowerIsBetter ? other > value : other < value)).length;
   return (beaten / (values.length - 1)) * 100;
-}
-
-/**
- * Safely calculates percentile from sorted array
- */
-function calculatePercentile(sortedValues: number[], percentile: number): number {
-  if (sortedValues.length === 0) return 0;
-  if (sortedValues.length === 1) return sortedValues[0];
-
-  const index = (percentile / 100) * (sortedValues.length - 1);
-  const lower = Math.floor(index);
-  const upper = Math.ceil(index);
-
-  if (lower === upper) {
-    return sortedValues[lower];
-  }
-
-  const weight = index - lower;
-  return sortedValues[lower] * (1 - weight) + sortedValues[upper] * weight;
 }
 
 /**
@@ -100,7 +82,7 @@ export function calculateStatistics(values: number[]): StatisticalSummary {
 
   // Sort for percentile calculations
   const sortedValues = [...validValues].sort((a, b) => a - b);
-  const median = calculatePercentile(sortedValues, 50);
+  const median = percentile(sortedValues, 50);
 
   return {
     count,
@@ -111,19 +93,19 @@ export function calculateStatistics(values: number[]): StatisticalSummary {
     std,
     variance,
     percentiles: {
-      p5: calculatePercentile(sortedValues, 5),
-      p10: calculatePercentile(sortedValues, 10),
-      p20: calculatePercentile(sortedValues, 20),
-      p25: calculatePercentile(sortedValues, 25),
-      p30: calculatePercentile(sortedValues, 30),
-      p40: calculatePercentile(sortedValues, 40),
+      p5: percentile(sortedValues, 5),
+      p10: percentile(sortedValues, 10),
+      p20: percentile(sortedValues, 20),
+      p25: percentile(sortedValues, 25),
+      p30: percentile(sortedValues, 30),
+      p40: percentile(sortedValues, 40),
       p50: median,
-      p60: calculatePercentile(sortedValues, 60),
-      p70: calculatePercentile(sortedValues, 70),
-      p75: calculatePercentile(sortedValues, 75),
-      p80: calculatePercentile(sortedValues, 80),
-      p90: calculatePercentile(sortedValues, 90),
-      p95: calculatePercentile(sortedValues, 95)
+      p60: percentile(sortedValues, 60),
+      p70: percentile(sortedValues, 70),
+      p75: percentile(sortedValues, 75),
+      p80: percentile(sortedValues, 80),
+      p90: percentile(sortedValues, 90),
+      p95: percentile(sortedValues, 95)
     }
   };
 }

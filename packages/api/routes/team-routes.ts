@@ -18,6 +18,7 @@ import { eq } from "drizzle-orm";
 import { hasOrgRole } from "../permissions/index";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
+import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Rate limiting for team endpoints
@@ -37,6 +38,10 @@ const teamMutationLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 });
+
+const DUPLICATE_TEAM_NAME = "A team with this name already exists in this organization";
+// Service messages that are safe to show; anything else (e.g. database errors) is only logged
+const UPDATE_TEAM_ERRORS = ["No valid fields to update", "Team not found", "Access denied - team belongs to different organization"];
 
 const bulkAthleteIdsSchema = z.object({
   athleteIds: z.array(z.string().uuid()).min(1).max(200),
@@ -61,6 +66,36 @@ async function logTeamWriteRefused(req: Request, user: SessionUser, organization
 
 export function registerTeamRoutes(app: Express) {
   const teamService = new TeamService();
+
+  /**
+   * The team, or null after answering 404 (unknown) or 403. Any member of the team's organization may read; a write
+   * passes `minRole`, and a refused write is audited.
+   */
+  async function loadTeam(req: Request, res: Response, user: SessionUser, teamId: string, minRole?: "coach" | "org_admin") {
+    const team = await teamService.getTeam(teamId);
+    if (!team) {
+      res.status(404).json({ message: "Team not found" });
+      return null;
+    }
+
+    // SECURITY: Validate user has access to team's organization via database membership
+    if (!(await hasOrganizationAccess(user, team.organization.id))) {
+      if (minRole) await logTeamWriteRefused(req, user, team.organization.id, 'access');
+      res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
+      return null;
+    }
+
+    // The session role is the role in the caller's FIRST organization; use the role in the team's organization
+    if (minRole && !(await hasOrgRole(user, team.organization.id, minRole))) {
+      await logTeamWriteRefused(req, user, team.organization.id, 'write');
+      res.status(403).json({
+        message: `Access denied - you must be an org admin${minRole === "coach" ? " or coach" : ""} of this team's organization`,
+      });
+      return null;
+    }
+
+    return team;
+  }
 
   /**
    * Get all teams for an organization
@@ -109,17 +144,8 @@ export function registerTeamRoutes(app: Express) {
       }
 
       const teamId = req.params.id;
-      const team = await teamService.getTeam(teamId);
-
-      if (!team) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, team.organization.id);
-      if (!hasAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
+      const team = await loadTeam(req, res, user, teamId);
+      if (!team) return;
 
       res.json(team);
     } catch (error) {
@@ -142,17 +168,8 @@ export function registerTeamRoutes(app: Express) {
       }
 
       const teamId = req.params.id;
-      const team = await teamService.getTeam(teamId);
-
-      if (!team) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasMemberAccess = await hasOrganizationAccess(user, team.organization.id);
-      if (!hasMemberAccess) {
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
+      const team = await loadTeam(req, res, user, teamId);
+      if (!team) return;
 
       // Get team members with IDOR protection at service layer
       const members = await teamService.getTeamMembers(
@@ -213,8 +230,10 @@ export function registerTeamRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
-      const message = error instanceof Error ? error.message : "Failed to create team";
-      res.status(400).json({ message });
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME, errorCode: 'DUPLICATE_TEAM_NAME' });
+      }
+      res.status(400).json({ message: "Failed to create team" });
     }
   });
 
@@ -230,24 +249,8 @@ export function registerTeamRoutes(app: Express) {
 
       const teamId = req.params.id;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasUpdateAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasUpdateAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       // Validate request body using partial schema (for updates)
       const updateSchema = insertTeamSchema.partial();
@@ -265,8 +268,11 @@ export function registerTeamRoutes(app: Express) {
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
-      const message = error instanceof Error ? error.message : "Failed to update team";
-      res.status(400).json({ message });
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME, errorCode: 'DUPLICATE_TEAM_NAME' });
+      }
+      const known = error instanceof Error && UPDATE_TEAM_ERRORS.includes(error.message);
+      res.status(400).json({ message: known ? error.message : "Failed to update team" });
     }
   });
 
@@ -282,24 +288,8 @@ export function registerTeamRoutes(app: Express) {
 
       const teamId = req.params.id;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "org_admin"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "org_admin");
+      if (!existingTeam) return;
 
       // SECURITY FIX: Measurement validation moved to service layer inside transaction
       // This prevents race condition where measurements could be created between
@@ -327,24 +317,8 @@ export function registerTeamRoutes(app: Express) {
       const teamId = req.params.id;
       const { archivedAt, season } = req.body;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       const archiveDate = archivedAt ? new Date(archivedAt) : new Date();
       const archivedTeam = await teamService.archiveTeam(teamId, archiveDate, season);
@@ -370,24 +344,8 @@ export function registerTeamRoutes(app: Express) {
 
       const teamId = req.params.id;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       const unarchivedTeam = await teamService.unarchiveTeam(teamId);
       res.json(unarchivedTeam);
@@ -416,24 +374,8 @@ export function registerTeamRoutes(app: Express) {
         return res.status(400).json({ message: "userId is required" });
       }
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
       // Organization validation now happens INSIDE transaction to prevent race conditions
@@ -464,24 +406,8 @@ export function registerTeamRoutes(app: Express) {
       const teamId = req.params.id;
       const userId = req.params.userId;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
       // Organization validation now happens INSIDE transaction to prevent race conditions
@@ -519,23 +445,8 @@ export function registerTeamRoutes(app: Express) {
       if (!z.string().uuid().safeParse(teamId).success) {
         return res.status(400).json({ message: "Invalid team id" });
       }
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       // Fast path: one 400 instead of a per-id error for every athlete; the service re-checks inside its transaction
       if (action === "add" && existingTeam.isArchived) {
@@ -596,24 +507,8 @@ export function registerTeamRoutes(app: Express) {
       const userId = req.params.userId;
       const { leftAt, season } = req.body;
 
-      // Get existing team for permission check
-      const existingTeam = await teamService.getTeam(teamId);
-      if (!existingTeam) {
-        return res.status(404).json({ message: "Team not found" });
-      }
-
-      // SECURITY: Validate user has access to team's organization via database membership
-      const hasAccess = await hasOrganizationAccess(user, existingTeam.organization.id);
-      if (!hasAccess) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'access');
-        return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.TEAM_ORG_MISMATCH) });
-      }
-
-      // The session role is the role in the caller's FIRST organization; use the role in the team's organization
-      if (!(await hasOrgRole(user, existingTeam.organization.id, "coach"))) {
-        await logTeamWriteRefused(req, user, existingTeam.organization.id, 'write');
-        return res.status(403).json({ message: "Access denied - you must be an org admin or coach of this team's organization" });
-      }
+      const existingTeam = await loadTeam(req, res, user, teamId, "coach");
+      if (!existingTeam) return;
 
       // SECURITY FIX: Pass expectedOrganizationId to service layer for TOCTOU-safe validation
       // Organization validation now happens INSIDE transaction to prevent race conditions

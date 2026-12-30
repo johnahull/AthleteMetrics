@@ -5,6 +5,7 @@
  * TDD Phase 1.4: GREEN - Implementation to make tests pass
  */
 
+import { canManageEvent } from '../permissions/event-helpers';
 import {
   type EventRegistration,
   type InsertEventRegistration,
@@ -242,12 +243,8 @@ export class EventRegistrationService {
 
     // Check authorization - user can cancel their own, admins can cancel any
     if (registration.userId !== cancelledBy) {
-      if (!event.organizationId) {
-        throw new Error('Not authorized to cancel this registration');
-      }
-      const roles = await this.storage.getUserRoles(cancelledBy, event.organizationId);
-      const isAdmin = roles.includes('org_admin') || roles.includes('coach');
-      if (!isAdmin) {
+      // No session flag here: a site admin is not accepted by this check
+      if (!(await canManageEvent({ id: cancelledBy }, event, 'coach', this.storage))) {
         throw new Error('Not authorized to cancel this registration');
       }
     }

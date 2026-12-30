@@ -9,10 +9,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortableTableHead } from "@/components/ui/sortable-head";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { neutralizeCsvFormula } from "@shared/csv-sanitize";
 import { useAuth } from "@/lib/auth";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
@@ -21,14 +23,13 @@ import { useToast } from "@/hooks/use-toast";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
-import { formatMeasurement } from "@shared/duration-format";
 import { Filter, X, ChevronLeft, ChevronRight, Calendar, Building2, AlertCircle, User, Download, CheckSquare, XSquare, ArrowUpDown } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
 
 // Measurement type from API (extended from @shared/schema Measurement with joined user data)
 // Note: This is intentionally duplicated rather than importing from shared types because
@@ -557,12 +558,7 @@ export default function AdminMeasurementsPage() {
       const csvContent = [
         headers.join(','),
         ...rows.map(row => row.map(cell => {
-          // Sanitize formula injection (CSV Injection vulnerability)
-          // Cells starting with =, +, -, @, or tab can execute as formulas in Excel/Google Sheets
-          let sanitized = String(cell);
-          if (/^[=+\-@\t]/.test(sanitized)) {
-            sanitized = "'" + sanitized; // Prefix with single quote to prevent formula execution
-          }
+          const sanitized = neutralizeCsvFormula(String(cell));
 
           // Escape double quotes, newlines, and carriage returns for CSV
           const escaped = sanitized
@@ -608,6 +604,17 @@ export default function AdminMeasurementsPage() {
       setSortDirection('asc');
     }
   };
+
+  const sortableHead = (field: string, label: string) => (
+    <SortableTableHead active={sortField === field} direction={sortDirection} onSort={() => handleSort(field)} className="cursor-pointer" role="button">
+      <div className="flex items-center gap-1">
+        {label}
+        {sortField === field && (
+          <ArrowUpDown className="h-4 w-4" />
+        )}
+      </div>
+    </SortableTableHead>
+  );
 
   const onSubmit = (data: FilterFormData) => {
     // Reset to page 1 when filters change
@@ -1167,108 +1174,13 @@ export default function AdminMeasurementsPage() {
                           aria-label="Select all measurements on current page"
                         />
                       </TableHead>
-                      <TableHead
-                        className="cursor-pointer"
-                        onClick={() => handleSort('date')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleSort('date');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-sort={sortField === 'date' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                      >
-                        <div className="flex items-center gap-1">
-                          Date
-                          {sortField === 'date' && (
-                            <ArrowUpDown className="h-4 w-4" />
-                          )}
-                        </div>
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer"
-                        onClick={() => handleSort('athlete')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleSort('athlete');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-sort={sortField === 'athlete' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                      >
-                        <div className="flex items-center gap-1">
-                          Athlete
-                          {sortField === 'athlete' && (
-                            <ArrowUpDown className="h-4 w-4" />
-                          )}
-                        </div>
-                      </TableHead>
+                      {sortableHead('date', 'Date')}
+                      {sortableHead('athlete', 'Athlete')}
                       <TableHead>Organization</TableHead>
                       <TableHead>Team</TableHead>
-                      <TableHead
-                        className="cursor-pointer"
-                        onClick={() => handleSort('metric')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleSort('metric');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-sort={sortField === 'metric' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                      >
-                        <div className="flex items-center gap-1">
-                          Metric
-                          {sortField === 'metric' && (
-                            <ArrowUpDown className="h-4 w-4" />
-                          )}
-                        </div>
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer"
-                        onClick={() => handleSort('value')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleSort('value');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-sort={sortField === 'value' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                      >
-                        <div className="flex items-center gap-1">
-                          Value
-                          {sortField === 'value' && (
-                            <ArrowUpDown className="h-4 w-4" />
-                          )}
-                        </div>
-                      </TableHead>
-                      <TableHead
-                        className="cursor-pointer"
-                        onClick={() => handleSort('age')}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleSort('age');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-sort={sortField === 'age' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                      >
-                        <div className="flex items-center gap-1">
-                          Age
-                          {sortField === 'age' && (
-                            <ArrowUpDown className="h-4 w-4" />
-                          )}
-                        </div>
-                      </TableHead>
+                      {sortableHead('metric', 'Metric')}
+                      {sortableHead('value', 'Value')}
+                      {sortableHead('age', 'Age')}
                       <TableHead>Submitted By</TableHead>
                       <TableHead>Verified By</TableHead>
                       <TableHead>Status</TableHead>
@@ -1328,9 +1240,7 @@ export default function AdminMeasurementsPage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="font-medium">
-                          {metricFormats[measurement.metric]
-                            ? formatMeasurement(Number(measurement.value), metricFormats[measurement.metric])
-                            : formatValueWithUnit(measurement.value, measurement.units)}
+                          {formatRecordedValue(measurement.value, measurement.units, metricFormats[measurement.metric])}
                         </TableCell>
                         <TableCell>{measurement.age}</TableCell>
                         <TableCell>

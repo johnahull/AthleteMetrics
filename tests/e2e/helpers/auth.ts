@@ -6,7 +6,6 @@
 
 import { Page, expect } from '@playwright/test';
 import { getUserByRole } from '../fixtures/test-users';
-import { clickWithFallback, clickWithMultipleFallbacks } from './selectors';
 
 const TESTING_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
 
@@ -155,41 +154,7 @@ export async function loginAsDefaultUser(page: Page): Promise<void> {
  * @returns Promise<void>
  */
 export async function logout(page: Page): Promise<void> {
-  try {
-    // Try multiple logout strategies in order
-    await clickWithMultipleFallbacks(
-      page,
-      [
-        '[data-testid="logout-button"]',
-        'button:has-text("Logout")',
-        '[data-testid="user-menu"]' // User menu dropdown, then click logout
-      ],
-      'Logout button',
-      { timeout: 2000 }
-    );
-
-    // If user menu was clicked, also click the logout option
-    const isOnLoginPage = page.url().includes('/login');
-    if (!isOnLoginPage) {
-      try {
-        await page.click('text=Logout', { timeout: 2000 });
-      } catch (error) {
-        console.debug('Logout: text=Logout not found, assuming already logged out or using different flow',
-          error instanceof Error ? error.message : error
-        );
-      }
-    }
-  } catch (error) {
-    console.warn('Logout: all button selectors failed, using API endpoint:',
-      error instanceof Error ? error.message : error
-    );
-    // If no logout button found, navigate to logout endpoint directly
-    await page.goto(`${TESTING_URL}/api/auth/logout`);
-  }
-
-  await page.waitForLoadState('networkidle');
-
-  // Verify we're on login page
+  await page.getByTestId('logout-button').last().click();
   await expect(page).toHaveURL(/\/login/);
 }
 

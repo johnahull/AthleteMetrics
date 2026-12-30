@@ -12,22 +12,15 @@
 
 import { useState } from "react";
 import { useLocation } from "wouter";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Trophy, AlertCircle, RefreshCw, Award, TrendingUp } from "lucide-react";
+import { Trophy, Award, TrendingUp } from "lucide-react";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { formatValueWithUnit } from "@/lib/metrics";
 import { formatMeasurement } from "@shared/duration-format";
 import type { TimeframePreset } from "@shared/dashboard-timeframe";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
+import { RankingCard, RankingEmpty, RankingError, RankingMetricSelect } from "./RankingCard";
 
 interface LeaderboardWidgetProps {
   organizationId: string;
@@ -104,250 +97,162 @@ export function LeaderboardWidget({
   // Loading state
   if (isLoading) {
     return (
-      <Card data-testid="leaderboard-loading">
-        <CardHeader className="pb-3">
-          <h3 className="text-lg font-semibold text-gray-900">Leaderboard</h3>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3">
-            {/* Metric selector skeleton */}
-            <div className="flex items-center justify-between mb-4">
-              <div className="h-10 bg-gray-200 rounded w-48 animate-pulse"></div>
-              <div className="h-8 bg-gray-200 rounded w-32 animate-pulse"></div>
-            </div>
-
-            {/* Rankings skeleton */}
-            {[...Array(5)].map((_, i) => (
-              <div key={i} className="flex items-center gap-x-3 animate-pulse">
-                <div className="w-8 h-8 bg-gray-200 rounded-full"></div>
-                <div className="flex-1">
-                  <div className="h-4 bg-gray-200 rounded w-32 mb-2"></div>
-                  <div className="h-3 bg-gray-200 rounded w-24"></div>
-                </div>
-                <div className="h-4 bg-gray-200 rounded w-16"></div>
-              </div>
-            ))}
+      <RankingCard title="Leaderboard" testId="leaderboard-loading">
+        <div className="space-y-3">
+          {/* Metric selector skeleton */}
+          <div className="flex items-center justify-between mb-4">
+            <div className="h-10 bg-gray-200 rounded w-48 animate-pulse"></div>
+            <div className="h-8 bg-gray-200 rounded w-32 animate-pulse"></div>
           </div>
-        </CardContent>
-      </Card>
+
+          {/* Rankings skeleton */}
+          {[...Array(5)].map((_, i) => (
+            <div key={i} className="flex items-center gap-x-3 animate-pulse">
+              <div className="w-8 h-8 bg-gray-200 rounded-full"></div>
+              <div className="flex-1">
+                <div className="h-4 bg-gray-200 rounded w-32 mb-2"></div>
+                <div className="h-3 bg-gray-200 rounded w-24"></div>
+              </div>
+              <div className="h-4 bg-gray-200 rounded w-16"></div>
+            </div>
+          ))}
+        </div>
+      </RankingCard>
     );
   }
 
   // Error state
   if (error) {
     return (
-      <Card data-testid="leaderboard-error">
-        <CardHeader className="pb-3">
-          <h3 className="text-lg font-semibold text-gray-900">Leaderboard</h3>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center justify-center flex-col py-8 text-center">
-            <AlertCircle className="h-12 w-12 text-red-500 mb-3" />
-            <p className="text-sm text-gray-600 mb-4">
-              Failed to load leaderboard
-            </p>
-            <Button variant="outline" size="sm" onClick={() => refetch()}>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              Retry
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <RankingCard title="Leaderboard" testId="leaderboard-error">
+        <RankingError message="Failed to load leaderboard" onRetry={() => refetch()} />
+      </RankingCard>
     );
   }
+
+  const toolbar = (
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <RankingMetricSelect metrics={metrics} value={effectiveMetric} onChange={setSelectedMetric} />
+
+      <div className="flex gap-1">
+        <Button
+          variant={limit === 5 ? "default" : "outline"}
+          size="sm"
+          className={limit === 5 ? "bg-blue-600" : ""}
+          onClick={() => setLimit(5)}
+        >
+          Top 5
+        </Button>
+        <Button
+          variant={limit === 10 ? "default" : "outline"}
+          size="sm"
+          className={limit === 10 ? "bg-blue-600" : ""}
+          onClick={() => setLimit(10)}
+        >
+          Top 10
+        </Button>
+        <Button
+          variant={limit === 100 ? "default" : "outline"}
+          size="sm"
+          className={limit === 100 ? "bg-blue-600" : ""}
+          onClick={() => setLimit(100)}
+        >
+          All
+        </Button>
+      </div>
+    </div>
+  );
 
   // Empty state
   if (rankings.length === 0) {
     return (
-      <Card data-testid="leaderboard-empty">
-        <CardHeader className="pb-3">
-          <h3 className="text-lg font-semibold text-gray-900">Leaderboard</h3>
-          {scopeLabel && (
-            <p className="text-sm text-gray-500">{scopeLabel}</p>
-          )}
-        </CardHeader>
-        <CardContent>
-          {/* Metric selector and limit toggle */}
-          <div className="flex items-center justify-between mb-4">
-            <Select value={effectiveMetric} onValueChange={setSelectedMetric}>
-              <SelectTrigger className="w-48">
-                <SelectValue placeholder="Select metric" />
-              </SelectTrigger>
-              <SelectContent>
-                {metrics.map((metric) => (
-                  <SelectItem key={metric.code} value={metric.code}>
-                    {metric.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      <RankingCard title="Leaderboard" scopeLabel={scopeLabel} testId="leaderboard-empty">
+        {toolbar}
 
-            <div className="flex gap-1">
-              <Button
-                variant={limit === 5 ? "default" : "outline"}
-                size="sm"
-                className={limit === 5 ? "bg-blue-600" : ""}
-                onClick={() => setLimit(5)}
-              >
-                Top 5
-              </Button>
-              <Button
-                variant={limit === 10 ? "default" : "outline"}
-                size="sm"
-                className={limit === 10 ? "bg-blue-600" : ""}
-                onClick={() => setLimit(10)}
-              >
-                Top 10
-              </Button>
-              <Button
-                variant={limit === 100 ? "default" : "outline"}
-                size="sm"
-                className={limit === 100 ? "bg-blue-600" : ""}
-                onClick={() => setLimit(100)}
-              >
-                All
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center flex-col py-8 text-center">
-            <Trophy className="h-12 w-12 text-gray-400 mb-3" />
-            <p className="text-sm font-medium text-gray-900 mb-1">
-              No rankings available
-            </p>
-            <p className="text-xs text-gray-500">
-              Record measurements to see rankings
-            </p>
-          </div>
-        </CardContent>
-      </Card>
+        <RankingEmpty
+          icon={<Trophy className="h-12 w-12 text-gray-400 mb-3" />}
+          title="No rankings available"
+          hint="Record measurements to see rankings"
+        />
+      </RankingCard>
     );
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <h3 className="text-lg font-semibold text-gray-900">Leaderboard</h3>
-        {scopeLabel && (
-          <p className="text-sm text-gray-500">{scopeLabel}</p>
-        )}
-      </CardHeader>
-      <CardContent>
-        {/* Metric selector and limit toggle */}
-        <div className="flex items-center justify-between mb-4">
-          <Select value={effectiveMetric} onValueChange={setSelectedMetric}>
-            <SelectTrigger className="w-48">
-              <SelectValue placeholder="Select metric" />
-            </SelectTrigger>
-            <SelectContent>
-              {metrics.map((metric) => (
-                <SelectItem key={metric.code} value={metric.code}>
-                  {metric.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <RankingCard title="Leaderboard" scopeLabel={scopeLabel}>
+      {toolbar}
 
-          <div className="flex gap-1">
-            <Button
-              variant={limit === 5 ? "default" : "outline"}
-              size="sm"
-              className={limit === 5 ? "bg-blue-600" : ""}
-              onClick={() => setLimit(5)}
+      {/* Rankings list */}
+      <div className="space-y-2">
+        {rankings.map((entry) => (
+          <button
+            key={entry.athleteId}
+            type="button"
+            className="w-full flex items-center gap-x-3 p-3 rounded-lg hover:bg-gray-50 transition-colors cursor-pointer text-left"
+            onClick={() => handleAthleteClick(entry.athleteId)}
+            aria-label={`View profile for ${entry.athleteName}, ranked ${entry.rank}${entry.isPersonalBest ? ', personal best' : ''}`}
+          >
+            {/* Rank badge */}
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-semibold text-sm ${getRankBadgeClass(
+                entry.rank
+              )}`}
             >
-              Top 5
-            </Button>
-            <Button
-              variant={limit === 10 ? "default" : "outline"}
-              size="sm"
-              className={limit === 10 ? "bg-blue-600" : ""}
-              onClick={() => setLimit(10)}
-            >
-              Top 10
-            </Button>
-            <Button
-              variant={limit === 100 ? "default" : "outline"}
-              size="sm"
-              className={limit === 100 ? "bg-blue-600" : ""}
-              onClick={() => setLimit(100)}
-            >
-              All
-            </Button>
-          </div>
-        </div>
-
-        {/* Rankings list */}
-        <div className="space-y-2">
-          {rankings.map((entry) => (
-            <button
-              key={entry.athleteId}
-              type="button"
-              className="w-full flex items-center gap-x-3 p-3 rounded-lg hover:bg-gray-50 transition-colors cursor-pointer text-left"
-              onClick={() => handleAthleteClick(entry.athleteId)}
-              aria-label={`View profile for ${entry.athleteName}, ranked ${entry.rank}${entry.isPersonalBest ? ', personal best' : ''}`}
-            >
-              {/* Rank badge */}
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center font-semibold text-sm ${getRankBadgeClass(
-                  entry.rank
-                )}`}
-              >
-                {entry.rank}
-              </div>
-
-              {/* Athlete info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium text-gray-900 truncate">
-                    {entry.athleteName}
-                  </p>
-                  {entry.isPersonalBest && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
-                      <Award className="h-3 w-3 mr-1" />
-                      PB
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-gray-500">
-                  {entry.teamName && <span>{entry.teamName}</span>}
-                  <span>•</span>
-                  <span className="font-medium">
-                    {shownMetric?.displayFormat === "duration"
-                      ? formatMeasurement(entry.value, shownMetric)
-                      : formatValueWithUnit(entry.value, rankedUnit)}
-                  </span>
-                </div>
-
-                {/* Percentile bar */}
-                <div className="mt-1 flex items-center gap-2">
-                  <div className="flex-1 bg-gray-200 rounded-full h-1.5">
-                    <div
-                      className="bg-blue-600 h-1.5 rounded-full transition-all"
-                      style={{ width: `${entry.percentile}%` }}
-                    />
-                  </div>
-                  <span className="text-xs text-gray-500 w-12 text-right">
-                    {entry.percentile.toFixed(1)}%
-                  </span>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {/* Footer with total athletes */}
-        {leaderboardData && leaderboardData.totalAthletes > 0 && (
-          <div className="mt-4 pt-4 border-t border-gray-200">
-            <div className="flex items-center justify-center text-sm text-gray-500">
-              <TrendingUp className="h-4 w-4 mr-2" />
-              <span>
-                {leaderboardData.totalAthletes} total athletes tracked
-              </span>
+              {entry.rank}
             </div>
+
+            {/* Athlete info */}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-medium text-gray-900 truncate">
+                  {entry.athleteName}
+                </p>
+                {entry.isPersonalBest && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+                    <Award className="h-3 w-3 mr-1" />
+                    PB
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-xs text-gray-500">
+                {entry.teamName && <span>{entry.teamName}</span>}
+                <span>•</span>
+                <span className="font-medium">
+                  {shownMetric?.displayFormat === "duration"
+                    ? formatMeasurement(entry.value, shownMetric)
+                    : formatValueWithUnit(entry.value, rankedUnit)}
+                </span>
+              </div>
+
+              {/* Percentile bar */}
+              <div className="mt-1 flex items-center gap-2">
+                <div className="flex-1 bg-gray-200 rounded-full h-1.5">
+                  <div
+                    className="bg-blue-600 h-1.5 rounded-full transition-all"
+                    style={{ width: `${entry.percentile}%` }}
+                  />
+                </div>
+                <span className="text-xs text-gray-500 w-12 text-right">
+                  {entry.percentile.toFixed(1)}%
+                </span>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Footer with total athletes */}
+      {leaderboardData && leaderboardData.totalAthletes > 0 && (
+        <div className="mt-4 pt-4 border-t border-gray-200">
+          <div className="flex items-center justify-center text-sm text-gray-500">
+            <TrendingUp className="h-4 w-4 mr-2" />
+            <span>
+              {leaderboardData.totalAthletes} total athletes tracked
+            </span>
           </div>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+    </RankingCard>
   );
 }

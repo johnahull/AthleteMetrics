@@ -11,18 +11,19 @@
 import type { Express, Request, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { storage } from "../storage";
-import { db } from "../db";
 import {
   validateDateString,
   validateQuestionIds,
   validateDateRange,
   limitArraySize,
+  isUuid,
 } from "../lib/validation-utils";
 import {
   validateTemplate,
   hasValidStatusConfig,
   getStatusConfig,
 } from "../lib/wellness-type-guards";
+import { scoreTeam } from "../lib/wellness-team-score";
 import {
   requireAuth,
   requireOrganizationAccess,
@@ -49,9 +50,7 @@ import crypto from "crypto";
 import { emailService } from "../services/email-service";
 import { WellnessAccessService } from "../auth/wellness-access";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
-import { getPushNotificationService } from "../services/push-notification-service";
-import type { NotificationPayload } from "../services/push-notification-service";
-import { sendWellnessRequestNotifications } from "../services/wellness-notification-service";
+import { pushWellnessRequest, sendWellnessRequestNotifications } from "../services/wellness-notification-service";
 import {
   isTemplateUsableBy,
   getOrganizationMemberIds,
@@ -59,7 +58,6 @@ import {
   getRequestTargetAthleteIds,
 } from "../lib/wellness-org-scope";
 import { getOrgRole } from "../permissions/measurement-helpers";
-import { appUrl } from "../utils/url-utils";
 
 // Helper function to check if rate limiting should be bypassed
 const shouldBypassRateLimit = (): boolean => {
@@ -89,11 +87,17 @@ async function refuseIfWellnessDisabled(res: Response, organizationId: string): 
   return !enabled;
 }
 
+// The athlete's current memberships in the organization's own teams
+// (a removed athlete keeps a user_teams row with isActive=false and leftAt set)
+async function currentMemberships(athleteId: string, organizationId: string | null) {
+  return (await storage.getUserTeams(athleteId))
+    .filter(m => m.isActive && !m.leftAt && m.team.organizationId === organizationId);
+}
+
 // The team a response is stamped with: an active membership in the response's organization, preferring a team
 // the request targets
 async function pickResponseTeam(athleteId: string, organizationId: string | null, targetTeamIds?: string[] | null) {
-  const memberships = (await storage.getUserTeams(athleteId))
-    .filter(m => m.isActive && !m.leftAt && m.team.organizationId === organizationId);
+  const memberships = await currentMemberships(athleteId, organizationId);
   return (memberships.find(m => targetTeamIds?.includes(m.teamId)) ?? memberships[0])?.team ?? null;
 }
 
@@ -127,12 +131,8 @@ async function verifyAthleteIsTargeted(
 
   // Check team-based targeting
   if (request.targetTeamIds && request.targetTeamIds.length > 0) {
-    const athleteTeams = await storage.getUserTeams(athleteId);
-    // Only current members: a removed athlete keeps a user_teams row with isActive=false and leftAt set
-    const athleteTeamIds = athleteTeams
-      .filter(ut => ut.isActive && !ut.leftAt && ut.team.organizationId === request.organizationId)
-      .map(ut => ut.team.id);
-    return request.targetTeamIds.some(teamId => athleteTeamIds.includes(teamId));
+    const memberships = await currentMemberships(athleteId, request.organizationId);
+    return memberships.some(m => request.targetTeamIds!.includes(m.teamId));
   }
 
   return false;
@@ -827,7 +827,7 @@ export function registerWellnessRoutes(app: Express) {
     requireWellnessEnabled,
     async (req: Request, res: Response) => {
       try {
-        const { organizationId, id } = req.params;
+        const { id } = req.params;
 
         const request = await storage.getWellnessRequest(id);
         // A request of another organization looks the same as a missing one
@@ -846,94 +846,20 @@ export function registerWellnessRoutes(app: Express) {
           });
         }
 
-        const pushResults = {
-          sent: 0,
-          failed: 0,
-          noSubscription: 0,
-          skipped: 0,
-          errors: [] as Array<{ athleteName: string; reason: string }>,
-        };
-
+        let pushResults;
         try {
-          const pushService = getPushNotificationService(db);
-          const template = await storage.getWellnessTemplate(request.templateId);
-          const coach = await storage.getUser(req.user!.id);
-
-          // For magic_link, regenerate magic links
-          let magicLinks: Map<string, string> | null = null;
-          if (request.distributionMethod === 'magic_link') {
-            magicLinks = await WellnessAccessService.generateMagicLinksForRequest(request.id);
-          }
-
-          // Get athlete IDs
-          // Direct targets and members of targeted teams, limited to the organization (as the magic links are)
-          const athleteIds = magicLinks
-            ? Array.from(magicLinks.keys())
-            : await getRequestTargetAthleteIds(request);
-
-          const athletes = await storage.getUsersByIds(athleteIds);
-          const athleteMap = new Map(athletes.map(a => [a.id, a]));
-
-          const athleteAccountUrl = `${appUrl()}/wellness/my-requests`;
-
-          // Send push notification to each targeted athlete
-          for (const athleteId of athleteIds) {
-            const athlete = athleteMap.get(athleteId);
-            if (athlete) {
-              try {
-                const notificationUrl = magicLinks?.get(athleteId) || athleteAccountUrl;
-
-                const notification: NotificationPayload = {
-                  title: '⏰ Reminder: Wellness Check',
-                  body: `${coach!.fullName} is waiting for your wellness questionnaire`,
-                  url: notificationUrl,
-                  type: 'wellness_survey',
-                  tag: `wellness-reminder-${request.id}`,
-                  data: {
-                    requestId: request.id,
-                    templateName: template!.name,
-                    coachName: coach!.fullName,
-                    isReminder: true,
-                  },
-                  actions: [
-                    { action: 'open', title: 'Complete Now' },
-                  ],
-                  requireInteraction: true,
-                };
-
-                const result = await pushService.sendToUser(
-                  athleteId,
-                  notification,
-                  organizationId
-                );
-
-                if (result.noSubscription) {
-                  pushResults.noSubscription++;
-                } else if (result.skipped) {
-                  pushResults.skipped++;
-                  pushResults.errors.push({
-                    athleteName: athlete.fullName,
-                    reason: result.reason || 'skipped',
-                  });
-                } else if (result.successful > 0) {
-                  pushResults.sent++;
-                } else if (result.failed > 0) {
-                  pushResults.failed++;
-                  pushResults.errors.push({
-                    athleteName: athlete.fullName,
-                    reason: 'delivery_failed',
-                  });
-                }
-              } catch (pushError) {
-                console.error(`Failed to send push to ${athlete.fullName}:`, pushError);
-                pushResults.failed++;
-                pushResults.errors.push({
-                  athleteName: athlete.fullName,
-                  reason: (pushError as Error).message,
-                });
-              }
-            }
-          }
+          pushResults = await pushWellnessRequest(request, req.user!.id, ({ url, coachName, templateName }) => ({
+            title: '⏰ Reminder: Wellness Check',
+            body: `${coachName} is waiting for your wellness questionnaire`,
+            url,
+            type: 'wellness_survey',
+            tag: `wellness-reminder-${request.id}`,
+            data: { requestId: request.id, templateName, coachName, isReminder: true },
+            actions: [
+              { action: 'open', title: 'Complete Now' },
+            ],
+            requireInteraction: true,
+          }));
         } catch (pushError) {
           console.error("Failed to resend push notifications:", pushError);
           return res.status(500).json({
@@ -1560,11 +1486,10 @@ export function registerWellnessRoutes(app: Express) {
         });
 
         // UUID validation regex (RFC 4122)
-        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
         // Filter by athleteIds if provided
         if (athleteIds && typeof athleteIds === 'string') {
-          const athleteIdArray = athleteIds.split(',').map(id => id.trim()).filter(id => uuidRegex.test(id));
+          const athleteIdArray = athleteIds.split(',').map(id => id.trim()).filter(id => isUuid(id));
           if (athleteIdArray.length > 0) {
             responses = responses.filter(r => athleteIdArray.includes(r.userId));
           }
@@ -1572,7 +1497,7 @@ export function registerWellnessRoutes(app: Express) {
 
         // Filter by teamIds if provided
         if (teamIds && typeof teamIds === 'string') {
-          const teamIdArray = teamIds.split(',').map(id => id.trim()).filter(id => uuidRegex.test(id));
+          const teamIdArray = teamIds.split(',').map(id => id.trim()).filter(id => isUuid(id));
           if (teamIdArray.length > 0) {
             responses = responses.filter(r => r.teamId && teamIdArray.includes(r.teamId));
           }
@@ -1923,68 +1848,6 @@ export function registerWellnessRoutes(app: Express) {
           const yellowCount = athleteStatuses.filter(a => a.status === 'yellow').length;
           const greenCount = athleteStatuses.filter(a => a.status === 'green').length;
 
-          // Calculate team status based on average of athlete scores
-          let teamStatus: 'red' | 'yellow' | 'green' = 'green';
-          let teamAverageScore: number | null = null;
-          let scaleMax = 10; // Default scale max
-
-          const athleteScores = athleteStatuses
-            .map(a => a.score)
-            .filter((s): s is number => s !== null);
-
-          if (athleteScores.length > 0) {
-            teamAverageScore = athleteScores.reduce((sum, score) => sum + score, 0) / athleteScores.length;
-
-            // Get first template's status config to determine team status
-            const firstTemplate = templateMap.values().next().value;
-            const validatedFirstTemplate = firstTemplate ? validateTemplate(firstTemplate) : null;
-            if (validatedFirstTemplate && hasValidStatusConfig(validatedFirstTemplate)) {
-              const config = getStatusConfig(validatedFirstTemplate);
-
-              if (config) {
-                // Extract scaleMax from template's scale questions
-                const scaleQuestions = validatedFirstTemplate.config.questions.filter(q => q.type === 'scale');
-                if (scaleQuestions.length > 0) {
-                  const firstScale = scaleQuestions[0];
-                  if ('scaleMax' in firstScale) {
-                    const calculationMethod = config.calculationMethod || 'average';
-                    if (calculationMethod === 'sum') {
-                      // For sum method, max is scaleMax * number of questions
-                      scaleMax = firstScale.scaleMax * scaleQuestions.length;
-                    } else {
-                      // For average method, use single question's scaleMax
-                      scaleMax = firstScale.scaleMax;
-                    }
-                  }
-                }
-              }
-
-              if (config) {
-                const scaleOrientation = config.scaleOrientation;
-
-                if (scaleOrientation === 'higher_is_better') {
-                  // Higher scores are better
-                  if (teamAverageScore <= config.redThreshold) {
-                    teamStatus = 'red';
-                  } else if (teamAverageScore <= config.yellowThreshold) {
-                    teamStatus = 'yellow';
-                  } else {
-                    teamStatus = 'green';
-                  }
-                } else {
-                  // Lower scores are better
-                  if (teamAverageScore >= config.redThreshold) {
-                    teamStatus = 'red';
-                  } else if (teamAverageScore >= config.yellowThreshold) {
-                    teamStatus = 'yellow';
-                  } else {
-                    teamStatus = 'green';
-                  }
-                }
-              }
-            }
-          }
-
           // Calculate completion rate
           const completionRate = athleteIds.length > 0
             ? Math.round((athleteStatuses.length / athleteIds.length) * 100)
@@ -1993,41 +1856,27 @@ export function registerWellnessRoutes(app: Express) {
           // Get common injuries
           const commonInjuries = getCommonInjuries(athleteStatuses);
 
-          // Calculate trend (compare to previous day) - using batched data
+          // Team status, average and trend (compared to previous day) - using batched data
           const teamPreviousResponses = previousDateResponses.filter(r => athleteIds.includes(r.userId));
 
-          const currentScores = athleteStatuses
-            .map(a => a.score)
-            .filter((s): s is number => s !== null);
+          const currentEntries = athleteStatuses.flatMap(({ id, score }) => {
+            const response = teamResponses.find(r => r.userId === id)!;
+            return score === null ? [] : [{ score, template: validateTemplate(templateMap.get(response.templateId))! }];
+          });
 
-          const previousScores = teamPreviousResponses.map(r => {
+          const previousEntries = teamPreviousResponses.flatMap(r => {
             const template = templateMap.get(r.templateId);
-            if (!template) return null;
+            if (!template) return [];
 
             // Validate template using type guard (replaces unsafe any cast)
             const validatedTemplate = validateTemplate(template);
-            if (!validatedTemplate) {
-              return null;
-            }
+            if (!validatedTemplate) return [];
 
-            const typedResponse = r as WellnessResponse;
-            const status = calculateAthleteStatus(typedResponse, validatedTemplate);
-            return status.score;
-          }).filter((s): s is number => s !== null);
+            const { score } = calculateAthleteStatus(r as WellnessResponse, validatedTemplate);
+            return score === null ? [] : [{ score, template: validatedTemplate }];
+          });
 
-          let trend = calculateTrend(currentScores, previousScores);
-
-          // 'up' means improving, so a rising score on a lower_is_better scale is 'down'
-          const trendTemplate = templateMap.get(teamResponses[0]?.templateId);
-          const validatedTrendTemplate = trendTemplate ? validateTemplate(trendTemplate) : null;
-          if (
-            validatedTrendTemplate &&
-            hasValidStatusConfig(validatedTrendTemplate) &&
-            getStatusConfig(validatedTrendTemplate)?.scaleOrientation === 'lower_is_better'
-          ) {
-            if (trend === 'up') trend = 'down';
-            else if (trend === 'down') trend = 'up';
-          }
+          const { teamStatus, teamAverageScore, scaleMax, trend } = scoreTeam(currentEntries, previousEntries);
 
           // Calculate template aggregates (per-template wellness averages)
           // Group current responses by templateId

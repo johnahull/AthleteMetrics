@@ -6,6 +6,7 @@
 import React, { useMemo, useRef, useEffect, useCallback, useState } from 'react';
 import { Chart as ChartJS } from 'chart.js';
 import type { ChartDataPoint, ChartConfiguration, StatisticalSummary, GroupDefinition } from '@shared/analytics-types';
+import { percentile } from '@shared/utils/statistics';
 import { devLog } from '@/utils/dev-logger';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { formatMeasurement } from '@shared/duration-format';
@@ -13,6 +14,7 @@ import { getDateKey } from '@/utils/date-utils';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { Button } from '@/components/ui/button';
 import { ChevronUpIcon, ChevronDownIcon } from 'lucide-react';
+import { getGroupColor } from '@/utils/chart-colors';
 
 // Chart.js components are registered globally in lib/chart-setup.ts
 
@@ -40,23 +42,6 @@ const VIOLIN_CHART_CONFIG = {
   HOVER_THRESHOLD: 8, // Pixel distance for hover detection
   RESIZE_DEBOUNCE: 150, // Milliseconds to debounce resize events
 } as const;
-
-// Helper functions defined outside component to avoid re-creation
-function percentile(arr: number[], p: number): number {
-  const index = (p / 100) * (arr.length - 1);
-  const lower = Math.floor(index);
-  const upper = Math.ceil(index);
-
-  if (upper >= arr.length) return arr[arr.length - 1];
-  if (lower === upper) return arr[lower];
-
-  return arr[lower] * (upper - index) + arr[upper] * (index - lower);
-}
-
-function getGroupColor(index: number): string {
-  const colors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
-  return colors[index % colors.length];
-}
 
 interface ViolinChartProps {
   data: ChartDataPoint[];
@@ -338,7 +323,7 @@ export function ViolinChart({
             athletes,
             stats: { min, q1, median, q3, max, mean, count, std },
             density,
-            color: getGroupColor(index)
+            color: group.color || getGroupColor(index)
           };
         }).filter((group): group is NonNullable<typeof group> => group !== null);
 

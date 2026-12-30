@@ -3,6 +3,7 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { csvCell } from "@shared/csv-sanitize";
 import { measurementAge } from '../lib/measurement-age';
 import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY10_NEUTRAL_METRIC } from "@shared/fly-run-in";
 import type { Express, Request, Response } from "express";
@@ -29,10 +30,11 @@ import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { and, eq, inArray } from "drizzle-orm";
 import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, type SiteMetric, type User } from "@shared/schema";
-import { DerivedMetricCalculator } from "../services/derived-metric-calculator";
-import { assertCanEnterMetric, MovementQualityPermissionError } from "../services/measurement-service";
+import { assertCanEnterMetric, MeasurementService, MovementQualityPermissionError } from "../services/measurement-service";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { db } from "../db";
+import { isUuid } from "../lib/validation-utils";
+import { placeContactData } from "@shared/contact-data";
 
 /**
  * Remove an athlete that a CSV row auto-created (create_athletes) when the same row then failed, so a failed
@@ -194,56 +196,6 @@ const getDefaultUnit = (metric: string, metricsMap?: Map<string, SiteMetric>): s
   return 's'; // Default to seconds if metric not found
 };
 
-// Phone number validation function
-const isValidPhoneNumber = (value: string): boolean => {
-  // Remove all non-digit characters for validation
-  const cleaned = value.replace(/\D/g, '');
-  // Support various formats:
-  // - US/Canada: 10 digits or 1 + 10 digits
-  // - International: 7-15 digits, optionally starting with +
-  // - Extensions are not supported in this simplified version
-  return /^(\+?1?\d{10}|\+?\d{7,15})$/.test(cleaned) && cleaned.length >= 7 && cleaned.length <= 15;
-};
-
-// Smart data placement function - detects emails and phone numbers regardless of column
-const smartPlaceContactData = (row: any): { emails: string[], phoneNumbers: string[], warnings: string[] } => {
-  const emails: string[] = [];
-  const phoneNumbers: string[] = [];
-  const warnings: string[] = [];
-
-  // Check all possible contact fields for smart detection
-  const contactFields = ['emails', 'phoneNumbers', 'email', 'phone', 'contact', 'contactInfo'];
-
-  contactFields.forEach(field => {
-    if (row[field] && row[field].trim()) {
-      const values = row[field].split(/[,;]/).map((v: string) => v.trim()).filter(Boolean);
-
-      values.forEach((value: string) => {
-        if (isValidEmail(value)) {
-          if (!emails.includes(value)) {
-            emails.push(value);
-            if (field === 'phoneNumbers' || field === 'phone') {
-              warnings.push(`Found email "${value}" in phone number field, moved to emails`);
-            }
-          }
-        } else if (isValidPhoneNumber(value)) {
-          if (!phoneNumbers.includes(value)) {
-            phoneNumbers.push(value);
-            if (field === 'emails' || field === 'email') {
-              warnings.push(`Found phone number "${value}" in email field, moved to phone numbers`);
-            }
-          }
-        } else if (value.length > 0) {
-          // If it's not empty but doesn't match either format, warn about it
-          warnings.push(`Unrecognized contact format: "${value}" in ${field} field`);
-        }
-      });
-    }
-  });
-
-  return { emails, phoneNumbers, warnings };
-};
-
 // Rate limiting for upload endpoints
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -300,6 +252,8 @@ const imageUpload = multer({
     }
   }
 });
+
+const measurementService = new MeasurementService();
 
 const OCR_505_NEUTRAL_METRIC = 'AGILITY_505_UNRESOLVED';
 
@@ -421,7 +375,6 @@ export function registerImportExportRoutes(app: Express) {
             .filter((m): m is string => typeof m === 'string' && m !== '')
         ),
       ]);
-      const photoSubmitter = (await storage.getActiveUserById(currentUser.id)) ?? null;
 
       // Convert extracted data to the same format as CSV import
       const processedData: any[] = [];
@@ -541,29 +494,17 @@ export function registerImportExportRoutes(app: Express) {
           };
 
           // Create the measurement
-          const measurement = await storage.createMeasurement(measurementData, currentUser.id, undefined, {
-            submitterRole: photoRole,
+          const measurement = await measurementService.createMeasurement(measurementData, currentUser.id, photoRole, undefined, {
+            imported: true,
             authorizedOrganizationId: photoOrganizationId,
             metricConfig: photoMetricConfigs.get(extracted.metric as string),
-            submitter: photoSubmitter,
+            suppressSideEffects: true,
           });
 
           // The athlete auto-created for this row now has its measurement: keep it and report it
           if (rowAutoCreated) {
             createdAthletes.push(rowAutoCreated);
             rowAutoCreated = null;
-          }
-
-          // DERIVED METRICS: Trigger automatic calculation of derived metrics
-          try {
-            const calculator = new DerivedMetricCalculator(db);
-            await calculator.processNewMeasurement(measurement, {
-              event: 'bulk_import',
-              userId: currentUser.id,
-              sourceMeasurementId: measurement.id,
-            });
-          } catch (derivedError) {
-            console.warn(`[OCR IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
           }
 
           // PROFILE SYNC: Update user profile weight/height when physical metrics are imported
@@ -916,7 +857,7 @@ export function registerImportExportRoutes(app: Express) {
             }
 
             // Smart contact data detection and placement
-            const contactData = smartPlaceContactData(row);
+            const contactData = placeContactData(row, isValidEmail);
             const emailArray = contactData.emails;
             const phoneArray = contactData.phoneNumbers;
 
@@ -1267,12 +1208,11 @@ export function registerImportExportRoutes(app: Express) {
         }
 
         // Looked up once per import instead of once per row (issue #527): the site_metrics rows of every distinct
-        // metric in the file (one query), the submitting user, and the caller's primary organization (the
+        // metric in the file (one query), and the caller's primary organization (the
         // fallback for a row whose team name matches none of their teams).
         const importMetricConfigs = await storage.getMetricWriteConfigs([
           ...new Set(csvData.map((r: any) => r?.metric).filter((m: unknown): m is string => typeof m === 'string' && m !== '')),
         ]);
-        const importSubmitter = (await storage.getActiveUserById(measurementImportUser.id)) ?? null;
         let primaryOrganizationLookup: Promise<string | undefined> | undefined;
         const primaryOrganizationId = () =>
           (primaryOrganizationLookup ??= storage
@@ -1491,18 +1431,18 @@ export function registerImportExportRoutes(app: Express) {
               age: age && !isNaN(parseInt(age)) ? parseInt(age) : undefined,
               metric,
               value: csvValue,
-              units: units || getDefaultUnit(metric, validationContext.metrics),
               flyInDistance: parseFlyInInput(metric, flyInDistance),
               notes: notes || undefined,
               teamId: teamId || undefined, // Pass teamId from CSV teamName lookup
               isVerified: "false"
             };
 
-            const measurement = await storage.createMeasurement(measurementData, req.session.user!.id, undefined, {
-              submitterRole: rowRole,
+            const measurement = await measurementService.createMeasurement(measurementData, req.session.user!.id, rowRole, undefined, {
+              imported: true,
               authorizedOrganizationId: organizationId,
+              units: units || getDefaultUnit(metric, validationContext.metrics),
               metricConfig: importMetricConfigs.get(metric),
-              submitter: importSubmitter,
+              suppressSideEffects: true,
             });
 
             // The athlete auto-created for this row now has its measurement: keep it and report it
@@ -1510,20 +1450,6 @@ export function registerImportExportRoutes(app: Express) {
               createdAthletes.push({ id: rowAutoCreated.id, name: rowAutoCreated.name });
               warnings.push(`Row ${rowNum}: Created new athlete ${rowAutoCreated.name}`);
               rowAutoCreated = null;
-            }
-
-            // DERIVED METRICS: Trigger automatic calculation of derived metrics
-            // This ensures metrics like BLOCK_REACH (=BLOCK_JUMP + STANDING_REACH) get calculated on import
-            try {
-              const calculator = new DerivedMetricCalculator(db);
-              await calculator.processNewMeasurement(measurement, {
-                event: 'bulk_import',
-                userId: req.session.user!.id,
-                sourceMeasurementId: measurement.id,
-              });
-            } catch (derivedError) {
-              // Log but don't fail the import if derived metric calculation fails
-              console.warn(`[CSV IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
             }
 
             // PROFILE SYNC: Update user profile weight/height when physical metrics are imported
@@ -1662,15 +1588,8 @@ export function registerImportExportRoutes(app: Express) {
           athlete.school || '',
           teamName
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1799,15 +1718,8 @@ export function registerImportExportRoutes(app: Express) {
             ? formatMeasurement(Number(measurement.value), durationFormat)
             : measurement.value || ''
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1877,12 +1789,8 @@ export function registerImportExportRoutes(app: Express) {
           team.notes || '',
           team.createdAt
         ].map(field => {
-          // Escape commas and quotes for CSV
           const value = String(field || '');
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1922,8 +1830,7 @@ export function registerImportExportRoutes(app: Express) {
       }
 
       // Validate UUID format for all teamIds
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !uuidRegex.test(id));
+      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !isUuid(id));
       if (invalidTeamIds.length > 0) {
         return res.status(400).json({ message: "Invalid team ID format" });
       }

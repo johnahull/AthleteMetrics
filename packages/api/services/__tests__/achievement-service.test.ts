@@ -377,9 +377,7 @@ describe('AchievementService', () => {
   });
 
   describe('checkImprovementBadges', () => {
-    it.skip('should award RISING_STAR for 10% improvement over 3 months', async () => {
-      // TODO: This test has flaky date calculation issues - the mock doesn't properly
-      // simulate the storage layer's date filtering behavior
+    it('should award RISING_STAR for 10% improvement over 3 months', async () => {
       const now = new Date();
       const oldDate = subMonths(now, 4); // 4 months ago (safely > 3 months)
       const newDate = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000); // 1 day ago
@@ -394,7 +392,7 @@ describe('AchievementService', () => {
           units: 's',
           date: oldDate.toISOString(),
           age: 16,
-          isVerified: false,
+          isVerified: true,
           createdAt: new Date(),
         },
         {
@@ -402,11 +400,11 @@ describe('AchievementService', () => {
           userId: mockUserId,
           organizationId: mockOrgId,
           metric: 'FLY10_TIME',
-          value: '1.08', // 10% improvement (1.2 → 1.08 = 0.12 / 1.2 = 10%)
+          value: '1.08', // 10% improvement (1.2 to 1.08)
           units: 's',
           date: newDate.toISOString(),
           age: 16,
-          isVerified: false,
+          isVerified: true,
           createdAt: new Date(),
         },
       ];
@@ -501,6 +499,16 @@ describe('AchievementService', () => {
       vi.mocked(storage.getMeasurements).mockResolvedValue([m('MILE_RUN', 350, old), m('MILE_RUN', 400, recent)]);
       expect((await service.checkImprovementBadges(mockUserId, mockOrgId, 'MILE_RUN')).map(a => a.code)).not.toContain('RISING_STAR');
     });
+  });
+
+  describe('RISING_STAR at exactly 10%', () => {
+    it.each([['FLY10_TIME', 1.2, 1.08], ['VERTICAL_JUMP', 0.7, 0.77]])(
+      'awards it for %s from %s to %s despite float error', async (metric, from, to) => {
+        const at = (value: number, date: Date) => ({ metric, value: String(value), date: date.toISOString() }) as any;
+        const result = await service.checkImprovementBadges(mockUserId, mockOrgId, metric,
+          [at(from, subMonths(new Date(), 4)), at(to, new Date())]);
+        expect(result.map(a => a.code)).toContain('RISING_STAR');
+      });
   });
 
   describe('history is scoped to the measurement row organization', () => {
