@@ -26,6 +26,7 @@ import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { coppaDeletionService } from "../services/coppa-deletion-service";
 import { coppaService } from "../services/coppa-service";
 import { storage } from "../storage";
+import { isOrgAdminOfMember } from "../helpers/org-access";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { verifyLiveSession } from '../auth/live-session';
 
@@ -151,13 +152,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
             // Authorized as the athlete's parent
           } else if (actor.role === 'org_admin') {
             // org_admin: must share an org with the athlete
-            const actorOrgs = await storage.getUserOrganizations(actor.id);
-            const athleteOrgs = await storage.getUserOrganizations(athleteUserId);
-            const authorized = actorOrgs.some(ao =>
-              ao.role === 'org_admin' &&
-              athleteOrgs.some(eo => eo.organizationId === ao.organizationId)
-            );
-            if (!authorized) {
+            if (!(await isOrgAdminOfMember(actor.id, athleteUserId))) {
               return res.status(403).json({ message: "Insufficient permissions" });
             }
           } else {

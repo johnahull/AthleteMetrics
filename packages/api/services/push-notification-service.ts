@@ -666,7 +666,16 @@ export class PushNotificationService {
       .from(userTeams)
       .where(and(eq(userTeams.teamId, teamId), eq(userTeams.isActive, true)));
 
-    if (teamMembers.length === 0) {
+    return this.sendToMembers(teamMembers, notification, orgId);
+  }
+
+  /** Send to each member and add up the results */
+  private async sendToMembers(
+    members: Array<{ userId: string }>,
+    notification: NotificationPayload,
+    orgId?: string
+  ): Promise<TeamSendResult> {
+    if (members.length === 0) {
       return {
         totalMembers: 0,
         successful: 0,
@@ -682,7 +691,7 @@ export class PushNotificationService {
 
     // Send to all members with concurrency control
     const results = await Promise.all(
-      teamMembers.map(member =>
+      members.map(member =>
         limit(() => this.sendToUser(member.userId, notification, orgId))
       )
     );
@@ -705,7 +714,7 @@ export class PushNotificationService {
     }
 
     return {
-      totalMembers: teamMembers.length,
+      totalMembers: members.length,
       successful,
       failed,
       noSubscription,
@@ -741,51 +750,7 @@ export class PushNotificationService {
 
     const orgMembers = await query;
 
-    if (orgMembers.length === 0) {
-      return {
-        totalMembers: 0,
-        successful: 0,
-        failed: 0,
-        noSubscription: 0,
-        skipped: 0,
-      };
-    }
-
-    // Limit concurrent push sends to avoid overwhelming the system
-    // Max 50 concurrent requests to push services (FCM, Apple, etc.)
-    const limit = pLimit(50);
-
-    // Send to all members with concurrency control
-    const results = await Promise.all(
-      orgMembers.map(member =>
-        limit(() => this.sendToUser(member.userId, notification, orgId))
-      )
-    );
-
-    // Aggregate results
-    let successful = 0;
-    let failed = 0;
-    let noSubscription = 0;
-    let skipped = 0;
-
-    for (const result of results) {
-      if (result.noSubscription) {
-        noSubscription++;
-      } else if (result.skipped) {
-        skipped++;
-      } else {
-        successful += result.successful;
-        failed += result.failed;
-      }
-    }
-
-    return {
-      totalMembers: orgMembers.length,
-      successful,
-      failed,
-      noSubscription,
-      skipped,
-    };
+    return this.sendToMembers(orgMembers, notification, orgId);
   }
 }
 
