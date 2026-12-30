@@ -113,22 +113,8 @@ export const Sport = {
 
 export const AVAILABLE_SPORTS = Object.values(Sport);
 
-// User role constants
-export const UserRole = {
-  ATHLETE: "athlete",
-  COACH: "coach",
-  ADMIN: "admin",
-} as const;
-
 // Invitation constants
 export const INVITATION_PENDING_PASSWORD = 'INVITATION_PENDING';
-
-// Organization role constants
-export const OrganizationRole = {
-  ADMIN: "admin",
-  COACH: "coach",
-  ATHLETE: "athlete",
-} as const;
 
 // Organization type constants
 export const OrganizationType = {

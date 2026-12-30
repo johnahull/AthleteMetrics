@@ -98,7 +98,7 @@ describe.skip("UserService", () => {
       getUsers: vi.fn(),
       createUser: vi.fn(),
       updateUser: vi.fn(),
-      updateUserPassword: vi.fn(),
+      changeUserPassword: vi.fn(),
       deleteUser: vi.fn(),
       getUserOrganizations: vi.fn(),
       getUsersByOrganization: vi.fn(),
@@ -370,9 +370,10 @@ describe.skip("UserService", () => {
 
       expect(bcrypt.compare).toHaveBeenCalledWith(currentPassword, mockHashedPassword);
       expect(bcrypt.hash).toHaveBeenCalledWith(newPassword, BCRYPT_SALT_ROUNDS);
-      expect(mockStorage.updateUserPassword).toHaveBeenCalledWith(
+      expect(mockStorage.changeUserPassword).toHaveBeenCalledWith(
         mockUserId,
-        "$2b$10$newhashedpassword"
+        "$2b$10$newhashedpassword",
+        { exceptSid: undefined }
       );
     });
 
@@ -384,7 +385,7 @@ describe.skip("UserService", () => {
         userService.changePassword(mockUserId, "WrongPassword!", "NewPass456!")
       ).rejects.toThrow("Current password is incorrect");
 
-      expect(mockStorage.updateUserPassword).not.toHaveBeenCalled();
+      expect(mockStorage.changeUserPassword).not.toHaveBeenCalled();
     });
 
     it("should throw error if user not found", async () => {
@@ -406,9 +407,10 @@ describe.skip("UserService", () => {
       expect(bcrypt.compare).not.toHaveBeenCalled();
       // Should hash new password
       expect(bcrypt.hash).toHaveBeenCalledWith("NewPass456!", BCRYPT_SALT_ROUNDS);
-      expect(mockStorage.updateUserPassword).toHaveBeenCalledWith(
+      expect(mockStorage.changeUserPassword).toHaveBeenCalledWith(
         mockUserId,
-        "$2b$10$newhashedpassword"
+        "$2b$10$newhashedpassword",
+        { exceptSid: undefined }
       );
     });
 
@@ -423,7 +425,7 @@ describe.skip("UserService", () => {
       expect(bcrypt.compare).not.toHaveBeenCalled();
       // Should hash new password
       expect(bcrypt.hash).toHaveBeenCalled();
-      expect(mockStorage.updateUserPassword).toHaveBeenCalled();
+      expect(mockStorage.changeUserPassword).toHaveBeenCalled();
     });
   });
 

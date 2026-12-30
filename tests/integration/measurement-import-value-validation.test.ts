@@ -1,7 +1,6 @@
 /**
- * AM-FEAT-015: the CSV / OCR import paths write through
- * storage.createMeasurement, which must apply the same metric-aware value
- * validation as MeasurementService (0-3 for MQ scores, positive elsewhere).
+ * AM-FEAT-015: rows of the CSV / OCR imports get the same metric-aware value
+ * validation as any other MeasurementService write (0-3 for MQ scores, positive elsewhere).
  * Re-applies migration 0146 in beforeAll.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
@@ -13,12 +12,13 @@ import { fileURLToPath } from 'url';
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { measurements, users } from '@shared/schema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-describe('storage.createMeasurement value validation (import paths)', () => {
+describe('imported measurement value validation', () => {
+  const service = new MeasurementService();
   let athleteId: string;
   let coachId: string;
 
@@ -53,8 +53,10 @@ describe('storage.createMeasurement value validation (import paths)', () => {
     await db.delete(users).where(inArray(users.id, [athleteId, coachId]));
   });
 
-  const create = (metric: string, value: number) =>
-    storage.createMeasurement({ userId: athleteId, metric, value, date: '2026-03-10' } as any, coachId);
+  const create = (metric: string, value: number, units?: string) =>
+    service.createMeasurement({ userId: athleteId, metric, value, date: '2026-03-10' } as any, coachId, 'coach', undefined, {
+      imported: true, suppressSideEffects: true, units,
+    });
 
   it('accepts a 0 MQ score', async () => {
     const m = await create('MQ_JUMP', 0);
@@ -75,11 +77,14 @@ describe('storage.createMeasurement value validation (import paths)', () => {
     await expect(create('FLY10_TIME', NaN)).rejects.toThrow(/finite number/);
   });
 
-  // The storage path validated nothing before AM-FEAT-015: the range/zero rule is
-  // scoped to MQ metrics so standard metrics behave exactly as on develop.
-  it('stores 0 and negative values for a standard metric as before (no range rule outside MQ)', async () => {
-    expect(Number((await create('FLY10_TIME', 0)).value)).toBe(0);
-    expect(Number((await create('RSI_ASYM', -5)).value)).toBe(-5);
+  it.each([
+    ['FLY10_TIME', 0],
+    ['RSI_ASYM', -5],
+    ['NO_SUCH_METRIC', 0],
+  ])('rejects non-positive %s (%s)', async (metric, value) => {
+    await expect(create(metric, value)).rejects.toThrow(/positive/i);
+    const rows = await db.select().from(measurements).where(eq(measurements.userId, athleteId));
+    expect(rows).toHaveLength(0);
   });
 
   it('rejects a manual MQ total (MQI_TOTAL / MQ_TRANSITION_TOTAL) and writes nothing', async () => {
@@ -97,15 +102,9 @@ describe('storage.createMeasurement value validation (import paths)', () => {
   // The CSV import fills a missing unit with getDefaultUnit(metric) = 's';
   // an MQ score keeps 'score', while a standard metric honors the caller's unit.
   it("keeps 'score' for an MQ score even when the caller supplies another unit", async () => {
-    const mq = await storage.createMeasurement(
-      { userId: athleteId, metric: 'MQ_JUMP', value: 2, units: 's', date: '2026-03-10' },
-      coachId,
-    );
+    const mq = await create('MQ_JUMP', 2, 's');
     expect(mq.units).toBe('score');
-    const std = await storage.createMeasurement(
-      { userId: athleteId, metric: 'FLY10_TIME', value: 1.5, units: 'ms', date: '2026-03-10' },
-      coachId,
-    );
+    const std = await create('FLY10_TIME', 1.5, 'ms');
     expect(std.units).toBe('ms');
   });
 

@@ -101,6 +101,9 @@ E2E_*.md
 # Superpowers brainstorm mockups
 .superpowers/
 
+# tesseract.js language data: downloaded into the working directory on first OCR run
+/*.traineddata
+
 # Git worktrees (local dev isolation, not repo content)
 .worktrees/
 
@@ -109,3 +112,7 @@ E2E_*.md
 
 # Vitest artifacts
 .vitest/
+
+# Local output
+cookies.txt
+audit-results.json

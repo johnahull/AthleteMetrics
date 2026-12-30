@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Eye, EyeOff, Lock, CheckCircle, AlertCircle, Shield } from "lucide-react";
 import { PasswordStrengthMeter } from "./password-strength-meter";
+import { passwordSchema } from "@shared/password-validation";
 
 const RATE_LIMITED_MESSAGE = 'Too many attempts. Please wait a few minutes and try again.';
 
@@ -64,7 +65,8 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
 
   const validatePasswords = (): string => {
     if (!password) return 'Password is required';
-    if (password.length < 12) return 'Password must be at least 12 characters long';
+    const rules = passwordSchema.safeParse(password);
+    if (!rules.success) return rules.error.issues[0].message;
     if (password !== confirmPassword) return 'Passwords do not match';
     return '';
   };

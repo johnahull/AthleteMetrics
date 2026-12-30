@@ -225,7 +225,7 @@ describe('Measurement Team Snapshot Feature', () => {
       // Verify NO auto-assignment
       expect(measurement.teamId).toBeNull();
       expect(measurement.teamNameSnapshot).toBeNull();
-      expect(measurement.organizationId).toBeNull();
+      expect(measurement.organizationId).toBe(testOrgId); // Both teams are of this organization
       expect(measurement.season).toBeNull(); // Fixed: should be null not undefined
       expect(measurement.teamContextAuto).toBe(false);
     });

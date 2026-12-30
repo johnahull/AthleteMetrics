@@ -4,7 +4,6 @@
  * Used in:
  * - MetricFormDialog: availableOrgTypes (which org types can use this metric)
  * - BenchmarkForm: applicableOrgTypes (which org types this benchmark applies to)
- * - CustomBenchmarkForm: applicableOrgTypes
  *
  * Semantics:
  * - NULL/undefined/empty array = Available/applicable to ALL organization types (default)

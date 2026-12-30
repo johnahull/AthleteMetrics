@@ -56,6 +56,7 @@ vi.mock('../../packages/api/services/email-service', () => ({
 }));
 
 import { registerRoutes } from '../../packages/api/routes';
+import { emailService } from '../../packages/api/services/email-service';
 
 // ============================================================================
 // Helpers
@@ -790,5 +791,27 @@ describe('GET /api/coppa/status/:athleteUserId — user with no consent records 
     expect(res.body.isMinor).toBe(true);
     // No consent record → activeConsent must be null (not undefined, not an object)
     expect(res.body.activeConsent).toBeNull();
+  });
+});
+
+describe('verification link without APP_URL', () => {
+  it('uses the default address, never "undefined/"', async () => {
+    const email = `${TEST_PREFIX}nourl_${uniqueId()}@example.com`;
+    const [user] = await db.insert(users).values({
+      username: email.split('@')[0], firstName: 'No', lastName: 'Url', fullName: 'No Url',
+      emails: [email], password: 'x', isEmailVerified: false,
+    }).returning();
+    createdUserIds.push(user.id);
+    vi.stubEnv('APP_URL', undefined);
+    vi.stubEnv('BASE_URL', undefined);
+    try {
+      const res = await request(app).post('/api/auth/resend-verification').send({ email });
+      expect(res.status).toBe(200);
+      expect(vi.mocked(emailService.sendEmailVerification)).toHaveBeenCalledWith(email, expect.objectContaining({
+        verificationLink: expect.stringMatching(/^https:\/\/athletemetrics\.app\/verify-email\?token=/),
+      }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

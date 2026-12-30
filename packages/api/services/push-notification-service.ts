@@ -270,7 +270,7 @@ export class PushNotificationService {
       // drizzle-orm >=0.44 wraps driver errors in DrizzleQueryError; walk the
       // full cause chain via getPgError() to find the raw PG error.
       const pgError = getPgError(error);
-      if (pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint === 'push_subscriptions_endpoint_unique') {
+      if (pgError?.code === PG_UNIQUE_VIOLATION && ['push_subscriptions_endpoint_unique', 'push_subscriptions_endpoint_key'].includes(pgError.constraint_name) /* drizzle | migration 0086 */) {
         // Endpoint already exists - must belong to different user
         throw new Error('This device is already registered to a different user');
       }
@@ -664,7 +664,7 @@ export class PushNotificationService {
     const teamMembers = await this.db
       .select({ userId: userTeams.userId })
       .from(userTeams)
-      .where(eq(userTeams.teamId, teamId));
+      .where(and(eq(userTeams.teamId, teamId), eq(userTeams.isActive, true)));
 
     if (teamMembers.length === 0) {
       return {

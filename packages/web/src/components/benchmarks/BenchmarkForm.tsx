@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useForm, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -32,20 +32,24 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import {
+  useCreateCustomBenchmark,
   useCreateSiteBenchmark,
+  useUpdateCustomBenchmark,
   useUpdateSiteBenchmark,
 } from "@/lib/benchmarks-api";
 import {
   insertSiteBenchmarkSchema,
-  updateSiteBenchmarkSchema,
+  type CustomBenchmark,
   type InsertSiteBenchmark,
   type SiteBenchmark,
   type SiteSport,
   type SitePosition,
 } from "@shared/schema";
-import { z } from "zod";
+import type { z } from "zod";
 import { OrganizationTypeMultiSelect } from "@/components/organization-type-multi-select";
 import { useSports, usePositions } from "@/lib/sports-api";
+import { useContextualLabels } from "@/hooks/useContextualLabels";
+import type { BenchmarkScope } from "./benchmark-scope";
 
 // Tier color options
 const TIER_COLORS = [
@@ -58,34 +62,47 @@ const TIER_COLORS = [
   { value: "slate", label: "Slate", className: "bg-slate-500" },
 ];
 
-interface BenchmarkFormProps {
+type BenchmarkFormProps = BenchmarkScope & {
   open: boolean;
   onClose: () => void;
-  benchmark: SiteBenchmark | null;
-}
+  benchmark: SiteBenchmark | CustomBenchmark | null;
+};
 
-export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) {
+export function BenchmarkForm({ scope, organizationId = "", open, onClose, benchmark }: BenchmarkFormProps) {
+  const isSite = scope === "site";
+  const labels = useContextualLabels();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
   const isEditing = !!benchmark;
 
-  // Fetch available metrics (site admin context)
+  // Fetch available metrics: the site's, or those for the organization's type
   const { data: metrics = [] } = useQuery({
-    queryKey: ["/api/site-metrics"],
+    queryKey: isSite ? ["/api/site-metrics"] : ["/api/metrics", organizationId],
     queryFn: async () => {
-      const response = await fetch("/api/site-metrics?includeInactive=false");
+      const response = isSite
+        ? await fetch("/api/site-metrics?includeInactive=false")
+        : await fetch("/api/metrics?includeInactive=false", {
+            headers: { "x-organization-id": organizationId },
+          });
       if (!response.ok) throw new Error("Failed to fetch metrics");
       return response.json();
     },
-    enabled: open,
+    enabled: open && (isSite || !!organizationId),
   });
 
-  const createMutation = useCreateSiteBenchmark();
-  const updateMutation = useUpdateSiteBenchmark();
+  const createSiteBenchmark = useCreateSiteBenchmark();
+  const updateSiteBenchmark = useUpdateSiteBenchmark();
+  const createCustomBenchmark = useCreateCustomBenchmark();
+  const updateCustomBenchmark = useUpdateCustomBenchmark();
+  const isPending =
+    createSiteBenchmark.isPending ||
+    updateSiteBenchmark.isPending ||
+    createCustomBenchmark.isPending ||
+    updateCustomBenchmark.isPending;
 
   // State for tier mode toggle
   const [isTierMode, setIsTierMode] = useState(false);
 
+  // Both scopes share this schema: the custom one adds only organizationId, which is passed separately
   const form = useForm<z.input<typeof insertSiteBenchmarkSchema>, unknown, InsertSiteBenchmark>({
     resolver: zodResolver(insertSiteBenchmarkSchema),
     defaultValues: {
@@ -136,15 +153,16 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
     }
   }, [selectedSport, form]);
 
-  // Clear tier fields when tier mode is disabled or when switching away from range
+  // Clear tier fields when switching away from range (the tier switch clears them itself)
   useEffect(() => {
-    if (!isTierMode || comparisonOperator !== 'range') {
+    // getValues, not the watched value: that lags form.reset by a render and would drop a saved tier
+    if (form.getValues("comparisonOperator") !== 'range') {
       form.setValue("tierGroupId", undefined);
       form.setValue("tierOrder", undefined);
       form.setValue("tierName", undefined);
       form.setValue("tierColor", undefined);
     }
-  }, [isTierMode, comparisonOperator, form]);
+  }, [comparisonOperator, form]);
 
   // Fetch existing tier groups for the selected metric
   const { data: tierGroups = [] } = useQuery({
@@ -162,8 +180,9 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
 
   useEffect(() => {
     if (benchmark) {
-      // Set tier mode if benchmark has tier fields
-      setIsTierMode(!!benchmark.tierGroupId);
+      // Tier fields can be edited in the site scope only; a custom benchmark keeps its own
+      const tier = isSite ? benchmark : null;
+      setIsTierMode(!!tier?.tierGroupId);
 
       form.reset({
         metricCode: benchmark.metricCode,
@@ -173,17 +192,17 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
         comparisonOperator: benchmark.comparisonOperator as 'lte' | 'gte' | 'eq' | 'range',
         minValue: benchmark.minValue ? parseFloat(benchmark.minValue) : undefined,
         maxValue: benchmark.maxValue ? parseFloat(benchmark.maxValue) : undefined,
-        tierGroupId: benchmark.tierGroupId || undefined,
-        tierOrder: benchmark.tierOrder || undefined,
-        tierName: benchmark.tierName || undefined,
-        tierColor: benchmark.tierColor || undefined,
-        gender: benchmark.gender as 'Male' | 'Female' | 'Not Specified' | undefined,
+        tierGroupId: tier?.tierGroupId || undefined,
+        tierOrder: tier?.tierOrder || undefined,
+        tierName: tier?.tierName || undefined,
+        tierColor: tier?.tierColor || undefined,
+        gender: (benchmark.gender as 'Male' | 'Female' | 'Not Specified' | null) ?? undefined,
         ageMin: benchmark.ageMin || undefined,
         ageMax: benchmark.ageMax || undefined,
         sport: benchmark.sport || null,
         position: benchmark.position || null,
         level: benchmark.level || undefined,
-        applicableOrgTypes: benchmark.applicableOrgTypes || undefined,
+        applicableOrgTypes: ("applicableOrgTypes" in benchmark && benchmark.applicableOrgTypes) || undefined,
         isActive: benchmark.isActive,
         displayOrder: benchmark.displayOrder || undefined,
         color: benchmark.color || undefined,
@@ -220,31 +239,40 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
       // Reset ref when creating new benchmark
       previousSportRef.current = null;
     }
-  }, [benchmark, form]);
+  }, [benchmark, form, isSite]);
 
-  const onSubmit = async (data: InsertSiteBenchmark) => {
+  const onSubmit = async (values: InsertSiteBenchmark) => {
+    // A field hidden by an operator switch keeps its value: send only the mode in use
+    const data = values.comparisonOperator === 'range'
+      ? { ...values, benchmarkValue: undefined }
+      : { ...values, minValue: undefined, maxValue: undefined };
     try {
       if (isEditing) {
-        await updateMutation.mutateAsync({
-          id: benchmark.id,
-          data: data as Partial<z.infer<typeof updateSiteBenchmarkSchema>>,
-        });
+        if (isSite) {
+          await updateSiteBenchmark.mutateAsync({ id: benchmark.id, data });
+        } else {
+          await updateCustomBenchmark.mutateAsync({ organizationId, benchmarkId: benchmark.id, data });
+        }
         toast({
-          title: "Benchmark Updated",
-          description: "Benchmark has been updated successfully.",
+          title: isSite ? "Benchmark Updated" : "Custom Benchmark Updated",
+          description: `${isSite ? "Benchmark" : "Custom benchmark"} has been updated successfully.`,
         });
       } else {
-        await createMutation.mutateAsync(data);
+        if (isSite) {
+          await createSiteBenchmark.mutateAsync(data);
+        } else {
+          await createCustomBenchmark.mutateAsync({ organizationId, data });
+        }
         toast({
-          title: "Benchmark Created",
-          description: "New benchmark has been created successfully.",
+          title: isSite ? "Benchmark Created" : "Custom Benchmark Created",
+          description: `New ${isSite ? "" : "custom "}benchmark has been created successfully.`,
         });
       }
       onClose();
     } catch (error) {
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "Failed to save benchmark.",
+        description: error instanceof Error ? error.message : `Failed to save ${isSite ? "" : "custom "}benchmark.`,
         variant: "destructive",
       });
     }
@@ -267,11 +295,17 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{isEditing ? "Edit Benchmark" : "Create New Benchmark"}</DialogTitle>
+          <DialogTitle>
+            {isSite
+              ? isEditing ? "Edit Benchmark" : "Create New Benchmark"
+              : isEditing ? "Edit Custom Benchmark" : "Create Custom Benchmark"}
+          </DialogTitle>
           <DialogDescription>
             {isEditing
-              ? "Update the benchmark details below."
-              : "Create a new benchmark that can be enabled by organizations."}
+              ? `Update the ${isSite ? "" : "custom "}benchmark details below.`
+              : isSite
+                ? "Create a new benchmark that can be enabled by organizations."
+                : "Create a custom benchmark specific to your organization."}
           </DialogDescription>
         </DialogHeader>
 
@@ -328,7 +362,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                     <FormItem>
                       <FormLabel>Benchmark Name *</FormLabel>
                       <FormControl>
-                        <Input {...field} placeholder="Elite Performance Benchmark" />
+                        <Input {...field} placeholder={isSite ? "Elite Performance Benchmark" : `Custom ${labels.team} Benchmark`} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -346,7 +380,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                         <Textarea
                           {...field}
                           value={field.value || ""}
-                          placeholder="Describe what this benchmark represents..."
+                          placeholder={`Describe what this ${isSite ? "" : "custom "}benchmark represents...`}
                           rows={3}
                         />
                       </FormControl>
@@ -364,7 +398,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                       <FormLabel>Benchmark Type</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value}>
                         <FormControl>
-                          <SelectTrigger data-testid="comparison-operator-select">
+                          <SelectTrigger data-testid={isSite ? "comparison-operator-select" : undefined}>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -457,8 +491,8 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                   </div>
                 )}
 
-                {/* Tier Group Section (only for range benchmarks) */}
-                {comparisonOperator === 'range' && (
+                {/* Tier Group Section (only for site range benchmarks) */}
+                {isSite && comparisonOperator === 'range' && (
                   <div className="border-t pt-4 mt-4">
                     <div className="flex items-center justify-between mb-4">
                       <div>
@@ -619,8 +653,9 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                 <div className="border-t pt-4 mt-4">
                   <h3 className="text-sm font-semibold mb-3">Athlete Filters (Optional)</h3>
                   <p className="text-sm text-muted-foreground mb-4">
-                    Leave blank to apply to all athletes. Specify filters to target specific athlete
-                    groups.
+                    {isSite
+                      ? "Leave blank to apply to all athletes. Specify filters to target specific athlete groups."
+                      : "Target specific athlete groups within your organization."}
                   </p>
 
                   {/* Gender */}
@@ -645,7 +680,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                             <SelectItem value="all">All Genders</SelectItem>
                             <SelectItem value="Male">Male</SelectItem>
                             <SelectItem value="Female">Female</SelectItem>
-                            <SelectItem value="Other">Other</SelectItem>
+                            <SelectItem value="Not Specified">Not Specified</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -784,7 +819,7 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                           <Input
                             {...field}
                             value={field.value || ""}
-                            placeholder="e.g., College, High School, Club"
+                            placeholder={isSite ? "e.g., College, High School, Club" : "e.g., Varsity, JV"}
                           />
                         </FormControl>
                         <FormDescription>Skill or competitive level</FormDescription>
@@ -794,27 +829,29 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
                   />
 
                   {/* Organization Types */}
-                  <FormField
-                    control={form.control}
-                    name="applicableOrgTypes"
-                    render={({ field }) => (
-                      <FormItem className="mt-4">
-                        <FormLabel>Applicable to Organization Types</FormLabel>
-                        <FormControl>
-                          <OrganizationTypeMultiSelect
-                            value={field.value}
-                            onChange={field.onChange}
-                            placeholder="All organizations (default)"
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          Leave empty to apply this benchmark to all organization types.
-                          Select specific types to restrict applicability.
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {isSite && (
+                    <FormField
+                      control={form.control}
+                      name="applicableOrgTypes"
+                      render={({ field }) => (
+                        <FormItem className="mt-4">
+                          <FormLabel>Applicable to Organization Types</FormLabel>
+                          <FormControl>
+                            <OrganizationTypeMultiSelect
+                              value={field.value}
+                              onChange={field.onChange}
+                              placeholder="All organizations (default)"
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            Leave empty to apply this benchmark to all organization types.
+                            Select specific types to restrict applicability.
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
                 </div>
               </div>
             </div>
@@ -825,9 +862,9 @@ export function BenchmarkForm({ open, onClose, benchmark }: BenchmarkFormProps) 
               </Button>
               <Button
                 type="submit"
-                disabled={createMutation.isPending || updateMutation.isPending}
+                disabled={isPending}
               >
-                {createMutation.isPending || updateMutation.isPending
+                {isPending
                   ? "Saving..."
                   : isEditing
                     ? "Update Benchmark"

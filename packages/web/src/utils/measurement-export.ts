@@ -4,36 +4,12 @@
  * Provides CSV export functionality for athlete measurements.
  */
 
+import { csvCell } from '@shared/csv-sanitize';
 import type { Measurement } from '@shared/schema';
 import { format } from 'date-fns';
 
-/**
- * Escape CSV field value
- * Wraps value in quotes if it contains comma, quote, or newline
- * Escapes internal quotes by doubling them
- * Prevents CSV injection by escaping formula characters
- */
 function escapeCSVField(value: string | null | undefined): string {
-  if (value == null) {
-    return '';
-  }
-
-  const stringValue = String(value);
-
-  // Prevent CSV injection by escaping values that start with formula characters
-  // When Excel/Sheets see =, +, -, @, \t, \r at the start, they may execute as formulas
-  const formulaChars = ['=', '+', '-', '@', '\t', '\r'];
-  if (formulaChars.some(char => stringValue.startsWith(char))) {
-    // Prefix with single quote to force text interpretation, then wrap in quotes
-    return `"'${stringValue.replace(/"/g, '""')}"`;
-  }
-
-  // If value contains comma, quote, or newline, wrap in quotes and escape internal quotes
-  if (stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')) {
-    return `"${stringValue.replace(/"/g, '""')}"`;
-  }
-
-  return stringValue;
+  return value == null ? '' : csvCell(String(value));
 }
 
 /**

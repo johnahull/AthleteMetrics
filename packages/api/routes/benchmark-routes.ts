@@ -6,6 +6,7 @@
 
 import type { Express, Request, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { getPgError, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { BenchmarkService } from "../services/benchmark-service";
 import { peerComparisonService, type PeerFilterCriteria } from "../services/peer-comparison-service";
 import { requireAuth, requireSiteAdmin, requireOrganizationAccess, requireAthleteAccess } from "../middleware";
@@ -54,6 +55,23 @@ function sanitizeError(error: unknown, fallback: string): string {
 function handleBenchmarkError(res: Response, error: unknown, operation: string): void {
   if (!(error instanceof Error)) {
     res.status(500).json({ message: sanitizeError(error, `Failed to ${operation}`) });
+    return;
+  }
+
+  // Before the message checks: a database error's message is the SQL and its params
+  const pgError = getPgError(error);
+  if (pgError?.code === PG_UNIQUE_VIOLATION && pgError.constraint_name === 'site_benchmarks_metric_name_unique') {
+    res.status(409).json({ message: 'A benchmark with this name already exists for this metric' });
+    return;
+  }
+  // site_ and custom_benchmarks_tier_group_order_unique (manual migration 0079)
+  if (pgError?.code === PG_UNIQUE_VIOLATION && pgError.constraint_name?.endsWith('_tier_group_order_unique')) {
+    res.status(409).json({ message: 'A benchmark tier with this order already exists' });
+    return;
+  }
+  // 'query' marks a drizzle error whose cause has no code
+  if (pgError || 'query' in error) {
+    res.status(500).json({ message: `Failed to ${operation}` });
     return;
   }
 

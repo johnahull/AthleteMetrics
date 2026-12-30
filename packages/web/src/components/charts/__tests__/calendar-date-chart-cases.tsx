@@ -5,7 +5,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { formatDateLabel } from '../utils/timeSeriesDataProcessor';
 import { BenchmarkProgressChart } from '../BenchmarkProgressChart';
 import { MeasurementProgressChart } from '@/components/athlete/MeasurementProgressChart';
 
@@ -18,10 +17,6 @@ vi.mock('@/hooks/use-metric-labels', () => ({
 
 export function describeChartCalendarDateCases(zone: string) {
   describe(`chart calendar-date labels show the stored day (${zone})`, () => {
-    it('formatDateLabel', () => {
-      expect(formatDateLabel('2026-03-10')).toBe('Mar 10');
-    });
-
     it('BenchmarkProgressChart x-axis labels', () => {
       render(
         <BenchmarkProgressChart

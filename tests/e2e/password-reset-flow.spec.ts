@@ -19,7 +19,7 @@ import { clearAuthState } from './helpers/auth';
  * - Security considerations (email enumeration prevention)
  *
  * Implementation Status:
- * - Backend routes implemented in packages/api/routes/enhanced-auth.ts
+ * - Backend routes implemented in packages/api/routes/auth-routes.ts
  * - Frontend pages: /forgot-password and /reset-password
  * - Email sending is currently TODO (see PasswordResetService line 75-80)
  * - Tests validate UI flow and API endpoints
