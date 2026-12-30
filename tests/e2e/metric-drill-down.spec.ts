@@ -85,8 +85,8 @@ test.describe('Metric card history panel', () => {
 
   test('opens from the graph, changes day and closes', async ({ page }) => {
     await page.goto(`${STAGING_URL}/athletes/${athleteId}`);
-    // The first Flying 20 card
-    const open = page.getByRole('button', { name: /^View .*20.* history$/i }).first();
+    // The first Flying 20 card, not a 10-yard fly with a 20 yd run-in
+    const open = page.getByRole('button', { name: /^View (20-Yard Fly|Flying 20).* history$/i }).first();
     await open.click({ timeout: 30000 });
 
     const dialog = page.getByRole('dialog');

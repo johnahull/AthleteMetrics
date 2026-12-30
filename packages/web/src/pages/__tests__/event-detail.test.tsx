@@ -5,7 +5,7 @@
  * Check-In, Metrics, Results, Reports, and Settings.
  */
 
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -107,12 +107,14 @@ vi.mock('wouter', () => ({
   ),
 }));
 
+const auth = vi.hoisted(() => ({ orgRole: 'coach' }));
+
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
     user: { id: 'user-123', role: 'coach' },
     // userOrganizations is required for permission checks (canManageEvent)
     userOrganizations: [
-      { organizationId: 'org-123', role: 'coach', organizationName: 'Test Org' },
+      { organizationId: 'org-123', role: auth.orgRole, organizationName: 'Test Org' },
     ],
   }),
 }));
@@ -443,6 +445,13 @@ describe('EventDetail Page', () => {
   });
 
   describe('Freeze/Unfreeze Actions', () => {
+    beforeEach(() => {
+      auth.orgRole = 'org_admin';
+    });
+    afterEach(() => {
+      auth.orgRole = 'coach';
+    });
+
     it('should display Freeze button when event is not frozen', () => {
       render(<EventDetail />, { wrapper: createWrapper() });
 
@@ -561,7 +570,7 @@ describe('EventDetail Page', () => {
 
       expect(mockApproveMutate).toHaveBeenCalledWith({
         eventId: 'event-123',
-        registrationId: 'reg-2', // Jane Doe's pending registration
+        registrationId: 'user-2', // Jane Doe: the routes take the athlete's id
       });
     });
   });
@@ -595,7 +604,7 @@ describe('EventDetail Page', () => {
 
       expect(mockDeclineMutate).toHaveBeenCalledWith({
         eventId: 'event-123',
-        registrationId: 'reg-2',
+        registrationId: 'user-2',
         reason: 'Capacity reached',
       });
     });

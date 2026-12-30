@@ -146,7 +146,8 @@ export function DashboardTimeframeFilter({
           <ChevronDown className="h-4 w-4 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      {/* Two calendars are taller than a laptop screen, so the popover scrolls */}
+      <PopoverContent className="w-auto max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0" align="start">
         {!isCustomExpanded ? (
           <div className="flex flex-col">
             {/* Preset options */}

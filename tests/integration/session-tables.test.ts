@@ -20,6 +20,7 @@ import {
 import * as sessionTables from '@shared/schema/tables/training-sessions';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
+import { exportAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -575,6 +576,19 @@ describe('profile merge', () => {
     expect(after.map((r) => r.id).sort()).toEqual([ended.id, kept.id].sort());
     expect(after.find((r) => r.id === kept.id)).toMatchObject({ checkedInAt: new Date('2027-01-05T23:01:00Z'), checkedInBy: coach });
     expect(after.find((r) => r.id === kept.id).overrides.sort()).toEqual(['over_capacity', 'paused']);
+  });
+
+  it('keeps the newer answer when both are on the same session, and the export has it', async () => {
+    const answer = (reply: string, day: number) => ({ reply, replyStartsAt: new Date('2027-01-05T23:00:00Z'), repliedAt: new Date(Date.UTC(2027, 0, day)) });
+    for (const [ofSource, ofTarget, expected] of [[answer('no', 3), answer('yes', 2), 'no'], [answer('no', 1), answer('yes', 2), 'yes'], [answer('no', 1), {}, 'no'], [{}, answer('yes', 2), 'yes'], [{}, {}, null]] as const) {
+      const { src, dst, merge } = await pair();
+      const session = await mkSession(orgA);
+      await book(orgA, session.id, src, ofSource);
+      await book(orgA, session.id, dst, ofTarget);
+      await merge();
+      expect((await rows(sessionBookings, dst)).map((r) => r.reply)).toEqual([expected]);
+      expect((await exportAthleteSessionData(dst)).bookings).toMatchObject([expected ? { reply: expected, repliedAt: expect.any(Date), replyStartsAt: expect.any(Date) } : { reply: null, repliedAt: null, replyStartsAt: null }]);
+    }
   });
 
   it('folds an overlapping enrollment in the same program into the target enrollment, keeping its bookings and closed spots', async () => {

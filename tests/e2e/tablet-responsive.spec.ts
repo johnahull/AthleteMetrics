@@ -115,6 +115,7 @@ test.describe('Tablet Responsive Mode', () => {
     });
   });
 
+  // The table from 1024px on is covered by athletes-mobile-card-view.spec.ts
   test.describe('Athletes Page View Tests', () => {
     test('Mobile: Should show single-column card view', async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 667 });
@@ -156,24 +157,6 @@ test.describe('Tablet Responsive Mode', () => {
         // Should have grid classes indicating 2 columns for tablet
         expect(containerClass).toMatch(/(grid-cols-2|md:grid-cols-2)/);
       }
-    });
-
-    test('Desktop: Should show full table view', async ({ page }) => {
-      await page.setViewportSize({ width: 1280, height: 720 });
-      await page.goto('/athletes');
-
-      // Wait for content to load
-      await page.waitForTimeout(1000);
-
-      // Desktop should prefer table view
-      const tableView = page.locator('table');
-      const cardView = page.locator('[data-testid="athletes-card-view"]');
-
-      const hasTable = await tableView.isVisible().catch(() => false);
-      const hasCards = await cardView.isVisible().catch(() => false);
-
-      // Desktop should show table OR cards (depending on data), but prefer table
-      expect(hasTable || hasCards).toBeTruthy();
     });
   });
 

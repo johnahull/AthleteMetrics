@@ -222,7 +222,7 @@ const levelConfirmed = (session: SessionRow, { holdUntil, birthDate }: RequestRo
 /** The request is booked first, so its own hold no longer counts as a place that is taken */
 async function book(tx: Transaction, { id, sessionId }: RequestRow, athleteId: string, actorId: string, accept: EvaluationCompleteInput["accept"]) {
   await tx.update(evaluationRequests).set({ status: "booked", athleteId, holdUntil: null, updatedAt: new Date() }).where(eq(evaluationRequests.id, id));
-  await bookAthlete(tx, { sessionId, athleteId, actor: { type: "coach", id: actorId }, accept });
+  await bookAthlete(tx, { sessionId, athleteId, actor: { type: "coach", id: actorId }, accept, reply: "yes" }); // the family asked for this time
 }
 
 export async function completeRequest(id: string, actorId: string, input: EvaluationCompleteInput, client: Client): Promise<EvaluationOutcome> {

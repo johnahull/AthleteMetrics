@@ -21,7 +21,7 @@ STAGING_PASSWORD=your-password
 
 ```bash
 # Quick validation to check staging is ready
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 ```
 
 This runs 8 quick validation tests to ensure:

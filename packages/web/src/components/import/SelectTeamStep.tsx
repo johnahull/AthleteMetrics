@@ -177,6 +177,8 @@ export function SelectTeamStep({
                 <Label
                   htmlFor={`team-${team.id}`}
                   className="flex-1 cursor-pointer"
+                  // The row toggles too; without this the two cancel out
+                  onClick={(e) => e.stopPropagation()}
                 >
                   <div className="font-medium">{team.name}</div>
                   {(team.level || team.organization) && (

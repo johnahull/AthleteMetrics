@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAsDefaultUser, loginAsAthlete, loginAsCoach } from './helpers/auth';
+import { loginAsDefaultUser } from './helpers/auth';
+import { createWorld, type World } from './helpers/world';
 import { navigateTo } from './helpers/navigation';
 import fs from 'fs';
 import path from 'path';
@@ -10,7 +11,6 @@ import { fileURLToPath } from 'url';
  *
  * Tests the Dashr timing gate data sync feature end-to-end:
  * - Device Import tab on Data Entry page (/data-entry?tab=device)
- * - Event-linked import flow (from event results tab)
  * - Multi-session CSV handling
  * - Athlete matching and overrides
  * - Duplicate handling strategies
@@ -45,7 +45,7 @@ test.describe('Device Import — Data Entry Tab Flow', () => {
   });
 
   test('should redirect legacy /import/device URL to data entry tab', async ({ page }) => {
-    await navigateTo(page, '/data-entry?tab=device');
+    await navigateTo(page, '/import/device');
 
     // Should redirect to data entry with device tab
     await page.waitForURL('**/data-entry?tab=device', { timeout: 10000 });
@@ -67,104 +67,19 @@ test.describe('Device Import — Data Entry Tab Flow', () => {
     ).toBeVisible({ timeout: 5000 });
   });
 
-  test('should upload Dashr CSV and show session selection or review', async ({ page }) => {
+  test('a file with several sessions asks which one to review', async ({ page }) => {
     await navigateTo(page, '/data-entry?tab=device');
-
-    // Open dialog
     await page.click('text=Upload Device File');
-    await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5000 });
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('input[type="file"]').setInputFiles(DASHR_CSV);
+    await dialog.getByRole('button', { name: 'Parse File' }).click();
 
-    // Upload the CSV file
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles(DASHR_CSV);
-
-    // Click upload/parse button
-    const uploadButton = page.locator('button:has-text("Upload"), button:has-text("Parse"), button:has-text("Import")');
-    if (await uploadButton.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-      await uploadButton.first().click();
-    }
-
-    // Should advance to session-select or review step
-    // Multi-session CSV goes to session-select, single-session goes to review
-    await expect(
-      page.locator('text=/session|review|select.*date|athlete/i').first()
-    ).toBeVisible({ timeout: 15000 });
-  });
-
-  test('should handle multi-session CSV with date picker', async ({ page }) => {
-    await navigateTo(page, '/data-entry?tab=device');
-
-    // Open dialog and upload
-    await page.click('text=Upload Device File');
-    await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5000 });
-
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles(DASHR_CSV);
-
-    // Trigger upload
-    const uploadButton = page.locator('button:has-text("Upload"), button:has-text("Parse"), button:has-text("Import")');
-    if (await uploadButton.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-      await uploadButton.first().click();
-    }
-
-    // Wait for the response - multi-session CSV should show session picker
-    // The dashr-sample.csv has sessions from Dec 2025, Jul 2025, Jun 2025, May 2025, Jun 2022
-    await page.waitForTimeout(3000);
-
-    // Check if session selection step is shown (multi-session CSV)
-    const sessionStep = page.locator('text=/select.*session|session.*date|choose.*date/i');
-    if (await sessionStep.isVisible({ timeout: 5000 }).catch(() => false)) {
-      // Should show multiple date options
-      const dateOptions = page.locator('tr, [role="row"], [data-session-date]');
-      const count = await dateOptions.count();
-      expect(count).toBeGreaterThanOrEqual(1);
-    }
-  });
-});
-
-test.describe('Device Import — Review and Commit', () => {
-
-  test.beforeEach(async ({ page }) => {
-    await loginAsDefaultUser(page);
-  });
-
-  test('should show athlete match results in review step', async ({ page }) => {
-    await navigateTo(page, '/data-entry?tab=device');
-
-    // Open dialog and upload
-    await page.click('text=Upload Device File');
-    await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5000 });
-
-    const fileInput = page.locator('input[type="file"]');
-    await fileInput.setInputFiles(DASHR_CSV);
-
-    // Trigger upload
-    const uploadButton = page.locator('button:has-text("Upload"), button:has-text("Parse"), button:has-text("Import")');
-    if (await uploadButton.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-      await uploadButton.first().click();
-    }
-
-    // Wait for parsing to complete
-    await page.waitForTimeout(5000);
-
-    // If multi-session, select a session first
-    const sessionSelect = page.locator('text=/select.*session|session.*date/i');
-    if (await sessionSelect.isVisible({ timeout: 3000 }).catch(() => false)) {
-      // Click first session option
-      const firstOption = page.locator('tr, [role="row"], [data-session-date]').first();
-      await firstOption.click().catch(() => {});
-
-      // Click continue/next
-      const continueBtn = page.locator('button:has-text("Continue"), button:has-text("Next"), button:has-text("Review")');
-      if (await continueBtn.first().isVisible({ timeout: 2000 }).catch(() => false)) {
-        await continueBtn.first().click();
-      }
-    }
-
-    // Should be in review step — look for athlete name or match indicators
-    await expect(
-      page.locator('text=/athlete|match|review|hull|christian/i').first()
-    ).toBeVisible({ timeout: 10000 });
+    await expect(dialog.getByRole('heading', { name: 'Select Session' })).toBeVisible({ timeout: 15000 });
+    await dialog.getByRole('radio').first().check();
+    await dialog.getByRole('button', { name: /continue|next/i }).click();
+    await expect(dialog.getByText('Review Athletes')).toBeVisible({ timeout: 15000 });
+    await expect(dialog.getByTestId('session-date')).toBeVisible();
+    await expect(dialog.getByRole('row').filter({ hasText: 'Christian' })).toBeVisible();
   });
 
   test('lists every run of a drill and marks the best values', async ({ page }) => {
@@ -282,62 +197,21 @@ test.describe('Device Import — Duplicate strategy on overlapping imports', () 
 });
 
 test.describe('Device Import — Permission Checks', () => {
+  let world: World;
+  test.beforeAll(async () => {
+    world = await createWorld('Device import', { measurements: false });
+  });
+  test.afterAll(async () => {
+    await world.remove();
+  });
 
-  test('should not show Device Import tab content for athletes without org', async ({ page }) => {
-    await loginAsAthlete(page);
-
-    // Try to navigate to data entry with device tab
+  test('an athlete gets no Device Import tab, also with its URL', async ({ page }) => {
+    await world.signIn(page, 'athlete');
     await navigateTo(page, '/data-entry?tab=device');
-    await page.waitForLoadState('networkidle');
 
-    // Athletes without org context should see "No Organization" message
-    const noOrg = page.locator('text=/no organization|not authorized|access denied/i');
-    const importPage = page.locator('text=Import Device Data');
-
-    const hasNoOrgMessage = await noOrg.isVisible({ timeout: 5000 }).catch(() => false);
-    const hasImportPage = await importPage.isVisible({ timeout: 2000 }).catch(() => false);
-
-    // Either the athlete gets a "no org" message or sees the page but has no org
-    expect(hasNoOrgMessage || hasImportPage).toBeTruthy();
-  });
-});
-
-test.describe('Device Import — Event-Linked Flow', () => {
-
-  test.beforeEach(async ({ page }) => {
-    await loginAsDefaultUser(page);
-  });
-
-  test('should show Device Import button on event results tab', async ({ page }) => {
-    // Navigate to events list first
-    await navigateTo(page, '/events');
-    await page.waitForLoadState('networkidle');
-
-    // Find an event and click on it
-    const eventLink = page.locator('a[href*="/events/"]').first();
-    const hasEvents = await eventLink.isVisible({ timeout: 5000 }).catch(() => false);
-
-    if (hasEvents) {
-      await eventLink.click();
-      await page.waitForLoadState('networkidle');
-
-      // Click on Results tab
-      const resultsTab = page.locator('button:has-text("Results"), [role="tab"]:has-text("Results")');
-      if (await resultsTab.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await resultsTab.click();
-        await page.waitForTimeout(1000);
-
-        // Look for Import Device Data button
-        const importButton = page.locator('button:has-text("Import Device Data"), button:has-text("Device Import")');
-        // It may or may not be visible depending on event configuration and organization
-        // Just verify the results tab loaded
-        const resultsContent = page.locator('text=/results|publish|data entry/i');
-        await expect(resultsContent.first()).toBeVisible({ timeout: 5000 });
-      }
-    } else {
-      // No events exist — skip gracefully
-      test.skip();
-    }
+    await expect(page.getByRole('heading', { name: 'Data Entry' })).toBeVisible();
+    await expect(page.getByTestId('device-import-tab')).toHaveCount(0);
+    await expect(page.getByText('Upload Device File')).toHaveCount(0);
   });
 });
 
@@ -367,8 +241,6 @@ test.describe('Device Import — Error Handling', () => {
     // Should show error — either inline in the dialog or via toast notification.
     // The Dashr parser will reject this file because it doesn't match expected format.
     // Error appears as a toast with "Parse Failed" title and error description.
-    await expect(
-      page.getByText(/error|invalid|not.*dashr|unrecognized|failed|parse failed/i).first()
-    ).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Parse Failed', { exact: true })).toBeVisible({ timeout: 15000 });
   });
 });

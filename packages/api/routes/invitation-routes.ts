@@ -64,13 +64,13 @@ const authLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
 });
 
-// Helper function to send invitation email and track status
 // INVITATION_EXPIRY_DAYS, clamped to 1-90; 7 when unset or not a number
 function invitationExpiryDays(): number {
   const days = parseInt(process.env.INVITATION_EXPIRY_DAYS ?? '', 10);
   return Number.isNaN(days) ? 7 : Math.max(1, Math.min(90, days));
 }
 
+// Helper function to send invitation email and track status
 async function sendInvitationEmailWithTracking(
   invitation: Invitation,
   invitedById: string,

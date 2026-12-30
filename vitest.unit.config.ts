@@ -43,8 +43,6 @@ export default mergeConfig(
         'tests/migrations/**',
         'tests/migration/**',
         'tests/email/**',
-        'tests/security/**',
-        'tests/invitation/**',
 
         // Write to a real database: run serially by vitest.integration.config.ts
         ...DB_WRITING_TESTS,

@@ -81,14 +81,14 @@ describe("Public schedule", () => {
 
   it("signed out: sign-in returns to the chosen session (F2)", async () => {
     await show([session()]);
-    expect(screen.getByRole("link", { name: "Sign in to book Acceleration" })).toHaveAttribute("href", `/login?redirect=${encodeURIComponent("/my-sessions/s1")}`);
+    expect(screen.getByRole("link", { name: "Sign in to sign up Acceleration" })).toHaveAttribute("href", `/login?redirect=${encodeURIComponent("/my-sessions/s1")}`);
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/login?redirect=${encodeURIComponent("/my-sessions/schedule")}`);
   });
 
   it("signed in: goes to the session, also a full one", async () => {
     auth.user = { id: "me" };
     await show([session(), session({ id: "s2", name: "Top speed", availability: "full" })]);
-    expect(screen.getByRole("link", { name: "Book Acceleration" })).toHaveAttribute("href", "/my-sessions/s1");
+    expect(screen.getByRole("link", { name: "Sign up Acceleration" })).toHaveAttribute("href", "/my-sessions/s1");
     expect(screen.getByRole("link", { name: "Top speed" })).toHaveAttribute("href", "/my-sessions/s2");
     expect(screen.queryByRole("link", { name: /Sign in/ })).toBeNull();
   });

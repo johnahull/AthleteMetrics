@@ -6,6 +6,12 @@
 > each in its own transaction (tracked in `manual_migrations`). Down migrations are never applied
 > by the script; run them by hand.
 >
+> **Drizzle runner (`scripts/run-migrations.js`):** all migrations are marked as applied without running only when the
+> tables exist and nothing is tracked yet (a database made with `db:push`). Otherwise pending migrations run, and the
+> runner stops before changing anything when a migration has no record but is not newer than the newest applied one,
+> because drizzle would skip it. The error names the migration and says what to do.
+> Tests: `tests/migrations/run-migrations-pending.test.ts`.
+>
 > **Reserved numbers:** 0144 and 0145 are reserved for AM-FEAT-016, so the manual sequence has a
 > gap there until that feature lands (AM-FEAT-015 uses 0146-0149).
 > 0153 is provisional for AM-FEAT-019 (eval report templates; 0151 is taken by both the yard-benchmark
@@ -104,6 +110,8 @@
 > `idx_user_organizations_user_org`. Left out on purpose: CHECKs `check_is_active_deleted_at_consistency` (0002) and
 > `audit_logs_details_length` (0003). Production does not have them by this path, and adding them could fail the deploy on
 > existing rows or start refusing writes.
+>
+> 0214 (`session_bookings.reply`, `reply_starts_at` and `replied_at`: the family's Yes or No for one start time, AM-FEAT-038; 2 CHECKs; no backfill; idempotent; code from before it ignores the columns; `_down` drops them, so every booking stays and the answers are lost; run it before the 0199 `_down`) is provisional: #1028 holds 0212 and #1051 holds 0213. Renumber at merge if another branch lands 0214 first (file, `_down`, tests `0199-session-tables` and `0214-booking-reply`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 

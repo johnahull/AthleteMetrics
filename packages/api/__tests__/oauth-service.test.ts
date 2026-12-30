@@ -512,7 +512,7 @@ describe("OAuth Service", () => {
         name: { givenName: "Edge", familyName: "Case" },
       };
 
-      // A send that throws is reported as a failed sign-in. The real service returns false instead (next test).
+      // A send that throws is reported as a failed sign-in (a false return: next test).
       const result = await oauthService.handleGoogleAuth(googleProfile);
       expect(result.success).toBe(false);
       expect(result.requiresLinking).toBeUndefined();
@@ -525,8 +525,7 @@ describe("OAuth Service", () => {
   });
 
   describe("Linking email not sent", () => {
-    // Product bug: handleOAuth ignores sendAccountLinkingEmail returning false and still says "check your email"
-    it.skip("should not report linking required when the email is not sent", async () => {
+    it("should not report linking required when the email is not sent", async () => {
       const mockEmailService = oauthService["emailService"] as any;
       mockEmailService.sendAccountLinkingEmail.mockResolvedValueOnce(false);
       const email = `unsent${testSuffix}@example.com`;

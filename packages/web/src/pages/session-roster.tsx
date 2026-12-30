@@ -15,13 +15,15 @@ import { Button } from "@/components/ui/button";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { clock, day, instantIn, levelsText, zoneName } from "@/lib/session-format";
+import { clock, day, instantIn, levelsText, repliesText, zoneName } from "@/lib/session-format";
 import { useRoster, useRosterMutations } from "@/lib/session-roster-api";
 
 const FLAG: Record<RosterFlag, string> = {
   no_waiver: "No waiver", paused: "Paused", no_emergency_contact: "No emergency contact", needs_consent: "Needs parental consent",
   needs_age_group: "Needs age group", wrong_level: "Other level", not_a_member: "Left the organization",
 };
+
+const REPLY = { yes: "Yes", no: "No", none: "No reply" };
 
 function AthleteRow({ athlete: a, roster, mutations, onOpen, onRemove }: {
   athlete: RosterAthlete; roster: SessionRoster; mutations: ReturnType<typeof useRosterMutations>; onOpen: () => void; onRemove: () => void;
@@ -41,6 +43,7 @@ function AthleteRow({ athlete: a, roster, mutations, onOpen, onRemove }: {
           <button type="button" onClick={onOpen} aria-label={`Open card of ${a.name}`} className="min-h-11 break-words text-left text-lg font-medium underline underline-offset-4">
             {a.name}
           </button>
+          <Badge variant={a.reply === "yes" ? "default" : a.reply === "no" ? "secondary" : "outline"} className="ml-2 align-middle">{a.reply && <span className="sr-only">Reply: </span>}{REPLY[a.reply ?? "none"]}</Badge>
           {a.levels.length > 0 && <p className="pb-1 text-sm text-muted-foreground">{levelsText(a.levels)}</p>}
           <div className="flex flex-wrap gap-1">
             {a.checkedInAt && <Badge>Checked in {instantIn(a.checkedInAt, roster.session.timeZone)}</Badge>}
@@ -110,10 +113,13 @@ function Roster({ roster }: { roster: SessionRoster }) {
       {cancelled ? <p className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">This session is cancelled. Nobody counts as absent.
         {s.programId && <> <Link href={`/programs/${s.programId}`} className="inline-flex min-h-11 items-center underline underline-offset-4">Add a make-up date on the program page</Link></>}</p> : (
         <>
-          <p role="status" className="mb-3 font-medium">
-            {s.bookedCount} of {s.spots} booked · {checkedIn} checked in
-            {s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}
-          </p>
+          <div role="status" className="mb-3">
+            <p className="font-medium">{repliesText(s.replies)} · {checkedIn} checked in</p>
+            <p className="text-sm text-muted-foreground">
+              {s.bookedCount} of {s.spots} booked
+              {s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}
+            </p>
+          </div>
           {!roster.checkInOpen && <p className="mb-3 text-sm text-muted-foreground">Check-in opens at {instantIn(roster.checkInOpensAt, s.timeZone)}.</p>}
           {done && <p className="mb-3 text-sm text-muted-foreground">Attendance is done. Whoever is not checked in counts as not there. You can still correct it.</p>}
         </>

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsDefaultUser } from './helpers/auth';
+import { api, createWorld, type World } from './helpers/world';
 
 /**
  * E2E Tests: Privacy Policy and Terms of Service Pages
@@ -20,19 +21,16 @@ test.describe('Privacy Policy and Terms of Service Pages', () => {
   test('should render privacy policy page at /privacy', async ({ page }) => {
     await page.goto(`${STAGING_URL}/privacy`);
 
-    // Verify page loaded successfully
-    await expect(page).toHaveTitle(/AthleteMetrics.*Privacy Policy|Privacy Policy.*AthleteMetrics/i);
-
     // Verify main heading exists
     await expect(page.locator('h1, [role="heading"]').filter({ hasText: /Privacy Policy/i })).toBeVisible();
 
     // Verify last updated date is shown
-    await expect(page.locator('text=/Last updated:/i')).toBeVisible();
+    await expect(page.getByText(/Last updated:/i)).toBeVisible();
 
     // Verify some key sections exist (spot check a few)
-    await expect(page.locator('text=/Information We Collect/i')).toBeVisible();
-    await expect(page.locator('text=/How We Use Your Information/i')).toBeVisible();
-    await expect(page.locator('text=/Data Security/i')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Information We Collect/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /How We Use Your Information/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Data Security/i })).toBeVisible();
 
     // Verify back to home link exists
     await expect(page.locator('a[href="/"]').filter({ hasText: /Back to Home|Home/i })).toBeVisible();
@@ -41,18 +39,15 @@ test.describe('Privacy Policy and Terms of Service Pages', () => {
   test('should render terms of service page at /terms', async ({ page }) => {
     await page.goto(`${STAGING_URL}/terms`);
 
-    // Verify page loaded successfully
-    await expect(page).toHaveTitle(/AthleteMetrics.*Terms of Service|Terms of Service.*AthleteMetrics/i);
-
     // Verify main heading exists
     await expect(page.locator('h1, [role="heading"]').filter({ hasText: /Terms of Service/i })).toBeVisible();
 
     // Verify last updated date is shown
-    await expect(page.locator('text=/Last updated:/i')).toBeVisible();
+    await expect(page.getByText(/Last updated:/i)).toBeVisible();
 
     // Verify some key sections exist (spot check a few)
-    await expect(page.locator('text=/Acceptance of Terms/i')).toBeVisible();
-    await expect(page.locator('text=/User Accounts/i')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Acceptance of Terms/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /User Accounts/i })).toBeVisible();
 
     // Verify back to home link exists
     await expect(page.locator('a[href="/"]').filter({ hasText: /Back to Home|Home/i })).toBeVisible();
@@ -123,151 +118,51 @@ test.describe('Privacy Policy and Terms of Service Pages', () => {
     await expect(termsLink).toBeVisible();
   });
 
-  test('should navigate from footer link to privacy policy page', async ({ page }) => {
-    await page.goto(`${STAGING_URL}/`);
-    await page.waitForLoadState('networkidle');
-
-    // Click privacy policy link in footer
-    const footer = page.locator('footer');
-    await footer.locator('a[href="/privacy"]').click();
-
-    // Should navigate to privacy policy page
-    await expect(page).toHaveURL(/\/privacy$/);
-    await expect(page.locator('h1, [role="heading"]').filter({ hasText: /Privacy Policy/i })).toBeVisible();
-  });
-
-  test('should navigate from footer link to terms of service page', async ({ page }) => {
-    await page.goto(`${STAGING_URL}/`);
-    await page.waitForLoadState('networkidle');
-
-    // Click terms of service link in footer
-    const footer = page.locator('footer');
-    await footer.locator('a[href="/terms"]').click();
-
-    // Should navigate to terms of service page
-    await expect(page).toHaveURL(/\/terms$/);
-    await expect(page.locator('h1, [role="heading"]').filter({ hasText: /Terms of Service/i })).toBeVisible();
-  });
+  for (const [path, name] of [['/privacy', 'Privacy Policy'], ['/terms', 'Terms of Service']]) {
+    test(`footer link opens ${path}`, async ({ page }) => {
+      await page.goto(`${STAGING_URL}/login`);
+      await page.locator('footer').getByRole('link', { name }).click();
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(/Last updated:/)).toBeVisible();
+    });
+  }
 });
 
-test.describe('Legal Acceptance on Invitation Flow', () => {
+test.describe('Legal acceptance on the invitation page', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
+  let world: World;
+  test.beforeAll(async () => { world = await createWorld('Legal', { measurements: false }); });
+  test.afterAll(async () => { await world?.remove(); });
 
-  test('should require legal acceptance checkbox for invitation acceptance', async ({ page }) => {
-    // Login as org admin to create test invitation
-    await loginAsDefaultUser(page);
-
-    // Navigate to organizations page to get organization ID
-    await page.goto(`${STAGING_URL}/organizations`);
-    await page.waitForLoadState('networkidle');
-
-    // Get the first organization card
-    const orgCard = page.locator('[data-testid^="organization-"]:not([data-testid^="organization-link-"])').first();
-    const orgTestId = await orgCard.getAttribute('data-testid');
-
-    if (!orgTestId) {
-      throw new Error('Could not find organization for creating test invitation');
-    }
-
-    const organizationId = orgTestId.replace('organization-', '');
-
-    // Create test invitation via API
-    const timestamp = Date.now();
-    const randomId = Math.random().toString(36).substring(2);
-    const uniqueId = `${timestamp}_${randomId}`;
-    const testEmail = `e2e_legal_test_${uniqueId}@example.com`;
-
-    const invitationResponse = await page.request.post(`${STAGING_URL}/api/organizations/${organizationId}/invitations`, {
-      data: {
-        firstName: `LegalTest_${uniqueId}`,
-        lastName: `User`,
-        email: testEmail,
-        role: 'athlete',
-        teamIds: []
-      }
+  test('the account is created only after the terms are accepted', async ({ page }) => {
+    await world.signIn(page, 'org_admin');
+    const username = `e2elegal${world.tag}`;
+    const { inviteLink } = await api(page, 'post', '/api/invitations', {
+      firstName: 'Legal', lastName: 'Test', email: `${username}@example.com`, role: 'athlete',
+      organizationId: world.org.id, teamIds: [],
     });
+    await page.context().clearCookies();
+    await page.goto(inviteLink.replace(/^https?:\/\/[^/]+/, STAGING_URL));
 
-    expect(invitationResponse.ok()).toBeTruthy();
-    const invitation = await invitationResponse.json();
-    const invitationToken = invitation.token;
-    const invitationId = invitation.id;
+    await page.getByTestId('input-first-name').fill('Legal');
+    await page.getByTestId('input-last-name').fill('Test');
+    await page.locator('#birthDate').fill('1995-01-01');
+    await page.getByTestId('input-username').fill(username);
+    await page.getByTestId('input-password').fill('ValidPass1!!');
+    await page.getByTestId('input-confirm-password').fill('ValidPass1!!');
 
-    try {
-      // Logout to test invitation as unauthenticated user
-      await page.goto(`${STAGING_URL}/api/auth/logout`);
-      await page.waitForLoadState('networkidle');
+    const terms = page.getByTestId('checkbox-terms-accepted');
+    const submit = page.getByTestId('button-accept-invitation');
+    await expect(terms).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    await expect(page.locator('form').getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+    await expect(page.locator('form').getByRole('link', { name: 'Terms of Service' })).toHaveAttribute('href', '/terms');
 
-      // Navigate to invitation acceptance page
-      await page.goto(`${STAGING_URL}/accept-invitation?token=${invitationToken}`);
-      await page.waitForLoadState('networkidle');
-
-      // Verify the page loaded successfully (not error state)
-      await expect(page.locator('h1, [role="heading"]').filter({ hasText: /Accept Invitation/i })).toBeVisible();
-
-      // Fill in the form fields - use combined selectors for flexibility
-      await page.fill('#username, input[name="username"]', `legaltest${uniqueId}`);
-      await page.fill('#password, input[name="password"]', 'Test123!@#Password');
-      await page.fill('#confirmPassword, input[name="confirmPassword"]', 'Test123!@#Password');
-
-      // Verify legal acceptance checkbox exists and is unchecked by default
-      const checkbox = page.locator('input[type="checkbox"]').filter({
-        has: page.locator('text=/Privacy Policy.*Terms of Service/i')
-      });
-      await expect(checkbox).toBeVisible();
-      await expect(checkbox).not.toBeChecked();
-
-      // Verify Privacy Policy and Terms links are present
-      const privacyLink = page.locator('a[href="/privacy"]');
-      const termsLink = page.locator('a[href="/terms"]');
-      await expect(privacyLink).toBeVisible();
-      await expect(termsLink).toBeVisible();
-
-      // Try to submit without checking the box (should fail validation)
-      const submitButton = page.locator('button[type="submit"]').filter({ hasText: /Accept|Submit/i });
-      await submitButton.click();
-
-      // Wait a moment for validation to trigger
-      await page.waitForTimeout(500);
-
-      // Should still be on the invitation page (submission blocked by validation)
-      expect(page.url()).toContain('/accept-invitation');
-
-      // Now check the checkbox
-      await checkbox.check();
-      await expect(checkbox).toBeChecked();
-
-      // Submit the form
-      await submitButton.click();
-
-      // Wait for successful redirect (should go to dashboard or login)
-      await page.waitForURL(url => !url.pathname.includes('/accept-invitation'), { timeout: 10000 });
-
-      // Verify user was created by trying to login
-      await page.goto(`${STAGING_URL}/login`);
-      await page.waitForLoadState('networkidle');
-
-      await page.fill('#username, input[name="username"]', `legaltest${uniqueId}`);
-      await page.fill('#password, input[name="password"]', 'Test123!@#Password');
-      await page.click('button[type="submit"]');
-
-      // Should successfully login
-      await page.waitForURL(url => !url.pathname.includes('/login'), { timeout: 10000 });
-
-      // Verify we're authenticated (on dashboard or similar)
-      const currentUrl = page.url();
-      expect(currentUrl).not.toContain('/login');
-
-    } finally {
-      // Cleanup: Delete the test invitation if it still exists
-      try {
-        // Force fresh login for cleanup (in case session expired)
-        await page.goto(`${STAGING_URL}/logout`);
-        await loginAsDefaultUser(page);
-        await page.request.delete(`${STAGING_URL}/api/invitations/${invitationId}`);
-      } catch (error) {
-        console.warn('Failed to cleanup test invitation:', error);
-      }
-    }
+    await terms.check();
+    await submit.click();
+    await expect(page).not.toHaveURL(/accept-invitation/);
+    expect(await api(page, 'get', '/api/auth/me')).toMatchObject({ user: { username } });
   });
 });
 

@@ -10,7 +10,7 @@ import { and, asc, desc, eq, gt, inArray, or, sql, type SQL } from "drizzle-orm"
 import { db } from "../db";
 import { organizations, sessionBookings, sessionLocations, sessionSettings, trainingSessions, users } from "@shared/schema";
 import type { FamilyAthlete, FamilyBooking, FamilyBookings, FamilyOutcome, FamilyPlace, FamilySchedule, FamilySession, SessionAvailability } from "@shared/family-sessions";
-import { attendanceOutcome, type AttendanceOutcome } from "@shared/session-bookings";
+import { attendanceOutcome, currentReply, type AttendanceOutcome } from "@shared/session-bookings";
 import { organizationsWithSessions } from "../middleware/require-sessions-enabled";
 import { linkedChildren } from "../permissions/parent-middleware";
 import { listSessionMemberships, waiversOnFile, type SessionAthlete } from "./session-athlete-service";
@@ -36,16 +36,19 @@ const endedInDraft = sql`EXISTS (
   SELECT 1 FROM session_history p JOIN session_history e ON e.entity_id = ${sessionBookings.id} AND e.action = 'ended' AND e.created_at < p.created_at
   WHERE p.session_id = ${trainingSessions.id} AND p.entity_type = 'session' AND p.action = 'published')`;
 
-const familyOutcome = (outcome: AttendanceOutcome): FamilyOutcome => {
+export const familyOutcome = (outcome: AttendanceOutcome): FamilyOutcome => {
   switch (outcome) {
     case "removed_by_coach": case "times_changed": case "left_organization": case "consent_revoked": return "no_longer_booked";
     default: return outcome;
   }
 };
 
-/** B6: until the start, unless the coach checked the athlete in */
-const canCancel = (session: SessionRow, booking: BookingRow) =>
+/** Until the start, unless the coach checked the athlete in. The same rule for an answer and for cancelling (B6). */
+export const canReply = (session: SessionRow, booking: BookingRow) =>
   session.status === "published" && booking.status === "active" && !booking.checkedInAt && session.startsAt > new Date();
+
+/** A program date has a Yes and a No instead */
+const canCancel = (session: SessionRow, booking: BookingRow) => !session.programId && canReply(session, booking);
 
 const viewAthlete = (viewerId: string, { id, name }: { id: string; name: string }): FamilyAthlete => ({ id, name, isSelf: id === viewerId });
 /** The viewer first, then by name */
@@ -107,6 +110,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
       const refusal = active || s.status === "cancelled" ? null : familyRefusal(s, athlete, full);
       return [{
         athleteId: athlete.id, bookingId: active ? booking.id : null, canCancel: active && canCancel(s, booking),
+        reply: active ? currentReply(booking, s.startsAt) : null, canReply: active && canReply(s, booking),
         refusal: refusal && { code: refusal.code, message: refusal.message },
         needsWaiver: active && !onFile.get(s.organizationId)!.has(athlete.id),
       }];
@@ -114,7 +118,7 @@ async function selectSessions(athletes: SessionAthlete[], which: SQL | undefined
     const isBooked = places.some((p) => p.bookingId);
     return {
       id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, ...when(s),
-      area, address: isBooked ? address : null, mapUrl: isBooked ? mapUrl : null, availability: availabilityOf(s, full), places,
+      area, address: isBooked ? address : null, mapUrl: isBooked ? mapUrl : null, availability: availabilityOf(s, full), programDate: !!s.programId, places,
     };
   });
 }
@@ -168,8 +172,9 @@ export async function getFamilyBookings(viewerId: string, athleteIds: string[]):
   rows.sort((a, b) => a.session.startsAt.getTime() - b.session.startsAt.getTime() || a.session.id.localeCompare(b.session.id));
   const view = ({ booking: b, session: s, organizationName, area, address, mapUrl, anyoneCheckedIn }: (typeof rows)[number]): FamilyBooking => ({
     bookingId: b.id, sessionId: s.id, organizationName, name: s.name, focus: s.focus, ...when(s), area, address: b.status === "active" ? address : null, mapUrl: b.status === "active" ? mapUrl : null,
-    outcome: familyOutcome(attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt })),
+    outcome: familyOutcome(attendanceOutcome({ endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= now, attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt, reply: currentReply(b, s.startsAt) })),
     coachAssigned: s.bookingMode !== "open", canCancel: canCancel(s, b),
+    programDate: !!s.programId, reply: currentReply(b, s.startsAt), canReply: canReply(s, b),
   });
   return {
     athletes: [...people.values()].sort(familyOrder).map((athlete) => {

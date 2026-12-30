@@ -44,8 +44,6 @@ export default defineConfig({
       // packages/api tests that write to the database, so they must not run in parallel (issue #538)
       ...DB_WRITING_TESTS,
       'tests/email/**/*.{test,spec}.{ts,tsx}',
-      'tests/security/**/*.{test,spec}.{ts,tsx}',
-      'tests/invitation/**/*.{test,spec}.{ts,tsx}',
     ],
     exclude: [
       '**/node_modules/**',

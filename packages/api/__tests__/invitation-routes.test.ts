@@ -326,9 +326,6 @@ describe("Invitation Routes", () => {
           invitedBy: testOrgAdminId,
           expiresAt: new Date(Date.now() - 1000) // Already expired
         });
-        // Product bug: createInvitation ignores expiresAt and always sets +7 days, so expire the row directly
-        expiredInvite.expiresAt = new Date(Date.now() - 1000);
-        await db.update(invitations).set({ expiresAt: expiredInvite.expiresAt }).where(eq(invitations.id, expiredInvite.id));
 
         expect(new Date(expiredInvite.expiresAt).getTime()).toBeLessThan(Date.now());
 
@@ -509,9 +506,6 @@ describe("Invitation Routes", () => {
         invitedBy: testOrgAdminId,
         expiresAt: new Date(Date.now() - 1000) // Already expired
       });
-      // Product bug: createInvitation ignores expiresAt and always sets +7 days, so expire the row directly
-      created.expiresAt = new Date(Date.now() - 1000);
-      await db.update(invitations).set({ expiresAt: created.expiresAt }).where(eq(invitations.id, created.id));
 
       const invitation = await storage.getInvitation(created.token);
       expect(invitation).toBeUndefined();
@@ -858,8 +852,6 @@ describe("Invitation Routes", () => {
         invitedBy: testOrgAdminId,
         expiresAt: new Date(Date.now() - 1000) // Already expired
       });
-      // Product bug: createInvitation ignores expiresAt and always sets +7 days, so expire the row directly
-      await db.update(invitations).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(invitations.id, invitation.id));
 
       await expect(
         storage.acceptInvitation(invitation.token, {
@@ -1062,9 +1054,6 @@ describe("Invitation Routes", () => {
         invitedBy: testOrgAdminId,
         expiresAt: new Date(Date.now() - 1000)
       });
-      // Product bug: createInvitation ignores expiresAt and always sets +7 days, so expire the row directly
-      invitation.expiresAt = new Date(Date.now() - 1000);
-      await db.update(invitations).set({ expiresAt: invitation.expiresAt }).where(eq(invitations.id, invitation.id));
 
       const retrieved = await storage.getInvitation(invitation.token);
       expect(retrieved).toBeUndefined(); // Expired invitations not returned
@@ -1128,8 +1117,7 @@ describe("Invitation Routes", () => {
       expect(cancelled?.status).toBe('cancelled');
     });
 
-    // Product bug: getInvitation still returns a cancelled invitation
-    it.skip("should not return a cancelled invitation by token", async () => {
+    it("should not return a cancelled invitation by token", async () => {
       const invitation = await storage.createInvitation({
         email: `cancelledtoken${testSuffix}@example.com`,
         organizationId: testOrgId,

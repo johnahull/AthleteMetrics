@@ -1,63 +1,27 @@
 /**
- * E2E Tests for the Eval Report coach UI (AM-FEAT-019 P5)
- *
- * Coverage: the per-athlete "Generate eval report" entry point, the selection dialog (preset, metric
- * checklist, college gauge, Load, coach note), preview, generate + PDF download, the optional share link
- * (never created automatically), the remembered selection, and eval battery templates
- * (save an event's metrics as a template, create an event from a template).
- *
- * Test data is created through the API in beforeAll and removed in afterAll. The CI E2E suite is red (#490),
- * so run this spec locally against a database that has the site metrics and the default "Soccer eval (yards)"
- * template (a normal `db:push` + `db:migrate:manual` database does).
+ * Eval report (AM-FEAT-019) from the coach's side: the per-athlete entry point, the selection dialog, preview, generate
+ * and PDF, the optional share link, the remembered selection, result notes (AM-FEAT-033) and eval battery templates.
+ * Only the default site metrics are used. Who else may read eval data is covered by
+ * tests/integration/eval-report-access*.test.ts.
  */
 
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { loginAsDefaultUser, loginAsAthlete } from './helpers/auth';
-import { canTestRoleAuthorization } from './fixtures/test-users';
+import { test, expect, type Page } from '@playwright/test';
+import { connect } from './helpers/organization';
+import { api, createWorld, type World } from './helpers/world';
 
-const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
-
-const unique = Date.now().toString(36);
-const EVENT_NAME = `E2E Eval Report Event ${unique}`;
-const TEMPLATE_NAME = `E2E Eval Battery ${unique}`;
-const FROM_TEMPLATE_EVENT_NAME = `E2E Eval From Template ${unique}`;
-
-// A date in the recent past so athletes of these birth years have a stable age band
 const EVENT_DATE = new Date().toISOString().split('T')[0];
-const BIRTH_YEAR_SENIOR = new Date().getFullYear() - 18;
+const SENIOR_YEAR = new Date().getFullYear() - 18;
 
-const MEASURED = [
-  { metric: 'DASH_10YD', value: 1.9 },
-  { metric: 'FLY10_TIME', value: 1.1 },
-  { metric: 'JUMP_CMJ_HOH', value: 19 },
-  { metric: 'AGILITY_505_M_L', value: 2.7 },
-  { metric: 'AGILITY_505_M_R', value: 2.74 },
-  { metric: 'VERTICAL_JUMP', value: 20 },
-];
+let world: World;
+let eventId = '';
+const benchmarkIds: string[] = [];
+const measuredAthlete = { id: '', name: '' };
+const unmeasuredAthlete = { id: '', name: '' };
 
-interface Created {
-  organizationId: string;
-  eventId: string;
-  measuredAthlete: { id: string; name: string };
-  unmeasuredAthlete: { id: string; name: string };
-  extraEventIds: string[];
-  reportIds: string[];
-  templateIds: string[];
-  /** The org's eval report settings before the run; put back in afterAll. Null when they could not be read. */
-  originalSettings: { presets: unknown; lastSelection: unknown } | null;
-}
-
-async function json(response: Awaited<ReturnType<APIRequestContext['get']>>) {
-  const text = await response.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
+const readJson = (response: { json: () => Promise<any> }) => response.json();
 
 async function openReportsTab(page: Page, eventId: string) {
-  await page.goto(`${BASE_URL}/events/${eventId}`);
+  await page.goto(`/events/${eventId}`);
   await page.waitForSelector('[data-testid="tab-reports"]', { timeout: 15000 });
   await page.click('[data-testid="tab-reports"]');
   await expect(page.getByTestId('eval-reports-card')).toBeVisible();
@@ -73,164 +37,80 @@ async function openDialog(page: Page, athleteName: string) {
 test.describe('Eval report (AM-FEAT-019 P5)', () => {
   test.describe.configure({ mode: 'serial' });
 
-  const created: Created = {
-    organizationId: '',
-    eventId: '',
-    measuredAthlete: { id: '', name: '' },
-    unmeasuredAthlete: { id: '', name: '' },
-    extraEventIds: [],
-    reportIds: [],
-    templateIds: [],
-    originalSettings: null,
-  };
-
   test.beforeAll(async ({ browser }) => {
+    world = await createWorld('Eval report', { athletes: 2, measurements: false });
+    Object.assign(measuredAthlete, { id: world.athletes[0].id, name: world.athletes[0].name });
+    Object.assign(unmeasuredAthlete, { id: world.athletes[1].id, name: world.athletes[1].name });
+
+    const sql = connect();
+    try {
+      // A high school senior, so the dialog opens with the Senior preset
+      await sql`UPDATE users SET birth_date = ${`${SENIOR_YEAR}-02-10`}, graduation_year = ${SENIOR_YEAR + 18}, sports = ${['Soccer']}
+                WHERE id = ${measuredAthlete.id}`;
+      // "Average" rows the athlete's results compare against: the fly time is well ahead, the jump well behind
+      for (const [metric, value, operator] of [['FLY10_TIME', 1.3, 'lte'], ['VERTICAL_JUMP', 24, 'gte']] as const) {
+        const [row] = await sql<Array<{ id: string }>>`
+          INSERT INTO site_benchmarks (metric_code, name, benchmark_value, comparison_operator, tier_name, gender, sport, level, age_min, age_max)
+          VALUES (${metric}, ${`Average ${metric} ${world.tag}`}, ${value}, ${operator}, 'Average', 'Female', 'SOCCER', 'HS', 11, 18) RETURNING id`;
+        benchmarkIds.push(row.id);
+      }
+    } finally {
+      await sql.end();
+    }
+
     const context = await browser.newContext();
     const page = await context.newPage();
-    await loginAsDefaultUser(page);
-    const api = page.request;
-
-    // Athletes created through the API join the user's first organization, so use that one
-    const memberships = await json(await api.get(`${BASE_URL}/api/auth/me/organizations`));
-    const me = await json(await api.get(`${BASE_URL}/api/auth/me`));
-    created.organizationId =
-      (Array.isArray(memberships) ? memberships[0]?.organizationId : undefined) ??
-      me?.user?.primaryOrganizationId ??
-      me?.primaryOrganizationId;
-    expect(created.organizationId, 'the test user needs an organization').toBeTruthy();
-    const settingsUrl = `${BASE_URL}/api/organizations/${created.organizationId}/eval-report-settings`;
-
-    // Start from clean org settings (a remembered selection or preset would change what the dialog shows),
-    // and keep the originals to put back in afterAll
-    const settingsResponse = await api.get(settingsUrl);
-    if (settingsResponse.ok()) {
-      const original = await settingsResponse.json();
-      created.originalSettings = { presets: original.presets ?? {}, lastSelection: original.lastSelection ?? null };
-      const cleared = await api.put(settingsUrl, { data: { presets: {}, lastSelection: null } });
-      expect(cleared.ok(), `clear settings: ${await cleared.text()}`).toBeTruthy();
-    }
-
-    const makeAthlete = async (firstName: string, withMeasurements: boolean) => {
-      const lastName = `Eval${unique}`;
-      const response = await api.post(`${BASE_URL}/api/athletes`, {
-        data: {
-          firstName,
-          lastName,
-          fullName: `${firstName} ${lastName}`,
-          emails: [`${firstName.toLowerCase()}.${unique}@example.com`],
-          birthDate: `${BIRTH_YEAR_SENIOR}-02-10`,
-          birthYear: BIRTH_YEAR_SENIOR,
-          graduationYear: new Date().getFullYear(),
-          gender: 'Female',
-          sports: ['Soccer'],
-        },
-      });
-      expect(response.ok(), `create athlete: ${await response.text()}`).toBeTruthy();
-      const athlete = await response.json();
-      // Athletes created through the API start inactive; an eval report is only built for an active athlete
-      const activated = await api.patch(`${BASE_URL}/api/athletes/${athlete.id}/status`, { data: { isActive: true } });
-      expect(activated.ok(), `activate athlete: ${await activated.text()}`).toBeTruthy();
-      return { id: athlete.id as string, name: `${firstName} ${lastName}`, withMeasurements };
-    };
-    const measured = await makeAthlete('Measured', true);
-    const unmeasured = await makeAthlete('Unmeasured', false);
-    created.measuredAthlete = { id: measured.id, name: measured.name };
-    created.unmeasuredAthlete = { id: unmeasured.id, name: unmeasured.name };
-
-    const eventResponse = await api.post(`${BASE_URL}/api/events`, {
-      data: {
-        name: EVENT_NAME,
-        startDate: `${EVENT_DATE}T12:00:00.000Z`,
-        visibility: 'org_private',
-        registrationMode: 'open',
-        status: 'published',
-        organizationId: created.organizationId,
-      },
+    await world.signIn(page, 'coach');
+    eventId = (await api(page, 'post', '/api/events', {
+      name: `Eval event ${world.tag}`,
+      startDate: `${EVENT_DATE}T12:00:00.000Z`,
+      visibility: 'org_private',
+      registrationMode: 'open',
+      status: 'published',
+      organizationId: world.org.id,
+    })).id;
+    const battery = await api(page, 'post', `/api/organizations/${world.org.id}/eval-templates`, {
+      name: `Battery ${world.tag}`,
+      sport: 'SOCCER',
+      metrics: ['DASH_40', 'FLY_10', 'T_TEST', '505'].map((metricKey, displayOrder) => ({ metricKey, isRequired: true, displayOrder })),
     });
-    expect(eventResponse.ok(), `create event: ${await eventResponse.text()}`).toBeTruthy();
-    created.eventId = (await eventResponse.json()).id;
-
-    // Set up the event's metrics from the default battery. If the global default is missing, create an
-    // equivalent organization template. One request either way: adding metrics one by one trips the rate limit.
-    const available = await json(await api.get(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`));
-    let battery = Array.isArray(available)
-      ? available.find((t: { name: string; organizationId: string | null }) => t.name === 'Soccer eval (yards)' && !t.organizationId)
-      : undefined;
-    if (!battery) {
-      const keys = ['DASH_10', 'FLY_10', 'CMJ_HOH', '505_LEFT', '505_RIGHT', 'HANDS_FREE_JUMP'];
-      const made = await api.post(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`, {
-        data: {
-          name: `E2E Battery ${unique}`,
-          sport: 'SOCCER',
-          metrics: keys.map((metricKey, displayOrder) => ({ metricKey, isRequired: true, displayOrder })),
-        },
-      });
-      expect(made.ok(), `create fallback template: ${await made.text()}`).toBeTruthy();
-      battery = await made.json();
-      created.templateIds.push(battery.id);
-    }
-    const applied = await api.post(`${BASE_URL}/api/events/${created.eventId}/apply-eval-template`, { data: { templateId: battery.id } });
-    expect(applied.ok(), `apply template: ${await applied.text()}`).toBeTruthy();
-    const { added } = await applied.json();
-    for (const m of MEASURED) expect(added, `${m.metric} is part of the battery`).toContain(m.metric);
-
-    // Event measurements are only written for athletes registered on the event
-    const registered = await api.post(`${BASE_URL}/api/events/${created.eventId}/registrations/bulk-add`, {
-      data: { userIds: [measured.id], checkIn: true },
+    await api(page, 'post', `/api/events/${eventId}/apply-eval-template`, { templateId: battery.id });
+    await api(page, 'post', `/api/events/${eventId}/metrics`, { metricCode: 'VERTICAL_JUMP', isRequired: true });
+    await api(page, 'post', `/api/events/${eventId}/registrations/bulk-add`, { userIds: [measuredAthlete.id], checkIn: true });
+    const results = [['FLY10_TIME', 1.1], ['VERTICAL_JUMP', 20], ['DASH_40YD', 5.4]] as const;
+    await api(page, 'post', `/api/events/${eventId}/measurements/bulk`, {
+      measurements: results.map(([metric, value]) => ({ userId: measuredAthlete.id, metric, value, date: EVENT_DATE })),
     });
-    expect(registered.ok(), `register athlete: ${await registered.text()}`).toBeTruthy();
-
-    const bulk = await api.post(`${BASE_URL}/api/events/${created.eventId}/measurements/bulk`, {
-      data: { measurements: MEASURED.map((m) => ({ userId: measured.id, metric: m.metric, value: m.value, date: EVENT_DATE })) },
-    });
-    expect(bulk.ok(), `add measurements: ${await bulk.text()}`).toBeTruthy();
-
     await context.close();
   });
 
-  test.afterAll(async ({ browser }) => {
-    const context = await browser.newContext();
-    const page = await context.newPage();
+  test.afterAll(async () => {
+    const sql = connect();
     try {
-      await loginAsDefaultUser(page);
-      const api = page.request;
-      // Put the organization's eval report settings back, whatever the tests did
-      if (created.originalSettings) {
-        await api
-          .put(`${BASE_URL}/api/organizations/${created.organizationId}/eval-report-settings`, { data: created.originalSettings })
-          .catch(() => {});
-      }
-      for (const id of created.reportIds) await api.delete(`${BASE_URL}/api/reports/${id}`).catch(() => {});
-      for (const id of created.templateIds) await api.delete(`${BASE_URL}/api/eval-templates/${id}`).catch(() => {});
-      for (const id of [created.eventId, ...created.extraEventIds].filter(Boolean)) {
-        await api.delete(`${BASE_URL}/api/events/${id}`).catch(() => {});
-      }
-      for (const id of [created.measuredAthlete.id, created.unmeasuredAthlete.id].filter(Boolean)) {
-        await api.delete(`${BASE_URL}/api/athletes/${id}`).catch(() => {});
-      }
+      for (const id of benchmarkIds) await sql`DELETE FROM site_benchmarks WHERE id = ${id}`;
     } finally {
-      await context.close();
+      await sql.end();
     }
+    await world?.remove();
   });
 
   test.beforeEach(async ({ page }) => {
-    await loginAsDefaultUser(page);
+    await world.signIn(page, 'coach');
   });
 
   test('offers "Generate eval report" only for athletes with measurements in the event', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
+    await openReportsTab(page, eventId);
 
-    await expect(page.getByRole('button', { name: `Generate eval report for ${created.measuredAthlete.name}` })).toBeVisible();
-    await expect(page.getByRole('button', { name: `Generate eval report for ${created.unmeasuredAthlete.name}` })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: `Generate eval report for ${measuredAthlete.name}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Generate eval report for ${unmeasuredAthlete.name}` })).toHaveCount(0);
   });
 
   test('opens with the preset and headline metrics from the defaults', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
 
     // The athlete graduates this year: Senior
     await expect(dialog.getByRole('radio', { name: 'Senior' })).toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: '10-yard dash', exact: true })).toBeChecked();
     await expect(dialog.getByRole('checkbox', { name: 'Fly 10', exact: true })).toBeChecked();
     // Measured but not a headline metric: offered, unchecked
     await expect(dialog.getByRole('checkbox', { name: 'Hands-free jump height', exact: true })).not.toBeChecked();
@@ -239,8 +119,8 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
   });
 
   test('switching the preset applies its defaults; choices can be changed; preview shows the report without saving', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
 
     const college = dialog.getByRole('switch', { name: 'Show college standard gauge' });
     await expect(college).toBeChecked(); // Senior
@@ -268,15 +148,15 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
     await expect(body.getByText(/sleep|soreness|stress|energy|cycle/i)).toHaveCount(0);
 
     // Nothing was saved by previewing
-    const defaults = await json(
-      await page.request.get(`${BASE_URL}/api/events/${created.eventId}/athletes/${created.measuredAthlete.id}/eval-report/defaults`)
+    const defaults = await readJson(
+      await page.request.get(`/api/events/${eventId}/athletes/${measuredAthlete.id}/eval-report/defaults`)
     );
     expect(defaults.source).toBe('computed');
   });
 
   test('comparison is off by default: the preview shows Results with no strengths; switching it on brings the age-group gauges', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
 
     const compare = dialog.getByRole('switch', { name: 'Compare to age group' });
     await expect(compare).not.toBeChecked();
@@ -294,9 +174,11 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
   });
 
   test('generate saves the report, downloads a PDF and creates no share link', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
-    await dialog.getByRole('checkbox', { name: 'Fly 10', exact: true }).click(); // a choice worth remembering
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
+    // A choice worth remembering: the jump instead of the fly
+    await dialog.getByRole('checkbox', { name: 'Fly 10', exact: true }).click();
+    await dialog.getByRole('checkbox', { name: 'Hands-free jump height', exact: true }).click();
     await dialog.getByRole('textbox', { name: /what we saw/i }).fill('Remembered note.');
 
     const [download] = await Promise.all([
@@ -314,11 +196,10 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
     const href = await reportLink.getAttribute('href');
     expect(href).toMatch(/^\/reports\/[\w-]+$/);
     const reportId = href!.split('/').pop()!;
-    created.reportIds.push(reportId);
 
     // The share link is optional and off by default: nothing exists until the coach asks
     await expect(dialog.getByText(/no link has been created/i)).toBeVisible();
-    const snapshots = await json(await page.request.get(`${BASE_URL}/api/reports/${reportId}/snapshots`));
+    const snapshots = await readJson(await page.request.get(`/api/reports/${reportId}/snapshots`));
     expect(Array.isArray(snapshots) ? snapshots : snapshots.snapshots ?? []).toHaveLength(0);
 
     // The saved report opens
@@ -328,55 +209,53 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
   });
 
   test('"Create share link" is a separate, optional step', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
     await dialog.getByRole('button', { name: 'Generate report' }).click();
     await expect(dialog.getByText('Report saved')).toBeVisible();
     const href = await dialog.getByRole('link', { name: /open saved report/i }).getAttribute('href');
-    created.reportIds.push(href!.split('/').pop()!);
 
     await dialog.getByRole('button', { name: /create share link/i }).click();
     await expect(page.getByText('Create New Share Link')).toBeVisible();
   });
 
   test('the last saved report for the athlete is the starting point next time, and the org remembers the selection', async ({ page }) => {
-    await openReportsTab(page, created.eventId);
-    const dialog = await openDialog(page, created.measuredAthlete.name);
+    await openReportsTab(page, eventId);
+    const dialog = await openDialog(page, measuredAthlete.name);
 
     await expect(dialog.getByText(/last saved report/i)).toBeVisible();
     await expect(dialog.getByRole('checkbox', { name: 'Fly 10', exact: true })).not.toBeChecked();
     await expect(dialog.getByRole('textbox', { name: /what we saw/i })).toHaveValue('Remembered note.');
 
-    const settings = await json(await page.request.get(`${BASE_URL}/api/organizations/${created.organizationId}/eval-report-settings`));
+    const settings = await readJson(await page.request.get(`/api/organizations/${world.org.id}/eval-report-settings`));
     expect(settings.lastSelection).toBeTruthy();
     expect(settings.lastSelection.metricKeys).not.toContain('FLY_10');
   });
 
   test('saves the event metrics as a template and creates a new event from it', async ({ page }) => {
     // Save as template from the Metrics tab
-    await page.goto(`${BASE_URL}/events/${created.eventId}`);
+    await page.goto(`/events/${eventId}`);
     await page.waitForSelector('[data-testid="tab-metrics"]', { timeout: 15000 });
     await page.click('[data-testid="tab-metrics"]');
     await page.getByRole('button', { name: 'Save metrics as template' }).click();
-    await page.getByLabel('Template name').fill(TEMPLATE_NAME);
+    await page.getByLabel('Template name').fill(`Saved battery ${world.tag}`);
     await page.getByRole('button', { name: 'Save template' }).click();
     await expect(page.getByText('Template saved').first()).toBeVisible();
 
-    const templates = await json(await page.request.get(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`));
-    const saved = templates.find((t: { name: string }) => t.name === TEMPLATE_NAME);
+    const templates = await readJson(await page.request.get(`/api/organizations/${world.org.id}/eval-templates`));
+    const saved = templates.find((t: { name: string }) => t.name === `Saved battery ${world.tag}`);
     expect(saved, 'the template exists').toBeTruthy();
-    created.templateIds.push(saved.id);
     const metricCount = saved.metrics.length;
-    expect(metricCount).toBeGreaterThanOrEqual(MEASURED.length);
+    expect(metricCount).toBe(5);
 
     // Create a new event from it
-    await page.goto(`${BASE_URL}/events/new`);
-    await page.getByLabel(/event name/i).fill(FROM_TEMPLATE_EVENT_NAME);
+    await page.goto(`/events/new`);
+    await page.getByLabel(/event name/i).fill(`Eval from template ${world.tag}`);
     await page.getByLabel(/start date/i).fill(EVENT_DATE);
     await page.getByRole('button', { name: /next/i }).click();
     await page.getByRole('button', { name: /next/i }).click();
     await page.getByRole('combobox', { name: /start from template/i }).click();
-    await page.getByRole('option', { name: TEMPLATE_NAME }).click();
+    await page.getByRole('option', { name: `Saved battery ${world.tag}` }).click();
     // The template's tests are in the list before the event exists, so the coach can adjust them
     await expect(page.getByText(`Selected Metrics (${metricCount})`)).toBeVisible({ timeout: 15000 });
     await page.getByRole('button', { name: /next/i }).click();
@@ -384,71 +263,19 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
 
     await expect(page).toHaveURL(/\/events\/[\w-]+$/, { timeout: 20000 });
     await expect(page.getByText(`created with ${metricCount} metrics`).first()).toBeVisible();
-    created.extraEventIds.push(page.url().split('/').pop()!);
 
     await page.click('[data-testid="tab-metrics"]');
     await expect(page.getByText(`${metricCount} metrics configured`)).toBeVisible();
   });
 
-  // AM-FEAT-033: status chip + one-line note per result. A chip needs an age-group "Average" row for the athlete's
-  // sport / sex / age and a metric with a typical error. The seeded sets do not cover this test athlete, so the
-  // describe creates two site benchmark rows through the site-admin API (the default test user is a site admin)
-  // and deletes them afterwards.
+  // AM-FEAT-033: status chip and one-line note per result
   test.describe('result notes (AM-FEAT-033)', () => {
-    test.describe.configure({ mode: 'serial' });
-    const benchmarkIds: string[] = [];
     const COACH_NOTE = 'Keep the first three steps low and quick.';
     let reportId = '';
 
-    test.beforeAll(async ({ browser }) => {
-      const context = await browser.newContext();
-      const page = await context.newPage();
-      try {
-        await loginAsDefaultUser(page);
-        const rows = [
-          // 1.1 s against 1.30 s (lower is better): well past one typical error, so "Ahead"
-          { metricCode: 'FLY10_TIME', value: 1.3, operator: 'lte' },
-          // 20 in against 24 in (higher is better): "Behind"
-          { metricCode: 'VERTICAL_JUMP', value: 24, operator: 'gte' },
-        ];
-        for (const row of rows) {
-          const response = await page.request.post(`${BASE_URL}/api/benchmarks`, {
-            data: {
-              name: `E2E result-notes average ${row.metricCode} ${unique}`,
-              metricCode: row.metricCode,
-              benchmarkValue: row.value,
-              comparisonOperator: row.operator,
-              tierName: 'Average',
-              gender: 'Female',
-              sport: 'SOCCER',
-              level: 'HS',
-              ageMin: 11,
-              ageMax: 18,
-              isActive: true,
-            },
-          });
-          expect(response.ok(), `create benchmark: ${await response.text()}`).toBeTruthy();
-          benchmarkIds.push((await response.json()).id);
-        }
-      } finally {
-        await context.close();
-      }
-    });
-
-    test.afterAll(async ({ browser }) => {
-      const context = await browser.newContext();
-      const page = await context.newPage();
-      try {
-        await loginAsDefaultUser(page);
-        for (const id of benchmarkIds) await page.request.delete(`${BASE_URL}/api/benchmarks/${id}`).catch(() => {});
-      } finally {
-        await context.close();
-      }
-    });
-
     test('coach writes one note and hides another; preview, generate and the saved report show them; the PDF downloads', async ({ page }) => {
-      await openReportsTab(page, created.eventId);
-      const dialog = await openDialog(page, created.measuredAthlete.name);
+      await openReportsTab(page, eventId);
+      const dialog = await openDialog(page, measuredAthlete.name);
 
       // Start from a known selection: both benchmarked metrics on, comparison on (the dialog may open from the last saved report)
       for (const name of ['Fly 10', 'Hands-free jump height']) {
@@ -491,9 +318,8 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
       await expect(dialog.getByText('Report saved')).toBeVisible();
       const href = await dialog.getByRole('link', { name: /open saved report/i }).getAttribute('href');
       reportId = href!.split('/').pop()!;
-      created.reportIds.push(reportId);
 
-      await page.goto(`${BASE_URL}/reports/${reportId}`);
+      await page.goto(`/reports/${reportId}`);
       const saved = page.getByTestId('eval-report-body');
       await expect(saved.getByTestId('eval-note-FLY10_TIME')).toHaveText(COACH_NOTE);
       await expect(saved.getByTestId('eval-band-FLY10_TIME')).toHaveText('Ahead');
@@ -503,16 +329,11 @@ test.describe('Eval report (AM-FEAT-019 P5)', () => {
   });
 
   test('a non-writer cannot reach eval report data', async ({ page }) => {
-    test.skip(!canTestRoleAuthorization('coach', 'athlete'), 'Needs separate coach and athlete credentials (E2E_ATHLETE_USERNAME / E2E_ATHLETE_PASSWORD)');
-    await loginAsAthlete(page);
-
-    const defaults = await page.request.get(
-      `${BASE_URL}/api/events/${created.eventId}/athletes/${created.measuredAthlete.id}/eval-report/defaults`
-    );
+    await world.signIn(page, 'athlete');
+    const defaults = await page.request.get(`/api/events/${eventId}/athletes/${measuredAthlete.id}/eval-report/defaults`);
     expect(defaults.status()).toBe(404);
-
-    await page.goto(`${BASE_URL}/events/${created.eventId}`);
-    await page.waitForLoadState('domcontentloaded');
+    await page.goto(`/events/${eventId}`);
+    await expect(page.getByRole('heading', { name: `Eval event ${world.tag}` })).toBeVisible();
     await expect(page.getByTestId('eval-reports-card')).toHaveCount(0);
     await expect(page.getByText('Generate eval report')).toHaveCount(0);
   });

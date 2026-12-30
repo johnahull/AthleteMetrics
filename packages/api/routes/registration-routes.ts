@@ -46,6 +46,14 @@ export const availabilityCheckLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
 });
 
+const registrationPassword = z.string()
+  .min(12, "Password must be at least 12 characters")
+  .max(128, "Password must be 128 characters or less")
+  .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+  .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+  .regex(/[0-9]/, "Password must contain at least one number")
+  .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character");
+
 // Validation schema for registration
 const registrationSchema = z.object({
   firstName: z.string()
@@ -67,13 +75,7 @@ const registrationSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .toLowerCase()
     .trim(),
-  password: z.string()
-    .min(12, "Password must be at least 12 characters")
-    .max(128, "Password must be 128 characters or less")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number")
-    .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character"),
+  password: registrationPassword,
   legalAcceptedAt: z.string()
     .min(1, MISSING_ACCEPTANCE_MESSAGE)
     .refine(
@@ -140,13 +142,7 @@ const parentRegistrationSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .toLowerCase()
     .trim(),
-  password: z.string()
-    .min(12, "Password must be at least 12 characters")
-    .max(128, "Password must be 128 characters or less")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number")
-    .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character"),
+  password: registrationPassword,
   legalAcceptedAt: z.string()
     .min(1, MISSING_ACCEPTANCE_MESSAGE)
     .refine(

@@ -170,7 +170,7 @@ export default function AcceptInvitation() {
     }
 
     // Validate parent email for under-13 (defense-in-depth alongside HTML required)
-    if (under13 && !formData.parentEmail?.trim()) {
+    if (under13 && !invitation?.parentEmailOnFile && !formData.parentEmail?.trim()) {
       setError('Parent or guardian email is required for users under 13');
       return;
     }
@@ -326,7 +326,7 @@ export default function AcceptInvitation() {
           <CardContent className="space-y-4 text-center">
             <p className="text-sm text-gray-600">
               Because you're under 13, federal law (COPPA) requires parental consent before you can access AthleteMetrics.
-              A consent request has been sent to <strong>{consentParentEmail}</strong>.
+              A consent request has been sent to <strong>{consentParentEmail || 'your parent or guardian'}</strong>.
             </p>
             <p className="text-sm text-gray-500">
               Ask your parent or guardian to check their email and click the approval link. Once approved, you'll be able to log in.

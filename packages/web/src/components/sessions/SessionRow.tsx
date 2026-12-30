@@ -2,7 +2,7 @@ import { Link } from "wouter";
 import type { CoachSessionView } from "@shared/training-sessions";
 import { SessionActionsMenu } from "@/components/sessions/SessionActionsMenu";
 import { Badge } from "@/components/ui/badge";
-import { clock, levelsText, zoneName } from "@/lib/session-format";
+import { clock, levelsText, repliesText, zoneName } from "@/lib/session-format";
 
 /** One session in the coach's week and month views */
 export function SessionRow({ session: s, timeZone }: { session: CoachSessionView; timeZone: string }) {
@@ -30,6 +30,7 @@ export function SessionRow({ session: s, timeZone }: { session: CoachSessionView
         <p className="break-words text-sm text-muted-foreground">
           {s.location.publicArea}{!cancelled && <> · <span className="font-medium text-foreground">{s.bookedCount} of {s.spots} booked{s.missingWaivers > 0 && ` · ${s.missingWaivers} missing ${s.missingWaivers === 1 ? "waiver" : "waivers"}`}</span></>}
         </p>
+        {!cancelled && <p className="text-sm text-muted-foreground">{repliesText(s.replies)}</p>}
         {s.waitingRequests > 0 && (
           <p><Link href="/sessions/requests" className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4">{s.waitingRequests} {s.waitingRequests === 1 ? "request" : "requests"}</Link></p>
         )}

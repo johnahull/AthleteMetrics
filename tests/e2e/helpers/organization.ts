@@ -1,7 +1,8 @@
 import { test } from '@playwright/test';
 import postgres from 'postgres';
 
-const connect = () => {
+/** A connection to the test database. Close it with `await sql.end()`. */
+export const connect = () => {
   const url = process.env.DATABASE_URL!;
   return postgres(url, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : 'require' });
 };
@@ -15,6 +16,8 @@ export async function createOwnOrganization(name: string): Promise<{ id: string;
   const sql = connect();
   try {
     const [org] = await sql<Array<{ id: string; name: string }>>`INSERT INTO organizations (name) VALUES (${name}) RETURNING id, name`;
+    // The app gives a new organization every active metric
+    await sql`INSERT INTO organization_metrics (organization_id, metric_code) SELECT ${org.id}, code FROM site_metrics WHERE is_active`;
     return org;
   } finally {
     await sql.end();

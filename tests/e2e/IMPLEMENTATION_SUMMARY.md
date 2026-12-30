@@ -175,7 +175,7 @@ See `fixtures/test-users.ts` for SQL setup script.
 
 ### Validation Tests
 ```bash
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 ```
 
 ### All E2E Tests
@@ -270,7 +270,7 @@ These would improve test reliability but tests can work without them:
 
 2. **Run validation tests**
    ```bash
-   npm run test:staging:validate
+   npm run test:staging -- auth-flows.spec.ts
    ```
 
 3. **Run full test suite**

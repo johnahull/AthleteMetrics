@@ -39,9 +39,4 @@ export const errorHandler = (err: any, _req: Request, res: Response, _next: Next
   }
 
   res.status(status).json({ message });
-
-  // In development, also throw for easier debugging
-  if (process.env.NODE_ENV !== 'production') {
-    throw err;
-  }
 };

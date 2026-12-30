@@ -553,6 +553,22 @@ describe('CustomOrgMetricService', () => {
       expect(derived.dependentMetrics).toContain(sourceMetricCode);
     });
 
+    it('should accept a formula that names a metric in another case', async () => {
+      const derived = await customMetricService.createCustomOrgMetric(
+        testOrgId,
+        {
+          organizationId: testOrgId,
+          label: 'Lowercase Formula',
+          metricType: 'higher_is_better',
+          isDerived: true,
+          formula: `${sourceMetricCode.toLowerCase()} * 2`,
+        },
+        orgAdminUserId
+      );
+
+      expect(derived.dependentMetrics).toEqual([sourceMetricCode]);
+    });
+
     it('should reject derived metric without formula', async () => {
       await expect(
         customMetricService.createCustomOrgMetric(

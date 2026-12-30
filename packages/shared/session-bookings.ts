@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { stripControlChars } from "./eval-report-config";
-import { bookingEndReasonEnum, bookingOverrideEnum, sessionLevelEnum } from "./schema/enums";
+import { bookingEndReasonEnum, bookingOverrideEnum, bookingReplyEnum, sessionLevelEnum } from "./schema/enums";
 import { isAgeOn, sessionClearance, type AgeFacts, type SessionLevel } from "./session-athletes";
 import type { CoachSessionView } from "./training-sessions";
 
@@ -8,6 +8,12 @@ import type { CoachSessionView } from "./training-sessions";
 
 export type BookingOverride = (typeof bookingOverrideEnum)[number];
 export type BookingEndReason = (typeof bookingEndReasonEnum)[number];
+/** Whether the athlete is coming, as the family answered. A No keeps the spot. */
+export type BookingReply = (typeof bookingReplyEnum)[number];
+
+/** An answer belongs to one start time: once the session moves there is none. In SQL: currentReplySql. */
+export const currentReply = (booking: { reply: BookingReply | null; replyStartsAt: Date | null }, startsAt: Date): BookingReply | null =>
+  booking.replyStartsAt?.getTime() === startsAt.getTime() ? booking.reply : null;
 
 /** What nobody can skip, the coach included (B13) */
 export type BookingBlock = "needs_consent" | "needs_age_group";
@@ -43,15 +49,16 @@ export function hasParentEmail(athlete: { parentEmail: string | null; emails: st
 /** A1. Check-in never closes: attendance is corrected later (A4). */
 export const checkInOpensAt = (startsAt: Date): Date => new Date(startsAt.getTime() - 60 * 60 * 1000);
 
-export type AttendanceOutcome = "attended" | "not_checked_in" | "attendance_not_taken" | "upcoming" | BookingEndReason;
+export type AttendanceOutcome = "attended" | "not_checked_in" | "attendance_not_taken" | "upcoming" | "said_no" | BookingEndReason;
 
 /** attendanceTaken: anyone was checked in on that session, or the coach marked attendance done (A5) */
 export function attendanceOutcome(booking: {
-  endReason: BookingEndReason | null; checkedIn: boolean; sessionEnded: boolean; attendanceTaken: boolean;
+  endReason: BookingEndReason | null; checkedIn: boolean; sessionEnded: boolean; attendanceTaken: boolean; reply?: BookingReply | null;
 }): AttendanceOutcome {
   if (booking.endReason) return booking.endReason;
   if (booking.checkedIn) return "attended";
   if (!booking.sessionEnded) return "upcoming";
+  if (booking.reply === "no") return "said_no";
   return booking.attendanceTaken ? "not_checked_in" : "attendance_not_taken";
 }
 
@@ -60,6 +67,8 @@ export const addBookingSchema = z.object({
   athleteId: z.string().uuid("Choose an athlete"),
   accept: z.array(z.enum(bookingOverrideEnum)).default([]),
 }).strict();
+/** startsAt: the start time the family saw; the answer is refused when the session has moved since */
+export const replySchema = z.object({ reply: z.enum(bookingReplyEnum), startsAt: z.string().datetime() }).strict();
 export const checkInSchema = z.object({ checkedIn: z.boolean() }).strict();
 export const attendanceDoneSchema = z.object({ done: z.boolean() }).strict();
 
@@ -86,6 +95,7 @@ export interface RosterAthlete {
   athleteId: string;
   name: string;
   checkedInAt: string | null;
+  reply: BookingReply | null;
   /** The levels the athlete fits on the date of the session */
   levels: SessionLevel[];
   flags: RosterFlag[];
