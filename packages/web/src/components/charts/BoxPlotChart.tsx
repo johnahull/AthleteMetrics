@@ -36,6 +36,7 @@ import { generateDeterministicJitter } from './utils/boxPlotStatistics';
 import { resolveLabelsWithSpatialIndex, type LabelPosition } from '@/utils/spatial-index';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { percentileOf } from './chart-stats-utils';
+import { percentile } from '@shared/utils/statistics';
 import { durationAxis } from './utils/durationAxis';
 import { formatMeasurement } from '@shared/duration-format';
 
@@ -1469,15 +1470,10 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
         if (groupValues.length === 0) return null;
 
         const mean = groupValues.reduce((a, b) => a + b, 0) / groupValues.length;
-        const median = groupValues.length % 2 === 0
-          ? (groupValues[Math.floor(groupValues.length / 2) - 1] + groupValues[Math.floor(groupValues.length / 2)]) / 2
-          : groupValues[Math.floor(groupValues.length / 2)];
+        const median = percentile(groupValues, 50);
 
         const variance = groupValues.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / groupValues.length;
         const stdDev = Math.sqrt(variance);
-
-        const q1Index = Math.floor(groupValues.length * 0.25);
-        const q3Index = Math.floor(groupValues.length * 0.75);
 
         groupStats = {
           count: groupValues.length,
@@ -1487,8 +1483,8 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
           max: groupValues[groupValues.length - 1],
           stdDev,
           std: stdDev,
-          q1: groupValues[q1Index],
-          q3: groupValues[q3Index]
+          q1: percentile(groupValues, 25),
+          q3: percentile(groupValues, 75)
         };
         groupDataCount = groupValues.length;
       }
