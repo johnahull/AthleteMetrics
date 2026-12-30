@@ -29,7 +29,7 @@ function SessionRow({ session: s, slug, messageFull, signedIn }: { session: Publ
         )}
         {s.availability === "open" && (
           <Button asChild className="h-11">
-            <Link href={signedIn ? path : signInTo(path)}>{signedIn ? "Book" : "Sign in to book"}<span className="sr-only"> {s.name}</span></Link>
+            <Link href={signedIn ? path : signInTo(path)}>{signedIn ? "Sign up" : "Sign in to sign up"}<span className="sr-only"> {s.name}</span></Link>
           </Button>
         )}
       </div>
@@ -38,7 +38,7 @@ function SessionRow({ session: s, slug, messageFull, signedIn }: { session: Publ
   );
 }
 
-/** An organization's schedule for anyone with the link (AM-FEAT-038, P1-P6). Booking needs an account. */
+/** An organization's schedule for anyone with the link (AM-FEAT-038, P1-P6). Signing up needs an account. */
 export default function PublicSchedule() {
   const { slug } = useParams<{ slug: string }>();
   const { user } = useAuth();

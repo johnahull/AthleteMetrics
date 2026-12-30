@@ -43,7 +43,7 @@ test.describe('Org Admin Settings', () => {
     await loginWithCredentials(page, TEST_USERS.orgAdmin.username, TEST_USERS.orgAdmin.password);
 
     // Navigate to org settings
-    await page.goto(`${TESTING_URL}/organizations/${testOrgId}/admin`);
+    await page.goto(`${TESTING_URL}/organizations/${testOrgId}/metrics`);
     await page.waitForLoadState('networkidle');
 
     // Verify the recalculation card is visible
@@ -60,6 +60,6 @@ test.describe('Org Admin Settings', () => {
     await page.click('[role="dialog"] button:has-text("Recalculate")');
 
     // Verify success toast
-    await expect(page.locator('text=Recalculation complete')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Derived Metrics Recalculated').first()).toBeVisible({ timeout: 15000 });
   });
 });

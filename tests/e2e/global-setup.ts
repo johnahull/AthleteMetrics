@@ -274,6 +274,13 @@ async function globalSetup(config: FullConfig) {
       console.log(`    ✅ Second organization already exists: ${secondOrganization.name}`);
     }
 
+    // The app gives a new organization every active metric; these rows bypass it, so do the same here
+    await client`
+      INSERT INTO organization_metrics (organization_id, metric_code)
+      SELECT o.id, m.code FROM organizations o CROSS JOIN site_metrics m
+      WHERE o.id IN (${organization.id}, ${secondOrganization.id}) AND m.is_active
+      ON CONFLICT DO NOTHING`;
+
     // Create test users
     console.log('  👥 Creating test users...');
 
@@ -536,12 +543,13 @@ async function globalSetup(config: FullConfig) {
             lastName: athleteSeed.lastName,
             fullName,
             emails: [`${athleteSeed.username}@test.com`],
+            birthDate: ATHLETE_BIRTH_DATE,
             isSiteAdmin: false,
             isActive: true,
           })
           .onConflictDoUpdate({
             target: schema.users.username,
-            set: { firstName: 'E2E', lastName: athleteSeed.lastName, fullName, isActive: true, updatedAt: new Date() },
+            set: { firstName: 'E2E', lastName: athleteSeed.lastName, fullName, birthDate: ATHLETE_BIRTH_DATE, isActive: true, updatedAt: new Date() },
           })
           .returning(),
         `Upsert athlete ${athleteSeed.username}`
@@ -586,6 +594,16 @@ async function globalSetup(config: FullConfig) {
         }
       }
     }
+    // Results to show, chart and report on: two metrics on three dates for each seeded athlete
+    await client`
+      INSERT INTO measurements (user_id, submitted_by, verified_by, is_verified, date, age, metric, value, units, organization_id, team_id, team_name_snapshot, season)
+      SELECT u.id, ${createdUserIds.site_admin ?? createdUserIds.org_admin}, ${createdUserIds.site_admin ?? createdUserIds.org_admin}, true,
+             CURRENT_DATE - d.days, 30, m.metric, m.value + d.days * m.per_day, m.units, ${organization.id}, ${team.id}, ${team.name}, '2024-Fall'
+      FROM users u
+      CROSS JOIN (VALUES (5), (40), (100)) d(days)
+      CROSS JOIN (VALUES ('FLY10_TIME', 1.10, 0.001, 's'), ('VERTICAL_JUMP', 30.0, -0.02, 'in')) m(metric, value, per_day, units)
+      WHERE u.username IN ${client(athleteSeeds.map((seed) => seed.username))}
+        AND NOT EXISTS (SELECT 1 FROM measurements x WHERE x.user_id = u.id)`;
     console.log(`    ✅ Seeded ${athleteSeeds.length} athlete users`);
 
     // Write test configuration to JSON file for tests to read

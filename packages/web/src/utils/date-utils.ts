@@ -477,6 +477,11 @@ export function getAllDayCalendarRange(
   return { start: toYmd(startInstant), endExclusive: toYmd(next) };
 }
 
+/** A stored calendar date as "Mar 1, 2026"; text that is no date is shown as it is. */
+export function formatCalendarDate(date: string): string {
+  return toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
+}
+
 /** Date line of an event: the full weekday date for one day, otherwise "Mar 1 - Mar 3, 2026". */
 export function formatEventDateRange(startDate: Date, endDate: Date | null | undefined): string {
   if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {

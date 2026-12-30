@@ -279,11 +279,14 @@ describe('Wellness Template Routes', () => {
         config: sampleConfig,
         isDefault: false,
         isActive: true,
+        category: 'recovery',
+        tags: ['daily'],
       });
 
     expect(res.status).toBe(201);
     expect(res.body).toHaveProperty('id');
     expect(res.body.name).toBe('Daily Wellness Check');
+    expect(res.body).toMatchObject({ category: 'recovery', tags: ['daily'] });
     expect(res.body.organizationId).toBe(testOrg.id);
 
     createdTemplateIds.push(res.body.id);

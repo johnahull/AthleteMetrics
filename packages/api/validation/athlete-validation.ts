@@ -2,8 +2,8 @@
  * Zod validation schemas for athlete API endpoints
  */
 import { z } from 'zod';
+import { UUID_REGEX } from "../lib/validation-utils";
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Schema for athlete list query parameters

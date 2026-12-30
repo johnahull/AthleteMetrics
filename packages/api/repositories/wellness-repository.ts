@@ -23,6 +23,7 @@ import {
 } from "@shared/schema";
 import type { WellnessResponseData } from "@shared/wellness-types";
 import { computeDayCompliance, type RequestCompletionRate } from "@shared/wellness-compliance";
+import { isUuid } from "../lib/validation-utils";
 
 // Wellness trend data structure
 export interface WellnessTrend {
@@ -58,14 +59,13 @@ export interface AthleteWellnessSummary {
 }
 
 // UUID validation regex
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Data point limits for wellness trends to prevent memory exhaustion
 const MAX_TOTAL_DATA_POINTS = 1000; // With 365-day max range, provides ~3x safety margin
 const MAX_DATA_POINTS_PER_QUESTION = 365; // Ensures balanced data distribution
 
 function validateUUID(id: string, fieldName: string): void {
-  if (!UUID_REGEX.test(id)) {
+  if (!isUuid(id)) {
     throw new Error(`Invalid UUID format for ${fieldName}: ${id}`);
   }
 }

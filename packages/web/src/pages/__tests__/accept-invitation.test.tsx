@@ -107,6 +107,27 @@ describe('AcceptInvitation page', () => {
     await waitFor(() => expect(assigned).toEqual(['/parent-dashboard']));
   });
 
+  it('lets a child under 13 leave the parent email blank when the coach already gave one', async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      json: async () => init?.method === 'POST'
+        ? { success: true, requiresParentalConsent: true }
+        : { email: 'kid@example.com', role: 'athlete', organizationId: 'o1', requiresSignIn: false, parentEmailOnFile: true },
+    }));
+    render(<AcceptInvitation />);
+
+    fireEvent.change(await screen.findByTestId('input-username'), { target: { value: 'newkid' } });
+    fireEvent.change(screen.getByTestId('input-first-name'), { target: { value: 'K' } });
+    fireEvent.change(screen.getByTestId('input-last-name'), { target: { value: 'Q' } });
+    fireEvent.change(screen.getByLabelText('Date of Birth'), { target: { value: `${new Date().getFullYear() - 11}-01-01` } });
+    fireEvent.change(screen.getByTestId('input-password'), { target: { value: 'RealPass123!x' } });
+    fireEvent.change(screen.getByTestId('input-confirm-password'), { target: { value: 'RealPass123!x' } });
+    fireEvent.click(screen.getByTestId('checkbox-terms-accepted'));
+    fireEvent.click(screen.getByTestId('button-accept-invitation'));
+
+    expect(await screen.findByText(/consent request has been sent to/i)).toHaveTextContent('sent to your parent or guardian.');
+  });
+
   it('does not call a username taken, or block submit, when the availability check is rate limited', async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.startsWith('/api/users/check-username')) {

@@ -42,6 +42,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ChevronLeft, ChevronRight, Trash2, Users } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { TeamAthleteSelector } from "@/components/ui/team-athlete-selector";
+import { useSprintFvEnabled } from "@/hooks/useSprintFvEnabled";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { DEFAULT_CHART_SELECTION, RUN_DETAILS, withRunLevel } from "@shared/report-charts";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
@@ -190,24 +191,7 @@ export function ReportWizard({ open, onClose, onSuccess }: ReportWizardProps) {
 
   // Sprint-FV feature flags (site AND org must be on) gate the Force-Velocity
   // chart option. Same source of truth the sidebar uses for the /sprint-fv nav.
-  const { data: siteSettings } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: ["/api/site-settings/public"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/site-settings/public");
-      return res.json();
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-  const { data: wizardOrg } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: [`/api/organizations/${organizationContext}`],
-    queryFn: async () => {
-      const res = await apiRequest("GET", `/api/organizations/${organizationContext}`);
-      return res.json();
-    },
-    enabled: !!organizationContext,
-    staleTime: 5 * 60 * 1000,
-  });
-  const fvEnabled = (siteSettings?.sprintFvEnabled ?? false) && (wizardOrg?.sprintFvEnabled ?? false);
+  const fvEnabled = useSprintFvEnabled(organizationContext);
 
   // Fetch enabled benchmarks for the organization using standardized hook
   const { data: enabledBenchmarks, isLoading: benchmarksLoading, error: benchmarksError } = useOrganizationBenchmarks(

@@ -3,14 +3,13 @@ import { deployed } from './playwright.base.config';
 import { readFileSync } from 'node:fs';
 
 /**
- * Quarantine: tests listed in tests/e2e/quarantine.json (a spec file name, or "<spec file> › <describe> › <test>")
- * fail deterministically on the CI setup (one shared admin account, see issue #490) and are
- * excluded so the E2E job gates only on tests that pass. Run them with E2E_QUARANTINE=include.
- * Fix a test, then delete its line; never add new entries without an issue.
+ * Quarantine: tests/e2e/quarantine.json maps a test (a spec file name, or "<spec file> › <describe> › <test>") to the
+ * reason it cannot run on the CI setup. They are excluded so the E2E job gates only on tests that pass. Run them with
+ * E2E_QUARANTINE=include. Fix a test, then delete its line; never add an entry without a reason.
  */
 const quarantined: string[] = (() => {
   try {
-    return JSON.parse(readFileSync(new URL('./tests/e2e/quarantine.json', import.meta.url), 'utf8'));
+    return Object.keys(JSON.parse(readFileSync(new URL('./tests/e2e/quarantine.json', import.meta.url), 'utf8')));
   } catch (error) {
     throw new Error(`Cannot load tests/e2e/quarantine.json (restore it with git checkout): ${error}`);
   }

@@ -80,6 +80,8 @@ export interface CoachSessionView extends Omit<SessionFormInput, "locationId"> {
   repeatId: string | null;
   repeatSlot: number | null;
   bookedCount: number;
+  /** What the families of the booked athletes answered; none: no answer yet */
+  replies: { yes: number; no: number; none: number };
   /** Booked athletes without a waiver on file */
   missingWaivers: number;
   /** An athlete was booked at some time: it cannot be deleted */

@@ -198,6 +198,8 @@ export function SelectMetricsStep({
                     <Label
                       htmlFor={`metric-${metric.code}`}
                       className="flex-1 cursor-pointer"
+                      // The row toggles too; without this the two cancel out
+                      onClick={(e) => e.stopPropagation()}
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-medium">{metric.label}</span>

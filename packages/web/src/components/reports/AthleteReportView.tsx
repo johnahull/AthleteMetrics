@@ -168,7 +168,7 @@ function AthleteTeamReportView({ report }: { report: Report }) {
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
@@ -179,7 +179,7 @@ function AthleteTeamReportView({ report }: { report: Report }) {
               </p>
             </div>
             {/* Only Export PDF - NO Share button */}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" disabled={isPdfDownloading}>
