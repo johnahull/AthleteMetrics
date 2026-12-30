@@ -571,6 +571,10 @@ measurement date); for a site admin's
 entry, the athlete's only organization by the measurement date. The submitter's own rows get no such fallback. Older rows:
 `scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
 
+**A result can have no team** (athlete on several teams, older device imports). Team statistics and the report team
+filter use `countsForTeams` (`packages/api/utils/current-roster.ts`): a row with a team counts for that team only; a
+verified row without one counts for the athlete's current teams in that organization.
+
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.
 
 ### Database Schema Architecture
@@ -893,7 +897,7 @@ The application runs as a **single-process Node.js server** without clustering:
 - `POST /api/auth/validate-reset-token` and `POST /api/auth/reset-password`: 20 requests per 15 minutes per IP, counting all requests, in a bucket shared by those two endpoints only (both answer 200 for a bad token, so failures cannot be told apart; tokens are high entropy, so this is a backstop that leaves room for page reloads).
 - The three limiters are built by `createAuthRateLimiters` in `packages/api/middleware/auth-rate-limiters.ts` and wired in `packages/api/routes/auth-routes.ts`.
 - **Per-account lockout** (separate from the IP limiters): 5 password attempts, then the account is locked for 15 minutes (HTTP 423). It is keyed on the user ID, not the email, so accounts without an email and accounts that share an email are handled correctly. The attempt is reserved atomically in the database BEFORE the password is compared (`AuthSecurity.reserveLoginAttempt`, `storage.registerLoginAttempt`), so concurrent guesses cannot exceed the limit. A correct password during the lock is rejected; a successful login resets the counter. It applies to both `/api/auth/login` and `/api/enhanced-auth/login`. Wrong MFA codes and wrong backup codes count as failed attempts; a correct password that still needs an MFA code (or is stopped by an unverified email or deactivated organization) gives its attempt back, including undoing the lock if that attempt set it. The count resets only on a successful login or when the lock expires (there is no time decay). A successful password reset clears an active lock. 423 responses still count toward the per-IP failure budget of the login limiter.
-- `/api/enhanced-auth/{login,forgot-password,validate-reset-token,reset-password}` keep their own separate limiter of 5 requests per 15 minutes per IP (`packages/api/routes/enhanced-auth.ts`); it is not shared with the `/api/auth/*` buckets above.
+- `/api/enhanced-auth/login` has its own limiter of 5 requests per 15 minutes per IP and `/api/enhanced-auth/change-password` one of 20 (`packages/api/routes/enhanced-auth.ts`); neither is shared with the `/api/auth/*` buckets above. Logout, forgot-password and the reset-token endpoints exist only under `/api/auth/*`.
 - `/api/enhanced-auth/request-email-verification`: 5 emails per hour per account and 5 per hour per target address (the address can be a stranger's).
 - Invitation acceptance (`packages/api/routes/invitation-routes.ts`) has its own limiter.
 

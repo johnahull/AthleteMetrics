@@ -3,8 +3,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
-import { useToggleSiteBenchmarkStatus, useDeleteSiteBenchmark } from "@/lib/benchmarks-api";
-import { useQueryClient } from "@tanstack/react-query";
+import { useToggleSiteBenchmarkStatus, useDeleteSiteBenchmark, useDeleteCustomBenchmark } from "@/lib/benchmarks-api";
 import { useToast } from "@/hooks/use-toast";
 import { useMetricConfig } from "@/hooks/use-metric-config";
 import { formatMeasurement } from "@shared/duration-format";
@@ -12,22 +11,26 @@ import { Edit, Trash2, Target, Layers } from "lucide-react";
 import { BenchmarkDeleteDialog } from "./BenchmarkDeleteDialog";
 import { TierBadgeCompact } from "./TierBadge";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
-import type { SiteBenchmark } from "@shared/schema";
+import type { CustomBenchmark, SiteBenchmark } from "@shared/schema";
+import type { BenchmarkScope } from "./benchmark-scope";
 
-interface BenchmarkCardProps {
-  benchmark: SiteBenchmark;
-  onEdit: (benchmark: SiteBenchmark) => void;
-}
+type BenchmarkCardProps = BenchmarkScope & {
+  benchmark: SiteBenchmark | CustomBenchmark;
+  onEdit: (benchmark: SiteBenchmark | CustomBenchmark) => void;
+};
 
-export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
+export function BenchmarkCard({ scope, organizationId = "", benchmark, onEdit }: BenchmarkCardProps) {
+  const isSite = scope === "site";
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const queryClient = useQueryClient();
   const { toast } = useToast();
   const { getMetricConfig } = useMetricConfig();
   const { getLabel } = useMetricLabels();
 
   const toggleStatusMutation = useToggleSiteBenchmarkStatus();
-  const deleteMutation = useDeleteSiteBenchmark();
+  const deleteSiteBenchmark = useDeleteSiteBenchmark();
+  const deleteCustomBenchmark = useDeleteCustomBenchmark();
+  // Only site benchmarks can be system defaults
+  const isSystemDefault = "isSystemDefault" in benchmark && benchmark.isSystemDefault;
 
   const handleToggleStatus = async () => {
     try {
@@ -50,16 +53,20 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
 
   const handleDelete = async () => {
     try {
-      await deleteMutation.mutateAsync(benchmark.id);
+      if (isSite) {
+        await deleteSiteBenchmark.mutateAsync(benchmark.id);
+      } else {
+        await deleteCustomBenchmark.mutateAsync({ organizationId, benchmarkId: benchmark.id });
+      }
       toast({
-        title: "Benchmark Deleted",
-        description: "Benchmark has been deleted successfully.",
+        title: isSite ? "Benchmark Deleted" : "Custom Benchmark Deleted",
+        description: `${isSite ? "Benchmark" : "Custom benchmark"} has been deleted successfully.`,
       });
       setShowDeleteDialog(false);
     } catch (error) {
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete benchmark.",
+        description: error instanceof Error ? error.message : `Failed to delete ${isSite ? "" : "custom "}benchmark.`,
         variant: "destructive",
       });
     }
@@ -114,10 +121,11 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
               </CardTitle>
               <div className="flex flex-wrap gap-2 mt-2">
                 <Badge variant="outline">{getLabel(benchmark.metricCode)}</Badge>
+                {!isSite && <Badge variant="secondary">Custom</Badge>}
                 <Badge variant={benchmark.isActive ? "default" : "secondary"}>
                   {benchmark.isActive ? "Active" : "Inactive"}
                 </Badge>
-                {benchmark.isSystemDefault && (
+                {isSystemDefault && (
                   <Badge variant="secondary">System Default</Badge>
                 )}
                 {isTierBenchmark && benchmark.tierName && benchmark.tierColor && (
@@ -183,22 +191,24 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
           )}
         </CardContent>
 
-        <CardFooter className="flex justify-between items-center pt-3 border-t">
+        <CardFooter className={`flex items-center pt-3 border-t ${isSite ? "justify-between" : "justify-end"}`}>
           {/* Active Status Toggle */}
-          <div className="flex items-center gap-2">
-            <Switch
-              id={`active-${benchmark.id}`}
-              checked={benchmark.isActive}
-              onCheckedChange={handleToggleStatus}
-              disabled={toggleStatusMutation.isPending}
-            />
-            <label
-              htmlFor={`active-${benchmark.id}`}
-              className="text-sm font-medium cursor-pointer"
-            >
-              Active
-            </label>
-          </div>
+          {isSite && (
+            <div className="flex items-center gap-2">
+              <Switch
+                id={`active-${benchmark.id}`}
+                checked={benchmark.isActive}
+                onCheckedChange={handleToggleStatus}
+                disabled={toggleStatusMutation.isPending}
+              />
+              <label
+                htmlFor={`active-${benchmark.id}`}
+                className="text-sm font-medium cursor-pointer"
+              >
+                Active
+              </label>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex gap-2">
@@ -206,7 +216,7 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
               variant="outline"
               size="sm"
               onClick={() => onEdit(benchmark)}
-              data-testid="edit-benchmark-button"
+              data-testid={isSite ? "edit-benchmark-button" : undefined}
             >
               <Edit className="h-4 w-4" />
             </Button>
@@ -214,9 +224,9 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
               variant="outline"
               size="sm"
               onClick={() => setShowDeleteDialog(true)}
-              disabled={benchmark.isSystemDefault}
-              title={benchmark.isSystemDefault ? "Cannot delete system defaults" : "Delete benchmark"}
-              data-testid="delete-benchmark-button"
+              disabled={isSystemDefault}
+              title={isSystemDefault ? "Cannot delete system defaults" : "Delete benchmark"}
+              data-testid={isSite ? "delete-benchmark-button" : undefined}
             >
               <Trash2 className="h-4 w-4" />
             </Button>
@@ -226,11 +236,12 @@ export function BenchmarkCard({ benchmark, onEdit }: BenchmarkCardProps) {
 
       {/* Delete Confirmation Dialog */}
       <BenchmarkDeleteDialog
+        scope={scope}
         open={showDeleteDialog}
         onClose={() => setShowDeleteDialog(false)}
         onConfirm={handleDelete}
         benchmarkName={benchmark.name}
-        isDeleting={deleteMutation.isPending}
+        isDeleting={deleteSiteBenchmark.isPending || deleteCustomBenchmark.isPending}
       />
     </>
   );

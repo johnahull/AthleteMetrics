@@ -4,6 +4,7 @@
  */
 
 import { db } from '../db';
+import { countsForTeams } from '../utils/current-roster';
 import { measurements, teams, organizations, users, userTeams, siteMetrics, organizationMetrics, INVITATION_PENDING_PASSWORD } from '@shared/schema';
 import { isPeerComparisonExcludedMetric, isRankableMetric, PeerComparisonExcludedMetricError } from '@shared/peer-comparison-exclusions';
 import { eq, and, gte, lte, lt, ne, desc, inArray, sql } from 'drizzle-orm';
@@ -191,11 +192,17 @@ export class AnalyticsService {
         ),
       // Fetch all team measurements in one query
       db
-        .select()
+        .select({
+          userId: measurements.userId,
+          teamId: measurements.teamId,
+          metric: measurements.metric,
+          value: measurements.value,
+          date: measurements.date,
+        })
         .from(measurements)
         .where(
           and(
-            inArray(measurements.teamId, allTeamIds),
+            countsForTeams(organizationId, allTeamIds),
             eq(measurements.isVerified, true)
           )
         )
@@ -209,10 +216,18 @@ export class AnalyticsService {
       return acc;
     }, {} as Record<string, typeof allTeamMembers>);
 
+    // A row with no team counts for each team its athlete is on now (a member list also holds people who left)
+    const now = new Date();
+    const currentTeams = new Map<string, string[]>();
+    for (const member of allTeamMembers) {
+      if (member.leftAt && member.leftAt < now) continue;
+      currentTeams.set(member.userId, [...(currentTeams.get(member.userId) ?? []), member.teamId]);
+    }
+
     const measurementsByTeam = allTeamMeasurements.reduce((acc, m) => {
-      if (m.teamId) {
-        if (!acc[m.teamId]) acc[m.teamId] = [];
-        acc[m.teamId].push(m);
+      for (const teamId of m.teamId ? [m.teamId] : currentTeams.get(m.userId) ?? []) {
+        if (!acc[teamId]) acc[teamId] = [];
+        acc[teamId].push(m);
       }
       return acc;
     }, {} as Record<string, typeof allTeamMeasurements>);

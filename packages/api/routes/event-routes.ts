@@ -15,6 +15,7 @@ import { requireAuth } from "../middleware";
 import { verifyLiveSession } from "../auth/live-session";
 import { insertEventSchema, type EventVisibility, type EventStatus } from "@shared/schema";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import { ZodError } from "zod";
 import { storage } from "../storage";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
@@ -36,20 +37,6 @@ const eventMutationLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 });
-
-/**
- * Check if user has permission to manage events for an organization
- */
-async function canManageOrgEvents(user: SessionUser, organizationId: string): Promise<boolean> {
-  if (isSiteAdmin(user)) {
-    return true;
-  }
-
-  // Check if user has org_admin or coach role in this organization
-  // getUserRoles returns string[] of role names
-  const roles = await storage.getUserRoles(user.id, organizationId);
-  return roles.includes('org_admin') || roles.includes('coach');
-}
 
 /**
  * Check if user is a member of the organization
@@ -183,13 +170,10 @@ export function registerEventRoutes(app: Express) {
 
       // Permission check: need org_admin or coach role for org-specific events.
       // Only a site admin may create an event without an organization: nobody else could manage it.
-      if (!isSiteAdmin(user)) {
-        const canManage = !!validatedData.organizationId && await canManageOrgEvents(user, validatedData.organizationId);
-        if (!canManage) {
-          return res.status(403).json({
-            message: "Access denied - you must be an org admin or coach to create events"
-          });
-        }
+      if (!(await canManageEvent(user, validatedData, 'coach', storage))) {
+        return res.status(403).json({
+          message: "Access denied - you must be an org admin or coach to create events"
+        });
       }
 
       const eventData: CreateEventData = {
@@ -365,13 +349,10 @@ export function registerEventRoutes(app: Express) {
       }
 
       // Permission check. An event without an organization is managed by site admins only.
-      if (!isSiteAdmin(user)) {
-        const canManage = !!existingEvent.organizationId && await canManageOrgEvents(user, existingEvent.organizationId);
-        if (!canManage) {
-          return res.status(403).json({
-            message: "Access denied - you must be an org admin or coach to update events"
-          });
-        }
+      if (!(await canManageEvent(user, existingEvent, 'coach', storage))) {
+        return res.status(403).json({
+          message: "Access denied - you must be an org admin or coach to update events"
+        });
       }
 
       const updates: UpdateEventData = {};
@@ -427,17 +408,12 @@ export function registerEventRoutes(app: Express) {
 
       // Permission check: site admin, or org_admin of the event's organization.
       // An event without an organization can only be deleted by a site admin.
-      if (!isSiteAdmin(user)) {
-        const roles = existingEvent.organizationId
-          ? await storage.getUserRoles(user.id, existingEvent.organizationId)
-          : [];
-        if (!roles.includes('org_admin')) {
-          return res.status(403).json({
-            message: existingEvent.organizationId
-              ? "Access denied - only org admins can delete events"
-              : "Access denied - only site admins can delete events without an organization"
-          });
-        }
+      if (!(await canManageEvent(user, existingEvent, 'org_admin', storage))) {
+        return res.status(403).json({
+          message: existingEvent.organizationId
+            ? "Access denied - only org admins can delete events"
+            : "Access denied - only site admins can delete events without an organization"
+        });
       }
 
       await eventService.deleteEvent(eventId, user.id);
@@ -486,15 +462,10 @@ export function registerEventRoutes(app: Express) {
       }
 
       // Permission check: only org_admin can freeze events
-      if (!isSiteAdmin(user)) {
-        const roles = existingEvent.organizationId
-          ? await storage.getUserRoles(user.id, existingEvent.organizationId)
-          : [];
-        if (!roles.includes('org_admin')) {
-          return res.status(403).json({
-            message: "Access denied - only org admins can freeze events"
-          });
-        }
+      if (!(await canManageEvent(user, existingEvent, 'org_admin', storage))) {
+        return res.status(403).json({
+          message: "Access denied - only org admins can freeze events"
+        });
       }
 
       const event = await eventService.freezeEvent(eventId, user.id, reason.trim());
@@ -534,15 +505,10 @@ export function registerEventRoutes(app: Express) {
       }
 
       // Permission check: only org_admin can unfreeze events
-      if (!isSiteAdmin(user)) {
-        const roles = existingEvent.organizationId
-          ? await storage.getUserRoles(user.id, existingEvent.organizationId)
-          : [];
-        if (!roles.includes('org_admin')) {
-          return res.status(403).json({
-            message: "Access denied - only org admins can unfreeze events"
-          });
-        }
+      if (!(await canManageEvent(user, existingEvent, 'org_admin', storage))) {
+        return res.status(403).json({
+          message: "Access denied - only org admins can unfreeze events"
+        });
       }
 
       const event = await eventService.unfreezeEvent(eventId, user.id);
@@ -582,15 +548,10 @@ export function registerEventRoutes(app: Express) {
       }
 
       // Permission check: only org_admin can regenerate codes
-      if (!isSiteAdmin(user)) {
-        const roles = existingEvent.organizationId
-          ? await storage.getUserRoles(user.id, existingEvent.organizationId)
-          : [];
-        if (!roles.includes('org_admin')) {
-          return res.status(403).json({
-            message: "Access denied - only org admins can regenerate event codes"
-          });
-        }
+      if (!(await canManageEvent(user, existingEvent, 'org_admin', storage))) {
+        return res.status(403).json({
+          message: "Access denied - only org admins can regenerate event codes"
+        });
       }
 
       // Check if frozen
