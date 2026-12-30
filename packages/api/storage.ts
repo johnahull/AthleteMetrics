@@ -47,6 +47,7 @@ import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
 import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
+import { joinTeam, lockUserForTeams, mergeTeamMemberships } from "./lib/team-membership";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
@@ -90,6 +91,8 @@ export interface CreateMeasurementOptions {
    * athlete's team is then taken only from that organization, like event writes, so a row can never be
    * attributed to (and auto-verified in) another organization where the caller has no such role: an athlete
    * who belongs to the authorized organization but whose only team is in another one gets no team context.
+   * When no team gives the row an organization (no team, or several), it belongs to this one if the athlete is a
+   * member of it.
    */
   authorizedOrganizationId?: string;
   /**
@@ -207,7 +210,6 @@ export interface IStorage {
   deleteTeam(id: string): Promise<void>;
   archiveTeam(id: string, archiveDate: Date, season: string): Promise<Team>;
   unarchiveTeam(id: string): Promise<Team>;
-  updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any>;
 
   // User Management
   addUserToOrganization(userId: string, organizationId: string, role: string, executor?: any): Promise<UserOrganization>;
@@ -919,7 +921,7 @@ export class DatabaseStorage implements IStorage {
           isActive: false,
           leftAt: new Date()
         })
-        .where(eq(userTeams.userId, id));
+        .where(and(eq(userTeams.userId, id), eq(userTeams.isActive, true)));
 
       // PRESERVE user-organization relationships (for measurement context)
       // This enables analytics queries to filter measurements by organization
@@ -1264,7 +1266,7 @@ export class DatabaseStorage implements IStorage {
       .from(userTeams)
       .innerJoin(teams, eq(userTeams.teamId, teams.id))
       .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-      .where(eq(userTeams.userId, userId));
+      .where(and(eq(userTeams.userId, userId), eq(userTeams.isActive, true)));
 
     const mappedResult = result.map(({ user_teams, teams: team, organizations }: { user_teams: UserTeam, teams: Team, organizations: Organization }) => ({
       ...user_teams,
@@ -1753,22 +1755,6 @@ export class DatabaseStorage implements IStorage {
     return unarchived;
   }
 
-  async updateTeamMembership(teamId: string, userId: string, membershipData: { leftAt?: Date; season?: string }): Promise<any> {
-    const [updated] = await db.update(userTeams)
-      .set({
-        leftAt: membershipData.leftAt,
-        season: membershipData.season,
-        isActive: membershipData.leftAt ? false : true
-      })
-      .where(and(
-        eq(userTeams.teamId, teamId),
-        eq(userTeams.userId, userId)
-      ))
-      .returning();
-    
-    return updated;
-  }
-
   // User Management
   async addUserToOrganization(userId: string, organizationId: string, role: string, executor: any = db): Promise<UserOrganization> {
     // Validate that role is organization-specific only
@@ -1798,54 +1784,11 @@ export class DatabaseStorage implements IStorage {
 
   async addUserToTeam(userId: string, teamId: string): Promise<UserTeam> {
     try {
-      // Check if user has an active membership in this team
-      const existingActiveAssignment = await db.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, userId),
-          eq(userTeams.teamId, teamId),
-          eq(userTeams.isActive, true)
-        ));
-
-      if (existingActiveAssignment.length > 0) {
-        console.log('User already has active assignment to team');
-        return existingActiveAssignment[0];
-      }
-
-      // Check if user has an inactive membership that can be reactivated
-      const existingInactiveAssignment = await db.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, userId),
-          eq(userTeams.teamId, teamId),
-          eq(userTeams.isActive, false)
-        ));
-
-      if (existingInactiveAssignment.length > 0) {
-        // Reactivate the membership
-        const [reactivated] = await db.update(userTeams)
-          .set({
-            isActive: true,
-            leftAt: null,
-            joinedAt: new Date() // New join date
-          })
-          .where(eq(userTeams.id, existingInactiveAssignment[0].id))
-          .returning();
-        
-        console.log('User membership reactivated');
-        return reactivated;
-      }
-
-      // Create new membership
-      const [userTeam] = await db.insert(userTeams).values({
-        userId,
-        teamId,
-        joinedAt: new Date(),
-        isActive: true
-      }).returning();
-
-      console.log('User added to team successfully');
-      return userTeam;
+      // A rejoin adds a row; the closed one stays as history
+      return await db.transaction(async (tx) => {
+        await lockUserForTeams(tx, userId);
+        return joinTeam(tx, userId, teamId);
+      });
     } catch (error) {
       console.error(`Error adding user ${userId} to team ${teamId}:`, error);
       throw error;
@@ -2349,10 +2292,7 @@ export class DatabaseStorage implements IStorage {
     // back the accepted invitation (it is intentionally non-critical).
     // A parent never joins a team.
     if (invitation.role !== 'parent' && invitation.teamIds && invitation.teamIds.length > 0) {
-      // Sequential (not Promise.all): addUserToTeam is a non-atomic
-      // check-then-insert, so concurrent calls for a duplicated team id would
-      // race and create duplicate roster rows. De-duplicate and process one at a
-      // time. Best-effort: the invitation is already accepted, so a genuine
+      // One at a time, de-duplicated. Best-effort: the invitation is already accepted, so a genuine
       // failure (e.g. the team was deleted between invite and acceptance) is
       // logged at error level for remediation but must not block the user.
       for (const teamId of [...new Set(invitation.teamIds)] as string[]) {
@@ -2862,39 +2802,8 @@ export class DatabaseStorage implements IStorage {
       .where(eq(measurements.userId, existingAthleteId));
     await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
 
-    // 2. Transfer team memberships from existing athlete to requester
-    // First, get existing team memberships to avoid duplicates
-    const existingTeamMemberships = await executor.select()
-      .from(userTeams)
-      .where(eq(userTeams.userId, existingAthleteId));
-
-    for (const membership of existingTeamMemberships) {
-      // Check if requester already has this team membership
-      const [existing] = await executor.select()
-        .from(userTeams)
-        .where(and(
-          eq(userTeams.userId, requesterId),
-          eq(userTeams.teamId, membership.teamId)
-        ))
-        .limit(1);
-
-      if (!existing) {
-        // Transfer the team membership
-        await executor.update(userTeams)
-          .set({ userId: requesterId })
-          .where(and(
-            eq(userTeams.userId, existingAthleteId),
-            eq(userTeams.teamId, membership.teamId)
-          ));
-      } else {
-        // Delete the old team membership (requester already has it)
-        await executor.delete(userTeams)
-          .where(and(
-            eq(userTeams.userId, existingAthleteId),
-            eq(userTeams.teamId, membership.teamId)
-          ));
-      }
-    }
+    // 2. Transfer team memberships, past stints included
+    await mergeTeamMemberships(executor, existingAthleteId, requesterId);
 
     // 3. Copy profile data from existing athlete to requester (if requester is missing it)
     const [existingAthlete] = await executor.select()
@@ -3505,7 +3414,8 @@ export class DatabaseStorage implements IStorage {
         .innerJoin(userOrganizations, eq(users.id, userOrganizations.userId))
         .where(and(
           ...conditions,
-          sql`${users.id} NOT IN (SELECT ${userTeams.userId} FROM ${userTeams} WHERE ${userTeams.userId} IS NOT NULL)`
+          isNull(users.deletedAt),
+          sql`${users.id} NOT IN (SELECT ${userTeams.userId} FROM ${userTeams} WHERE ${userTeams.userId} IS NOT NULL AND ${userTeams.isActive})`
         ))
         .orderBy(asc(users.lastName), asc(users.firstName));
 
@@ -3926,6 +3836,7 @@ export class DatabaseStorage implements IStorage {
     let imageKeys: string[] = []; // kinograms of the deleted form reviews, removed from the bucket after the commit
     // Use a transaction to ensure all deletions happen atomically
     const deleted = await db.transaction(async (tx: any) => {
+      await lockUserForTeams(tx, id); // user row before its team rows, as team edits do
       if (mayDelete && !(await mayDelete(tx))) return false;
 
       // Revoke all active sessions for security (explicit revocation)
@@ -3950,15 +3861,9 @@ export class DatabaseStorage implements IStorage {
       // Delete all user-organization relationships
       await tx.delete(userOrganizations).where(eq(userOrganizations.userId, id));
 
-      // Delete measurements where user is subject OR submitter
-      // Note: submittedBy is NOT NULL, so we must delete rather than set to null
-      // This covers both self-submitted measurements and measurements submitted by this user for others
-      await tx.delete(measurements).where(
-        or(
-          eq(measurements.userId, id),
-          eq(measurements.submittedBy, id)
-        )
-      );
+      // Only the rows about this user. Rows they entered for others stay: submittedBy has no foreign key
+      // (migration 0004), so the old id is left in place, as deleteUser does.
+      await tx.delete(measurements).where(eq(measurements.userId, id));
 
       // Update measurements verified by this user (verifiedBy is nullable)
       await tx.update(measurements)
@@ -4018,7 +3923,7 @@ export class DatabaseStorage implements IStorage {
       .from(userTeams)
       .innerJoin(teams, eq(userTeams.teamId, teams.id))
       .innerJoin(organizations, eq(teams.organizationId, organizations.id))
-      .where(eq(userTeams.userId, athleteId));
+      .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true)));
 
     return result.map(({ teams: team, organizations }: { teams: Team, organizations: Organization }) => ({
       ...team,
@@ -4036,22 +3941,26 @@ export class DatabaseStorage implements IStorage {
   }
 
   async setAthleteTeams(athleteId: string, teamIds: string[], scopeOrgIds?: string[]): Promise<void> {
-    // Remove existing teams: all of them, or only those in the given organizations
-    if (scopeOrgIds === undefined) {
-      await db.delete(userTeams).where(eq(userTeams.userId, athleteId));
-    } else if (scopeOrgIds.length > 0) {
-      await db.delete(userTeams).where(and(
-        eq(userTeams.userId, athleteId),
-        inArray(userTeams.teamId, db.select({ id: teams.id }).from(teams).where(inArray(teams.organizationId, scopeOrgIds)))
-      ));
-    }
+    await db.transaction(async (tx) => {
+      await lockUserForTeams(tx, athleteId);
+      const active = await tx.select({ id: userTeams.id, teamId: userTeams.teamId, organizationId: teams.organizationId })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true)));
 
-    // Add new teams
-    if (teamIds.length > 0) {
-      await db.insert(userTeams).values(
-        teamIds.map(teamId => ({ userId: athleteId, teamId }))
-      );
-    }
+      // Close the teams no longer listed: all of them, or only those in the given organizations. Rows stay as history.
+      const wanted = new Set(teamIds);
+      const leaving = active.filter(m => !wanted.has(m.teamId) && (scopeOrgIds === undefined || scopeOrgIds.includes(m.organizationId)));
+      if (leaving.length > 0) {
+        await tx.update(userTeams)
+          .set({ isActive: false, leftAt: new Date() })
+          .where(and(inArray(userTeams.id, leaving.map(m => m.id)), eq(userTeams.isActive, true))); // keep a leave date written meanwhile
+      }
+
+      for (const teamId of wanted) {
+        await joinTeam(tx, athleteId, teamId);
+      }
+    });
   }
 
   // Measurements
@@ -4431,10 +4340,8 @@ export class DatabaseStorage implements IStorage {
     // writes go through MeasurementService, which enforces it itself).
     //
     // Value validation (CSV/OCR imports and other callers write through here
-    // without the service). Every metric must be a finite number. The
-    // metric-aware range rule (0-3 scores) applies to MQ metrics only: this path
-    // did no range/zero validation before AM-FEAT-015, so other metrics keep
-    // accepting 0 and negative values. Paired-input metrics validate their own inputs.
+    // without the service), same rule as MeasurementService: positive, or the
+    // configured range for MQ scores. Paired-input metrics validate their own inputs.
     // Prefetched once per import by the bulk callers (issue #527); a single write looks it up here.
     const metricConfig = options.metricConfig !== undefined
       ? options.metricConfig
@@ -4449,7 +4356,7 @@ export class DatabaseStorage implements IStorage {
     if (!Number.isFinite(Number(measurement.value))) {
       throw new MeasurementValueValidationError('Value must be a finite number');
     }
-    if (isMovementQualityMetric(measurement.metric) && !metricConfig?.auxiliaryInputConfig) {
+    if (!metricConfig?.auxiliaryInputConfig) {
       const valueError = validateMeasurementValue(measurement.value, metricConfig ?? undefined, measurement.metric);
       if (valueError) throw new MeasurementValueValidationError(valueError);
     }
@@ -4522,6 +4429,14 @@ export class DatabaseStorage implements IStorage {
       }
       if (options.authorizedOrganizationId && organizationId && organizationId !== options.authorizedOrganizationId) {
         throw new Error('The team belongs to a different organization than the one this import is authorized for');
+      }
+    }
+
+    // The submitter's own row stays personal
+    if (!eventOrganizationId && !organizationId && options.authorizedOrganizationId && measurement.userId !== submittedBy) {
+      const memberships = await this.getUserOrganizations(measurement.userId);
+      if (memberships.some(m => m.organizationId === options.authorizedOrganizationId)) {
+        organizationId = options.authorizedOrganizationId;
       }
     }
 
@@ -5972,6 +5887,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(

@@ -27,6 +27,7 @@ import type { OnboardingStatusResponse } from "@shared/schema/types";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import { handleParentEmailUpdate, refuseOwnParentEmailChange } from "../services/parent-link-helper";
 import { requestMembershipByJoinCode } from "../services/join-by-code-service";
+import { appUrl } from "../utils/url-utils";
 
 // Rate limiting for username check endpoint to prevent enumeration attacks
 const usernameCheckLimiter = rateLimit({
@@ -43,7 +44,7 @@ export async function sendNewEmailVerification(user: { id: string; firstName: st
   emailService.sendEmailVerification(email, {
     userName: user.firstName,
     accountName: user.username,
-    verificationLink: `${process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app'}/verify-email?token=${token}`,
+    verificationLink: `${appUrl()}/verify-email?token=${token}`,
   }).catch((err: unknown) => console.error("[ProfileComplete] verification email failed:", err));
 }
 
