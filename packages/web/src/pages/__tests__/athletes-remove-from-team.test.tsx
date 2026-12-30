@@ -11,6 +11,7 @@ import Athletes from '../athletes';
 
 vi.mock('wouter', () => ({
   useLocation: () => ['/athletes', vi.fn()],
+  useSearch: () => window.location.search,
 }));
 
 vi.mock('@/lib/auth', () => ({

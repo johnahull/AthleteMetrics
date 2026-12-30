@@ -42,8 +42,6 @@ export default mergeConfig(
         'tests/migrations/**',
         'tests/migration/**',
         'tests/email/**',
-        'tests/security/**',
-        'tests/invitation/**',
 
         // API integration tests that require database
         'packages/api/__tests__/organization-type-api.test.ts',

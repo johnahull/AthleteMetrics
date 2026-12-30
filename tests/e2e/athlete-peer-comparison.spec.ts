@@ -1,373 +1,86 @@
 import { test, expect } from '@playwright/test';
-import { loginAsAthlete } from './helpers/auth';
-
-/**
- * ATHLETE PEER COMPARISON: E2E Tests
- *
- * Tests verify the peer comparison functionality:
- * - Dedicated peer comparison page with filter controls
- * - Filter by age range, gender, position, organization, and sport
- * - Visual percentile display with distribution charts
- * - Peer comparison card on athlete dashboard
- * - Privacy-respecting anonymous peer pool
- * - Sample size display for transparency
- */
-
-const BASE_URL = process.env.STAGING_URL || 'http://localhost:5000';
-
-test.describe('Athlete Peer Comparison', () => {
-  test.beforeEach(async ({ page }) => {
-    // Login as athlete user
-    await loginAsAthlete(page);
-  });
-
-  test.describe('Peer Comparison Page', () => {
-    test('should display peer comparison page', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Check for page heading
-      await expect(page.getByRole('heading', { name: /Peer Comparison/i })).toBeVisible();
-
-      // Should have filters section
-      const filters = page.locator('[data-testid="peer-comparison-filters"]');
-      await expect(filters).toBeVisible();
-    });
-
-    test('should display peer metrics when data available', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Wait for data to load
-      await page.waitForTimeout(2000);
-
-      // Look for peer metric cards
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      // If athlete has measurements, peer comparison should show
-      if (count > 0) {
-        const firstCard = metricCards.first();
-        await expect(firstCard).toBeVisible();
-
-        // Should show percentile value
-        const percentile = firstCard.locator('[data-testid^="percentile-value"]');
-        await expect(percentile).toBeVisible();
-      }
-    });
-
-    test('should show sample size for transparency', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count > 0) {
-        const firstCard = metricCards.first();
-
-        // Should display sample size
-        const sampleSize = firstCard.locator('text=/\\d+ athletes/i');
-        await expect(sampleSize).toBeVisible();
-      }
-    });
-
-    test('should display distribution visualization', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count > 0) {
-        // Look for distribution chart or box plot
-        const chart = page.locator('[data-testid^="distribution-chart-"]').first();
-        await expect(chart).toBeVisible();
-      }
-    });
-  });
-
-  test.describe('Peer Comparison Filters', () => {
-    test('should have age range filter', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      const ageFilter = page.locator('[data-testid="age-range-filter"]');
-      await expect(ageFilter).toBeVisible();
-    });
-
-    test('should have gender filter', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      const genderFilter = page.locator('[data-testid="gender-filter"]');
-      await expect(genderFilter).toBeVisible();
-    });
-
-    test('should have sport filter', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      const sportFilter = page.locator('[data-testid="sport-filter"]');
-      await expect(sportFilter).toBeVisible();
-    });
-
-    test('should filter peer pool by age range', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Set age range filter
-      const ageMinInput = page.locator('[data-testid="age-min-input"]');
-      const ageMaxInput = page.locator('[data-testid="age-max-input"]');
-
-      if (await ageMinInput.isVisible()) {
-        await ageMinInput.fill('16');
-        await ageMaxInput.fill('18');
-
-        // Apply filters
-        const applyButton = page.locator('[data-testid="apply-filters-button"]');
-        await applyButton.click();
-
-        await page.waitForTimeout(1500);
-
-        // Verify data updated (sample size may change)
-        const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-        const count = await metricCards.count();
-
-        if (count > 0) {
-          await expect(metricCards.first()).toBeVisible();
-        }
-      }
-    });
-
-    test('should filter peer pool by gender', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      const genderFilter = page.locator('[data-testid="gender-filter"]');
-
-      if (await genderFilter.isVisible()) {
-        await genderFilter.click();
-        await page.getByText('Male', { exact: true }).click();
-
-        // Apply filters
-        const applyButton = page.locator('[data-testid="apply-filters-button"]');
-        await applyButton.click();
-
-        await page.waitForTimeout(1500);
-
-        // Verify data updated
-        const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-        const count = await metricCards.count();
-
-        if (count > 0) {
-          await expect(metricCards.first()).toBeVisible();
-        }
-      }
-    });
-
-    test('should clear filters', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Set some filters first
-      const ageMinInput = page.locator('[data-testid="age-min-input"]');
-
-      if (await ageMinInput.isVisible()) {
-        await ageMinInput.fill('16');
-
-        // Clear filters
-        const clearButton = page.locator('[data-testid="clear-filters-button"]');
-        await clearButton.click();
-
-        await page.waitForTimeout(500);
-
-        // Age filter should be cleared
-        const ageValue = await ageMinInput.inputValue();
-        expect(ageValue).toBe('');
-      }
-    });
-  });
-
-  test.describe('Dashboard Peer Comparison Card', () => {
-    test('should display peer comparison card on dashboard', async ({ page }) => {
-      await page.goto(`${BASE_URL}/athlete/profile`);
-      await page.waitForLoadState('networkidle');
-
-      // Look for peer comparison card
-      const peerCard = page.locator('[data-testid="peer-comparison-card"]');
-
-      // Card should be visible if athlete has measurements
-      const heading = page.getByRole('heading', { name: /Peer Comparison/i });
-      await expect(heading).toBeVisible({ timeout: 5000 });
-    });
-
-    test('should show top metrics in dashboard card', async ({ page }) => {
-      await page.goto(`${BASE_URL}/athlete/profile`);
-      await page.waitForLoadState('networkidle');
-
-      const peerCard = page.locator('[data-testid="peer-comparison-card"]');
-
-      if (await peerCard.isVisible()) {
-        // Should show at least one metric
-        const metrics = peerCard.locator('[data-testid^="peer-metric-"]');
-        const count = await metrics.count();
-
-        expect(count).toBeGreaterThan(0);
-      }
-    });
-
-    test('should link to full peer comparison page', async ({ page }) => {
-      await page.goto(`${BASE_URL}/athlete/profile`);
-      await page.waitForLoadState('networkidle');
-
-      // Look for link to full page
-      const viewAllLink = page.locator('[data-testid="view-all-peer-comparisons"]');
-
-      if (await viewAllLink.isVisible()) {
-        await viewAllLink.click();
-
-        await page.waitForURL(/.*\/my-peer-comparison/);
-        expect(page.url()).toContain('/my-peer-comparison');
-      }
-    });
-  });
-
-  test.describe('Privacy and Security', () => {
-    test('should show anonymous peer pool message', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Look for privacy message
-      const privacyMessage = page.locator('text=/anonymous|privacy|confidential/i').first();
-      await expect(privacyMessage).toBeVisible({ timeout: 5000 });
-    });
-
-    test('should not display individual athlete data', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      // Should show aggregated percentiles, not individual names/values
-      const pageText = await page.textContent('body');
-
-      // Should contain percentile language
-      expect(pageText).toMatch(/percentile|top \d+%|bottom \d+%/i);
-
-      // Should NOT contain other athlete names (implementation specific)
-      // This test verifies privacy by checking for aggregate language
-    });
-
-    test('should require minimum sample size', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Apply very restrictive filters to reduce sample size
-      const ageMinInput = page.locator('[data-testid="age-min-input"]');
-      const ageMaxInput = page.locator('[data-testid="age-max-input"]');
-
-      if (await ageMinInput.isVisible()) {
-        await ageMinInput.fill('25');
-        await ageMaxInput.fill('26');
-
-        const applyButton = page.locator('[data-testid="apply-filters-button"]');
-        await applyButton.click();
-
-        await page.waitForTimeout(1500);
-
-        // Should either show no data or display minimum sample size warning
-        const warning = page.locator('text=/not enough|insufficient|minimum.*athletes/i');
-        const noData = page.locator('text=/no data|no measurements/i');
-
-        const hasWarning = await warning.isVisible().catch(() => false);
-        const hasNoData = await noData.isVisible().catch(() => false);
-
-        // One of these should be true with restrictive filters
-        expect(hasWarning || hasNoData).toBeTruthy();
-      }
-    });
-  });
-
-  test.describe('Percentile Display', () => {
-    test('should show percentile labels (Elite, Above Average, etc.)', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count > 0) {
-        const firstCard = metricCards.first();
-
-        // Should have performance label
-        const label = firstCard.locator('text=/Elite|Excellent|Above Average|Average|Below Average/i');
-        await expect(label).toBeVisible();
-      }
-    });
-
-    test('should show percentile value as number', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count > 0) {
-        const firstCard = metricCards.first();
-
-        // Should show percentile number (e.g., "85th percentile")
-        const percentileText = await firstCard.textContent();
-        expect(percentileText).toMatch(/\d+(st|nd|rd|th)\s+percentile/i);
-      }
-    });
-
-    test('should use color coding for percentile ranges', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count > 0) {
-        const firstCard = metricCards.first();
-
-        // Should have color-coded indicator (green, yellow, red, etc.)
-        const indicator = firstCard.locator('[class*="bg-green"], [class*="bg-yellow"], [class*="bg-red"], [class*="bg-blue"]');
-        await expect(indicator.first()).toBeVisible();
-      }
-    });
-  });
-
-  test.describe('No Data Handling', () => {
-    test('should show message when athlete has no measurements', async ({ page }) => {
-      // This test would need a fresh athlete account with no data
-      // For now, we test the UI exists and handles the scenario gracefully
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-
-      // Page should load without errors
-      const heading = page.getByRole('heading', { name: /Peer Comparison/i });
-      await expect(heading).toBeVisible();
-    });
-
-    test('should prompt athlete to add measurements if none exist', async ({ page }) => {
-      await page.goto(`${BASE_URL}/my-peer-comparison`);
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(2000);
-
-      const metricCards = page.locator('[data-testid^="peer-metric-card-"]');
-      const count = await metricCards.count();
-
-      if (count === 0) {
-        // Should show helpful message about adding measurements
-        const message = page.locator('text=/add measurements|no data|get started/i');
-        await expect(message).toBeVisible();
-      }
-    });
-  });
+import { connect } from './helpers/organization';
+import { createWorld, type World } from './helpers/world';
+
+/** An athlete's peer comparison: percentiles of an anonymous pool, filters, and the preference that hides it. */
+
+let world: World;
+
+test.beforeAll(async () => {
+  world = await createWorld('Peer comparison', { athletes: 2 });
+  const sql = connect();
+  try {
+    // A percentile needs 10 athletes in the pool: 9 slower teammates for the team scope
+    for (let i = 0; i < 9; i++) {
+      const [user] = await sql<Array<{ id: string }>>`
+        INSERT INTO users (username, password, first_name, last_name, full_name, birth_date, gender)
+        VALUES (${`peer${i}_${world.tag}`}, 'x', ${`Peer${i}`}, ${`P${world.tag}`}, ${`Peer${i} P${world.tag}`}, '1995-01-01', 'Female')
+        RETURNING id`;
+      await sql`INSERT INTO user_organizations (user_id, organization_id, role) VALUES (${user.id}, ${world.org.id}, 'athlete')`;
+      await sql`INSERT INTO user_teams (user_id, team_id) VALUES (${user.id}, ${world.team.id})`;
+      await sql`
+        INSERT INTO measurements (user_id, submitted_by, verified_by, is_verified, date, age, metric, value, units, organization_id, team_id)
+        VALUES (${user.id}, ${user.id}, ${user.id}, true, CURRENT_DATE - 5, 30, 'FLY10_TIME', ${1.2 + i / 100}, 's', ${world.org.id}, ${world.team.id})`;
+    }
+  } finally {
+    await sql.end();
+  }
+});
+
+test.afterAll(() => world?.remove());
+
+test.beforeEach(async ({ page }) => {
+  await world.signIn(page, 'athlete');
+});
+
+test('shows percentiles against the team, without naming anyone', async ({ page }) => {
+  await page.goto('/my-peer-comparison');
+  await expect(page.getByRole('heading', { name: 'Peer Comparison' })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'My Team(s)' }).click();
+  await page.getByRole('checkbox', { name: world.team.name }).click();
+
+  // 11 athletes have a sprint time, only 2 a jump
+  await expect(page.getByText('vs 11 athletes')).toBeVisible();
+  await expect(page.getByText('TOP 10%')).toBeVisible();
+  await expect(page.getByText('Not enough peers for comparison')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(/Peer\d|Bea /);
+
+  await page.getByRole('button', { name: 'Show Distribution' }).click();
+  await expect(page.getByRole('button', { name: 'Hide Distribution' })).toBeVisible();
+});
+
+test('filters the pool by age and clears the filter', async ({ page }) => {
+  await page.goto('/my-peer-comparison');
+  await expect(page.getByText('TOP 10%').or(page.getByText(/vs [\d,]+ athletes/)).first()).toBeVisible();
+
+  // Nobody is this old: typed key by key, as the inputs must keep focus
+  await page.getByTestId('input-age-min').pressSequentially('98');
+  await page.getByTestId('input-age-max').fill('99');
+  await expect(page.getByTestId('active-filters')).toContainText('Age 98-99');
+  await expect(page.getByText(/vs [\d,]+ athletes/)).toHaveCount(0);
+
+  await page.getByTestId('button-clear-filters').click();
+  await expect(page.getByTestId('active-filters')).toHaveCount(0);
+  await expect(page.getByText(/vs [\d,]+ athletes/).first()).toBeVisible();
+});
+
+test('the dashboard card sums it up', async ({ page }) => {
+  await page.goto('/my-dashboard');
+  await expect(page.getByText('How You Compare')).toBeVisible();
+  await expect(page.getByText(/Compared to [\d,]+ similar athletes/)).toBeVisible();
+});
+
+test('an athlete who hid comparisons is told so', async ({ page }) => {
+  const sql = connect();
+  const show = (value: boolean) => sql`UPDATE users SET show_peer_comparisons = ${value} WHERE id = ${world.users.athlete.id}`;
+  try {
+    await show(false);
+    await page.goto('/my-peer-comparison');
+    await expect(page.getByRole('heading', { name: 'Peer Comparisons Hidden' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Go to Profile Settings' })).toBeVisible();
+  } finally {
+    await show(true);
+    await sql.end();
+  }
 });

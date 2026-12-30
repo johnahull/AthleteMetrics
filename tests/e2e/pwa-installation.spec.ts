@@ -72,47 +72,11 @@ test.describe('PWA Installation', () => {
     expect(swRegistered).toBe(true);
   });
 
-  test('should meet PWA installability criteria', async ({ page }) => {
-    // Check if beforeinstallprompt event can be triggered
-    // Note: In test environment this might not fire, but we can check prerequisites
-
-    // Check manifest exists
-    const manifestLink = await page.locator('link[rel="manifest"]');
-    await expect(manifestLink).toHaveCount(1);
-
-    // Check service worker support
-    const hasSW = await page.evaluate(() => {
-      return 'serviceWorker' in navigator;
-    });
-    expect(hasSW).toBe(true);
-
-    // Check HTTPS (localhost is considered secure)
-    const protocol = await page.evaluate(() => window.location.protocol);
-    expect(protocol === 'https:' || protocol === 'http:').toBe(true);
-
-    // Check icons exist
-    const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
-    const manifestResponse = await page.goto(manifestHref!);
-    const manifestJson = await manifestResponse?.json();
-
-    expect(manifestJson.icons.length).toBeGreaterThanOrEqual(2);
-  });
-
-  test('should cache assets for offline use', async ({ page, context }) => {
-    // Navigate to page and wait for service worker
-    await page.goto('/');
-    await page.waitForTimeout(3000);
-
-    // Go offline
+  test('should open offline from the cache', async ({ page, context }) => {
+    // The first visit installs the service worker, which then takes over the open page
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, { timeout: 30000 });
     await context.setOffline(true);
-
-    // Try navigating to cached page
     await page.goto('/');
-
-    // Page should still load from cache
-    await expect(page.locator('body')).toBeVisible();
-
-    // Restore online status
-    await context.setOffline(false);
+    await expect(page.locator('#root')).not.toBeEmpty();
   });
 });

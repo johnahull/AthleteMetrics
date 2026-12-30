@@ -681,6 +681,21 @@ describe('GET /api/coppa/status/:athleteUserId', () => {
 // 6. POST /api/admin/coppa/retroactive
 // ============================================================================
 
+describe('POST /api/admin/impersonate/:userId', () => {
+  it('refuses a child awaiting consent, and answers 404 for an unknown user', async () => {
+    // Earlier tests in this file move this account through other consent states
+    await db.update(users).set({ coppaStatus: 'pending_consent' }).where(eq(users.id, pendingMinorId));
+    const blocked = await request(app).post(`/api/admin/impersonate/${pendingMinorId}`).set('Cookie', siteAdminCookie);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe('coppa_impersonation_blocked');
+
+    const missing = await request(app)
+      .post('/api/admin/impersonate/00000000-0000-0000-0000-000000000000')
+      .set('Cookie', siteAdminCookie);
+    expect(missing.status).toBe(404);
+  });
+});
+
 describe('POST /api/admin/coppa/retroactive', () => {
   it('unauthenticated → 401', async () => {
     const res = await request(app)

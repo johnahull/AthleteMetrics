@@ -18,7 +18,11 @@ export interface CommandAction {
 /**
  * Get all command actions with navigation callbacks
  */
-export function getCommandActions(navigate: (path: string) => void, openAddNote?: () => void): CommandAction[] {
+export function getCommandActions(
+  navigate: (path: string) => void,
+  openAddNote?: () => void,
+  settingsPath = '/admin',
+): CommandAction[] {
   return [
     {
       id: 'add-athlete',
@@ -61,7 +65,7 @@ export function getCommandActions(navigate: (path: string) => void, openAddNote?
       icon: Upload,
       keywords: ['import', 'csv', 'upload', 'file', 'bulk', 'data'],
       permission: 'IMPORT_MEASUREMENTS',
-      action: () => navigate('/import'),
+      action: () => navigate('/data-entry?tab=import'),
     },
     {
       id: 'analytics',
@@ -77,7 +81,7 @@ export function getCommandActions(navigate: (path: string) => void, openAddNote?
       icon: Settings,
       keywords: ['settings', 'preferences', 'config', 'configuration', 'options'],
       permission: 'CONFIGURE_SETTINGS',
-      action: () => navigate('/settings'),
+      action: () => navigate(settingsPath),
     },
   ];
 }

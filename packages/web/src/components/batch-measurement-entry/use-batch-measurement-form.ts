@@ -110,7 +110,9 @@ export function useBatchMeasurementForm() {
   // Add a new row
   const addRow = useCallback(() => {
     const today = format(new Date(), 'yyyy-MM-dd');
-    const lastRow = fields[fields.length - 1];
+    // `fields` holds the values each row was created with, not what was typed since
+    const rows = form.getValues('measurements');
+    const lastRow = rows[rows.length - 1];
 
     append({
       athleteId: '',
@@ -120,7 +122,7 @@ export function useBatchMeasurementForm() {
       notes: '',
       teamId: lastRow?.teamId || '',
     });
-  }, [append, fields]);
+  }, [append, form]);
 
   // Delete a row
   const deleteRow = useCallback((index: number) => {
@@ -129,8 +131,9 @@ export function useBatchMeasurementForm() {
 
   // Copy previous row (except athlete)
   const copyPreviousRow = useCallback(() => {
-    if (fields.length > 0) {
-      const lastRow = fields[fields.length - 1];
+    const rows = form.getValues('measurements');
+    const lastRow = rows[rows.length - 1];
+    if (lastRow) {
       append({
         athleteId: '',
         date: lastRow.date,
@@ -141,7 +144,7 @@ export function useBatchMeasurementForm() {
         teamId: lastRow.teamId,
       });
     }
-  }, [append, fields]);
+  }, [append, form]);
 
   // Clear all rows
   const clearAll = useCallback(() => {
