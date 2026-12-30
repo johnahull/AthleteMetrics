@@ -268,6 +268,48 @@ describe('privacy deletion coverage', () => {
     expect((await claimsOf('shared')).map((c) => c.claimedEmail).sort()).toEqual([open, theirs].sort());
   });
 
+  it('an unproven claim of the remaining account does not keep an address of the athlete', async () => {
+    await mkUser('proven', [mail('proven')]);
+    await mkUser('asker', [mail('asker')]);
+    await mkIdentity('asked', u.proven, 'proven', [mail('proven'), mail('asker')]);
+    await link('proven', 'asked', 'confirmed');
+    await link('asker', 'asked', 'confirmed');
+    await claim('asked', 'asker', mail('proven'), 'pending');
+    await remove('proven');
+    expect((await identityRow('asked')).verifiedEmails).toEqual([mail('asker')]);
+    expect((await claimsOf('asked')).map((c) => c.claimedEmail)).toEqual([mail('proven')]);
+  });
+
+  it('clears an identity that an earlier deletion rebuilt from the athlete, also when another account is linked', async () => {
+    for (const tag of ['first', 'second', 'third']) await mkUser(tag, [mail('siblings')]);
+    await mkIdentity('siblings', u.first, 'first', [mail('siblings')], mail('siblings'));
+    await link('first', 'siblings', 'confirmed');
+    await link('second', 'siblings', 'pending');
+    await remove('first');
+    expect((await identityRow('siblings')).canonicalFirstName).toBe('second');
+    await link('third', 'siblings', 'confirmed');
+    await remove('second');
+    expect(await identityRow('siblings')).toMatchObject({ canonicalFirstName: 'third', canonicalFullName: 'third Delcov' });
+  });
+
+  it('clears an identity that a deletion running at the same time rebuilds from the athlete', async () => {
+    await mkUser('maker', [mail('pair')]);
+    await mkUser('joiner', [mail('pair')]);
+    await mkIdentity('pair', u.maker, 'maker', [mail('pair')], mail('pair'));
+    await link('maker', 'pair', 'confirmed');
+    await link('joiner', 'pair', 'pending');
+    let removing!: ReturnType<typeof remove>;
+    await db.transaction(async (tx) => { // what the deletion of the maker does
+      await tx.delete(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.userId, u.maker));
+      await tx.select().from(globalAthletes).where(eq(globalAthletes.id, identity.pair)).for('update');
+      removing = remove('joiner');
+      await new Promise((resolve) => setTimeout(resolve, 500)); // long enough to decide, if it does not wait for the row
+      await tx.update(globalAthletes).set({ canonicalFirstName: 'joiner', canonicalFullName: 'joiner Delcov' }).where(eq(globalAthletes.id, identity.pair));
+    });
+    await removing;
+    expect(await identityRow('pair')).toMatchObject(SCRUBBED);
+  });
+
   it('a claim that is confirmed during the deletion does not bring its address back', async () => {
     await mkUser('claimer', [mail('claimer')]);
     await mkIdentity('claimed', u.claimer, 'claimer', [mail('claimer')]);
