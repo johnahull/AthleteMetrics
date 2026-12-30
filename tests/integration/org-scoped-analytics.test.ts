@@ -19,8 +19,9 @@ import { inArray } from 'drizzle-orm';
 vi.mock('../../packages/api/auth/live-session', () => ({ verifyLiveSession: async () => true }));
 
 import { db } from '../../packages/api/db';
-import { measurements, organizationMetrics, organizations, siteMetrics, teams, userOrganizations, users, userTeams } from '@shared/schema';
+import { customBenchmarks, measurements, organizationBenchmarks, organizationMetrics, organizations, siteMetrics, teams, userOrganizations, users, userTeams } from '@shared/schema';
 import { AnalyticsService } from '../../packages/api/services/analytics-service';
+import { BenchmarkAnalyticsService } from '../../packages/api/services/benchmark-analytics-service';
 import { registerAnalyticsRoutes } from '../../packages/api/routes/analytics-routes';
 import { registerDashboardTrendsRoutes } from '../../packages/api/routes/dashboard-trends';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -103,6 +104,8 @@ describe('organization analytics count only the organization\'s own rows', () =>
   });
 
   afterAll(async () => {
+    await db.delete(organizationBenchmarks).where(inArray(organizationBenchmarks.organizationId, [orgA, orgB]));
+    await db.delete(customBenchmarks).where(inArray(customBenchmarks.organizationId, [orgA, orgB]));
     await purgeTestRows({ userIds: [shared, onlyA, coach], orgIds: [orgA, orgB] });
     await db.delete(siteMetrics).where(inArray(siteMetrics.code, [METRIC, DECLINE]));
   });
@@ -167,6 +170,34 @@ describe('organization analytics count only the organization\'s own rows', () =>
     // Naming another athlete does not open that athlete's rows
     const other = await advanced(onlyA, { analysisType: 'individual', athleteId: shared });
     expect(other.best).toEqual({ [onlyA]: 4.5 });
+  });
+
+  it('benchmark analytics use the organization\'s rows', async () => {
+    const benchmarks = new BenchmarkAnalyticsService();
+    const addBenchmark = async (metricCode: string, benchmarkValue: string) => {
+      const [{ id }] = await db.insert(customBenchmarks).values({
+        organizationId: orgA, name: `OrgScope ${metricCode}`, metricCode, benchmarkValue, comparisonOperator: 'lte',
+      }).returning();
+      await db.insert(organizationBenchmarks).values({ organizationId: orgA, benchmarkId: id, benchmarkType: 'custom', isEnabled: true });
+      return id;
+    };
+    // `shared` beats 4.2 only in B and without an organization, and has the decline metric only in B
+    const target = await addBenchmark(METRIC, '4.2');
+    const elsewhere = await addBenchmark(DECLINE, '10');
+
+    const aggregation = await benchmarks.getTeamBenchmarkAggregation(orgA);
+    expect(aggregation.find((b) => b.benchmarkId === target)).toMatchObject({ applicableAthletes: 2, athletesMet: 0, athletesNoData: 0 });
+    expect(aggregation.find((b) => b.benchmarkId === elsewhere)).toMatchObject({ athletesMet: 0, athletesNoData: 2 });
+
+    const status = async (id: string, which: 'met' | 'unmet' | 'no_data') =>
+      (await benchmarks.getAthletesByBenchmarkStatus(orgA, id, which)).sort();
+    expect(await status(target, 'met')).toEqual([]);
+    expect(await status(target, 'unmet')).toEqual([shared, onlyA].sort());
+    expect(await status(elsewhere, 'no_data')).toEqual([shared, onlyA].sort());
+
+    const { snapshots } = await benchmarks.getBenchmarkProgressOverTime(orgA, target, { interval: 'day' });
+    expect(snapshots.length).toBeGreaterThan(0);
+    expect(snapshots.map((s) => s.athletesMet).filter(Boolean)).toEqual([]);
   });
 
   it('an athlete\'s own stats stay cross-organization', async () => {
