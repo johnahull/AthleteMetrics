@@ -650,6 +650,11 @@ export class ProfileMergeService extends BaseService {
         .from(userOrganizations)
         .where(eq(userOrganizations.userId, sourceUserId));
 
+      // The lock does not stop a new membership, so a staff role may have arrived since the check above
+      if (otherOrgMemberships.some(m => m.role !== "athlete")) {
+        await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser], tx);
+      }
+
       // Batch query for target's org memberships
       const otherOrgIds = otherOrgMemberships.map(m => m.organizationId);
       const targetOrgMemberships = otherOrgIds.length > 0

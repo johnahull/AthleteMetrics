@@ -11,6 +11,7 @@ import express, { type Express } from 'express';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { userOrganizations, users } from '@shared/schema';
+import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { testFixtures } from '../helpers/fixtures';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
@@ -88,6 +89,23 @@ describe('merging a profile with a staff role in another organization', () => {
     expect(spy).toHaveBeenCalled();
     expect(await db.select().from(userOrganizations)
       .where(and(eq(userOrganizations.userId, source.id), eq(userOrganizations.organizationId, orgB)))).toHaveLength(1);
+    expect(await deletedAt(source)).toBeNull();
+  });
+
+  it('refuses when the staff role arrives after the check inside the transaction', async () => {
+    const source = await fx.mkUser('source', { [orgA]: 'athlete' });
+    const target = await fx.mkUser('target', { [orgA]: 'athlete' });
+    // Runs right after the role check: first before the transaction, then inside it
+    const detectConflicts = (ProfileMergeService.prototype as any).detectConflicts;
+    let calls = 0;
+    vi.spyOn(ProfileMergeService.prototype as any, 'detectConflicts').mockImplementation(async function (this: any, ...args: any[]) {
+      if (++calls === 2) await fx.join(source.id, orgB, 'coach');
+      return detectConflicts.apply(this, args);
+    });
+
+    expect((await merge(orgAdmin, source, target)).status).toBe(403);
+    expect(calls).toBe(2);
+    expect((await memberships(source)).map((m) => m.role).sort()).toEqual(['athlete', 'coach']);
     expect(await deletedAt(source)).toBeNull();
   });
 
