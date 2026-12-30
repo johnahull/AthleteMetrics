@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SortableTh } from "@/components/ui/sortable-head";
 import {
   Dialog,
   DialogContent,
@@ -15,8 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Download, RotateCcw, Trash2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, X } from "lucide-react";
-import { formatValueWithUnit } from "@/lib/metrics";
+import { Download, RotateCcw, Trash2, AlertTriangle, X } from "lucide-react";
+import { formatRecordedValue } from "@/lib/metrics";
 import { Gender } from "@shared/schema";
 import { isLowerBetterType } from "@shared/analytics-types";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
@@ -25,7 +26,6 @@ import jsPDF from "jspdf";
 import { useToast } from "@/hooks/use-toast";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
-import { formatMeasurement } from "@shared/duration-format";
 import { StatisticsSummaryCard, type DistributionMode } from "@/components/analytics/StatisticsSummaryCard";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useAuth } from "@/lib/auth";
@@ -295,6 +295,7 @@ export default function Publish() {
       setSortDirection('asc');
     }
   };
+  const sortHead = { sortColumn, sortDirection, onSort: handleSort, className: "px-4 py-3" };
 
   // Get base measurements based on view
   const baseMeasurements = showView === "best_by_athlete"
@@ -503,9 +504,7 @@ export default function Publish() {
       pdf.text(measurement.user.fullName, 40, yPos);
       pdf.text(teamNames, 100, yPos);
       pdf.text(
-        metricFormats[filters.metric]
-          ? formatMeasurement(parseFloat(measurement.value), metricFormats[filters.metric])
-          : formatValueWithUnit(measurement.value, measurement.units),
+        formatRecordedValue(measurement.value, measurement.units, metricFormats[filters.metric]),
         140,
         yPos,
       );
@@ -930,120 +929,12 @@ export default function Publish() {
                         aria-label="Select all measurements"
                       />
                     </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('rank')}
-                      data-testid="sort-header-rank"
-                      aria-sort={sortColumn === 'rank' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Rank
-                        {sortColumn === 'rank' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('athlete')}
-                      data-testid="sort-header-athlete"
-                      aria-sort={sortColumn === 'athlete' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Athlete
-                        {sortColumn === 'athlete' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('team')}
-                      data-testid="sort-header-team"
-                      aria-sort={sortColumn === 'team' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        {labels.teams}
-                        {sortColumn === 'team' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('sport')}
-                      data-testid="sort-header-sport"
-                      aria-sort={sortColumn === 'sport' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Sport
-                        {sortColumn === 'sport' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('value')}
-                      data-testid="sort-header-value"
-                      aria-sort={sortColumn === 'value' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Value
-                        {sortColumn === 'value' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
-                    <th
-                      className="px-4 py-3 cursor-pointer hover:bg-gray-100"
-                      onClick={() => handleSort('date')}
-                      data-testid="sort-header-date"
-                      aria-sort={sortColumn === 'date' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-                    >
-                      <div className="flex items-center gap-2">
-                        Date
-                        {sortColumn === 'date' ? (
-                          sortDirection === 'asc' ? (
-                            <ArrowUp className="h-4 w-4" data-testid="icon-sort-asc" />
-                          ) : (
-                            <ArrowDown className="h-4 w-4" data-testid="icon-sort-desc" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="h-4 w-4" data-testid="icon-sort-unsorted" />
-                        )}
-                      </div>
-                    </th>
+                    <SortableTh column="rank" {...sortHead}>Rank</SortableTh>
+                    <SortableTh column="athlete" {...sortHead}>Athlete</SortableTh>
+                    <SortableTh column="team" {...sortHead}>{labels.teams}</SortableTh>
+                    <SortableTh column="sport" {...sortHead}>Sport</SortableTh>
+                    <SortableTh column="value" {...sortHead}>Value</SortableTh>
+                    <SortableTh column="date" {...sortHead}>Date</SortableTh>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-gray-100">
@@ -1092,9 +983,7 @@ export default function Publish() {
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-gray-900">
-                            {metricFormats[filters.metric]
-                              ? formatMeasurement(parseFloat(measurement.value), metricFormats[filters.metric])
-                              : formatValueWithUnit(measurement.value, measurement.units)}
+                            {formatRecordedValue(measurement.value, measurement.units, metricFormats[filters.metric])}
                           </span>
                           <span className={`px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800`}>
                             {getMetricLabel(filters.metric)}
@@ -1174,9 +1063,7 @@ export default function Publish() {
                           </span>
                         </span>
                         <span className="text-gray-600">
-                          {metricFormats[filters.metric]
-                            ? formatMeasurement(parseFloat(m.value), metricFormats[filters.metric])
-                            : formatValueWithUnit(m.value, m.units)}{" "}
+                          {formatRecordedValue(m.value, m.units, metricFormats[filters.metric])}{" "}
                           • {toCalendarDate(m.date)?.toLocaleDateString()}
                         </span>
                       </li>

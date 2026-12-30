@@ -31,6 +31,9 @@ function dobForAge(age: number): string {
 }
 
 test.describe('COPPA: invite-create age capture', () => {
+  // These tests sign in themselves; a sign-in with the shared session's cookie ends that session for every other test
+  test.use({ storageState: { cookies: [], origins: [] } });
+
   test('under-13 DOB in invite modal reveals required parent email and blocks send without it', async ({ page }) => {
     const admin = getUserByRole('org_admin');
 
@@ -91,7 +94,9 @@ test.describe('COPPA: invite-create age capture', () => {
     expect(organizationId).toBeTruthy();
 
     const parentEmail = `e2e_coppa_prefill_parent_${RUN_ID}@example.com`;
+    const { csrfToken } = await (await request.get(`${BASE_URL}/api/csrf-token`)).json();
     const createRes = await request.post(`${BASE_URL}/api/invitations`, {
+      headers: { 'X-CSRF-Token': csrfToken },
       data: {
         email: `e2e_coppa_prefill_${RUN_ID}@example.com`,
         firstName: `CoppaPrefill${RUN_ID}`,
@@ -125,6 +130,8 @@ test.describe('COPPA: invite-create age capture', () => {
 
     // Complete the rest, leaving parent email blank → server falls back to
     // the coach-provided value and the consent holding screen appears
+    await page.locator('#firstName').fill('Coppa');
+    await page.locator('#lastName').fill('Prefill');
     await page.locator('#username').fill(`e2ecoppapre${RUN_ID}`);
     await page.locator('#password').fill('ValidPass1!!');
     await page.locator('#confirmPassword').fill('ValidPass1!!');

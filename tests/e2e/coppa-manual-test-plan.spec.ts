@@ -608,7 +608,6 @@ test.describe('Scenario 7: Token Error States', () => {
 
   test('invalid token shows error state', async ({ page }) => {
     await page.goto(`${BASE_URL}/consent/definitely-not-a-real-token`);
-    await page.waitForLoadState('networkidle');
     await page.waitForTimeout(2000);
 
     // Should show invalid/error state

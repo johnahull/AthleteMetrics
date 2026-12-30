@@ -50,7 +50,9 @@ async function createAthleteInvitation(
   expect(organizationId, 'org admin should belong to at least one organization').toBeTruthy();
 
   const email = `e2e_coppa_inv_${suffix}@example.com`;
+  const { csrfToken } = await (await request.get(`${BASE_URL}/api/csrf-token`)).json();
   const createRes = await request.post(`${BASE_URL}/api/invitations`, {
+    headers: { 'X-CSRF-Token': csrfToken },
     data: {
       email,
       firstName: `CoppaInvite${suffix}`,
@@ -69,6 +71,9 @@ async function createAthleteInvitation(
 
 /** Fill the common accept-invitation form fields (except birthDate/parentEmail). */
 async function fillBaseFields(page: import('@playwright/test').Page, suffix: string) {
+  // A new account: the invitation's name is not prefilled
+  await page.locator('#firstName').fill('Coppa');
+  await page.locator('#lastName').fill('Invited');
   await page.locator('#username').fill(`e2ecoppainv${suffix}`);
   await page.locator('#password').fill('ValidPass1!!');
   await page.locator('#confirmPassword').fill('ValidPass1!!');

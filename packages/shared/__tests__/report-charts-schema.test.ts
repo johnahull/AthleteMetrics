@@ -47,6 +47,10 @@ describe('insertReportSchema / updateReportSchema — config.charts', () => {
     expect(result.config?.charts).toEqual(teamChartsPayload);
   });
 
+  it('updateReportSchema drops organizationId (a report cannot move organizations)', () => {
+    expect(updateReportSchema.parse({ name: 'x', organizationId: 'org-2' })).not.toHaveProperty('organizationId');
+  });
+
   // Same stripping failure mode as above, for the individual-report fvProfile key.
   it('insertReportSchema retains charts.fvProfile (no silent stripping)', () => {
     const result = insertReportSchema.parse({

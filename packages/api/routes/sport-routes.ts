@@ -25,10 +25,10 @@ import {
 } from "@shared/schema";
 import { eq, and, sql, desc, asc } from "drizzle-orm";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
+import { isUuid } from "../lib/validation-utils";
 
 // Validation regex patterns
 const SPORT_CODE_REGEX = /^[A-Za-z0-9_]+$/;
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // PostgreSQL error codes
 const PG_ERROR_CODES = {
@@ -596,7 +596,7 @@ export function registerSportsRoutes(app: Express) {
         const { id } = req.params;
 
         // SECURITY: Validate UUID format for position ID
-        if (!id || !UUID_REGEX.test(id)) {
+        if (!id || !isUuid(id)) {
           return res.status(400).json({ message: "Invalid position ID format" });
         }
 

@@ -83,11 +83,11 @@ describe('duplicate team name', () => {
 
     const dupCreate = await create('Alpha');
     expect(dupCreate.status).toBe(409);
-    expect(dupCreate.body).toEqual({ message });
+    expect(dupCreate.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
 
     const dupUpdate = await request(app).put(`/api/teams/${beta.body.id}`).set('Cookie', cookie).send({ name: 'Alpha' });
     expect(dupUpdate.status).toBe(409);
-    expect(dupUpdate.body).toEqual({ message });
+    expect(dupUpdate.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
   });
 
   it('does not return database text for another database error', async () => {
