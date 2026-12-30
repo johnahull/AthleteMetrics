@@ -6,6 +6,7 @@
 import React, { useMemo, useRef, useEffect, useCallback, useState } from 'react';
 import { Chart as ChartJS } from 'chart.js';
 import type { ChartDataPoint, ChartConfiguration, StatisticalSummary, GroupDefinition } from '@shared/analytics-types';
+import { percentile } from '@shared/utils/statistics';
 import { devLog } from '@/utils/dev-logger';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { formatMeasurement } from '@shared/duration-format';
@@ -41,18 +42,6 @@ const VIOLIN_CHART_CONFIG = {
   HOVER_THRESHOLD: 8, // Pixel distance for hover detection
   RESIZE_DEBOUNCE: 150, // Milliseconds to debounce resize events
 } as const;
-
-// Helper functions defined outside component to avoid re-creation
-function percentile(arr: number[], p: number): number {
-  const index = (p / 100) * (arr.length - 1);
-  const lower = Math.floor(index);
-  const upper = Math.ceil(index);
-
-  if (upper >= arr.length) return arr[arr.length - 1];
-  if (lower === upper) return arr[lower];
-
-  return arr[lower] * (upper - index) + arr[upper] * (index - lower);
-}
 
 interface ViolinChartProps {
   data: ChartDataPoint[];

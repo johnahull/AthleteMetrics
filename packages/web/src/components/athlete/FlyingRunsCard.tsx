@@ -7,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useCollapsedCard } from '@/hooks/useCollapsedCard';
-import { toCalendarDate } from '@/utils/date-utils';
+import { formatCalendarDate } from '@/utils/date-utils';
 import { localDateString, type SprintRange, type SprintUnit } from '@/utils/sprint-runs';
 import {
   bestFlyColumnKeys,
@@ -55,9 +55,6 @@ const SOURCE_LABEL: Record<FlyRunMeasurement['source'], string | null> = { devic
 // Fly cells: green-100 behind gray-900 text is well above 4.5:1
 const FLY_TINT = 'bg-green-100 text-gray-900';
 
-const formatDate = (date: string) =>
-  toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
-
 /** A trend that rounds to 0.0 mph reads as no change; the dash is spoken in words */
 function Trend({ mph }: { mph: number | null }) {
   if (mph === null || Math.abs(mph) < 0.05) {
@@ -97,7 +94,7 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
             <div className={cn('text-sm font-medium tabular-nums', t.trendMph !== null && t.trendMph >= 0.05 ? 'text-green-700' : 'text-gray-600')}>
               <Trend mph={t.trendMph} />
             </div>
-            <div className="mt-1 text-xs text-gray-600">{`PR ${formatDate(t.prDate)}`}</div>
+            <div className="mt-1 text-xs text-gray-600">{`PR ${formatCalendarDate(t.prDate)}`}</div>
           </div>
         );
       })}
@@ -115,7 +112,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
   const lead = (
     <>
       <TableHead scope="row" className="whitespace-nowrap font-normal text-foreground">
-        {grouped ? <span className="sr-only">{formatDate(session.date)}</span> : formatDate(session.date)}
+        {grouped ? <span className="sr-only">{formatCalendarDate(session.date)}</span> : formatCalendarDate(session.date)}
       </TableHead>
       <TableCell className={cn('whitespace-nowrap', grouped && 'pl-6')}>
         <div>
@@ -136,7 +133,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
     <TableCell
       data-column={unit === 'YD' ? 'top' : undefined}
       data-best={bestTop ? 'true' : undefined}
-      title={bestTop ? `All-time best · ${flyLabel(rep)} · ${formatDate(session.date)}` : undefined}
+      title={bestTop ? `All-time best · ${flyLabel(rep)} · ${formatCalendarDate(session.date)}` : undefined}
       className={cn('text-right tabular-nums font-medium', bestTop && 'font-bold whitespace-nowrap')}
     >
       {formatMph(rep.topMph)}
@@ -157,7 +154,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
             data-column={s}
             data-fly={rep.columns[s] ? 'true' : undefined}
             data-best={isBest ? 'true' : undefined}
-            title={isBest ? `All-time best · ${flyLabel(rep)} · ${formatDate(session.date)}` : undefined}
+            title={isBest ? `All-time best · ${flyLabel(rep)} · ${formatCalendarDate(session.date)}` : undefined}
             // nowrap: the star must stay beside the time in the narrow fixed-width column
             className={cn('text-right tabular-nums', rep.columns[s] && FLY_TINT, isBest && 'font-bold whitespace-nowrap')}
           >
@@ -216,7 +213,7 @@ function FlyHistory({ sessions, unit, runReviews, bestKeys }: { sessions: FlySes
             ) : (
               <Fragment key={s.key}>
                 <TableRow className="bg-gray-100 hover:bg-gray-100">
-                  <TableHead scope="row" className="whitespace-nowrap font-bold text-foreground">{formatDate(s.date)}</TableHead>
+                  <TableHead scope="row" className="whitespace-nowrap font-bold text-foreground">{formatCalendarDate(s.date)}</TableHead>
                   <TableCell colSpan={yards ? 5 : 1} className="font-medium text-gray-700">
                     {s.bestTopMph === null
                       ? reps(s.repCount)
@@ -295,7 +292,7 @@ export function FlyingRunsCard({ measurements, flyRows, className, reportMode = 
                 {hasBoth && <h3 className="text-lg font-medium text-gray-900">{UNIT_NAME[u]}</h3>}
                 <div data-report-chart={`flyRuns:${u}:tiles`} data-report-chart-title={`Flying runs — ${UNIT_NAME[u]}`} className="bg-white">
                   <FlyTiles summary={summary} />
-                  {cappedFrom && <p className="mt-2 text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>}
+                  {cappedFrom && <p className="mt-2 text-sm text-gray-600">{`From ${formatCalendarDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>}
                 </div>
               </div>
             );
