@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { toCalendarDate } from "@/utils/date-utils";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { getOrgRole } from "@/lib/org-roles";
@@ -9,47 +9,22 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Download, Search, Edit2, Trash2 } from "lucide-react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { mutations } from "@/lib/api";
-import { useToast } from "@/hooks/use-toast";
+import { Download, Search } from "lucide-react";
 import DistributionChart from "@/components/charts/distribution-chart";
 import ScatterChart from "@/components/charts/scatter-chart";
 import { percentile } from "@shared/utils/statistics";
+import { useMeasurementRowActions } from "@/components/measurements/useMeasurementRowActions";
 import { StatisticsSummaryCard } from "@/components/analytics/StatisticsSummaryCard";
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
 import { Gender, SoccerPosition, type Team, type Measurement } from "@shared/schema";
 import { isLowerBetterType } from "@shared/analytics-types";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useMetricLabels } from "@/hooks/use-metric-labels";
-import { formatMeasurement } from "@shared/duration-format";
-import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
-
-// Edit measurement form schema
-const editMeasurementSchema = z.object({
-  value: z.string().min(1, "Value is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) > 0,
-    "Value must be a positive number"
-  ),
-  date: z.string().min(1, "Date is required"),
-  age: z.string().min(1, "Age is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) >= 10 && Number(val) <= 25,
-    "Age must be between 10 and 25"
-  ),
-  notes: z.string().optional(),
-});
 
 export default function Analytics() {
   const labels = useContextualLabels();
   const { getLabel: getMetricLabel, formats: metricFormats, types: metricTypes } = useMetricLabels();
   const [, setLocation] = useLocation();
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
   const { user, organizationContext, userOrganizations } = useAuth();
 
   // Get effective organization ID - same pattern as dashboard and other pages
@@ -82,10 +57,7 @@ export default function Analytics() {
     }
   }, [orgRole, membershipsLoaded, setLocation]);
   
-  // State for edit/delete functionality
-  const [editingMeasurement, setEditingMeasurement] = useState<any>(null);
-  const [showEditDialog, setShowEditDialog] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const { rowActions, dialogs } = useMeasurementRowActions();
   
   const [filters, setFilters] = useState({
     teamIds: [] as string[],
@@ -101,17 +73,6 @@ export default function Analytics() {
     position: "all",  // Default to show all positions
   });
   
-  // Edit form
-  const editForm = useForm<z.infer<typeof editMeasurementSchema>>({
-    resolver: zodResolver(editMeasurementSchema),
-    defaultValues: {
-      value: "",
-      date: "",
-      age: "",
-      notes: "",
-    },
-  });
-
   const { data: teams = [] } = useQuery({
     queryKey: ["/api/teams", effectiveOrganizationId],
     queryFn: async () => {
@@ -162,81 +123,6 @@ export default function Analytics() {
     },
   });
   
-  // Mutations for edit and delete
-  const updateMeasurementMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
-    onSuccess: () => {
-      invalidateMeasurementQueries(queryClient);
-      toast({ title: "Success", description: "Measurement updated successfully" });
-      setShowEditDialog(false);
-      setEditingMeasurement(null);
-      editForm.reset();
-    },
-    onError: (error: any) => {
-      toast({ 
-        title: "Error", 
-        description: error.message || "Failed to update measurement",
-        variant: "destructive" 
-      });
-    },
-  });
-
-  const deleteMeasurementMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const response = await fetch(`/api/measurements/${id}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      });
-      
-      if (!response.ok) {
-        let errorMessage = `Failed to delete measurement: ${response.status}`;
-        
-        try {
-          const contentType = response.headers.get('content-type');
-          if (contentType && contentType.includes('application/json')) {
-            const errorData = await response.json();
-            errorMessage = errorData.message || errorMessage;
-          } else {
-            const textResponse = await response.text();
-            if (textResponse) {
-              errorMessage = textResponse;
-            }
-          }
-        } catch {
-          // Use default error message if parsing fails
-        }
-        
-        throw new Error(errorMessage);
-      }
-      
-      // Check if response has content and is JSON
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('application/json')) {
-        try {
-          return await response.json();
-        } catch {
-          return { success: true };
-        }
-      }
-      
-      // Return success for non-JSON responses (like empty responses)
-      return { success: true };
-    },
-    onSuccess: () => {
-      invalidateMeasurementQueries(queryClient);
-      toast({ title: "Success", description: "Measurement deleted successfully" });
-      setDeleteConfirmId(null);
-    },
-    onError: (error: any) => {
-      toast({ 
-        title: "Error", 
-        description: error.message || "Failed to delete measurement",
-        variant: "destructive" 
-      });
-      setDeleteConfirmId(null);
-    },
-  });
-
   const clearFilters = () => {
     setFilters({
       teamIds: [] as string[],
@@ -253,44 +139,6 @@ export default function Analytics() {
     });
   };
   
-  // Handler functions
-  const handleEditMeasurement = (measurement: any) => {
-    setEditingMeasurement(measurement);
-    editForm.reset({
-      value: measurement.value.toString(),
-      date: measurement.date,
-      age: measurement.age.toString(),
-      notes: measurement.notes || "",
-    });
-    setShowEditDialog(true);
-  };
-  
-  const handleDeleteMeasurement = (id: string) => {
-    setDeleteConfirmId(id);
-  };
-  
-  const confirmDelete = () => {
-    if (deleteConfirmId) {
-      deleteMeasurementMutation.mutate(deleteConfirmId);
-    }
-  };
-  
-  const onEditSubmit = (values: z.infer<typeof editMeasurementSchema>) => {
-    if (!editingMeasurement) return;
-    
-    const updateData = {
-      value: parseFloat(values.value),
-      date: values.date,
-      age: parseInt(values.age),
-      notes: values.notes || null,
-    };
-    
-    updateMeasurementMutation.mutate({ 
-      id: editingMeasurement.id, 
-      data: updateData 
-    });
-  };
-
   const fly10Data = measurements?.filter((m: any) => m.metric === "FLY10_TIME").map((m: any) => parseFloat(m.value)) || [];
   const verticalData = measurements?.filter((m: any) => m.metric === "VERTICAL_JUMP").map((m: any) => parseFloat(m.value)) || [];
 
@@ -768,9 +616,7 @@ export default function Analytics() {
                         </span>
                       </td>
                       <td className="px-4 py-3 font-mono text-gray-900">
-                        {metricFormats[measurement.metric]
-                          ? formatMeasurement(Number(measurement.value), metricFormats[measurement.metric])
-                          : formatValueWithUnit(measurement.value, measurement.units)}
+                        {formatRecordedValue(measurement.value, measurement.units, metricFormats[measurement.metric])}
                       </td>
                       <td className="px-4 py-3 text-gray-600 font-mono">
                         {measurement.age}
@@ -780,22 +626,7 @@ export default function Analytics() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-x-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleEditMeasurement(measurement)}
-                            data-testid={`button-edit-measurement-${measurement.id}`}
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDeleteMeasurement(measurement.id)}
-                            data-testid={`button-delete-measurement-${measurement.id}`}
-                          >
-                            <Trash2 className="h-4 w-4 text-red-500" />
-                          </Button>
+                          {rowActions(measurement)}
                         </div>
                       </td>
                     </tr>
@@ -812,128 +643,7 @@ export default function Analytics() {
         </CardContent>
       </Card>
       
-      {/* Edit Measurement Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit Measurement</DialogTitle>
-          </DialogHeader>
-          <Form {...editForm}>
-            <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4">
-              <FormField
-                control={editForm.control}
-                name="value"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Value</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Enter measurement value"
-                        {...field}
-                        data-testid="input-edit-value"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="date"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Date</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="date"
-                        min="1970-01-01"
-                        {...field}
-                        data-testid="input-edit-date"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="age"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Age</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        placeholder="Age at time of measurement"
-                        {...field}
-                        data-testid="input-edit-age"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="notes"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Notes</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Optional notes"
-                        {...field}
-                        data-testid="input-edit-notes"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <div className="flex justify-end gap-x-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowEditDialog(false)}
-                  data-testid="button-cancel-edit"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={updateMeasurementMutation.isPending}
-                  data-testid="button-save-edit"
-                >
-                  {updateMeasurementMutation.isPending ? "Saving..." : "Save Changes"}
-                </Button>
-              </div>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
-      
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!deleteConfirmId} onOpenChange={() => setDeleteConfirmId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Measurement</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete this measurement? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid="button-cancel-delete">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              disabled={deleteMeasurementMutation.isPending}
-              data-testid="button-confirm-delete"
-              className="bg-red-600 hover:bg-red-700"
-            >
-              {deleteMeasurementMutation.isPending ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {dialogs}
     </div>
   );
 }

@@ -92,12 +92,12 @@ test('a visitor reads the schedule, signs in from a session and books it', async
     await shoot(visitor, 'schedule');
 
     // F2: back on the chosen session after signing in, then one tap
-    await row('Acceleration').getByRole('link', { name: /Sign in to book/ }).click();
+    await row('Acceleration').getByRole('link', { name: /Sign in to sign up/ }).click();
     await visitor.getByTestId('input-username').fill(`sam_${tag}`);
     await visitor.getByTestId('input-password').fill(PASSWORD);
     await visitor.getByTestId('button-login').click();
     await expect(visitor).toHaveURL(`${BASE_URL}/my-sessions/${open.id}`);
-    await visitor.getByRole('button', { name: 'Book', exact: true }).click();
+    await visitor.getByRole('button', { name: 'Sign up', exact: true }).click();
     await expect(visitor.getByText('1 Track Rd, Austin, TX')).toBeVisible();
 
     await visitor.goto(`${BASE_URL}/schedule/${slug}`);

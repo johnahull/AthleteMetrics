@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FamilyBookings, FamilySchedule } from "@shared/family-sessions";
+import type { BookingReply } from "@shared/session-bookings";
 import { apiClient } from "@/lib/api";
 
 const FAMILY_SESSIONS = "family-sessions";
@@ -33,5 +34,17 @@ export function useFamilyBookingMutations() {
   return {
     book: useMutation({ mutationFn: ({ sessionId, athleteId }: { sessionId: string; athleteId: string }) => apiClient.post(`/my/sessions/${sessionId}/bookings`, { athleteId }), onSettled }),
     cancel: useMutation({ mutationFn: (bookingId: string) => apiClient.post(`/my/session-bookings/${bookingId}/cancel`, {}), onSettled }),
+  };
+}
+
+/** Saves one answer, then waits for the new state; also after an error, because something may have changed. For ReplyButtons. */
+export function useSaveReply() {
+  const queryClient = useQueryClient();
+  return async ({ bookingId, startsAt }: { bookingId: string; startsAt: string }, reply: BookingReply) => {
+    try {
+      await apiClient.post(`/my/session-bookings/${bookingId}/reply`, { reply, startsAt });
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: [FAMILY_SESSIONS] });
+    }
   };
 }

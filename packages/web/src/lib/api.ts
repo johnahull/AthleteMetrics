@@ -473,7 +473,7 @@ export const mutations = {
 
   // Measurements
   createMeasurement: (data: any) => apiClient.post('/measurements', data),
-  updateMeasurement: (id: string, data: any) => apiClient.patch(`/measurements/${id}`, data),
+  updateMeasurement: (id: string, data: any) => apiClient.put(`/measurements/${id}`, data),
   deleteMeasurement: (id: string) => apiClient.delete(`/measurements/${id}`),
   verifyMeasurement: (id: string) => apiClient.put(`/measurements/${id}/verify`, {}),
 

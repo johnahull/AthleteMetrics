@@ -9,6 +9,7 @@ import { db } from "../db";
 import { getOrgRole, hasOrgRole } from "../permissions/measurement-helpers";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { canAccessEvalRow } from "./eval-report-access";
+import { configuredAthlete, isShareableWith } from "../services/report-share-scope";
 
 type Viewer = Parameters<typeof getOrgRole>[0];
 
@@ -27,6 +28,8 @@ type ReportRow = { id: string; reportType: string; organizationId: string; creat
  *   shared report never yields a teammate's data. Membership of the organization alone gives nothing.
  * Creator and share access last only while that athlete (self or child) is still a member of the report's
  * organization: shares are not deleted when a membership ends.
+ * A share counts only for the athlete an individual report is about (isShareableWith): a report names its athlete
+ * in the title and insights, so a share to anyone else (made before the share routes refused it) gives nothing.
  * A dismissed share still counts (dismissing hides a report from the athlete's list, it does not revoke it), and an
  * archived report stays readable for its recipients.
  * A writer naming an athlete outside the report's organization gets { error } (400), never that user's data, unless
@@ -59,7 +62,7 @@ export async function resolveReportAccess(
 
   const sharedWith = (
     await db.select({ athleteId: reportShares.athleteId }).from(reportShares).where(eq(reportShares.reportId, report.id))
-  ).map((s) => s.athleteId);
+  ).map((s) => s.athleteId).filter((athleteId) => isShareableWith(report, athleteId));
   const currentMembers = await membersOf(report.organizationId, sharedWith);
   if (currentMembers.includes(user.id)) return pinnedTo(user.id);
   const child = await linkedChildAmong(user, currentMembers);
@@ -69,12 +72,6 @@ export async function resolveReportAccess(
 /** Created by this user as an individual report about themselves: the only report a non-writer creator keeps. */
 export function isOwnSelfReport(userId: string, report: Pick<ReportRow, "reportType" | "createdBy" | "config">): boolean {
   return report.createdBy === userId && report.reportType === "individual" && configuredAthlete(report.config) === userId;
-}
-
-/** The athlete an individual report was created for: config.athleteId, or the only entry of config.athleteIds. */
-export function configuredAthlete(config: unknown): string | undefined {
-  const { athleteId, athleteIds } = (config ?? {}) as { athleteId?: string; athleteIds?: string[] };
-  return athleteId ?? (athleteIds?.length === 1 ? athleteIds[0] : undefined);
 }
 
 /**

@@ -32,6 +32,27 @@ type FormData = z.infer<typeof createWellnessTemplateSchema>;
 
 const CATEGORIES = ['general', 'recovery', 'performance', 'injury', 'training'];
 
+const resolveTemplate = zodResolver(createWellnessTemplateSchema);
+
+/**
+ * The status fields register an empty object even when untouched, which the schema then rejects although the
+ * section is optional. Drop it when unused, and fill in what the unclicked controls already show.
+ */
+export function normalizeStatusConfig<T extends { config: { statusConfig?: any } }>(values: T): T {
+  const status = values.config.statusConfig;
+  const used = status && (status.redThreshold !== undefined || status.yellowThreshold !== undefined
+    || status.injuryQuestionIds?.length || status.injuryOverride);
+  const statusConfig = used
+    ? {
+        ...status,
+        scaleOrientation: status.scaleOrientation ?? 'higher_is_better',
+        injuryQuestionIds: status.injuryQuestionIds ?? [],
+        injuryOverride: status.injuryOverride ?? false,
+      }
+    : undefined;
+  return { ...values, config: { ...values.config, statusConfig } };
+}
+
 export default function TemplateBuilder({ isOpen, onClose, template, organizationId, isSystemTemplate = false, onSuccess }: TemplateBuilderProps) {
   const { toast } = useToast();
   const createTemplate = useCreateWellnessTemplate(organizationId || '');
@@ -43,7 +64,7 @@ export default function TemplateBuilder({ isOpen, onClose, template, organizatio
   const [newTag, setNewTag] = useState('');
 
   const form = useForm<z.input<typeof createWellnessTemplateSchema>, unknown, FormData>({
-    resolver: zodResolver(createWellnessTemplateSchema),
+    resolver: (values, context, options) => resolveTemplate(normalizeStatusConfig(values), context, options),
     defaultValues: {
       name: template?.name || '',
       description: template?.description || '',

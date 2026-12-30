@@ -621,7 +621,7 @@ export default function OrganizationProfile() {
   useEffect(() => {
     if (organization && userOrganizations && id) {
       const matchingUserOrg = userOrganizations.find((userOrg: any) => userOrg.organizationId === id);
-      if (matchingUserOrg && matchingUserOrg.organization.name !== organization.organization?.name) {
+      if (matchingUserOrg && matchingUserOrg.organizationName !== organization.organization?.name) {
         // Force refresh both endpoints
         queryClient.invalidateQueries({ queryKey: [`/api/organizations/${id}/profile`] });
         queryClient.invalidateQueries({ queryKey: ["/api/auth/me/organizations"] });

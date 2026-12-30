@@ -17,13 +17,14 @@ export function BatchEntryCard({ fields, deleteRow }: BatchEntryCardProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const { register, control, watch } = useFormContext();
 
-  const { data: athletes = [] } = useQuery<any[]>({
+  const { data: athletes = [], isLoading: athletesLoading } = useQuery<any[]>({
     queryKey: ['/api/athletes'],
   });
 
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics();
 
-  if (fields.length === 0) {
+  // A select filled before its options exist stays empty, so a restored draft waits for them
+  if (fields.length === 0 || athletesLoading || metricsLoading) {
     return null;
   }
 
@@ -72,6 +73,8 @@ export function BatchEntryCard({ fields, deleteRow }: BatchEntryCardProps) {
           </div>
 
           <div
+            // New inputs per entry: reused ones keep showing the previous entry's values
+            key={currentField.id}
             className="space-y-4"
             data-testid={`batch-card-${currentIndex}`}
           >

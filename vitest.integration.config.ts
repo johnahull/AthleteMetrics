@@ -46,8 +46,6 @@ export default defineConfig({
       'packages/api/__tests__/organization-type-api.test.ts',
       'packages/api/__tests__/site-benchmark-sets.test.ts',
       'tests/email/**/*.{test,spec}.{ts,tsx}',
-      'tests/security/**/*.{test,spec}.{ts,tsx}',
-      'tests/invitation/**/*.{test,spec}.{ts,tsx}',
     ],
     exclude: [
       '**/node_modules/**',
