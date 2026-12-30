@@ -162,7 +162,33 @@ test.describe.serial('Wellness Anytime requests', () => {
     // created today has none yet; today's entries count from tomorrow. The day-counting itself
     // (two submits on one day = one entry day) is covered by the wellness-compliance unit tests.
     await expect(page.getByTestId(`request-status-${requestId}`)).toContainText('Anytime');
-    await expect(page.getByTestId(`completion-text-${requestId}`)).toHaveText('No complete days yet');
+    const completion = page.getByTestId(`completion-text-${requestId}`);
+    await expect(completion).toContainText('1 of 1 athlete has answered');
+    await expect(completion).toContainText('No complete days yet');
+
+    await page.getByTestId(`request-row-${requestId}`).click();
+    const list = page.getByTestId('target-athletes-list');
+    await expect(list).toContainText(world.users.athlete.name);
+    await expect(list).not.toContainText('No entries yet');
+    await page.context().close();
+  });
+
+  test('coach sees who a one-time request reaches and who has not responded', async ({ browser }) => {
+    const page = await newSignedInPage(browser, 'coach');
+    const templates = await api<{ id: string; name: string }[]>(page, 'get', `/api/organizations/${world.org.id}/wellness/templates`);
+    const created = await api<{ id: string }>(page, 'post', `/api/organizations/${world.org.id}/wellness/requests`, {
+      templateId: templates.find(t => t.name === templateName)!.id,
+      distributionMethod: 'athlete_account',
+      targetAthleteIds: [world.users.athlete.id],
+    });
+    await openRequestsTab(page);
+    await expect(page.getByTestId(`completion-text-${created.id}`)).toHaveText('0/1 - 0%');
+
+    await page.getByTestId(`request-row-${created.id}`).getByRole('button', { name: templateName }).click();
+    const dialog = page.getByTestId('request-detail-modal');
+    await expect(dialog.getByTestId('completion-rate')).toHaveText('0/1 - 0%');
+    await expect(dialog.getByTestId('target-athletes-list')).toContainText(world.users.athlete.name);
+    await expect(dialog).toContainText('No response yet');
     await page.context().close();
   });
 

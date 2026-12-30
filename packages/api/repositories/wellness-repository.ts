@@ -22,7 +22,7 @@ import {
   type WellnessSchedule,
 } from "@shared/schema";
 import type { WellnessResponseData } from "@shared/wellness-types";
-import { computeDayCompliance, type RequestCompletionRate } from "@shared/wellness-compliance";
+import { computeDayCompliance, type RequestCompletionRate, type RequestRecipient } from "@shared/wellness-compliance";
 import { isUuid } from "../lib/validation-utils";
 
 // Wellness trend data structure
@@ -804,13 +804,86 @@ export class WellnessRepository {
   }
 
   /**
+   * The athletes each request reaches now, sorted by name, with the latest day each one answered it.
+   * Direct targets and members of targeted teams: active users who are members of the organization.
+   * A fixed number of queries, whatever the number of requests.
+   */
+  async getRequestRecipients(
+    organizationId: string,
+    requests: Pick<WellnessRequest, 'id' | 'targetAthleteIds' | 'targetTeamIds' | 'isStanding'>[],
+    executor: Pick<typeof db, 'select'> = db
+  ): Promise<Map<string, RequestRecipient[]>> {
+    const athleteIds = [...new Set(requests.flatMap(r => r.targetAthleteIds ?? []))];
+    const teamIds = [...new Set(requests.flatMap(r => r.targetTeamIds ?? []))];
+    const activeMember = [
+      eq(userOrganizations.organizationId, organizationId),
+      eq(users.isActive, true),
+      isNull(users.deletedAt),
+    ];
+
+    const direct = athleteIds.length === 0 ? [] : await executor
+      .select({ id: users.id, name: users.fullName })
+      .from(users)
+      .innerJoin(userOrganizations, eq(userOrganizations.userId, users.id))
+      .where(and(inArray(users.id, athleteIds), ...activeMember));
+
+    const onTeams = teamIds.length === 0 ? [] : await executor
+      .select({ id: users.id, name: users.fullName, teamId: userTeams.teamId, leftAt: userTeams.leftAt })
+      .from(userTeams)
+      .innerJoin(users, eq(userTeams.userId, users.id))
+      .innerJoin(userOrganizations, eq(userTeams.userId, userOrganizations.userId))
+      .innerJoin(teams, eq(userTeams.teamId, teams.id))
+      .where(and(
+        inArray(userTeams.teamId, teamIds),
+        eq(teams.organizationId, organizationId),
+        eq(userTeams.isActive, true),
+        ...activeMember
+      ));
+
+    const answered = requests.length === 0 ? [] : await executor
+      .select({
+        requestId: wellnessResponses.requestId,
+        userId: wellnessResponses.userId,
+        lastDate: sql<string>`max(${wellnessResponses.date})::text`,
+      })
+      .from(wellnessResponses)
+      .where(and(
+        inArray(wellnessResponses.requestId, requests.map(r => r.id)),
+        eq(wellnessResponses.organizationId, organizationId),
+        isNull(wellnessResponses.supersededAt)
+      ))
+      .groupBy(wellnessResponses.requestId, wellnessResponses.userId);
+
+    const directNames = new Map(direct.map(a => [a.id, a.name]));
+    const lastDates = new Map(answered.map(a => [`${a.requestId}:${a.userId}`, a.lastDate]));
+
+    return new Map(requests.map(request => {
+      const names = new Map<string, string>();
+      for (const id of request.targetAthleteIds ?? []) {
+        const name = directNames.get(id);
+        if (name !== undefined) names.set(id, name);
+      }
+      for (const member of onTeams) {
+        if (!request.targetTeamIds?.includes(member.teamId)) continue;
+        // Standing requests count current members only (one-time requests keep their original rule)
+        if (request.isStanding && member.leftAt) continue;
+        names.set(member.id, member.name);
+      }
+      const recipients = [...names]
+        .map(([id, name]) => ({ id, name, lastResponseDate: lastDates.get(`${request.id}:${id}`) ?? null }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return [request.id, recipients];
+    }));
+  }
+
+  /**
    * Calculate accurate completion rate for a wellness request
    * Properly expands team targets to actual athlete counts
    * Wrapped in transaction to ensure data consistency
    *
    * @param organizationId - Organization ID for filtering
    * @param requestId - Wellness request ID
-   * @returns { completed: number, total: number, percentage: number }
+   * @returns counts and the athletes (plus day compliance for standing requests)
    */
   async getRequestCompletionRate(
     organizationId: string,
@@ -825,54 +898,11 @@ export class WellnessRepository {
 
       // A request of another organization looks the same as a missing one
       if (!request) {
-        return { completed: 0, total: 0, percentage: 0 };
+        return { completed: 0, total: 0, percentage: 0, athletes: [] };
       }
 
-      // Step 2: Build set of all targeted athlete IDs
-      const targetAthleteIds = new Set<string>();
-
-      // Add direct athlete targets that are members of the organization
-      if (request.targetAthleteIds && request.targetAthleteIds.length > 0) {
-        const directMembers = await tx
-          .select({ userId: userOrganizations.userId })
-          .from(userOrganizations)
-          .where(
-            and(
-              inArray(userOrganizations.userId, request.targetAthleteIds),
-              eq(userOrganizations.organizationId, organizationId)
-            )
-          );
-        directMembers.forEach(({ userId }) => targetAthleteIds.add(userId));
-      }
-
-      // Step 3: Expand team targets to athlete IDs
-      if (request.targetTeamIds && request.targetTeamIds.length > 0) {
-        // Get team members who are active in their teams and active users
-        const teamMemberRecords = await tx
-          .select({
-            userId: userTeams.userId
-          })
-          .from(userTeams)
-          .innerJoin(users, eq(userTeams.userId, users.id))
-          .innerJoin(userOrganizations, eq(userTeams.userId, userOrganizations.userId))
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              inArray(userTeams.teamId, request.targetTeamIds),
-              eq(teams.organizationId, organizationId),
-              eq(userTeams.isActive, true),
-              // Standing requests count current members only (one-time requests keep their original rule)
-              request.isStanding ? isNull(userTeams.leftAt) : undefined,
-              eq(userOrganizations.organizationId, organizationId),
-              eq(users.isActive, true),
-              isNull(users.deletedAt)
-            )
-          );
-
-        teamMemberRecords.forEach(({ userId }) => targetAthleteIds.add(userId));
-      }
-
-      const totalTargets = targetAthleteIds.size;
+      const athletes = (await this.getRequestRecipients(organizationId, [request], tx)).get(requestId) ?? [];
+      const totalTargets = athletes.length;
 
       // Standing requests also get day compliance over the last 7 and 28 complete UTC days (ending yesterday)
       let standingFields: Pick<RequestCompletionRate, 'standing' | 'windows'> = {};
@@ -890,37 +920,20 @@ export class WellnessRepository {
               gte(wellnessResponses.date, since)
             )
           );
-        const targetUserIds = [...targetAthleteIds];
+        const targetUserIds = athletes.map(a => a.id);
         const compliance = (windowDays: number) =>
           computeDayCompliance({ createdAt: request.createdAt, now, windowDays, targetUserIds, entries });
         standingFields = { standing: true, windows: { last7: compliance(7), last28: compliance(28) } };
       }
 
-      if (totalTargets === 0) {
-        return { completed: 0, total: 0, percentage: 0, ...standingFields };
-      }
-
-      // Step 4: Get unique respondents for this request
-      const responses = await tx
-        .select({ userId: wellnessResponses.userId })
-        .from(wellnessResponses)
-        .where(
-          and(
-            eq(wellnessResponses.requestId, requestId),
-            eq(wellnessResponses.organizationId, organizationId),
-            isNull(wellnessResponses.supersededAt)
-          )
-        );
-
-      // Count unique respondents who are still targets (members who left, and magic-link rows, never push completed past total)
-      const uniqueRespondents = new Set(responses.map(r => r.userId).filter(id => targetAthleteIds.has(id)));
-      const completedCount = uniqueRespondents.size;
-      const percentage = Math.round((completedCount / totalTargets) * 100);
+      // Members who left and magic-link rows of others are not targets, so completed never passes total
+      const completedCount = athletes.filter(a => a.lastResponseDate).length;
 
       return {
         completed: completedCount,
         total: totalTargets,
-        percentage,
+        percentage: totalTargets > 0 ? Math.round((completedCount / totalTargets) * 100) : 0,
+        athletes,
         ...standingFields,
       };
     });

@@ -617,8 +617,19 @@ export function registerWellnessRoutes(app: Express) {
 
         const requests = await storage.getWellnessRequests(organizationId, { status: status as any });
         const templateOf = await usableTemplates(requests);
+        // Anytime rows show their own figures from completion-rate
+        const recipients = await storage.getRequestRecipients(organizationId, requests.filter(r => !r.isStanding));
 
-        res.json(requests.map(r => ({ ...r, templateName: templateOf(r)?.name })));
+        res.json(requests.map(r => {
+          const athletes = recipients.get(r.id);
+          return {
+            ...r,
+            templateName: templateOf(r)?.name,
+            ...(athletes && {
+              completion: { completed: athletes.filter(a => a.lastResponseDate).length, total: athletes.length },
+            }),
+          };
+        }));
       } catch (error: any) {
         console.error("Failed to fetch wellness requests:", error);
         res.status(500).json(createErrorResponse("Failed to fetch wellness requests", error));
