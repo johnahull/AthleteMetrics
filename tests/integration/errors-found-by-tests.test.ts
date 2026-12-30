@@ -83,11 +83,11 @@ describe('duplicate team name', () => {
 
     const dupCreate = await create('Alpha');
     expect(dupCreate.status).toBe(409);
-    expect(dupCreate.body).toEqual({ message });
+    expect(dupCreate.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
 
     const dupUpdate = await request(app).put(`/api/teams/${beta.body.id}`).set('Cookie', cookie).send({ name: 'Alpha' });
     expect(dupUpdate.status).toBe(409);
-    expect(dupUpdate.body).toEqual({ message });
+    expect(dupUpdate.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
   });
 
   it('does not return database text for another database error', async () => {
@@ -111,11 +111,11 @@ describe('duplicate site benchmark name', () => {
     const message = 'A benchmark with this name already exists for this metric';
     const dup = await create('Alpha');
     expect(dup.status).toBe(409);
-    expect(dup.body).toEqual({ message });
+    expect(dup.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
 
     const rename = await request(app).patch(`/api/benchmarks/${beta.body.id}`).set('Cookie', cookie).send({ name: 'Alpha' });
     expect(rename.status).toBe(409);
-    expect(rename.body).toEqual({ message });
+    expect(rename.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
   });
 });
 
@@ -226,7 +226,7 @@ describe('benchmark database errors', () => {
     });
     spy.mockRestore();
     expect(res.status).toBe(status);
-    expect(res.body).toEqual({ message });
+    expect(res.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
   });
 });
 
