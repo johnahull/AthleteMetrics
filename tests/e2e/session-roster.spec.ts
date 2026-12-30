@@ -85,7 +85,7 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await expect(row('Ana')).toBeVisible();
     await add('Ben');
     await expect(row('Ben')).toBeVisible();
-    await expect(page.getByText('2 of 2 booked · 0 checked in · 2 missing waivers')).toBeVisible();
+    await expect(page.getByText('2 of 2 booked · 2 missing waivers')).toBeVisible();
 
     // No waiver, no check-in; one tick in the row
     await expect(row('Ana')).toContainText('No waiver');
@@ -116,7 +116,8 @@ test('a coach runs a session: roster, card, waiver, check-in, walk-up, removal, 
     await expect(row('Ana')).toContainText('Checked in');
     await page.getByRole('button', { name: `Undo check-in of ${name('Ana')}` }).click();
     await page.getByRole('button', { name: `Check in ${name('Ana')}` }).click();
-    await expect(page.getByText('2 of 2 booked · 1 checked in · 1 missing waiver')).toBeVisible();
+    await expect(page.getByText('2 of 2 booked · 1 missing waiver')).toBeVisible();
+    await expect(page.getByText('0 yes · 0 no · 2 no reply · 1 checked in')).toBeVisible();
 
     // A paused walk-up on a full session, after a warning
     await add('Cleo');

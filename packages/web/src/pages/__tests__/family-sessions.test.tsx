@@ -21,17 +21,17 @@ vi.mock("@/utils/event-calendar", async (original) => ({ ...(await original<obje
 const ana: FamilyAthlete = { id: "a1", name: "Ana Lee", isSelf: false };
 const ben: FamilyAthlete = { id: "a2", name: "Ben Lee", isSelf: false };
 const self: FamilyAthlete = { id: "me", name: "Sam Self", isSelf: true };
-const place = (athleteId: string, over: Partial<FamilyPlace> = {}): FamilyPlace => ({ athleteId, bookingId: null, canCancel: false, refusal: null, needsWaiver: false, ...over });
-const booked = (athleteId: string, over: Partial<FamilyPlace> = {}) => place(athleteId, { bookingId: `b-${athleteId}`, canCancel: true, ...over });
+const place = (athleteId: string, over: Partial<FamilyPlace> = {}): FamilyPlace => ({ athleteId, bookingId: null, canCancel: false, reply: null, canReply: false, refusal: null, needsWaiver: false, ...over });
+const booked = (athleteId: string, over: Partial<FamilyPlace> = {}) => place(athleteId, { bookingId: `b-${athleteId}`, canCancel: true, canReply: true, ...over });
 const session = (over: Partial<FamilySession> = {}): FamilySession => ({
   id: "s1", organizationId: "o1", name: "Acceleration", focus: "First steps", levels: ["middle_school", "high_school"], sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15", timeZone: "America/Chicago",
-  startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", area: "Austin", address: null, mapUrl: null, availability: "open", places: [place("a1")], ...over,
+  startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", area: "Austin", address: null, mapUrl: null, availability: "open", programDate: false, places: [place("a1")], ...over,
 });
 const ORG = { id: "o1", name: "Big Org", contactNumber: "512-555-0100", messageFull: "This session is full. Text us about other times.", waiverUrl: "https://example.com/waiver" };
 const schedule = (sessions: FamilySession[], athletes = [ana]) => ({ athletes, organizations: [ORG], sessions });
 const booking = (over: Partial<FamilyBooking> = {}): FamilyBooking => ({
   bookingId: "b1", sessionId: "s1", organizationName: "Big Org", name: "Acceleration", sessionDate: "2027-01-05", startTime: "17:00", endTime: "18:15",
-  timeZone: "America/Chicago", startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", focus: null, area: "Austin", address: "1 Track Rd", mapUrl: null, outcome: "upcoming", coachAssigned: false, canCancel: true, ...over,
+  timeZone: "America/Chicago", startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-06T00:15:00.000Z", focus: null, area: "Austin", address: "1 Track Rd", mapUrl: null, outcome: "upcoming", coachAssigned: false, canCancel: true, programDate: false, reply: null, canReply: true, ...over,
 });
 const refused = (status: number, message: string) => Object.assign(new Error(message), { status, details: { message } });
 
@@ -88,12 +88,12 @@ describe("Schedule", () => {
     expect(within(rows[0]).getByRole("link", { name: "Acceleration" })).toHaveAttribute("href", "/my-sessions/s1");
   });
 
-  it("names who is booked, and says why a session cannot be booked (V2)", async () => {
+  it("names who is signed up, and says why a session is not possible (V2)", async () => {
     const rows = await show1(schedule([
       session({ places: [booked("a1"), place("a2")] }),
       session({ id: "s2", places: [place("a1", { refusal: { code: "wrong_level", message: "This session is for a different level." } }), place("a2", { refusal: { code: "wrong_level", message: "This session is for a different level." } })] }),
     ], [ana, ben]));
-    expect(rows[0]).toHaveTextContent("Booked: Ana Lee");
+    expect(rows[0]).toHaveTextContent("Signed up: Ana Lee");
     expect(within(rows[1]).getAllByText("This session is for a different level.")).toHaveLength(1);
   });
 
@@ -152,7 +152,7 @@ describe("Session", () => {
     await show1();
     expect(screen.queryByText(/Track Rd/)).not.toBeInTheDocument();
     answers["/my/sessions/s1"] = schedule([session({ address: "1 Track Rd, Austin", places: [booked("a1", { needsWaiver: true })] })]);
-    await userEvent.click(screen.getByRole("button", { name: "Book Ana Lee" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign up Ana Lee" }));
     expect(api.post).toHaveBeenCalledWith("/my/sessions/s1/bookings", { athleteId: "a1" });
     expect(await screen.findByText(/1 Track Rd, Austin/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Map/ })).toHaveAttribute("href", "https://www.google.com/maps/search/?api=1&query=1%20Track%20Rd%2C%20Austin");
@@ -185,15 +185,22 @@ describe("Session", () => {
     expect(screen.queryByRole("button", { name: "Add to calendar" })).not.toBeInTheDocument();
   });
 
+  it("a program date is answered on its page too", async () => {
+    await show1({ programDate: true, availability: "coach_placement", places: [booked("a1", { canCancel: false })] });
+    await userEvent.click(screen.getByRole("button", { name: /^No: .*Ana Lee/ }));
+    expect(api.post).toHaveBeenCalledWith("/my/session-bookings/b-a1/reply", { reply: "no", startsAt: "2027-01-05T23:00:00.000Z" });
+    expect(screen.queryByRole("button", { name: /Cancel/ })).toBeNull();
+  });
+
   it("an athlete books for themself", async () => {
     await show1({ places: [place("me")] }, [self]);
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign up" }));
     expect(api.post).toHaveBeenCalledWith("/my/sessions/s1/bookings", { athleteId: "me" });
   });
 
   it("a parent chooses the child", async () => {
     await show1({ places: [place("a1"), place("a2")] }, [ana, ben]);
-    await userEvent.click(screen.getByRole("button", { name: "Book Ben Lee" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign up Ben Lee" }));
     expect(api.post).toHaveBeenCalledWith("/my/sessions/s1/bookings", { athleteId: "a2" });
   });
 
@@ -201,7 +208,7 @@ describe("Session", () => {
     await show1({ places: [place("a1", { refusal: { code: "contact_coach", message: "Contact your coach." } })] });
     expect(screen.getByText("Contact your coach.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "512-555-0100" })).toHaveAttribute("href", "tel:5125550100");
-    expect(screen.queryByRole("button", { name: /Book/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Sign up/ })).not.toBeInTheDocument();
   });
 
   it("shows the organization's own message when it is full", async () => {
@@ -213,14 +220,14 @@ describe("Session", () => {
     await show1();
     api.post.mockRejectedValue(refused(409, "This session is full."));
     answers["/my/sessions/s1"] = schedule([session({ availability: "full", places: [place("a1", { refusal: { code: "full", message: "This session is full." } })] })]);
-    await userEvent.click(screen.getByRole("button", { name: "Book Ana Lee" }));
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Not booked", description: "This session is full.", variant: "destructive" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Book/ })).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Sign up Ana Lee" }));
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Not signed up", description: "This session is full.", variant: "destructive" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Sign up/ })).not.toBeInTheDocument());
   });
 
   it("cancels after a question, and warns when only the coach can give the spot back (B12)", async () => {
     await show1({ availability: "coach_placement", places: [booked("a1")] });
-    await userEvent.click(screen.getByRole("button", { name: "Cancel the spot of Ana Lee" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Cancel my spot: .*Ana Lee/ }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("Only your coach can give the spot back.");
     expect(api.post).not.toHaveBeenCalled();
@@ -264,8 +271,8 @@ describe("My sessions", () => {
     answers["/my/session-bookings"] = {
       athletes: [
         {
-          ...ana, upcoming: [booking(), booking({ bookingId: "b2", sessionId: "s2", outcome: "session_cancelled", canCancel: false, address: null })],
-          past: [booking({ bookingId: "b3", sessionId: "s3", outcome: "attended", canCancel: false }), booking({ bookingId: "b4", sessionId: "s4", outcome: "not_checked_in", canCancel: false })],
+          ...ana, upcoming: [booking(), booking({ bookingId: "b2", sessionId: "s2", outcome: "session_cancelled", canCancel: false, canReply: false, address: null })],
+          past: [booking({ bookingId: "b3", sessionId: "s3", outcome: "attended", canCancel: false, canReply: false }), booking({ bookingId: "b4", sessionId: "s4", outcome: "not_checked_in", canCancel: false, canReply: false })],
         },
         { ...ben, upcoming: [], past: [] },
       ],
@@ -274,9 +281,9 @@ describe("My sessions", () => {
     const mine = await screen.findByRole("region", { name: "Ana Lee" });
     const rows = within(mine).getAllByRole("listitem");
     for (const [i, text] of ["1 Track Rd", "Cancelled by coach", "Attended", "Not attended"].entries()) expect(rows[i]).toHaveTextContent(text);
-    expect(within(mine).getAllByRole("button", { name: /Cancel the spot/ })).toHaveLength(1);
+    expect(within(mine).getAllByRole("button", { name: /^Cancel my spot/ })).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Ben Lee" })).getByText("No sessions ahead.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Book a session" })).toHaveAttribute("href", "/my-sessions/schedule");
+    expect(screen.getByRole("link", { name: "Sign up for a session" })).toHaveAttribute("href", "/my-sessions/schedule");
   });
 
   it("adds a coming booking to a calendar, with a name that tells the rows apart", async () => {
@@ -294,10 +301,79 @@ describe("My sessions", () => {
     expect(Object.fromEntries(new URL(link.getAttribute("href")!).searchParams)).toMatchObject({ location: "1 Track Rd", details: "First steps" });
   });
 
+  describe("is the athlete coming?", () => {
+    const show1 = async (...upcoming: FamilyBooking[]) => {
+      answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming, past: [] }] };
+      show("/my-sessions");
+      return within(await screen.findByRole("region", { name: "Ana Lee" })).getAllByRole("listitem");
+    };
+    const program = (over: Partial<FamilyBooking> = {}) => booking({ programDate: true, canCancel: false, ...over });
+
+    it("a program date has Yes and No and no badge until it is answered; the count is above the list", async () => {
+      const [first, second] = await show1(program(), program({ bookingId: "b2", sessionId: "s2", sessionDate: "2027-01-12", reply: "no" }), program({ bookingId: "b3", sessionId: "s3", canReply: false }));
+      expect(screen.getByText("1 date needs an answer")).toBeInTheDocument();
+      expect(first).not.toHaveTextContent(/Signed up/);
+      expect(within(first).getByRole("button", { name: "Yes, coming: Acceleration, January 5, Ana Lee" })).toHaveAttribute("aria-pressed", "false");
+      expect(within(first).queryByRole("button", { name: /Cancel/ })).toBeNull();
+      expect(within(second).getByRole("button", { name: "No: Acceleration, January 12, Ana Lee" })).toHaveAttribute("aria-pressed", "true");
+      expect(second).toHaveTextContent("Not coming");
+    });
+
+    it("saves one tap with the start time that was shown, and says so in place", async () => {
+      const [row] = await show1(program());
+      answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [program({ reply: "yes" })], past: [] }] };
+      await userEvent.click(within(row).getByRole("button", { name: /^Yes, coming/ }));
+      expect(api.post).toHaveBeenCalledWith("/my/session-bookings/b1/reply", { reply: "yes", startsAt: "2027-01-05T23:00:00.000Z" });
+      expect(await within(row).findByText("Saved")).toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByText(/an answer$/)).toBeNull();
+    });
+
+    it("the buttons of that date are disabled while it saves; a failure keeps the old answer and says so", async () => {
+      const rows = await show1(program({ reply: "yes" }), program({ bookingId: "b2" }));
+      let fail!: (error: Error) => void;
+      api.post.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+      await userEvent.click(within(rows[0]).getByRole("button", { name: /^No/ }));
+      for (const button of within(rows[0]).getAllByRole("button", { name: /^(Yes|No)/ })) expect(button).toBeDisabled();
+      for (const button of within(rows[1]).getAllByRole("button", { name: /^(Yes|No)/ })) expect(button).toBeEnabled();
+      fail(refused(500, "x"));
+      expect(await within(rows[0]).findByRole("alert")).toHaveTextContent("Not saved. Try again.");
+      expect(within(rows[0]).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("the session moved since the page was opened: says so, with the new time", async () => {
+      const [row] = await show1(program());
+      answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [program({ startTime: "16:00", startsAt: "2027-01-05T22:00:00.000Z" })], past: [] }] };
+      api.post.mockRejectedValue(Object.assign(new Error("moved"), { status: 409, details: { code: "time_changed" } }));
+      await userEvent.click(within(row).getByRole("button", { name: /^Yes, coming/ }));
+      expect(await within(row).findByRole("alert")).toHaveTextContent("This time changed");
+      expect(row).toHaveTextContent("4:00 PM");
+      expect(within(row).getByRole("button", { name: /^Yes, coming/ })).toBeEnabled();
+    });
+
+    it("a single session has Yes and cancel, never No", async () => {
+      const [row] = await show1(booking());
+      expect(row).toHaveTextContent("Signed up");
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Add to calendar", "Yes, coming", "Cancel my spot"]);
+    });
+
+    it("after the start: the answer as text; later, that the family said No", async () => {
+      const [row] = await show1(program({ reply: "yes", canReply: false }));
+      expect(row).toHaveTextContent("Coming");
+      expect(within(row).queryByRole("button", { name: /^(Yes|No)/ })).toBeNull();
+    });
+
+    it("a past date that got a No says so", async () => {
+      answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [], past: [program({ outcome: "said_no", reply: "no", canReply: false })] }] };
+      show("/my-sessions");
+      expect(await screen.findByText("Said no")).toBeInTheDocument();
+    });
+  });
+
   it("cancels a date", async () => {
     answers["/my/session-bookings"] = { athletes: [{ ...self, upcoming: [booking()], past: [] }] };
     show("/my-sessions");
-    await userEvent.click(await screen.findByRole("button", { name: /Cancel your spot/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Cancel my spot/ }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel spot" }));
     expect(api.post).toHaveBeenCalledWith("/my/session-bookings/b1/cancel", {});
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Spot cancelled" })));

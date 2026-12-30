@@ -254,11 +254,13 @@ function Router() {
           <MyRequests />
         </RouteWrapper>
       </Route>
-      <Route path="/cancel-booking">
-        <Suspense fallback={<LoadingSpinner text="Loading..." />}>
-          <CancelBooking />
-        </Suspense>
-      </Route>
+      {["/cancel-booking", "/session-reply"].map((path) => (
+        <Route key={path} path={path}>
+          <Suspense fallback={<LoadingSpinner text="Loading..." />}>
+            <CancelBooking />
+          </Suspense>
+        </Route>
+      ))}
       <Route path="/schedule/:slug">
         <Suspense fallback={<LoadingSpinner text="Loading..." />}>
           <PublicSchedule />

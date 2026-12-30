@@ -94,6 +94,8 @@
 > 0209 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0209 first (file, `_down`, tests `0199-session-tables` and `0209-session-repeats`, tracking row, this line). Needs 0199.
 >
 > 0211 (index `training_sessions_org_date_idx` on `(organization_id, session_date)` for the coach week and month views, AM-FEAT-038; idempotent; `_down` drops the index only) is provisional: #978 holds 0210. Renumber at merge if another branch lands 0211 first (file, `_down`, tests `0199-session-tables` and `0211-session-date-index`, tracking row, this line). Needs 0199.
+>
+> 0214 (`session_bookings.reply`, `reply_starts_at` and `replied_at`: the family's Yes or No for one start time, AM-FEAT-038; 2 CHECKs; no backfill; idempotent; code from before it ignores the columns; `_down` drops them, so every booking stays and the answers are lost; run it before the 0199 `_down`) is provisional: #1028 holds 0212 and #1051 holds 0213. Renumber at merge if another branch lands 0214 first (file, `_down`, tests `0199-session-tables` and `0214-booking-reply`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 

@@ -432,7 +432,7 @@ describe('mark paid', () => {
     expect(await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, athlete.id)))
       .toMatchObject([{ parentEmail: 'pat@example.com', parentUserId: null, organizationId: org, isActive: true }]);
     expect(await db.select().from(sessionAthleteSettings).where(eq(sessionAthleteSettings.athleteId, athlete.id))).toMatchObject([{ pausedAt: expect.any(Date), pausedBy: u.coach.id }]);
-    expect(await bookings(slot)).toMatchObject([{ athleteId: athlete.id, status: 'active', bookedBy: u.coach.id, overrides: ['paused'] }]);
+    expect(await bookings(slot)).toMatchObject([{ athleteId: athlete.id, status: 'active', bookedBy: u.coach.id, overrides: ['paused'], reply: 'yes', replyStartsAt: slot.startsAt }]);
     expect(await row(r)).toMatchObject({ status: 'booked', payment: 'paid', athleteId: athlete.id, holdUntil: null });
 
     const [invitation, ...others] = await db.select().from(invitations).where(eq(invitations.organizationId, org));
@@ -446,7 +446,7 @@ describe('mark paid', () => {
   it('the booking email with time and place reaches the family: the confirmed request proves the address', async () => {
     await complete(await approved(await mkSlot()));
     await sendQueued();
-    expect(mails()).toMatchObject([{ to: 'pat@example.com', subject: expect.stringContaining('Booked') }]);
+    expect(mails()).toMatchObject([{ to: 'pat@example.com', subject: expect.stringContaining('Signed up') }]);
     expect(mails()[0].text).toContain('1 Track Rd');
     expect(mails()[0].links['Sign the waiver']).toBe('https://waiver.example.com/1');
   });
@@ -489,7 +489,7 @@ describe('mark paid', () => {
     expect(parentInvite).not.toHaveBeenCalled();
     expect((await row(r)).payment).toBe('waived');
     await sendQueued();
-    expect(mails()).toMatchObject([{ to: 'pat@example.com', subject: expect.stringContaining('Booked') }]);
+    expect(mails()).toMatchObject([{ to: 'pat@example.com', subject: expect.stringContaining('Signed up') }]);
   });
 
   it('the new athlete is paused, so approval does not open training', async () => {

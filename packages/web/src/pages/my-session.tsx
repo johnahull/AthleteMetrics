@@ -5,6 +5,7 @@ import { sessionCalendarEntry } from "@shared/session-calendar";
 import { AddToCalendar } from "@/components/sessions/AddToCalendar";
 import { FamilySessionsError } from "@/components/sessions/FamilySessionsError";
 import { PhoneLink } from "@/components/sessions/PhoneLink";
+import { ReplyButtons } from "@/components/sessions/ReplyButtons";
 import { SafetyInfoSection } from "@/components/sessions/SafetyInfoSection";
 import { useCancelSpot } from "@/components/sessions/useCancelSpot";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -12,9 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import type { ApiError } from "@/lib/api";
-import { useFamilyBookingMutations, useFamilySession } from "@/lib/family-sessions-api";
+import { useFamilyBookingMutations, useFamilySession, useSaveReply } from "@/lib/family-sessions-api";
 import { useSessionInfo } from "@/lib/session-athletes-api";
-import { clock, day, levelsText, zoneNote } from "@/lib/session-format";
+import { clock, day, FAMILY_REPLY, levelsText, zoneNote } from "@/lib/session-format";
 import { AVAILABILITY } from "./my-sessions-schedule";
 
 /** R7: asked after booking, only of someone who may write it, until there is one */
@@ -36,11 +37,13 @@ function AthletePlace({ place, athlete, session, organization }: { place: Family
   const { book } = useFamilyBookingMutations();
   // Away from here: the family may not see a hidden session any more
   const { cancelSpot, cancelling, ConfirmationComponent } = useCancelSpot(() => navigate("/my-sessions"));
+  const saveReply = useSaveReply();
   const { bookingId, refusal } = place;
+  const unanswered = session.programDate && place.canReply && !place.reply;
 
   const onBook = () => book.mutate({ sessionId: session.id, athleteId: athlete.id }, {
-    onSuccess: () => toast({ title: athlete.isSelf ? "You are booked" : `${athlete.name} is booked` }),
-    onError: (error) => toast({ title: "Not booked", description: error.message, variant: "destructive" }),
+    onSuccess: () => toast({ title: athlete.isSelf ? "You are signed up" : `${athlete.name} is signed up` }),
+    onError: (error) => toast({ title: "Not signed up", description: error.message, variant: "destructive" }),
   });
 
   return (
@@ -48,20 +51,19 @@ function AthletePlace({ place, athlete, session, organization }: { place: Family
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="break-words font-medium">{athlete.name}</p>
-          {bookingId ? <Badge>Booked</Badge> : session.availability !== "cancelled" && refusal && (
-            <p className="text-sm text-muted-foreground">{refusal.code === "full" ? "Not booked" : refusal.message}</p>
+          {bookingId ? !unanswered && <Badge>{place.reply ? FAMILY_REPLY[place.reply] : "Signed up"}</Badge> : session.availability !== "cancelled" && refusal && (
+            <p className="text-sm text-muted-foreground">{refusal.code === "full" ? "Not signed up" : refusal.message}</p>
           )}
         </div>
-        {bookingId && place.canCancel && (
-          <Button variant="outline" className="h-11" disabled={cancelling} aria-label={athlete.isSelf ? "Cancel your spot" : `Cancel the spot of ${athlete.name}`}
-            onClick={() => cancelSpot({ bookingId, session, athleteName: athlete.isSelf ? null : athlete.name, coachAssigned: session.availability !== "open" && session.availability !== "full" })}>
-            Cancel spot
-          </Button>
-        )}
         {!bookingId && !refusal && session.availability === "open" && (
-          <Button className="h-11" disabled={book.isPending} onClick={onBook}>{athlete.isSelf ? "Book" : `Book ${athlete.name}`}</Button>
+          <Button className="h-11" disabled={book.isPending} onClick={onBook}>{athlete.isSelf ? "Sign up" : `Sign up ${athlete.name}`}</Button>
         )}
       </div>
+      {bookingId && place.canReply && (
+        <ReplyButtons what={`${session.name}, ${day(session.sessionDate, "MMMM d")}, ${athlete.name}`} reply={place.reply} programDate={session.programDate} cancelling={cancelling}
+          save={(reply) => saveReply({ bookingId, startsAt: session.startsAt }, reply)}
+          onCancel={() => cancelSpot({ bookingId, session, athleteName: athlete.isSelf ? null : athlete.name, coachAssigned: session.availability !== "open" && session.availability !== "full" })} />
+      )}
       {place.needsWaiver && (
         <p className="text-sm">
           No waiver on file.{" "}
@@ -75,7 +77,7 @@ function AthletePlace({ place, athlete, session, organization }: { place: Family
   );
 }
 
-/** One session for a family: book or cancel per athlete, then the address, calendar, waiver and emergency contact (AM-FEAT-038) */
+/** One session for a family: sign up, answer or cancel per athlete, then the address, calendar, waiver and emergency contact (AM-FEAT-038) */
 export default function MySession() {
   const { id } = useParams<{ id: string }>();
   const { data, error } = useFamilySession(id);
@@ -127,7 +129,7 @@ export default function MySession() {
 
       {inCalendar && <div className="mt-4"><AddToCalendar id={session.id} entry={sessionCalendarEntry(session)} /></div>}
 
-      <h2 className="sr-only">Booking</h2>
+      <h2 className="sr-only">Who is coming</h2>
       <ul className="my-4 space-y-2">
         {session.places.map((p) => <AthletePlace key={p.athleteId} place={p} athlete={athlete(p.athleteId)} session={session} organization={organization} />)}
       </ul>
