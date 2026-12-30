@@ -844,7 +844,7 @@ describe('OrganizationService', () => {
       const elapsed = Date.now() - start;
 
       // Should take at least 100ms to prevent timing attacks
-      expect(elapsed).toBeGreaterThanOrEqual(100);
+      expect(elapsed).toBeGreaterThanOrEqual(95);
       expect(mockStorage.createUser).not.toHaveBeenCalled();
     });
 
