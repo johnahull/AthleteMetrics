@@ -112,6 +112,7 @@ export async function deleteAthleteIdentityData(tx: Tx, athleteId: string, globa
   if (globalAthleteIds.length > 0) record('global_athlete_identities_cleared', await clearGlobalAthletes(tx, athleteId, globalAthleteIds));
 
   // A public link serves a frozen copy, which is never edited. The report itself is computed from live data and stays.
+  // The id anywhere in the copy counts, on purpose: it is in the rankings and in the best result of a metric, and the shape can change.
   record('team_report_public_links', (await tx.delete(reportSnapshots).where(and(
     inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
     sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`,
