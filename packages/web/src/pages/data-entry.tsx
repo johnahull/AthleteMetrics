@@ -26,10 +26,9 @@ import { useBatchMeasurementForm } from '@/components/batch-measurement-entry/us
 import { useAuth } from '@/lib/auth';
 import { useToast } from '@/hooks/use-toast';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
-import { formatMeasurement } from '@shared/duration-format';
 import { RESPONSIVE_BREAKPOINTS } from '@shared/constants';
 import type { UserOrganization } from '@shared/schema';
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
 import { initials } from '@/utils/initials';
 import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 
@@ -428,9 +427,7 @@ export default function DataEntry() {
                       <div className="flex items-center gap-x-4 text-sm text-gray-600">
                         <span>
                           {getLabel(measurement.metric)}:{" "}
-                          {formats[measurement.metric]
-                            ? formatMeasurement(Number(measurement.value), formats[measurement.metric])
-                            : formatValueWithUnit(measurement.value, measurement.units)}
+                          {formatRecordedValue(measurement.value, measurement.units, formats[measurement.metric])}
                         </span>
                         <span>•</span>
                         <span>{measurement.date}</span>

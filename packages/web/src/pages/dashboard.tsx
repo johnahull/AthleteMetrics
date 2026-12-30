@@ -4,7 +4,7 @@ import { useLocation } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Users, UsersRound, Clock, ArrowUp, Activity, NotebookPen } from "lucide-react";
 import { formatFly10TimeWithSpeed } from "@/lib/speed-utils";
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatValueWithUnit, formatRecordedValue } from "@/lib/metrics";
 import { useAuth } from "@/lib/auth";
 import { anyOrgGrants, getOrgRole } from "@/lib/org-roles";
 import { canUseParentPages } from "@/lib/types/user";
@@ -752,9 +752,7 @@ export default function Dashboard() {
                     <td className="py-3 font-mono">
                       {measurement.metric === "FLY10_TIME" ?
                         formatFly10TimeWithSpeed(parseFloat(measurement.value)) :
-                        metricFormats[measurement.metric]
-                          ? formatMeasurement(parseFloat(measurement.value), metricFormats[measurement.metric])
-                          : formatValueWithUnit(measurement.value, measurement.units)
+                        formatRecordedValue(measurement.value, measurement.units, metricFormats[measurement.metric])
                       }
                     </td>
                     <td className="py-3 text-gray-600">{measurement.date}</td>

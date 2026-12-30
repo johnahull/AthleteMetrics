@@ -377,8 +377,7 @@ describe('AchievementService', () => {
   });
 
   describe('checkImprovementBadges', () => {
-    // Product bug: exactly 10% (1.2 to 1.08) misses the threshold through float rounding (fixed in a separate PR)
-    it.skip('should award RISING_STAR for 10% improvement over 3 months', async () => {
+    it('should award RISING_STAR for 10% improvement over 3 months', async () => {
       const now = new Date();
       const oldDate = subMonths(now, 4); // 4 months ago (safely > 3 months)
       const newDate = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000); // 1 day ago

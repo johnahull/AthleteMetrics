@@ -97,6 +97,11 @@ export function validateDateRange(
   return { startDate, endDate };
 }
 
+/** 8-4-4-4-12 hex digits, any version (seeded and older ids are not all v4) */
+export const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const isUuid = (id: string): boolean => UUID_REGEX.test(id);
+
 /**
  * Validates UUID format
  * @param uuid - UUID string to validate

@@ -1,17 +1,13 @@
 import { useState, useMemo } from "react";
 import { formatFlyInDistance } from "@shared/fly-run-in";
-import { formatMeasurement } from "@shared/duration-format";
 import { useParams, useLocation } from "wouter";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { ArrowLeft, Calendar, MapPin, Trophy, TrendingUp, User, Zap, Edit, Plus, Mail, Phone, Edit2, Trash2, Clock, CalendarDays, Shield } from "lucide-react";
+import { ArrowLeft, Calendar, MapPin, Trophy, TrendingUp, User, Zap, Edit, Plus, Mail, Phone, Clock, CalendarDays, Shield } from "lucide-react";
 import { fly10SpeedMph } from "@/lib/speed-utils";
 import AthleteModal from "@/components/athlete-modal";
 import AthleteMeasurementForm from "@/components/athlete-measurement-form";
@@ -20,11 +16,6 @@ import { AddRunButton } from "@/components/run-entry/AddRunButton";
 import { LlmExportButton } from "@/components/athletes/LlmExportButton";
 import { useAuth } from "@/lib/auth";
 import { athleteMeasurementOrgs, fetchAthleteMeasurements } from "@/lib/measurement-scope";
-import { useToast } from "@/hooks/use-toast";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { mutations } from "@/lib/api";
 import type { Athlete, Team, Measurement, SiteSettings, Organization } from "@shared/schema";
 import { BreadcrumbNavigation } from "@/components/ui/breadcrumb-navigation";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
@@ -33,6 +24,7 @@ import { RecentActivityTimeline } from "@/components/athlete/RecentActivityTimel
 import { WellnessStatusCard } from "@/components/athlete/WellnessStatusCard";
 import { MetricProgressCard } from "@/components/athlete/MetricProgressCard";
 import { MetricGroupGrid } from "@/components/athlete/MetricGroupGrid";
+import { useMeasurementRowActions } from "@/components/measurements/useMeasurementRowActions";
 import { AthleteRunCards } from "@/components/athlete/AthleteRunCards";
 import { CoachingNotesCard } from "@/components/athlete/CoachingNotesCard";
 import { FormReviewsCard } from "@/components/athlete/FormReviewsCard";
@@ -48,40 +40,22 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { isUnderAgeOrUnknownDob } from "@shared/coppa-utils";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { toCalendarDate } from "@/utils/date-utils";
-import { editMeasurementSchema, toMeasurementUpdate } from "@/lib/edit-measurement-schema";
-import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 export default function AthleteProfile() {
   const { id: athleteId } = useParams();
   const [, setLocation] = useLocation();
   const { user, organizationContext, userOrganizations } = useAuth();
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
   const { getLabel, getUnit, labels: metricLabels, formats: metricFormats, types: metricTypes } = useMetricLabels();
   const { metrics: metricConfigs, isLoading: metricConfigsLoading } = useAvailableMetrics();
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddMeasurementModal, setShowAddMeasurementModal] = useState(false);
   
-  // State for edit/delete functionality
-  const [editingMeasurement, setEditingMeasurement] = useState<any>(null);
-  const [showEditDialog, setShowEditDialog] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
   // State for measurements display toggle (recent vs all)
   const [showAllMeasurements, setShowAllMeasurements] = useState(false);
   
-  // Edit form
-  const editForm = useForm<z.infer<typeof editMeasurementSchema>>({
-    resolver: zodResolver(editMeasurementSchema),
-    defaultValues: {
-      value: "",
-      date: "",
-      age: "",
-      notes: "",
-    },
-  });
-
+  const { rowActions, dialogs } = useMeasurementRowActions();
   const { data: athlete, isLoading: athleteLoading, error: athleteError } = useQuery({
     queryKey: ["/api/athletes", athleteId],
     queryFn: async () => {
@@ -129,41 +103,6 @@ export default function AthleteProfile() {
     firstName: athlete?.firstName,
     lastName: athlete?.lastName,
     fullName: athlete?.fullName
-  });
-
-  // Mutations for edit/delete functionality  
-  const updateMeasurementMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
-    onSuccess: () => {
-      invalidateMeasurementQueries(queryClient);
-      toast({ title: "Success", description: "Measurement updated successfully" });
-      setShowEditDialog(false);
-      setEditingMeasurement(null);
-    },
-    onError: (error: any) => {
-      toast({ 
-        title: "Error", 
-        description: error.message || "Failed to update measurement",
-        variant: "destructive" 
-      });
-    },
-  });
-
-  const deleteMeasurementMutation = useMutation({
-    mutationFn: mutations.deleteMeasurement,
-    onSuccess: () => {
-      invalidateMeasurementQueries(queryClient);
-      toast({ title: "Success", description: "Measurement deleted successfully" });
-      setDeleteConfirmId(null);
-    },
-    onError: (error: any) => {
-      toast({ 
-        title: "Error", 
-        description: error.message || "Failed to delete measurement",
-        variant: "destructive" 
-      });
-      setDeleteConfirmId(null);
-    },
   });
 
   // Check if user can edit measurements (coaches and site admins)
@@ -215,39 +154,6 @@ export default function AthleteProfile() {
     () => metricsNewestFirst(measurements),
     [measurements]
   );
-
-  // Handler functions
-  const handleEditMeasurement = (measurement: any) => {
-    setEditingMeasurement(measurement);
-    editForm.reset({
-      value: measurement.value.toString(),
-      date: measurement.date,
-      age: measurement.age.toString(),
-      notes: measurement.notes || "",
-    });
-    setShowEditDialog(true);
-  };
-  
-  const handleDeleteMeasurement = (id: string) => {
-    setDeleteConfirmId(id);
-  };
-  
-  const confirmDelete = () => {
-    if (deleteConfirmId) {
-      deleteMeasurementMutation.mutate(deleteConfirmId);
-    }
-  };
-  
-  const onEditSubmit = (values: z.infer<typeof editMeasurementSchema>) => {
-    if (!editingMeasurement) return;
-    
-    const updateData = toMeasurementUpdate(values);
-    
-    updateMeasurementMutation.mutate({ 
-      id: editingMeasurement.id, 
-      data: updateData 
-    });
-  };
 
   if (athleteLoading || measurementsLoading) {
     return (
@@ -573,9 +479,7 @@ export default function AthleteProfile() {
                         </Badge>
                       </td>
                       <td className="py-3 px-4 text-sm font-mono text-gray-900">
-                        {metricFormats[measurement.metric]
-                          ? formatMeasurement(Number(measurement.value), metricFormats[measurement.metric])
-                          : formatValueWithUnit(measurement.value, measurement.units)}
+                        {formatRecordedValue(measurement.value, measurement.units, metricFormats[measurement.metric])}
                       </td>
                       <td className="py-3 px-4 text-sm font-mono text-gray-600">
                         {fly10SpeedMph(measurement.metric, parseFloat(measurement.value))?.toFixed(1) ?? '-'}
@@ -589,24 +493,7 @@ export default function AthleteProfile() {
                       {canEditMeasurements && (
                         <td className="py-3 px-4 text-sm">
                           <div className="flex gap-x-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleEditMeasurement(measurement)}
-                              data-testid={`button-edit-measurement-${measurement.id}`}
-                              aria-label="Edit measurement"
-                            >
-                              <Edit2 className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleDeleteMeasurement(measurement.id)}
-                              data-testid={`button-delete-measurement-${measurement.id}`}
-                              aria-label="Delete measurement"
-                            >
-                              <Trash2 className="h-4 w-4 text-red-500" />
-                            </Button>
+                            {rowActions(measurement)}
                           </div>
                         </td>
                       )}
@@ -647,128 +534,7 @@ export default function AthleteProfile() {
         </Dialog>
       )}
 
-      {/* Edit Measurement Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Edit Measurement</DialogTitle>
-          </DialogHeader>
-          <Form {...editForm}>
-            <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4">
-              <FormField
-                control={editForm.control}
-                name="value"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Value</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Enter measurement value"
-                        {...field}
-                        data-testid="input-edit-value"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="date"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Date</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="date"
-                        min="1970-01-01"
-                        {...field}
-                        data-testid="input-edit-date"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="age"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Age</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        placeholder="Age at time of measurement"
-                        {...field}
-                        data-testid="input-edit-age"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={editForm.control}
-                name="notes"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Notes</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Optional notes"
-                        {...field}
-                        data-testid="input-edit-notes"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <div className="flex justify-end gap-x-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowEditDialog(false)}
-                  data-testid="button-cancel-edit"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={updateMeasurementMutation.isPending}
-                  data-testid="button-save-edit"
-                >
-                  {updateMeasurementMutation.isPending ? "Saving..." : "Save Changes"}
-                </Button>
-              </div>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
-      
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!deleteConfirmId} onOpenChange={() => setDeleteConfirmId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Measurement</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to delete this measurement? This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-testid="button-cancel-delete">Cancel</AlertDialogCancel>
-            <AlertDialogAction 
-              onClick={confirmDelete}
-              className="bg-red-600 hover:bg-red-700"
-              disabled={deleteMeasurementMutation.isPending}
-              data-testid="button-confirm-delete"
-            >
-              {deleteMeasurementMutation.isPending ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {dialogs}
     </div>
   );
 }
