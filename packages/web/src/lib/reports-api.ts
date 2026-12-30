@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { CoachNotes } from "@shared/coach-notes";
 import type { ResultNotesPatch, StoredResultNotes } from "@shared/result-notes";
 import type { MetricResultNote, UnratedNote } from "@/types/report-types";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // API Response Types
@@ -33,18 +34,10 @@ interface UpdateInsightsResponse {
  * Generate coaching insights for a report
  */
 async function generateInsights(reportId: string): Promise<GenerateInsightsResponse> {
-  const response = await fetch(`/api/reports/${reportId}/generate-insights`, {
+  return request(`/api/reports/${reportId}/generate-insights`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
+    fallback: "Failed to generate insights",
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Failed to generate insights");
-  }
-
-  return response.json();
 }
 
 /**
@@ -54,19 +47,11 @@ async function updateInsights(
   reportId: string,
   insights: string
 ): Promise<UpdateInsightsResponse> {
-  const response = await fetch(`/api/reports/${reportId}/insights`, {
+  return request(`/api/reports/${reportId}/insights`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify({ coachingInsights: insights }),
+    fallback: "Failed to update insights",
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Failed to update insights");
-  }
-
-  return response.json();
 }
 
 /**
@@ -76,19 +61,11 @@ async function updateCoachNotes(
   reportId: string,
   notes: CoachNotes
 ): Promise<{ coachNotes: CoachNotes | null; shareLocked?: boolean }> {
-  const response = await fetch(`/api/reports/${reportId}/coach-notes`, {
+  return request(`/api/reports/${reportId}/coach-notes`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify(notes),
+    fallback: "Failed to save coach notes",
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Failed to save coach notes");
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -172,17 +149,11 @@ export interface ResolvedNotes {
 }
 
 async function updateResultNotes(reportId: string, change: ResultNotesPatch): Promise<ResolvedNotes & { stored: StoredResultNotes | null }> {
-  const response = await fetch(`/api/reports/${reportId}/result-notes`, {
+  return request(`/api/reports/${reportId}/result-notes`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: JSON.stringify(change),
+    fallback: "Failed to save result note",
   });
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Failed to save result note");
-  }
-  return response.json();
 }
 
 /**
@@ -203,17 +174,11 @@ export function useUpdateResultNotes(reportId: string) {
 export const resultNoteDraftsKey = (reportId: string) => ["result-note-drafts", reportId] as const;
 
 async function generateResultNoteDrafts(reportId: string): Promise<{ drafts: Record<string, string> }> {
-  const response = await fetch(`/api/reports/${reportId}/result-notes/generate`, {
+  return request(`/api/reports/${reportId}/result-notes/generate`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
     body: "{}",
+    fallback: "Failed to draft notes",
   });
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || "Failed to draft notes");
-  }
-  return response.json();
 }
 
 /** Asks the AI for result-note drafts. Nothing is saved: the drafts go to the cache for the coach to review. */

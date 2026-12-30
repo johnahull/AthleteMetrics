@@ -17,6 +17,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import request from 'supertest';
 import express from 'express';
 import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { ocrService } from '../../packages/api/ocr/ocr-service';
 import type { Organization, User } from '@shared/schema';
 
@@ -106,7 +107,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
 
   it('without flyRunIn: 422 FLY10_RUN_IN_REQUIRED and nothing is written', async () => {
     mockOcr([{ metric: NEUTRAL, value: '1.45', rawText: 'Ocrfly 10 yd fly 1.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     const res = await upload().expect(422);
 
@@ -129,7 +130,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
 
   it('an invalid flyRunIn value is a 400 and nothing is saved', async () => {
     mockOcr([{ metric: NEUTRAL, value: '1.45', rawText: 'Ocrfly 10 yd fly 1.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     for (const bad of ['15', 12, 0, '', null, 'x']) {
       const res = await upload({ flyRunIn: bad }).expect(400);
@@ -143,7 +144,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
       { metric: 'VERTICAL_JUMP', value: '30.5', rawText: 'Ocrfly vertical 30.5 in' },
       { metric: NEUTRAL, value: '1.45', rawText: 'Ocrfly 10 yd fly 1.45' },
     ]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
     const lookup = vi.spyOn(storage, 'getAthletes');
     const before = await savedMetrics();
 
@@ -168,7 +169,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
       warnings: [],
     } as any);
     const createUser = vi.spyOn(storage, 'createUser');
-    const create = vi.spyOn(storage, 'createMeasurement');
+    const create = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     await upload({ measurementMode: 'create_athletes' }).expect(422);
 
@@ -182,7 +183,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
       { metric: NEUTRAL_505, value: '2.45', rawText: 'Ocrfly 5-0-5 2.45' },
       { metric: NEUTRAL, value: '1.45', rawText: 'Ocrfly 10 yd fly 1.45' },
     ]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
     const ocr = vi.spyOn(ocrService, 'extractTextFromImage');
 
     const both = await upload().expect(422);
@@ -232,7 +233,7 @@ describe('POST /api/import/photo fly-10 run-in', () => {
 
   it('the neutral token never reaches createMeasurement, whatever the options', async () => {
     mockOcr([{ metric: NEUTRAL, value: '1.45', rawText: 'Ocrfly 10 yd fly 1.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     await upload().expect(422);
     await upload({ flyRunIn: 5 }).expect(200);

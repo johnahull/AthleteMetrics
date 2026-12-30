@@ -1,4 +1,4 @@
-import { useEffect, useState, type HTMLInputTypeAttribute } from "react";
+import { useEffect, useState } from "react";
 import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
@@ -11,7 +11,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -51,8 +50,8 @@ function SwitchField({ control, name, label, description }: { control: FormContr
   );
 }
 
-function TextField({ control, name, label, description, maxLength, type = "text", multiline }: {
-  control: FormControlType; name: TextName; label: string; description?: string; maxLength: number; type?: HTMLInputTypeAttribute; multiline?: boolean;
+function MultilineField({ control, name, label, description, maxLength }: {
+  control: FormControlType; name: TextName; label: string; description: string; maxLength: number;
 }) {
   return (
     <FormField
@@ -62,11 +61,9 @@ function TextField({ control, name, label, description, maxLength, type = "text"
         <FormItem>
           <FormLabel>{label}</FormLabel>
           <FormControl>
-            {multiline
-              ? <Textarea {...field} value={field.value ?? ""} maxLength={maxLength} />
-              : <Input {...field} value={field.value ?? ""} type={type} maxLength={maxLength} />}
+            <Textarea {...field} value={field.value ?? ""} maxLength={maxLength} />
           </FormControl>
-          {description && <FormDescription>{description}</FormDescription>}
+          <FormDescription>{description}</FormDescription>
           <FormMessage />
         </FormItem>
       )}
@@ -167,30 +164,30 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
           <fieldset className="space-y-4">
             <legend className="text-base font-semibold">Public page</legend>
             <SwitchField control={control} name="publicPageEnabled" label="Public page" description="Show the schedule to people without an account. It needs Sessions on." />
-            <TextField control={control} name="publicSlug" label="Link name" maxLength={SESSION_SLUG_MAX} description="The last part of your public link, for example big-time-athletes. Changing it breaks links you already shared." />
+            <InputField control={control} name="publicSlug" label="Link name" type="text" maxLength={SESSION_SLUG_MAX} description="The last part of your public link, for example big-time-athletes. Changing it breaks links you already shared." />
             {loaded.sessionsEnabled && loaded.publicPageEnabled && loaded.publicSlug && <PublicLink url={publicScheduleUrl(loaded.publicSlug)} />}
-            <TextField control={control} name="introSentence" label="One sentence about you" maxLength={SESSION_TEXT_MAX} />
+            <InputField control={control} name="introSentence" label="One sentence about you" type="text" maxLength={SESSION_TEXT_MAX} />
             <div className="grid gap-4 sm:grid-cols-2">
-              <TextField control={control} name="websiteUrl" label="Website" type="url" maxLength={SESSION_URL_MAX} />
-              <TextField control={control} name="contactNumber" label="Contact number" type="tel" maxLength={SESSION_PHONE_MAX} />
+              <InputField control={control} name="websiteUrl" label="Website" type="url" maxLength={SESSION_URL_MAX} />
+              <InputField control={control} name="contactNumber" label="Contact number" type="tel" maxLength={SESSION_PHONE_MAX} />
             </div>
           </fieldset>
 
           <fieldset className="space-y-4">
             <legend className="text-base font-semibold">Messages</legend>
-            <TextField control={control} name="messageNewVisitor" label="For new visitors" maxLength={SESSION_TEXT_MAX} />
-            <TextField control={control} name="evaluationUrl" label="Evaluation link" type="url" maxLength={SESSION_URL_MAX} description="Where new visitors go to start." />
-            <TextField control={control} name="messageFull" label="When a session is full" maxLength={SESSION_TEXT_MAX} />
-            <TextField control={control} name="messageEmpty" label="When nothing is scheduled" maxLength={SESSION_TEXT_MAX} />
+            <InputField control={control} name="messageNewVisitor" label="For new visitors" type="text" maxLength={SESSION_TEXT_MAX} />
+            <InputField control={control} name="evaluationUrl" label="Evaluation link" type="url" maxLength={SESSION_URL_MAX} description="Where new visitors go to start." />
+            <InputField control={control} name="messageFull" label="When a session is full" type="text" maxLength={SESSION_TEXT_MAX} />
+            <InputField control={control} name="messageEmpty" label="When nothing is scheduled" type="text" maxLength={SESSION_TEXT_MAX} />
           </fieldset>
 
           <fieldset className="space-y-4">
             <legend className="text-base font-semibold">Evaluation requests</legend>
             <p className="text-sm text-muted-foreground">For sessions that new families book by request on the public page.</p>
-            <TextField control={control} name="messageAfterRequest" label="Message after a request" multiline maxLength={SESSION_LONG_TEXT_MAX} description="The family sees this, and gets it by email, after they confirm the request. For example, ask them to fill in your application." />
-            <TextField control={control} name="afterRequestUrl" label="Link after a request" type="url" maxLength={SESSION_URL_MAX} />
-            <TextField control={control} name="messageAfterApproval" label="Message after approval" multiline maxLength={SESSION_LONG_TEXT_MAX} description="Only for families whose request you approved." />
-            <TextField control={control} name="paymentUrl" label="Payment link" type="url" maxLength={SESSION_URL_MAX} description="Goes with the message after approval. It is never on the public page." />
+            <MultilineField control={control} name="messageAfterRequest" label="Message after a request" maxLength={SESSION_LONG_TEXT_MAX} description="The family sees this, and gets it by email, after they confirm the request. For example, ask them to fill in your application." />
+            <InputField control={control} name="afterRequestUrl" label="Link after a request" type="url" maxLength={SESSION_URL_MAX} />
+            <MultilineField control={control} name="messageAfterApproval" label="Message after approval" maxLength={SESSION_LONG_TEXT_MAX} description="Only for families whose request you approved." />
+            <InputField control={control} name="paymentUrl" label="Payment link" type="url" maxLength={SESSION_URL_MAX} description="Goes with the message after approval. It is never on the public page." />
             <InputField control={control} name="evaluationHoldHours" label="Hours to pay" type="number" min={EVALUATION_HOLD_HOURS_MIN} max={EVALUATION_HOLD_HOURS_MAX} description={`An approved time is held this long for the family, at most until the session starts. From ${EVALUATION_HOLD_HOURS_MIN} to ${EVALUATION_HOLD_HOURS_MAX} hours. A change counts for later approvals.`} />
             <SwitchField control={control} name="evaluationAsksInjury" label="Ask about injuries" description="The request form asks if the athlete is injured or not cleared by a doctor. Off: the form does not ask, and you must ask the family yourself." />
           </fieldset>
@@ -198,7 +195,7 @@ function SettingsForm({ organizationId, settings }: { organizationId: string; se
           <fieldset className="space-y-4">
             <legend className="text-base font-semibold">Waiver</legend>
             <SwitchField control={control} name="waiverRequired" label="Waiver required for check-in" description="An athlete without a waiver on file cannot be checked in." />
-            <TextField control={control} name="waiverUrl" label="Waiver link" type="url" maxLength={SESSION_URL_MAX} />
+            <InputField control={control} name="waiverUrl" label="Waiver link" type="url" maxLength={SESSION_URL_MAX} />
             <PublishWaiverVersion organizationId={organizationId} currentVersion={settings.waiverCurrentVersion} oldestAcceptedVersion={settings.waiverOldestAcceptedVersion} />
           </fieldset>
 

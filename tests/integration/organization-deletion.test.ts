@@ -16,8 +16,15 @@ process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'TestPassword123!';
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
+import { db } from '../../packages/api/db';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
+import type { InsertMeasurement } from '@shared/schema';
 import { OrganizationService } from '../../packages/api/services/organization-service';
 import type { Organization, User, Team } from '@shared/schema';
+
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'athlete', undefined, { tx }));
 
 describe.skip('Organization Deletion and Deactivation', () => {
   let testOrg: Organization;
@@ -533,7 +540,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
       await storage.addUserToOrganization(user.id, org.id, 'athlete');
 
       // Create measurement for user
-      const measurement = await storage.createMeasurement({
+      const measurement = await createMeasurement({
         userId: user.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',
@@ -698,7 +705,7 @@ describe.skip('Organization Deletion and Deactivation', () => {
         level: 'Club',
       });
 
-      const measurement = await storage.createMeasurement({
+      const measurement = await createMeasurement({
         userId: user1.id,
         date: '2024-01-15',
         metric: 'VERTICAL_JUMP',

@@ -570,6 +570,9 @@ decide (no team, or teams of several organizations) still gets an organization: 
 measurement date); for a site admin's
 entry, the athlete's only organization by the measurement date. The submitter's own rows get no such fallback. Older rows:
 `scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
+`MeasurementService.createMeasurement` is the only writer of entered measurements (there is no storage writer). CSV and photo
+rows pass `imported: true` (what differs is documented on `MeasurementWriteOptions`) with `suppressSideEffects: true`.
+Tests: `tests/integration/import-stored-rows.test.ts`.
 
 **A result can have no team** (athlete on several teams, older device imports). Team statistics and the report team
 filter use `countsForTeams` (`packages/api/utils/current-roster.ts`): a row with a team counts for that team only; a

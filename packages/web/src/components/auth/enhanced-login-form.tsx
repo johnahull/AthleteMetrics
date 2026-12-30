@@ -9,6 +9,7 @@ import { Eye, EyeOff, Shield, Mail, Lock, AlertCircle, CheckCircle, Clock } from
 import { useAuth } from "@/lib/auth";
 import { OAuthButtons } from "./oauth-buttons";
 import { safeRedirectPath } from "@/utils/safe-redirect";
+import { EMAIL_SHAPE_REGEX } from "@shared/email-validation";
 
 interface LoginFormData {
   username: string;  // Can be username or email - backend accepts both
@@ -104,8 +105,7 @@ export function EnhancedLoginForm() {
     if (username.length < 3) return 'Please enter at least 3 characters';
 
     // If it looks like an email, check for typos in common domains
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (emailRegex.test(username)) {
+    if (EMAIL_SHAPE_REGEX.test(username)) {
       const domain = username.split('@')[1];
       if (domain) {
         const commonDomains = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com'];

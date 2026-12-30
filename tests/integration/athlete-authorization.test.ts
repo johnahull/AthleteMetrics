@@ -20,6 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import type { Organization, User, Team } from '@shared/schema';
 
 vi.mock('../../packages/api/vite.js', () => ({
@@ -175,9 +176,10 @@ describe('Athlete management authorization', () => {
   it("keeps other athletes' measurements when the person who entered them is deleted", async () => {
     const enterer = await makeUser('coach');
     const athlete = await makeUser('athlete');
-    const row = await storage.createMeasurement(
+    const row = await new MeasurementService().createMeasurement(
       { userId: athlete.id, date: '2026-01-15', metric: 'VERTICAL_JUMP', value: 24 },
       enterer.id,
+      'coach',
     );
 
     await storage.deleteAthlete(enterer.id);

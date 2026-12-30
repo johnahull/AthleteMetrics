@@ -283,6 +283,5 @@ The wizard:
 
 For issues or questions:
 1. Check the README.md for detailed documentation
-2. Review ImportWizardExample.tsx for usage patterns
-3. Check console for error messages
-4. Verify API endpoints are working
+2. Check console for error messages
+3. Verify API endpoints are working

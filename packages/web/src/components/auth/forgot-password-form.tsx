@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Mail, ArrowLeft, CheckCircle, AlertCircle } from "lucide-react";
+import { EMAIL_SHAPE_REGEX } from "@shared/email-validation";
 
 const RATE_LIMITED_MESSAGE = 'Too many attempts. Please wait a few minutes and try again.';
 
@@ -19,9 +20,8 @@ export function ForgotPasswordForm({ onBack }: ForgotPasswordFormProps) {
   const [error, setError] = useState<string | null>(null);
 
   const validateEmail = (email: string): string => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email) return 'Email is required';
-    if (!emailRegex.test(email)) return 'Please enter a valid email address';
+    if (!EMAIL_SHAPE_REGEX.test(email)) return 'Please enter a valid email address';
     return '';
   };
 
