@@ -60,7 +60,16 @@ export async function createWorld(label: string, options: { athletes?: number; m
     return {
       tag, org, team, users, athletes,
       signIn: (page: Page, role: WorldRole) => loginWithCredentials(page, users[role].username, PASSWORD),
-      remove: () => deactivateOrganization(org.id),
+      // Every account a world or its spec creates is named e2e_<who>_<tag>, also those outside the organization
+      remove: async () => {
+        await deactivateOrganization(org.id);
+        const db = connect();
+        try {
+          await db`UPDATE users SET is_active = false WHERE username LIKE ${`e2e%${tag}`}`;
+        } finally {
+          await db.end();
+        }
+      },
     };
   } finally {
     await sql.end();

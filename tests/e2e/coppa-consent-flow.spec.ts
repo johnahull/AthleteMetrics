@@ -500,6 +500,24 @@ test.describe('COPPA: Collect Parent Email Page', () => {
     ).toContain('/login');
   });
 
+  test('collect-parent-email page submits parent email successfully', async ({ page }) => {
+    let body: unknown;
+    await page.route('**/api/coppa/consent/update-parent-email', async route => {
+      body = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        json: { success: true, message: 'If the account exists, a consent email has been sent.' },
+      });
+    });
+
+    await page.goto(`${BASE_URL}/coppa/collect-parent-email?token=test-token`);
+    await page.locator('#parentEmail').fill('parent@example.com');
+    await page.click('button[type="submit"]');
+
+    await expect(page).toHaveURL(/\/parental-consent/);
+    expect(body).toEqual({ token: 'test-token', parentEmail: 'parent@example.com' });
+  });
+
   test('page renders correctly with username query param', async ({ page }) => {
     await page.goto(`${BASE_URL}/coppa/collect-parent-email?username=testuser`);
     await page.waitForLoadState('networkidle');

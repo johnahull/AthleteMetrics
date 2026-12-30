@@ -91,7 +91,7 @@ test('an org admin merges one profile into another', async ({ page }) => {
   const sql = connect();
   try {
     const [row] = await sql<Array<{ count: number }>>`SELECT count(*)::int AS count FROM measurements WHERE user_id = ${cleo.id}`;
-    expect(row.count).toBeGreaterThan(6);
+    expect(row.count).toBe(12);
   } finally {
     await sql.end();
   }
