@@ -6,6 +6,12 @@
 > each in its own transaction (tracked in `manual_migrations`). Down migrations are never applied
 > by the script; run them by hand.
 >
+> **Drizzle runner (`scripts/run-migrations.js`):** all migrations are marked as applied without running only when the
+> tables exist and nothing is tracked yet (a database made with `db:push`). Otherwise pending migrations run, and the
+> runner stops before changing anything when a migration has no record but is not newer than the newest applied one,
+> because drizzle would skip it. The error names the migration and says what to do.
+> Tests: `tests/migrations/run-migrations-pending.test.ts`.
+>
 > **Reserved numbers:** 0144 and 0145 are reserved for AM-FEAT-016, so the manual sequence has a
 > gap there until that feature lands (AM-FEAT-015 uses 0146-0149).
 > 0153 is provisional for AM-FEAT-019 (eval report templates; 0151 is taken by both the yard-benchmark

@@ -116,6 +116,34 @@ async function releaseMigrationLock(client, lockIds) {
   }
 }
 
+/**
+ * drizzle's migrate() runs only the migrations newer than the newest recorded one and passes over the others without a
+ * word. Fail when one it would pass over has no record of its own.
+ * A record is matched by created_at (always the journal's `when`), not by its hash: that is the file name or the
+ * SHA-256 of the file as it was when applied, and a file may have been edited since.
+ */
+async function assertNothingWouldBeSkipped(client, entries) {
+  const rows = await client.unsafe('SELECT hash, created_at FROM drizzle.__drizzle_migrations');
+  const recordedTimes = rows.map((r) => Number(r.created_at));
+  const newest = Math.max(...recordedTimes);
+
+  const skipped = entries.filter((entry, i) => {
+    const sharesTimestamp = entries.findIndex((e) => e.when === entry.when) !== i;
+    const recorded =
+      rows.some((r) => r.hash === entry.tag) || (recordedTimes.includes(entry.when) && !sharesTimestamp);
+    return entry.when <= newest && !recorded;
+  });
+
+  if (skipped.length > 0) {
+    throw new Error(
+      `Not recorded as applied, but not newer than the newest applied migration, so drizzle would skip: ` +
+      `${skipped.map((e) => e.tag).join(', ')}. Nothing was changed. If it never ran, generate it again so that its ` +
+      `"when" in drizzle/migrations/meta/_journal.json is the newest. If its changes are already in the database, ` +
+      `record it in drizzle.__drizzle_migrations (hash = its name, created_at = its "when").`
+    );
+  }
+}
+
 async function runMigrations() {
   console.log('🔄 Running database migrations...\n');
   console.log(`📂 Current working directory: ${process.cwd()}`);
@@ -200,34 +228,16 @@ async function runMigrations() {
       console.log(`   Migrations tracked: ${migrationCount}`);
     }
 
-    // Check if migration 0000 (base schema) is already tracked
-    let migration0000Tracked = false;
-    if (trackingExists && !trackingIsEmpty) {
-      const migration0000Check = await migrationClient.unsafe(`
-        SELECT EXISTS (
-          SELECT 1 FROM drizzle.__drizzle_migrations
-          WHERE hash = '0000_overjoyed_calypso'
-        ) as migration_0000_exists
-      `);
-      migration0000Tracked = migration0000Check[0]?.migration_0000_exists;
-      console.log(`   Migration 0000 tracked: ${migration0000Tracked ? 'YES' : 'NO'}`);
-    }
-
     // If schema exists but tracking is missing or empty, initialize tracking table
     // This handles databases created via drizzle-kit push
-    // IMPORTANT: Also initialize if migration 0000 is missing from tracking (schema exists via db:push)
-    if (schemaExists && trackingExists && !trackingIsEmpty && migration0000Tracked) {
+    // Once anything is tracked, never mark migrations as applied here: a pending one would be skipped without running
+    if (schemaExists && trackingExists && !trackingIsEmpty) {
       console.log('📋 Database has existing migration tracking - checking for new migrations...');
       // Continue to normal migration flow below - drizzle will handle incremental migrations
-    } else if (schemaExists && (!trackingExists || trackingIsEmpty || !migration0000Tracked)) {
-      if (!migration0000Tracked && trackingExists && !trackingIsEmpty) {
-        console.log('⚠️  Database schema exists but migration 0000 is not tracked');
-        console.log('   This indicates the database was created via drizzle-kit push before migrations existed');
-      } else {
-        console.log('⚠️  Database schema exists but migration tracking is missing');
-        console.log('   This indicates the database was created via drizzle-kit push');
-      }
-      console.log('   Initializing/updating migration tracking table...');
+    } else if (schemaExists) {
+      console.log('⚠️  Database schema exists but migration tracking is missing');
+      console.log('   This indicates the database was created via drizzle-kit push');
+      console.log('   Initializing migration tracking table...');
 
       // Create drizzle schema and tracking table
       await migrationClient.unsafe(`CREATE SCHEMA IF NOT EXISTS drizzle`);
@@ -301,6 +311,10 @@ async function runMigrations() {
         globalLockId = null;
       }
       process.exit(0);
+    }
+
+    if (trackingExists && !trackingIsEmpty) {
+      await assertNothingWouldBeSkipped(migrationClient, JSON.parse(fs.readFileSync(journalFile, 'utf8')).entries);
     }
 
     await migrate(db, { migrationsFolder });
