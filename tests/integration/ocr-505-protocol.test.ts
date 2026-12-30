@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import request from 'supertest';
 import express from 'express';
 import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { ocrService } from '../../packages/api/ocr/ocr-service';
 import type { Organization, User } from '@shared/schema';
 
@@ -110,7 +111,7 @@ describe('POST /api/import/photo 5-0-5 protocol', () => {
 
   it('without protocol505: 422 PROTOCOL_505_REQUIRED and nothing is written', async () => {
     mockOcr([{ metric: NEUTRAL, value: '2.45', rawText: 'Ocrfive 5-0-5 2.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     const res = await upload().expect(422);
 
@@ -140,7 +141,7 @@ describe('POST /api/import/photo 5-0-5 protocol', () => {
 
   it('an invalid protocol505 value is a 400 and nothing is saved', async () => {
     mockOcr([{ metric: NEUTRAL, value: '2.45', rawText: 'Ocrfive 5-0-5 2.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     for (const bad of ['meters', 'm', '', null, 5]) {
       const res = await upload({ protocol505: bad }).expect(400);
@@ -154,7 +155,7 @@ describe('POST /api/import/photo 5-0-5 protocol', () => {
       { metric: 'VERTICAL_JUMP', value: '30.5', rawText: 'Ocrfive vertical 30.5 in' },
       { metric: NEUTRAL, value: '2.45', rawText: 'Ocrfive 5-0-5 2.45' },
     ]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
     const lookup = vi.spyOn(storage, 'getAthletes');
     const before = await savedMetrics();
 
@@ -179,7 +180,7 @@ describe('POST /api/import/photo 5-0-5 protocol', () => {
       warnings: [],
     } as any);
     const createUser = vi.spyOn(storage, 'createUser');
-    const create = vi.spyOn(storage, 'createMeasurement');
+    const create = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     await upload({ measurementMode: 'create_athletes' }).expect(422);
 
@@ -218,7 +219,7 @@ describe('POST /api/import/photo 5-0-5 protocol', () => {
 
   it('the neutral token never reaches createMeasurement, whatever the options', async () => {
     mockOcr([{ metric: NEUTRAL, value: '2.45', rawText: 'Ocrfive 5-0-5 2.45' }]);
-    const spy = vi.spyOn(storage, 'createMeasurement');
+    const spy = vi.spyOn(MeasurementService.prototype, 'createMeasurement');
 
     await upload().expect(422);
     await upload({ protocol505: 'M' }).expect(200);

@@ -1,5 +1,5 @@
 /**
- * Integration tests: storage.createMeasurement resolves `units`
+ * Integration tests: MeasurementService.createMeasurement resolves the `units` of an imported row
  *
  * Regression: units were derived from a hard-coded list (FLY10_TIME/T_TEST/DASH_40YD -> "s",
  * RSI -> "ratio", everything else -> "in"), ignoring both the caller's units and the
@@ -11,19 +11,19 @@ process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { storage } from '../../packages/api/storage';
+import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { users, measurements, siteMetrics } from '@shared/schema';
 
 let userId: string;
 let configured: Record<string, string | null> = {};
 
-const create = async (metric: string, extra: Record<string, unknown> = {}) =>
-  storage.createMeasurement(
-    { userId, date: '2025-01-15', metric, value: 2.45, ...extra } as any,
-    userId,
-  );
+const service = new MeasurementService();
+const create = async (metric: string, extra: { units?: string } = {}) =>
+  service.createMeasurement({ userId, date: '2025-01-15', metric, value: 2.45 } as any, userId, 'site_admin', undefined, {
+    imported: true, suppressSideEffects: true, ...extra,
+  });
 
-describe('storage.createMeasurement units resolution', () => {
+describe('imported measurement units resolution', () => {
   beforeAll(async () => {
     const [u] = await db.insert(users).values({
       username: `units_${Date.now()}`,
