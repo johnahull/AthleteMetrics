@@ -9,7 +9,8 @@
 import crypto from "crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { sessionHistory, trainingSessions } from "@shared/schema";
+import { sessionBookings, sessionHistory, trainingSessions } from "@shared/schema";
+import type { BookingReply } from "@shared/session-bookings";
 
 export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type SessionRow = typeof trainingSessions.$inferSelect;
@@ -31,6 +32,9 @@ export async function record(tx: Transaction, entry: HistoryEntry | HistoryEntry
   const entries = [entry].flat();
   if (entries.length > 0) await tx.insert(sessionHistory).values(entries.map((e) => ({ actorType: "coach" as const, ...e })));
 }
+
+/** currentReply (packages/shared/session-bookings.ts) for a query that joins both tables */
+export const currentReplySql = sql<BookingReply | null>`CASE WHEN ${sessionBookings.replyStartsAt} = ${trainingSessions.startsAt} THEN ${sessionBookings.reply} END`;
 
 /** The coach approved it, and its time to pay or to get consent is not over */
 export const holdsPlace = (request: "r" | "evaluation_requests") => sql`${sql.raw(request)}.hold_until > ${new Date().toISOString()}::timestamptz`;

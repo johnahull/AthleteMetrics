@@ -22,7 +22,6 @@ import { hasOrganizationAccess, validateOrganizationAccess } from "../helpers/or
 import { getAuthorizationError, AUTH_ERRORS } from "../helpers/auth-errors";
 import { db } from "../db";
 import {
-  userTeams,
   teams,
   userOrganizations,
   organizations,
@@ -35,6 +34,8 @@ import {
   getPresetDateRange,
   type TimeframePreset
 } from "@shared/dashboard-timeframe";
+import { isUuid } from "../lib/validation-utils";
+import { rankingQuery, requestedOrganizationId, teamAthleteFilter } from "./analytics-filters";
 import type { AnalyticsRequest } from "@shared/analytics-types";
 import { PeerComparisonExcludedMetricError } from "@shared/peer-comparison-exclusions";
 
@@ -107,21 +108,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY: Get organizationId from query or user's database-validated membership
-      let organizationId = req.query.organizationId as string | undefined;
-
-      if (!organizationId && !isSiteAdmin(user)) {
-        // Use database-validated org membership instead of session
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(400).json({ message: "organizationId is required - no organization membership" });
-        }
-        organizationId = userOrgs[0].organizationId;
-      }
-
-      if (!organizationId) {
-        return res.status(400).json({ message: "organizationId is required" });
-      }
+      const organizationId = await requestedOrganizationId(req, res, user);
+      if (!organizationId) return;
 
       // Organization-wide analytics are for that organization's coaches and admins
       const hasAccess = await hasOrgRole(user, organizationId, 'coach');
@@ -170,48 +158,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ORG_ACCESS_DENIED) });
       }
 
-      // Parse optional filter parameters
-      const teamId = req.query.teamId as string | undefined;
-      const athleteId = req.query.athleteId as string | undefined;
-
-      // Validate UUID format for filters
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (teamId && !uuidRegex.test(teamId)) {
-        return res.status(400).json({ message: "Invalid teamId format" });
-      }
-      if (athleteId && !uuidRegex.test(athleteId)) {
-        return res.status(400).json({ message: "Invalid athleteId format" });
-      }
-
-      // athleteId requires teamId
-      if (athleteId && !teamId) {
-        return res.status(400).json({ message: "athleteId requires teamId to be specified" });
-      }
-
-      // SECURITY: Verify athlete belongs to organization (IDOR protection)
-      if (athleteId) {
-        // athleteId filtering requires organizationId
-        if (!organizationId) {
-          return res.status(400).json({ message: "organizationId is required when filtering by athleteId" });
-        }
-
-        const athleteBelongsToOrg = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              eq(userTeams.userId, athleteId),
-              eq(teams.organizationId, organizationId),
-              eq(userTeams.isActive, true)
-            )
-          )
-          .limit(1);
-
-        if (athleteBelongsToOrg.length === 0) {
-          return res.status(403).json({ message: "Access denied - athlete does not belong to organization" });
-        }
-      }
+      const filter = await teamAthleteFilter(req, res, organizationId);
+      if (!filter) return;
 
       // Parse timeframe parameters (optional)
       const timeframe = req.query.timeframe as string | undefined;
@@ -266,8 +214,7 @@ export function registerAnalyticsRoutes(app: Express) {
       }
 
       const dashboardStats = await analyticsService.getDashboardStats(organizationId, {
-        teamId,
-        athleteId,
+        ...filter,
         startDate,
         endDate,
       });
@@ -359,21 +306,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY: Get organizationId from query or user's database-validated membership
-      let organizationId = req.query.organizationId as string | undefined;
-
-      if (!organizationId && !isSiteAdmin(user)) {
-        // Use database-validated org membership instead of session
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(400).json({ message: "organizationId is required - no organization membership" });
-        }
-        organizationId = userOrgs[0].organizationId;
-      }
-
-      if (!organizationId) {
-        return res.status(400).json({ message: "organizationId is required" });
-      }
+      const organizationId = await requestedOrganizationId(req, res, user);
+      if (!organizationId) return;
 
       // Organization-wide analytics are for that organization's coaches and admins
       const hasAccess = await hasOrgRole(user, organizationId, 'coach');
@@ -398,54 +332,14 @@ export function registerAnalyticsRoutes(app: Express) {
         ? metricsParam.split(',').map(m => m.trim())
         : ['FLY10_TIME', 'VERTICAL_JUMP'];
 
-      // Parse optional team/athlete filters
-      const teamId = req.query.teamId as string | undefined;
-      const athleteId = req.query.athleteId as string | undefined;
-
-      // Validate UUID format
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (teamId && !uuidRegex.test(teamId)) {
-        return res.status(400).json({ message: "Invalid teamId format" });
-      }
-      if (athleteId && !uuidRegex.test(athleteId)) {
-        return res.status(400).json({ message: "Invalid athleteId format" });
-      }
-
-      // athleteId requires teamId
-      if (athleteId && !teamId) {
-        return res.status(400).json({ message: "athleteId requires teamId to be specified" });
-      }
-
-      // SECURITY: Verify athlete belongs to organization (IDOR protection)
-      if (athleteId) {
-        // athleteId filtering requires organizationId
-        if (!organizationId) {
-          return res.status(400).json({ message: "organizationId is required when filtering by athleteId" });
-        }
-
-        const athleteBelongsToOrg = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              eq(userTeams.userId, athleteId),
-              eq(teams.organizationId, organizationId),
-              eq(userTeams.isActive, true)
-            )
-          )
-          .limit(1);
-
-        if (athleteBelongsToOrg.length === 0) {
-          return res.status(403).json({ message: "Access denied - athlete does not belong to organization" });
-        }
-      }
+      const filter = await teamAthleteFilter(req, res, organizationId);
+      if (!filter) return;
 
       const trendsData = await analyticsService.getPerformanceTrends(
         organizationId,
         dateFrom,
         metrics,
-        { teamId, athleteId }
+        filter
       );
       res.json(trendsData);
     } catch (error) {
@@ -466,21 +360,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY: Get organizationId from query or user's database-validated membership
-      let organizationId = req.query.organizationId as string | undefined;
-
-      if (!organizationId && !isSiteAdmin(user)) {
-        // Use database-validated org membership instead of session
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(400).json({ message: "organizationId is required - no organization membership" });
-        }
-        organizationId = userOrgs[0].organizationId;
-      }
-
-      if (!organizationId) {
-        return res.status(400).json({ message: "organizationId is required" });
-      }
+      const organizationId = await requestedOrganizationId(req, res, user);
+      if (!organizationId) return;
 
       // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access leaderboard
       const leaderboardPermission = await canAccessLeaderboard(user, organizationId);
@@ -488,62 +369,10 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(403).json({ message: leaderboardPermission.reason });
       }
 
-      // Validate required metric parameter (a repeated ?metric= arrives as an array)
-      const metric = typeof req.query.metric === "string" ? req.query.metric : undefined;
-      if (!metric) {
-        return res.status(400).json({ message: "metric parameter is required" });
-      }
+      const ranking = rankingQuery(req, res, 10);
+      if (!ranking) return;
 
-      // Validate optional parameters
-      const teamId = req.query.teamId as string | undefined;
-      const limitStr = req.query.limit as string | undefined;
-      const limit = limitStr ? parseInt(limitStr, 10) : 10;
-
-      if (isNaN(limit) || limit < 1 || limit > 100) {
-        return res.status(400).json({ message: "limit must be a number between 1 and 100" });
-      }
-
-      // Validate UUID format for filters
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (teamId && !uuidRegex.test(teamId)) {
-        return res.status(400).json({ message: "Invalid teamId format" });
-      }
-
-      // Parse timeframe parameters
-      const timeframe = req.query.timeframe as string | undefined;
-      const dateFromStr = req.query.dateFrom as string | undefined;
-      const dateToStr = req.query.dateTo as string | undefined;
-
-      let startDate: Date | undefined;
-      let endDate: Date | undefined;
-
-      if (timeframe && timeframe !== 'custom' && timeframe !== 'all') {
-        const validTimeframes: TimeframePreset[] = ['7d', '30d', '90d', '180d', '1y', 'ytd'];
-        if (!validTimeframes.includes(timeframe as TimeframePreset)) {
-          return res.status(400).json({ message: `Invalid timeframe. Must be one of: ${validTimeframes.join(', ')}, all, custom` });
-        }
-        const dateRange = getPresetDateRange(timeframe as TimeframePreset);
-        startDate = dateRange.start;
-        endDate = dateRange.end;
-      } else if (timeframe === 'custom') {
-        if (!dateFromStr || !dateToStr) {
-          return res.status(400).json({ message: "dateFrom and dateTo are required when timeframe=custom" });
-        }
-        startDate = new Date(dateFromStr);
-        endDate = new Date(dateToStr);
-
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-          return res.status(400).json({ message: "Invalid date format. Use ISO 8601 date format (YYYY-MM-DD)" });
-        }
-      }
-      // If timeframe is 'all' or undefined, startDate and endDate remain undefined (no filter)
-
-      const leaderboardData = await analyticsService.getLeaderboard(organizationId, metric, {
-        teamId,
-        startDate,
-        endDate,
-        limit,
-      });
+      const leaderboardData = await analyticsService.getLeaderboard(organizationId, ranking.metric, ranking.filters);
 
       res.json(leaderboardData);
     } catch (error) {
@@ -567,21 +396,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY: Get organizationId from query or user's database-validated membership
-      let organizationId = req.query.organizationId as string | undefined;
-
-      if (!organizationId && !isSiteAdmin(user)) {
-        // Use database-validated org membership instead of session
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(400).json({ message: "organizationId is required - no organization membership" });
-        }
-        organizationId = userOrgs[0].organizationId;
-      }
-
-      if (!organizationId) {
-        return res.status(400).json({ message: "organizationId is required" });
-      }
+      const organizationId = await requestedOrganizationId(req, res, user);
+      if (!organizationId) return;
 
       // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access most-improved
       const mostImprovedPermission = await canAccessMostImproved(user, organizationId);
@@ -589,62 +405,10 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(403).json({ message: mostImprovedPermission.reason });
       }
 
-      // Validate required metric parameter (a repeated ?metric= arrives as an array)
-      const metric = typeof req.query.metric === "string" ? req.query.metric : undefined;
-      if (!metric) {
-        return res.status(400).json({ message: "metric parameter is required" });
-      }
+      const ranking = rankingQuery(req, res, 5);
+      if (!ranking) return;
 
-      // Validate optional parameters
-      const teamId = req.query.teamId as string | undefined;
-      const limitStr = req.query.limit as string | undefined;
-      const limit = limitStr ? parseInt(limitStr, 10) : 5;
-
-      if (isNaN(limit) || limit < 1 || limit > 100) {
-        return res.status(400).json({ message: "limit must be a number between 1 and 100" });
-      }
-
-      // Validate UUID format for filters
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (teamId && !uuidRegex.test(teamId)) {
-        return res.status(400).json({ message: "Invalid teamId format" });
-      }
-
-      // Parse timeframe parameters
-      const timeframe = req.query.timeframe as string | undefined;
-      const dateFromStr = req.query.dateFrom as string | undefined;
-      const dateToStr = req.query.dateTo as string | undefined;
-
-      let startDate: Date | undefined;
-      let endDate: Date | undefined;
-
-      if (timeframe && timeframe !== 'custom' && timeframe !== 'all') {
-        const validTimeframes: TimeframePreset[] = ['7d', '30d', '90d', '180d', '1y', 'ytd'];
-        if (!validTimeframes.includes(timeframe as TimeframePreset)) {
-          return res.status(400).json({ message: `Invalid timeframe. Must be one of: ${validTimeframes.join(', ')}, all, custom` });
-        }
-        const dateRange = getPresetDateRange(timeframe as TimeframePreset);
-        startDate = dateRange.start;
-        endDate = dateRange.end;
-      } else if (timeframe === 'custom') {
-        if (!dateFromStr || !dateToStr) {
-          return res.status(400).json({ message: "dateFrom and dateTo are required when timeframe=custom" });
-        }
-        startDate = new Date(dateFromStr);
-        endDate = new Date(dateToStr);
-
-        if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-          return res.status(400).json({ message: "Invalid date format. Use ISO 8601 date format (YYYY-MM-DD)" });
-        }
-      }
-      // If timeframe is 'all' or undefined, startDate and endDate remain undefined (no filter)
-
-      const mostImprovedData = await analyticsService.getMostImproved(organizationId, metric, {
-        teamId,
-        startDate,
-        endDate,
-        limit,
-      });
+      const mostImprovedData = await analyticsService.getMostImproved(organizationId, ranking.metric, ranking.filters);
 
       res.json(mostImprovedData);
     } catch (error) {
@@ -668,21 +432,8 @@ export function registerAnalyticsRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // SECURITY: Get organizationId from query or user's database-validated membership
-      let organizationId = req.query.organizationId as string | undefined;
-
-      if (!organizationId && !isSiteAdmin(user)) {
-        // Use database-validated org membership instead of session
-        const userOrgs = await storage.getUserOrganizations(user.id);
-        if (userOrgs.length === 0) {
-          return res.status(400).json({ message: "organizationId is required - no organization membership" });
-        }
-        organizationId = userOrgs[0].organizationId;
-      }
-
-      if (!organizationId) {
-        return res.status(400).json({ message: "organizationId is required" });
-      }
+      const organizationId = await requestedOrganizationId(req, res, user);
+      if (!organizationId) return;
 
       // Permission check (after the organization is resolved; implies membership): only coaches and admins of that organization can access at-risk data
       const atRiskPermission = await canAccessAtRiskData(user, organizationId);
@@ -714,8 +465,7 @@ export function registerAnalyticsRoutes(app: Express) {
       }
 
       // Validate UUID format for teamId filter
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (teamId && !uuidRegex.test(teamId)) {
+      if (teamId && !isUuid(teamId)) {
         return res.status(400).json({ message: "Invalid teamId format" });
       }
 

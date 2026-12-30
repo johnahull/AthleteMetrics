@@ -1,115 +1,91 @@
 /**
- * E2E: Manage eval templates (AM-FEAT-019)
- *
- * Coverage: Events header "Manage templates" -> list -> edit an organization template (rename, required switch,
- * reorder) -> the New event picker shows the change; delete with confirm; the default is read-only for a coach
- * (no Edit, a direct PATCH is 403) and can be duplicated into the organization.
- *
- * Test data is created through the API and removed in afterAll. The CI E2E suite is red (#490), so run this spec
- * locally against a database with the site metrics and the default "Soccer eval (yards)" template.
+ * Manage eval templates (AM-FEAT-019): the list behind Events "Manage templates", editing an organization template
+ * (and the New event picker showing it), deleting one, and the default template being read-only for a coach.
  */
 
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { loginAsDefaultUser } from './helpers/auth';
-
-const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
-const unique = Date.now().toString(36);
-const TEMPLATE_NAME = `E2E Manage ${unique}`;
-const RENAMED = `E2E Managed ${unique}`;
-const TO_DELETE = `E2E Delete me ${unique}`;
-const DEFAULT_NAME = 'Soccer eval (yards)';
-
-async function json(response: Awaited<ReturnType<APIRequestContext['get']>>) {
-  const text = await response.text();
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-/** Log in and keep the first-visit onboarding tour from covering the page (a fresh local user has not seen it) */
-async function login(page: Page) {
-  await loginAsDefaultUser(page);
-  const me = await json(await page.request.get(`${BASE_URL}/api/auth/me`));
-  const id = me?.user?.id ?? me?.id;
-  await page.addInitScript((uid) => {
-    try {
-      localStorage.setItem(`onboarding_seen_${uid}`, 'true');
-    } catch {
-      // storage blocked: the tour may show
-    }
-  }, id);
-}
+import { test, expect } from '@playwright/test';
+import { connect } from './helpers/organization';
+import { api, createWorld, type World } from './helpers/world';
 
 test.describe('Manage eval templates', () => {
   test.describe.configure({ mode: 'serial' });
 
-  const created = { organizationId: '', isSiteAdmin: false, templateId: '', deleteId: '', defaultId: '', extraIds: [] as string[] };
+  let world: World;
+  let templateName = '';
+  let renamed = '';
+  let toDelete = '';
+  let defaultName = '';
+  const created = { templateId: '', deleteId: '', defaultId: '' };
 
   test.beforeAll(async ({ browser }) => {
+    world = await createWorld('Eval templates', { measurements: false });
+    templateName = `Manage ${world.tag}`;
+    renamed = `Managed ${world.tag}`;
+    toDelete = `Delete me ${world.tag}`;
+    defaultName = `Default ${world.tag}`;
+    // A default template (no organization) of this spec's own: CI has none
+    const sql = connect();
+    try {
+      [{ id: created.defaultId }] = await sql<Array<{ id: string }>>`
+        INSERT INTO eval_battery_templates (name, sport, metrics)
+        VALUES (${defaultName}, 'SOCCER', ${sql.json([{ metricKey: 'FLY_10', isRequired: true, displayOrder: 0 }])}) RETURNING id`;
+    } finally {
+      await sql.end();
+    }
+
+    const sql2 = connect();
+    try {
+      await sql2`UPDATE organizations SET events_enabled = true WHERE id = ${world.org.id}`;
+    } finally {
+      await sql2.end();
+    }
+
     const context = await browser.newContext();
     const page = await context.newPage();
-    await loginAsDefaultUser(page);
-    const api = page.request;
-    const memberships = await json(await api.get(`${BASE_URL}/api/auth/me/organizations`));
-    const me = await json(await api.get(`${BASE_URL}/api/auth/me`));
-    created.isSiteAdmin = !!(me?.user?.isSiteAdmin ?? me?.isSiteAdmin);
-    created.organizationId = (Array.isArray(memberships) ? memberships[0]?.organizationId : undefined) ?? me?.user?.primaryOrganizationId;
-    expect(created.organizationId, 'the test user needs an organization').toBeTruthy();
-
-    const make = async (name: string) => {
-      const res = await api.post(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`, {
-        data: {
-          name,
-          sport: 'SOCCER',
-          metrics: [
-            { metricKey: 'DASH_10', isRequired: true, displayOrder: 0 },
-            { metricKey: 'FLY_10', isRequired: false, displayOrder: 1 },
-          ],
-        },
-      });
-      expect(res.ok(), `create ${name}: ${await res.text()}`).toBeTruthy();
-      return (await res.json()).id as string;
-    };
-    created.templateId = await make(TEMPLATE_NAME);
-    created.deleteId = await make(TO_DELETE);
-    const list = await json(await api.get(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`));
-    created.defaultId = list.find((t: { name: string; organizationId: string | null }) => t.name === DEFAULT_NAME && !t.organizationId)?.id ?? '';
+    await world.signIn(page, 'coach');
+    const make = async (name: string) =>
+      (await api(page, 'post', `/api/organizations/${world.org.id}/eval-templates`, {
+        name,
+        sport: 'SOCCER',
+        metrics: [
+          { metricKey: 'DASH_40', isRequired: true, displayOrder: 0 },
+          { metricKey: 'FLY_10', isRequired: false, displayOrder: 1 },
+        ],
+      })).id as string;
+    created.templateId = await make(templateName);
+    created.deleteId = await make(toDelete);
     await context.close();
   });
 
-  test.afterAll(async ({ browser }) => {
-    const context = await browser.newContext();
-    const page = await context.newPage();
+  test.afterAll(async () => {
+    const sql = connect();
     try {
-      await loginAsDefaultUser(page);
-      const list = await json(await page.request.get(`${BASE_URL}/api/organizations/${created.organizationId}/eval-templates`));
-      const copies = Array.isArray(list) ? list.filter((t: { name: string; organizationId: string | null }) => t.organizationId && t.name === `${DEFAULT_NAME} (copy)`) : [];
-      for (const id of [created.templateId, created.deleteId, ...created.extraIds, ...copies.map((t: { id: string }) => t.id)].filter(Boolean)) {
-        await page.request.delete(`${BASE_URL}/api/eval-templates/${id}`).catch(() => {});
-      }
+      await sql`DELETE FROM eval_battery_templates WHERE id = ${created.defaultId}`;
     } finally {
-      await context.close();
+      await sql.end();
     }
+    await world?.remove();
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await world.signIn(page, 'coach');
   });
 
   test('Events header links to the template list', async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE_URL}/events`);
+    await page.goto(`/events`);
     await page.getByRole('link', { name: 'Manage templates' }).click();
     await expect(page).toHaveURL(/\/events\/templates$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Eval templates' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: TEMPLATE_NAME })).toBeVisible();
+    await expect(page.getByRole('heading', { name: templateName })).toBeVisible();
   });
 
   test('edits a template (rename, required, reorder) and the New event picker shows it', async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE_URL}/events/templates`);
-    await page.getByRole('link', { name: `Edit ${TEMPLATE_NAME}` }).click();
+    await page.goto(`/events/templates`);
+    await page.getByRole('link', { name: `Edit ${templateName}` }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Edit template' })).toBeVisible();
 
-    await page.getByLabel('Name').fill(RENAMED);
+    await expect(page.getByLabel('Name')).toHaveValue(templateName);
+    await page.getByLabel('Name').fill(renamed);
     const rows = page.locator('[data-metric-row]');
     await expect(rows).toHaveCount(2);
     await rows.nth(1).getByRole('switch', { name: 'Required' }).click();
@@ -117,54 +93,48 @@ test.describe('Manage eval templates', () => {
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Template saved').first()).toBeVisible();
 
-    const saved = await json(await page.request.get(`${BASE_URL}/api/eval-templates/${created.templateId}`));
-    expect(saved.name).toBe(RENAMED);
+    const saved = await api(page, 'get', `/api/eval-templates/${created.templateId}`);
+    expect(saved.name).toBe(renamed);
     expect(saved.metrics.map((m: { metricKey: string; isRequired: boolean }) => [m.metricKey, m.isRequired])).toEqual([
       ['FLY_10', true],
-      ['DASH_10', true],
+      ['DASH_40', true],
     ]);
 
-    await page.goto(`${BASE_URL}/events/new`);
-    await page.getByLabel(/event name/i).fill(`E2E unused ${unique}`);
+    await page.goto(`/events/new`);
+    await page.getByLabel(/event name/i).fill(`Unused ${world.tag}`);
     await page.getByLabel(/start date/i).fill(new Date().toISOString().split('T')[0]);
     await page.getByRole('button', { name: /next/i }).click();
     await page.getByRole('button', { name: /next/i }).click();
     await page.getByRole('combobox', { name: /start from template/i }).click();
-    await expect(page.getByRole('option', { name: RENAMED })).toBeVisible();
+    await expect(page.getByRole('option', { name: renamed })).toBeVisible();
   });
 
   test('deletes an organization template after confirming', async ({ page }) => {
-    await login(page);
-    await page.goto(`${BASE_URL}/events/templates`);
-    await page.getByRole('button', { name: `Delete ${TO_DELETE}` }).click();
+    await page.goto(`/events/templates`);
+    await page.getByRole('button', { name: `Delete ${toDelete}` }).click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('Events already created from it keep their tests.');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByRole('heading', { name: TO_DELETE })).toBeVisible();
+    await expect(page.getByRole('heading', { name: toDelete })).toBeVisible();
 
-    await page.getByRole('button', { name: `Delete ${TO_DELETE}` }).click();
+    await page.getByRole('button', { name: `Delete ${toDelete}` }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-    await expect(page.getByRole('heading', { name: TO_DELETE })).toHaveCount(0);
-    expect((await page.request.get(`${BASE_URL}/api/eval-templates/${created.deleteId}`)).status()).toBe(404);
-    created.deleteId = '';
+    await expect(page.getByRole('heading', { name: toDelete })).toHaveCount(0);
+    expect((await page.request.get(`/api/eval-templates/${created.deleteId}`)).status()).toBe(404);
   });
 
   test('a coach sees the default read-only, cannot PATCH it, and duplicates it', async ({ page }) => {
-    test.skip(created.isSiteAdmin, 'The default user is a site admin, who may edit the default');
-    test.skip(!created.defaultId, `No "${DEFAULT_NAME}" default template in this database`);
-    await login(page);
-    await page.goto(`${BASE_URL}/events/templates`);
-    await expect(page.getByRole('link', { name: `Edit ${DEFAULT_NAME}` })).toHaveCount(0);
-    expect((await page.request.patch(`${BASE_URL}/api/eval-templates/${created.defaultId}`, { data: { description: 'x' } })).status()).toBe(403);
+    await page.goto('/events/templates');
+    await expect(page.getByRole('heading', { name: defaultName })).toBeVisible();
+    await expect(page.getByRole('link', { name: `Edit ${defaultName}` })).toHaveCount(0);
+    expect((await page.request.patch(`/api/eval-templates/${created.defaultId}`, { data: { description: 'x' } })).status()).toBe(403);
 
-    await page.getByRole('link', { name: `View ${DEFAULT_NAME}` }).click();
+    await page.getByRole('link', { name: `View ${defaultName}` }).click();
     await expect(page.getByText(/Only a site admin can change the default template/)).toBeVisible();
     await page.getByRole('button', { name: 'Duplicate as my template' }).click();
     await expect(page.getByText('Template duplicated').first()).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Edit template' })).toBeVisible();
-    const id = page.url().split('/').pop()!;
-    created.extraIds.push(id);
-    const copy = await json(await page.request.get(`${BASE_URL}/api/eval-templates/${id}`));
-    expect(copy).toMatchObject({ name: `${DEFAULT_NAME} (copy)`, organizationId: created.organizationId });
+    const copy = await api(page, 'get', `/api/eval-templates/${page.url().split('/').pop()}`);
+    expect(copy).toMatchObject({ name: `${defaultName} (copy)`, organizationId: world.org.id });
   });
 });

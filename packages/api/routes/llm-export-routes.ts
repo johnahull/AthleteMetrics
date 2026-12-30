@@ -27,6 +27,7 @@ import {
   AthleteNotFoundError,
   buildAthleteLlmExport,
 } from '../services/llm-export-service';
+import { isUuid } from "../lib/validation-utils";
 
 const llmExportLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -41,8 +42,6 @@ const llmExportLimiter = rateLimit({
 // query `users.id` (UUID), so a malformed route param escapes as a generic
 // 500. Validate the shape up-front and return 404 — 400 would leak the fact
 // that the route specifically inspects UUID format, narrowing the oracle.
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // LLM export is a coaching tool: only coaches, org admins, and site admins
 // may generate one. Allocated once at module load rather than per-request;
@@ -62,7 +61,7 @@ export function registerLlmExportRoutes(app: Express) {
           return res.status(401).json({ message: 'User not authenticated' });
         }
 
-        if (!UUID_RE.test(athleteId)) {
+        if (!isUuid(athleteId)) {
           return res.status(404).json({ message: 'Athlete not found' });
         }
 

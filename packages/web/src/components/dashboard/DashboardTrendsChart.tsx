@@ -465,8 +465,9 @@ export function DashboardTrendsChart({
           <Line data={chartData} options={chartOptions} />
         </div>
 
-        {/* Hidden data table for screen readers */}
-        <table className="sr-only" aria-label="Performance trends data">
+        {/* Hidden data table for screen readers. A table ignores the sr-only width, so the wrapper clips it */}
+        <div className="sr-only">
+        <table aria-label="Performance trends data">
           <caption>Weekly performance data for selected metrics</caption>
           <thead>
             <tr>
@@ -488,6 +489,7 @@ export function DashboardTrendsChart({
             ))}
           </tbody>
         </table>
+        </div>
       </CardContent>
     </Card>
   );

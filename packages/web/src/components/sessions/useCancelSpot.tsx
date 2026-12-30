@@ -19,7 +19,7 @@ export function useCancelSpot(onCancelled?: () => void) {
   const { confirm, ConfirmationComponent } = useConfirmation();
   const cancelSpot = ({ bookingId, session, athleteName, coachAssigned }: Spot) => confirm({
     title: athleteName ? `Cancel the spot of ${athleteName}?` : "Cancel your spot?",
-    description: `${session.name}, ${day(session.sessionDate, "EEEE, MMMM d")} at ${clock(session.startTime)}. ${coachAssigned ? "Only your coach can give the spot back." : "You can book again while there is room."}`,
+    description: `${session.name}, ${day(session.sessionDate, "EEEE, MMMM d")} at ${clock(session.startTime)}. ${coachAssigned ? "Only your coach can give the spot back." : "You can sign up again while there is room."}`,
     confirmText: "Cancel spot",
     cancelText: "Keep spot",
     onConfirm: () => cancel.mutate(bookingId, {

@@ -1,5 +1,5 @@
 import { Link } from 'wouter';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
 import { Footer } from '@/components/footer';
@@ -23,7 +23,7 @@ export default function TermsOfService() {
 
           <Card className="shadow-lg">
             <CardHeader>
-              <CardTitle className="text-2xl">Terms of Service</CardTitle>
+              <h1 className="text-2xl font-semibold leading-none tracking-tight">Terms of Service</h1>
               <p className="text-sm text-muted-foreground">
                 Last updated: {LAST_UPDATED}
               </p>

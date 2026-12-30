@@ -28,11 +28,11 @@ export function BatchEntryGrid({ fields, deleteRow }: BatchEntryGridProps) {
   const { register, setValue, watch, control, formState: { errors } } = useFormContext();
   const gridRef = useRef<HTMLTableElement>(null);
 
-  const { data: athletes = [] } = useQuery<any[]>({
+  const { data: athletes = [], isLoading: athletesLoading } = useQuery<any[]>({
     queryKey: ['/api/athletes'],
   });
 
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics();
 
   // Keyboard navigation handler
   const handleKeyDown = useCallback((e: React.KeyboardEvent, rowIndex: number, cellIndex: number) => {
@@ -120,7 +120,8 @@ export function BatchEntryGrid({ fields, deleteRow }: BatchEntryGridProps) {
     return measurementErrors?.[rowIndex]?.[fieldName];
   };
 
-  if (fields.length === 0) {
+  // A select filled before its options exist stays empty, so a restored draft waits for them
+  if (fields.length === 0 || athletesLoading || metricsLoading) {
     return null;
   }
 

@@ -18,7 +18,7 @@
 import { sql, type AnyColumn } from "drizzle-orm";
 import { pgTable, text, varchar, timestamp, date, time, boolean, integer, jsonb, index, uniqueIndex, unique, check, foreignKey } from "drizzle-orm/pg-core";
 import {
-  bookingEndReasonEnum, bookingOverrideEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
+  bookingEndReasonEnum, bookingOverrideEnum, bookingReplyEnum, bookingStatusEnum, enrollmentEndReasonEnum, evaluationPaymentEnum, evaluationRequestStatusEnum, injuryAnswerEnum, sessionActorTypeEnum, sessionAgeGroupEnum,
   sessionBookingModeEnum, sessionHistoryEntityEnum, sessionLevelEnum, trainingProgramStatusEnum, trainingSessionStatusEnum,
 } from "../enums";
 import { organizations, users } from "./core";
@@ -246,6 +246,11 @@ export const sessionBookings = pgTable("session_bookings", {
   endReason: text("end_reason", { enum: bookingEndReasonEnum }),
   checkedInAt: instant("checked_in_at"),
   checkedInBy: actor("checked_in_by"),
+  // Is the athlete coming? The answer counts only while reply_starts_at is the start of the session (currentReply), so a
+  // moved session has no answer again.
+  reply: text("reply", { enum: bookingReplyEnum }),
+  replyStartsAt: instant("reply_starts_at"),
+  repliedAt: instant("replied_at"),
   updatedAt: updatedAt(),
 }, (table) => ({
   sessionOrgFk: foreignKey({ name: "session_bookings_session_org_fk", columns: [table.sessionId, table.organizationId], foreignColumns: [trainingSessions.id, trainingSessions.organizationId] }),
@@ -259,6 +264,8 @@ export const sessionBookings = pgTable("session_bookings", {
   endedComplete: check("session_bookings_ended_complete", sql`(${table.status} = 'ended') = (${table.endedAt} IS NOT NULL) AND (${table.status} = 'ended') = (${table.endReason} IS NOT NULL)`),
   endReasonValid: check("session_bookings_end_reason_valid", oneOf(table.endReason, bookingEndReasonEnum)),
   overridesValid: check("session_bookings_overrides_valid", overridesValid(table.overrides)),
+  replyValid: check("session_bookings_reply_valid", oneOf(table.reply, bookingReplyEnum)),
+  replyComplete: check("session_bookings_reply_complete", sql`num_nonnulls(${table.reply}, ${table.replyStartsAt}, ${table.repliedAt}) IN (0, 3)`),
 }));
 
 /**

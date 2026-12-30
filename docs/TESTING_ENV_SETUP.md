@@ -27,7 +27,7 @@ source .env.testing
 npm run test:testing
 
 # Or run validation tests only (quick health check)
-npm run test:testing:validate
+npm run test:testing -- auth-flows.spec.ts
 ```
 
 ### 3. Run Specific Test Suites
@@ -172,7 +172,7 @@ To run these tests in GitHub Actions:
 
 ## Next Steps
 
-1. **Run validation**: `npm run test:testing:validate`
+1. **Run validation**: `npm run test:testing -- auth-flows.spec.ts`
 2. **Run full suite**: `npm run test:testing`
 3. **Check results**: `npx playwright show-report playwright-report-testing`
 4. **Set up RBAC tests** (optional): Add E2E_SITE_ADMIN_*, E2E_ORG_ADMIN_*, etc. to `.env.testing`

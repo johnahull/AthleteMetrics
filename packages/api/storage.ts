@@ -59,6 +59,7 @@ import { revokeAllApiTokensForUser, type Executor as ApiTokenExecutor } from "./
 import { isValidBenchmarkId } from "@shared/benchmark-utils";
 import type { AIPromptOverrides } from "@shared/ai-prompt-overrides";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "./lib/pg-error";
+import { isUuid } from "./lib/validation-utils";
 
 /**
  * Helper function to create a WHERE condition that excludes soft-deleted users.
@@ -5317,11 +5318,10 @@ export class DatabaseStorage implements IStorage {
   async enableBenchmarkForOrg(organizationId: string, benchmarkId: string, benchmarkType: 'site' | 'custom'): Promise<OrganizationBenchmark> {
     // 1. Validate ID formats. Organization and custom benchmark ids are DB-generated UUIDs; site benchmark ids
     // are varchar and seeded rows use text slugs (e.g. d1-soc-dash40-d1-avg), so they only need a bounded slug format.
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(organizationId)) {
+    if (!isUuid(organizationId)) {
       throw new Error(`Invalid organization ID format: ${organizationId}`);
     }
-    const validBenchmarkId = benchmarkType === 'custom' ? uuidRegex.test(benchmarkId) : isValidBenchmarkId(benchmarkId);
+    const validBenchmarkId = benchmarkType === 'custom' ? isUuid(benchmarkId) : isValidBenchmarkId(benchmarkId);
     if (!validBenchmarkId) {
       throw new Error(`Invalid benchmark ID format: ${benchmarkId}`);
     }

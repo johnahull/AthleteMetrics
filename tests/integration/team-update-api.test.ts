@@ -27,6 +27,12 @@ vi.mock('../../packages/api/vite.js', () => ({
 
 import { registerRoutes } from '../../packages/api/routes';
 
+// The team mutation limiter (20 per hour) is smaller than the number of writes in this file
+vi.mock('express-rate-limit', async (importOriginal) => {
+  const passthrough = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return { ...(await importOriginal<Record<string, unknown>>()), default: passthrough, rateLimit: passthrough };
+});
+
 describe('Team Update API Integration Tests', () => {
   let app: Express;
   let testOrg: Organization;
@@ -213,8 +219,7 @@ describe('Team Update API Integration Tests', () => {
   });
 
   describe('Unique Constraint Handling', () => {
-    // Product bug: PUT /api/teams/:id answers 400 with the unhandled error (query and parameters) instead of 409.
-    it.skip('should return 409 Conflict for duplicate team name', async () => {
+    it('should return 409 Conflict for duplicate team name', async () => {
       const response = await request(app)
         .put(`/api/teams/${otherTeam.id}`)
         .set('Cookie', orgAdminCookie)
@@ -222,6 +227,16 @@ describe('Team Update API Integration Tests', () => {
 
 expect(response.status).toBe(409);
       expect(response.body.message).toContain('already exists');
+      expect(response.body.errorCode).toBe('DUPLICATE_TEAM_NAME');
+    });
+
+    it('should return 409 with an errorCode when creating a duplicate team name', async () => {
+      const response = await request(app)
+        .post('/api/teams')
+        .set('Cookie', orgAdminCookie)
+        .send({ name: testTeam.name, organizationId: testOrg.id });
+
+      expect(response.status).toBe(409);
       expect(response.body.errorCode).toBe('DUPLICATE_TEAM_NAME');
     });
 

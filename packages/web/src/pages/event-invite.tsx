@@ -127,8 +127,8 @@ export default function EventInvite() {
     );
   }
 
-  // Already used invitation
-  if (invitation.status !== "pending") {
+  // Already used invitation. Not the one just answered here: the refetch after it must not replace the confirmation
+  if (invitation.status !== "pending" && !actionComplete) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-gray-50">
         <Card className="w-full max-w-md">

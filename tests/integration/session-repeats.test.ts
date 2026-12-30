@@ -359,7 +359,7 @@ describe('emails', () => {
     for (const s of drafts) await book(s.id, u.ana);
     await changed(drafts[0].id, { publish: true, startTime: '16:00', endTime: '17:00' });
     const mails = await deliver();
-    expect(mails.map((m) => m.subject)).toEqual([expect.stringMatching(/booked/i)]);
+    expect(mails.map((m) => m.subject)).toEqual([expect.stringMatching(/signed up/i)]);
     expect(mails[0].text).toContain('Tuesday, February 2, 4:00 PM');
     expect(mails[0].text).toContain('Tuesday, February 9, 4:00 PM');
     expect(mails[0].links.filter((l) => l.url.includes('/cancel-booking?token='))).toHaveLength(2);

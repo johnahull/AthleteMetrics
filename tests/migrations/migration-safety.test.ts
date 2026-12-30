@@ -14,7 +14,53 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '../..');
 
+/**
+ * Files that already share their number with another one. They are applied under these names, so they keep them.
+ * Do not add to this list: give a new migration the next free number.
+ */
+const EXISTING_DUPLICATE_NUMBERS = [
+  '0031_add_organization_types.sql',
+  '0031_create_reports_tables.sql',
+  '0049_add_measurements_age_index.sql',
+  '0049_add_wellness_indexes.sql',
+  '0065_add_metric_type_enum.sql',
+  '0065_peer_comparison_display_preference.sql',
+  '0076_add_range_based_benchmarks.sql',
+  '0076_create_events_tables.sql',
+  '0077_add_event_audit_actions.sql',
+  '0077_add_tier_grouping.sql',
+  '0078_add_event_resource_type.sql',
+  '0078_make_benchmark_value_nullable.sql',
+  '0079_add_events_enabled_flag.sql',
+  '0079_improve_benchmark_constraints.sql',
+  '0080_add_legal_acceptance.sql',
+  '0080_add_org_events_audit_actions.sql',
+  '0081_add_event_id_to_measurements.sql',
+  '0081_add_legal_accepted_audit_action.sql',
+  '0081_add_security_events_table.sql',
+  '0089_add_events_org_start_date_index.sql',
+  '0089_convert_sport_names_to_codes.sql',
+  '0100_add_benchmark_sets.sql',
+  '0100_add_report_shares_shared_by_index.sql',
+  '0107_add_ai_prompt_context_to_organizations.sql',
+  '0107_add_device_import_support.sql',
+  '0130_restore_audit_actions_and_display_order_defaults.sql',
+  '0130_seed_yyir1_benchmarks.sql',
+  '0134_deactivate_yyir1_elite.sql',
+  '0134_reanchor_fly10_time_values.sql',
+];
+
 describe('Migration Safety Tests', () => {
+  it('every manual migration has its own number', () => {
+    // Same files as discoverManualMigrations() in scripts/apply-manual-migrations.js
+    const files = fs
+      .readdirSync(path.join(projectRoot, 'migrations'))
+      .filter((f) => /^\d{4}_.*\.sql$/.test(f) && !f.endsWith('_down.sql') && Number(f.slice(0, 4)) >= 14)
+      .sort();
+    const shared = files.filter((f) => files.some((other) => other !== f && other.slice(0, 4) === f.slice(0, 4)));
+    expect(shared).toEqual(EXISTING_DUPLICATE_NUMBERS);
+  });
+
   describe('Migration Directory Structure', () => {
     it('should have migrations directory configured in drizzle.config.ts', () => {
       const drizzleConfigPath = path.join(projectRoot, 'drizzle.config.ts');

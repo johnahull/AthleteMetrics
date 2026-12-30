@@ -119,6 +119,12 @@ describe('SelectTeamStep', () => {
   });
 
   describe('Team Selection', () => {
+    it('selects a team when its name is clicked', async () => {
+      renderWithProviders();
+      fireEvent.click(await screen.findByText('Team Alpha'));
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+    });
+
     it('should toggle team selection when checkbox clicked', async () => {
       renderWithProviders();
 

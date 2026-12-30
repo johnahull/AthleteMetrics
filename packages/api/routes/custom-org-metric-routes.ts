@@ -72,6 +72,10 @@ export const createCustomMetricSchema = customMetricBaseSchema.extend({
 // null clears the meaning
 export const updateCustomMetricSchema = customMetricBaseSchema.partial().extend({
   meaning: metricMeaningSchema({ scan: true }).nullable().optional(),
+  // The edit form sends null for an empty explanation
+  shortDescription: customMetricBaseSchema.shape.shortDescription.nullable(),
+  whatItMeasures: customMetricBaseSchema.shape.whatItMeasures.nullable(),
+  whyItMatters: customMetricBaseSchema.shape.whyItMatters.nullable(),
 });
 
 export function registerCustomOrgMetricRoutes(app: Express) {

@@ -115,7 +115,7 @@ export default function EventDetail() {
   // Fetch athlete's own registration (for athlete view)
   const { data: myRegistration } = useMyEventRegistration(eventId);
 
-  // Handle approve registration
+  // Handle approve registration (the routes take the athlete's id, despite the parameter name)
   const handleApprove = async (registrationId: string) => {
     if (!eventId) return;
     try {
@@ -388,19 +388,22 @@ export default function EventDetail() {
           </div>
           {canManageEvent && (
             <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" onClick={handleToggleFreeze} disabled={freezeMutation.isPending || unfreezeMutation.isPending}>
-                {event.isFrozen ? (
-                  <>
-                    <Unlock className="h-4 w-4 mr-2" />
-                    Unfreeze
-                  </>
-                ) : (
-                  <>
-                    <Lock className="h-4 w-4 mr-2" />
-                    Freeze
-                  </>
-                )}
-              </Button>
+              {/* The API lets only an org admin freeze or unfreeze */}
+              {canDeleteEvent && (
+                <Button variant="outline" onClick={handleToggleFreeze} disabled={freezeMutation.isPending || unfreezeMutation.isPending}>
+                  {event.isFrozen ? (
+                    <>
+                      <Unlock className="h-4 w-4 mr-2" />
+                      Unfreeze
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-4 w-4 mr-2" />
+                      Freeze
+                    </>
+                  )}
+                </Button>
+              )}
               <Button onClick={handleEditEvent}>
                 <Edit className="h-4 w-4 mr-2" />
                 Edit Event
@@ -848,7 +851,7 @@ export default function EventDetail() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => handleApprove(reg.id)}
+                              onClick={() => handleApprove(reg.userId)}
                               disabled={approveMutation.isPending}
                             >
                               Approve
@@ -856,7 +859,7 @@ export default function EventDetail() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => handleDecline(reg.id)}
+                              onClick={() => handleDecline(reg.userId)}
                               disabled={declineMutation.isPending}
                             >
                               Decline
