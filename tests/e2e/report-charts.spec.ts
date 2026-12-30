@@ -139,7 +139,7 @@ test.describe('Team report charts', () => {
     await page.goto(`/reports/${reportId}`);
     await expectTeamCharts(page);
     await page.getByRole('button', { name: /export pdf/i }).click();
-    const [download] = await Promise.all([page.waitForEvent('download', pdfTimeout), page.getByRole('menuitem').first().click()]);
+    const [download] = await Promise.all([page.waitForEvent('download', pdfTimeout), page.getByRole('menuitem').first().click(pdfTimeout)]);
     await expectPdf(download);
 
     const visitor = await openPublicLink(page, reportId);
