@@ -24,8 +24,9 @@ export function ReplyButtons({ what, reply, programDate, save, onCancel, cancell
   );
   return (
     <div className="w-full space-y-1">
+      <p className="text-sm font-medium">Attending?</p>
       <div className="grid grid-cols-2 gap-2 sm:max-w-sm">
-        {choice("yes", "Yes, coming")}
+        {choice("yes", "Yes")}
         {programDate ? choice("no", "No")
           : <Button className="h-11 whitespace-normal" variant="outline" disabled={disabled} aria-label={`Cancel my spot: ${what}`} onClick={onCancel}>Cancel my spot</Button>}
       </div>

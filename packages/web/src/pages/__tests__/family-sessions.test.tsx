@@ -313,19 +313,20 @@ describe("My sessions", () => {
       const [first, second] = await show1(program(), program({ bookingId: "b2", sessionId: "s2", sessionDate: "2027-01-12", reply: "no" }), program({ bookingId: "b3", sessionId: "s3", canReply: false }));
       expect(screen.getByText("1 date needs an answer")).toBeInTheDocument();
       expect(first).not.toHaveTextContent(/Signed up/);
-      expect(within(first).getByRole("button", { name: "Yes, coming: Acceleration, January 5, Ana Lee" })).toHaveAttribute("aria-pressed", "false");
+      expect(within(first).getByRole("button", { name: "Yes: Acceleration, January 5, Ana Lee" })).toHaveAttribute("aria-pressed", "false");
+      expect(within(first).getByText("Attending?")).toBeInTheDocument();
       expect(within(first).queryByRole("button", { name: /Cancel/ })).toBeNull();
       expect(within(second).getByRole("button", { name: "No: Acceleration, January 12, Ana Lee" })).toHaveAttribute("aria-pressed", "true");
-      expect(second).toHaveTextContent("Not coming");
+      expect(second).toHaveTextContent("Not attending");
     });
 
     it("saves one tap with the start time that was shown, and says so in place", async () => {
       const [row] = await show1(program());
       answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [program({ reply: "yes" })], past: [] }] };
-      await userEvent.click(within(row).getByRole("button", { name: /^Yes, coming/ }));
+      await userEvent.click(within(row).getByRole("button", { name: /^Yes: / }));
       expect(api.post).toHaveBeenCalledWith("/my/session-bookings/b1/reply", { reply: "yes", startsAt: "2027-01-05T23:00:00.000Z" });
       expect(await within(row).findByText("Saved")).toBeInTheDocument();
-      expect(within(row).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+      expect(within(row).getByRole("button", { name: /^Yes: / })).toHaveAttribute("aria-pressed", "true");
       expect(screen.queryByText(/an answer$/)).toBeNull();
     });
 
@@ -338,28 +339,28 @@ describe("My sessions", () => {
       for (const button of within(rows[1]).getAllByRole("button", { name: /^(Yes|No)/ })) expect(button).toBeEnabled();
       fail(refused(500, "x"));
       expect(await within(rows[0]).findByRole("alert")).toHaveTextContent("Not saved. Try again.");
-      expect(within(rows[0]).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+      expect(within(rows[0]).getByRole("button", { name: /^Yes: / })).toHaveAttribute("aria-pressed", "true");
     });
 
     it("the session moved since the page was opened: says so, with the new time", async () => {
       const [row] = await show1(program());
       answers["/my/session-bookings"] = { athletes: [{ ...ana, upcoming: [program({ startTime: "16:00", startsAt: "2027-01-05T22:00:00.000Z" })], past: [] }] };
       api.post.mockRejectedValue(Object.assign(new Error("moved"), { status: 409, details: { code: "time_changed" } }));
-      await userEvent.click(within(row).getByRole("button", { name: /^Yes, coming/ }));
+      await userEvent.click(within(row).getByRole("button", { name: /^Yes: / }));
       expect(await within(row).findByRole("alert")).toHaveTextContent("This time changed");
       expect(row).toHaveTextContent("4:00 PM");
-      expect(within(row).getByRole("button", { name: /^Yes, coming/ })).toBeEnabled();
+      expect(within(row).getByRole("button", { name: /^Yes: / })).toBeEnabled();
     });
 
     it("a single session has Yes and cancel, never No", async () => {
       const [row] = await show1(booking());
       expect(row).toHaveTextContent("Signed up");
-      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Add to calendar", "Yes, coming", "Cancel my spot"]);
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Add to calendar", "Yes", "Cancel my spot"]);
     });
 
     it("after the start: the answer as text; later, that the family said No", async () => {
       const [row] = await show1(program({ reply: "yes", canReply: false }));
-      expect(row).toHaveTextContent("Coming");
+      expect(row).toHaveTextContent("Attending");
       expect(within(row).queryByRole("button", { name: /^(Yes|No)/ })).toBeNull();
     });
 

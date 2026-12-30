@@ -29,7 +29,7 @@ export const FAMILY_OUTCOME: Record<FamilyOutcome, string> = {
   upcoming: "Signed up", attended: "Attended", not_checked_in: "Not attended", attendance_not_taken: "Attendance not taken", said_no: "Said no",
   session_cancelled: "Cancelled by coach", cancelled_by_family: "Cancelled by family", no_longer_booked: "No longer signed up",
 };
-export const FAMILY_REPLY: Record<BookingReply, string> = { yes: "Coming", no: "Not coming" };
+export const FAMILY_REPLY: Record<BookingReply, string> = { yes: "Attending", no: "Not attending" };
 /** "6 yes · 2 no · 3 no reply", for coaches */
 export const repliesText = ({ yes, no, none }: CoachSessionView["replies"]) => `${yes} yes · ${no} no · ${none} no reply`;
 

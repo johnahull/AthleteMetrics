@@ -394,13 +394,13 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
   });
   /** Under an email about one date: a program date, or a reminder that nobody answered, is answered; any other spot can be cancelled */
   const replyLines = async (): Promise<SessionEmailContent["lines"]> => (session.programId || (mail.kind === "reminder" && !answerOf(items[0]))
-    ? [answerOf(items[0]) === "yes" ? "You answered: Yes, coming." : parent ? "Is your athlete coming?" : "Are you coming?", await answerLink(items[0])]
+    ? [answerOf(items[0]) === "yes" ? "You answered: Yes." : parent ? "Is your athlete attending?" : "Are you attending?", await answerLink(items[0])]
     : ["Can't make it?", { label: "Cancel here", url: await tokenLink("/cancel-booking", bookingId, mail.id) }]);
   /** Every date with its place, and its own answer or cancel link and calendar link until it starts */
   const datesWithLinks = async () => {
     const named = !program && items.some((i) => i.session.name !== session.name); // a date of a repeat can have its own name
     const lines: SessionEmailContent["lines"] = [
-      ...(ahead.some((i) => i.session.programId) ? [`Tell us for each date if ${parent ? "your athlete is" : "you are"} coming. You can change the answer until the session starts.`] : []),
+      ...(ahead.some((i) => i.session.programId) ? [`Tell us for each date if ${parent ? "your athlete is" : "you are"} attending. You can change the answer until the session starts.`] : []),
       ...(ahead.some((i) => !i.session.programId) ? ["Can't make a date? Cancel only that one with its link."] : []),
     ];
     for (const i of items) {
@@ -454,7 +454,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
       return {
         subject: subject("Please answer"),
         lines: [
-          parent ? "Is your athlete coming? Please answer for the coming week:" : "Are you coming? Please answer for the coming week:", ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i)]),
+          parent ? "Is your athlete attending? Please answer for the coming week:" : "Are you attending? Please answer for the coming week:", ...items.flatMap((i) => [i.session.name, when(i.session), ...placeOf(i)]),
           ...(await waiverLines("the first session")),
           { label: "Answer for this week", url: await tokenLink("/session-reply", bookingId, mail.id) },
           "You can change the answer until the session starts.", footer,
@@ -487,7 +487,7 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
           ...allDates,
           ...(before ? [`Before: ${before}`] : []),
           ...(earlier!.mapUrl && earlier!.mapUrl !== mapUrl ? [{ label: "Map before the change", url: earlier!.mapUrl }] : []),
-          ...oldEntry, ...(ahead.some((i) => !answerOf(i)) ? [parent ? "Is your athlete coming?" : "Are you coming?"] : []), ...answers, footer,
+          ...oldEntry, ...(ahead.some((i) => !answerOf(i)) ? [parent ? "Is your athlete attending?" : "Are you attending?"] : []), ...answers, footer,
         ],
       };
     }
@@ -508,11 +508,11 @@ async function makeContent(mail: OutboxRow, athlete: Athlete, organizationName: 
         ],
       };
     case "family_cancelled":
-      return { subject: subject("Cancelled by family"), lines: [`${athlete.name} is not coming today. The family cancelled:`, ...list, footer] };
+      return { subject: subject("Cancelled by family"), lines: [`${athlete.name} is not attending today. The family cancelled:`, ...list, footer] };
     case "said_no":
       return {
-        subject: subject("Not coming today"),
-        lines: [`${athlete.name} is not coming today. The family answered No:`, ...list, "The family can still change this. See the roster for the current answer.", { label: "Open the roster", url: `${appUrl()}/sessions/${session.id}` }, footer],
+        subject: subject("Not attending today"),
+        lines: [`${athlete.name} is not attending today. The family answered No:`, ...list, "The family can still change this. See the roster for the current answer.", { label: "Open the roster", url: `${appUrl()}/sessions/${session.id}` }, footer],
       };
     default:
       throw new Error(`Unknown session email: ${mail.kind}`);

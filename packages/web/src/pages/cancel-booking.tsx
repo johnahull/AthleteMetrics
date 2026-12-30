@@ -70,7 +70,7 @@ export default function CancelBooking() {
 
   const [title, content] = cancel.isSuccess ? ["Spot cancelled", <p>{link.data?.athlete} is no longer signed up. You can close this page.</p>]
     : !token || isDead(link.error) || isDead(cancel.error) ? ["This link does not work", <p>The spot may be cancelled already, or the session has started. Contact your coach if you need help.</p>]
-    : !link.data ? [toCancel ? "Cancel a spot" : "Is the athlete coming?", link.isError
+    : !link.data ? [toCancel ? "Cancel a spot" : "Is the athlete attending?", link.isError
       ? <Alert variant="destructive"><AlertDescription>This page could not be loaded. Wait a few minutes and try again.</AlertDescription></Alert>
       : <p role="status" className="text-muted-foreground">Loading...</p>]
     : spot ? [`Cancel ${link.data.athlete}'s spot?`, (
@@ -84,7 +84,7 @@ export default function CancelBooking() {
         <p className="text-sm text-muted-foreground">To keep the spot, close this page.</p>
       </>
     )]
-    : [`Is ${link.data.athlete} coming?`, (
+    : [`Is ${link.data.athlete} attending?`, (
       <>
         <ul className="space-y-3">{link.data.dates.map((d) => <DateBlock key={d.bookingId} date={d} athlete={link.data.athlete} token={token} />)}</ul>
         <p className="text-sm text-muted-foreground">You can change an answer until the session starts.</p>

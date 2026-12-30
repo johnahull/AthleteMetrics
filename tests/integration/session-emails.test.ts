@@ -597,7 +597,7 @@ describe('changes (M7)', () => {
 
       await save('1 Track Rd', MAP); // nothing was replaced, so there is no "Before"
       let mail = await changed();
-      expect(mail.text).toContain(`(Central Time)\n1 Track Rd\n[Map]\n[${GOOGLE}]\n${OLD_ENTRY}\nIs your athlete coming?\n[Answer]\nSent for`);
+      expect(mail.text).toContain(`(Central Time)\n1 Track Rd\n[Map]\n[${GOOGLE}]\n${OLD_ENTRY}\nIs your athlete attending?\n[Answer]\nSent for`);
       expect(mail.links.Map).toBe(MAP);
 
       await save('1 Track Rd', MAP);
@@ -605,16 +605,16 @@ describe('changes (M7)', () => {
 
       await save('1 Track Rd', NEW_MAP);
       mail = await changed();
-      expect(mail.text).toContain(`1 Track Rd\n[Map]\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nIs your athlete coming?\n[Answer]\nSent for`);
+      expect(mail.text).toContain(`1 Track Rd\n[Map]\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nIs your athlete attending?\n[Answer]\nSent for`);
       expect(mail.links).toMatchObject({ Map: NEW_MAP, 'Map before the change': MAP });
 
       await save(null, NEW_MAP);
       mail = await changed();
-      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nIs your athlete coming?\n[Answer]\nSent for`);
+      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nIs your athlete attending?\n[Answer]\nSent for`);
 
       await save('2 Gate Rd', null);
       mail = await changed();
-      expect(mail.text).toContain(`(Central Time)\n2 Gate Rd\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nIs your athlete coming?\n[Answer]\nSent for`);
+      expect(mail.text).toContain(`(Central Time)\n2 Gate Rd\n[${GOOGLE}]\n[Map before the change]\n${OLD_ENTRY}\nIs your athlete attending?\n[Answer]\nSent for`);
       expect(mail.links.Map).toBeUndefined();
     });
 
@@ -625,7 +625,7 @@ describe('changes (M7)', () => {
       const [other] = await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'Round Rock', mapUrl: MAP }).returning();
       await edit(session, { locationId: other.id });
       const mail = await changed();
-      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nIs your athlete coming?\n[Answer]\nSent for`);
+      expect(mail.text).toContain(`(Central Time)\n[Map]\n[${GOOGLE}]\nBefore: 1 Track Rd\n${OLD_ENTRY}\nIs your athlete attending?\n[Answer]\nSent for`);
       expect(mail.links.Map).toBe(MAP);
     });
   });
@@ -1326,8 +1326,8 @@ describe('No on the day of the session (R5)', () => {
     await answered(session, 'no');
     const mails = await deliver();
     expect(to(mails)).toEqual(COACHES);
-    expect(mails[0].subject).toBe('Not coming today: Acceleration, Jan 4');
-    expect(mails[0].text).toContain('Firstteen Lastteen is not coming today.');
+    expect(mails[0].subject).toBe('Not attending today: Acceleration, Jan 4');
+    expect(mails[0].text).toContain('Firstteen Lastteen is not attending today.');
     expect(mails[0].links['Open the roster']).toBe(`https://app.example.com/sessions/${session.id}`);
     await answered(session, 'yes');
     await answered(session, 'no');

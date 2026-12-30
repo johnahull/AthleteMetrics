@@ -90,9 +90,9 @@ describe("answer page", () => {
   it("one block per date; a tap saves only that date and says so in place", async () => {
     dates = week();
     renderPage("?token=abc", "/session-reply");
-    expect(await screen.findByRole("heading", { level: 1, name: "Is Sam coming?" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Is Sam attending?" })).toBeInTheDocument();
     const [first, second] = [await block("Acceleration"), await block("Speed")];
-    expect(within(second).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(second).getByRole("button", { name: /^Yes: / })).toHaveAttribute("aria-pressed", "true");
     expect(api.post).toHaveBeenCalledTimes(1);
     await userEvent.click(within(first).getByRole("button", { name: /^No: / }));
     expect(api.post).toHaveBeenLastCalledWith("/public/session-cancel/reply", { token: "abc", bookingId: "b1", reply: "no", startsAt: "2027-01-07T23:00:00.000Z" });
@@ -109,7 +109,7 @@ describe("answer page", () => {
     refuse(refused(500));
     await userEvent.click(within(second).getByRole("button", { name: /^No: / }));
     expect(await within(second).findByRole("alert")).toHaveTextContent("Not saved. Try again.");
-    expect(within(second).getByRole("button", { name: /^Yes, coming/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(second).getByRole("button", { name: /^Yes: / })).toHaveAttribute("aria-pressed", "true");
     dates = [dates[0], { ...dates[1], when: "Friday, January 8, 4:00 PM to 5:00 PM (Central Time)", startsAt: "2027-01-08T22:00:00.000Z", reply: null }];
     refuse(Object.assign(refused(409), { details: { code: "time_changed" } }));
     await userEvent.click(within(second).getByRole("button", { name: /^No: / }));
@@ -120,7 +120,7 @@ describe("answer page", () => {
   it("started and ended dates have text instead of buttons", async () => {
     dates = [date({ programDate: true, reply: "yes", canReply: false }), date({ bookingId: "b2", session: "Speed", canReply: false, ended: "no_longer_booked" }), date({ bookingId: "b3", session: "Agility", programDate: true })];
     renderPage("?token=abc", "/session-reply");
-    expect(await block("Acceleration")).toHaveTextContent("Coming");
+    expect(await block("Acceleration")).toHaveTextContent("Attending");
     expect(await block("Speed")).toHaveTextContent("No longer signed up");
     expect(within(await block("Acceleration")).queryByRole("button")).toBeNull();
     expect(within(await block("Speed")).queryByRole("button")).toBeNull();

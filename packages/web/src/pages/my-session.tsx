@@ -129,7 +129,7 @@ export default function MySession() {
 
       {inCalendar && <div className="mt-4"><AddToCalendar id={session.id} entry={sessionCalendarEntry(session)} /></div>}
 
-      <h2 className="sr-only">Who is coming</h2>
+      <h2 className="sr-only">Who is attending</h2>
       <ul className="my-4 space-y-2">
         {session.places.map((p) => <AthletePlace key={p.athleteId} place={p} athlete={athlete(p.athleteId)} session={session} organization={organization} />)}
       </ul>

@@ -151,11 +151,11 @@ test('a parent and an adult athlete sign up, answer, see and cancel their sessio
     const starts = mine.getByRole('listitem').filter({ hasText: `Starts ${tag}` });
     await expect(starts.getByRole('button', { name: /^Cancel/ })).toHaveCount(0);
     await shoot(pat, 'reply');
-    await starts.getByRole('button', { name: /^Yes, coming/ }).click();
+    await starts.getByRole('button', { name: /^Yes: / }).click();
     await expect(starts).toContainText('Saved');
     await expect(pat.getByText('1 date needs an answer')).toBeVisible();
     await starts.getByRole('button', { name: /^No: / }).click();
-    await expect(starts).toContainText('Not coming');
+    await expect(starts).toContainText('Not attending');
     await shoot(pat, 'reply-saved');
     await pat.context().close();
 
@@ -168,10 +168,10 @@ test('a parent and an adult athlete sign up, answer, see and cancel their sessio
     const signedOut = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     const week = await signedOut.newPage();
     await week.goto(`${BASE_URL}/session-reply?token=${token}`);
-    await expect(week.getByRole('heading', { name: 'Is Ana coming?' })).toBeVisible();
+    await expect(week.getByRole('heading', { name: 'Is Ana attending?' })).toBeVisible();
     await expect(week.getByText('Track Rd')).toHaveCount(0);
     const hurdles = week.getByRole('listitem').filter({ hasText: `Hurdles ${tag}` });
-    await hurdles.getByRole('button', { name: /^Yes, coming/ }).click();
+    await hurdles.getByRole('button', { name: /^Yes: / }).click();
     await expect(hurdles).toContainText('Saved');
     await expect(week.getByRole('listitem').filter({ hasText: `Starts ${tag}` }).getByRole('button', { name: /^No: / })).toHaveAttribute('aria-pressed', 'true');
     await shoot(week, 'reply-week');
