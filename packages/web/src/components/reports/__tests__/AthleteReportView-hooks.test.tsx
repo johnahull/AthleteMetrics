@@ -35,6 +35,8 @@ vi.mock('@/hooks/use-metric-labels', () => ({ useMetricLabels: () => {
   } }));
 vi.mock('@/hooks/useContextualLabels', () => ({ useContextualLabels: () => ({ athlete: 'Athlete', athletes: 'Athletes' }) }));
 vi.mock('@/hooks/use-teams', () => ({ useTeams: () => ({ data: [] }) }));
+vi.mock('@/hooks/use-organization-details', () => ({ useOrganizationDetails: () => ({ data: undefined }) }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'a1', role: 'athlete' }, userOrganizations: [] }) }));
 
 const report = (reportType: string): Report =>
   ({
@@ -50,6 +52,17 @@ describe('AthleteReportView hook order', () => {
     render(<AthleteReportView report={report('individual')} />);
     await waitFor(() => expect(screen.getByText('Lucy Ortiz')).toBeInTheDocument());
     expect(screen.queryByText('Loading report...')).not.toBeInTheDocument();
+  });
+
+  it('names the metrics without a verified result, and nothing for older data without the field', async () => {
+    payload = { ...individualData, metricLabels: { RSI: 'Reactive Strength' }, metricsWithoutResults: ['RSI', 'T_TEST'] };
+    const { unmount } = render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('No verified results for: Reactive Strength, T_TEST')).toBeInTheDocument());
+    unmount();
+    payload = individualData;
+    render(<AthleteReportView report={report('individual')} />);
+    await waitFor(() => expect(screen.getByText('Lucy Ortiz')).toBeInTheDocument());
+    expect(screen.queryByText(/No verified results/)).not.toBeInTheDocument();
   });
 
   it('shows the sprint runs card to the athlete when the report selected it', async () => {

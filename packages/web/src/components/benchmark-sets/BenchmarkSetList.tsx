@@ -1,9 +1,11 @@
 /**
  * BenchmarkSetList - Card grid of benchmark sets
+ * Site-level sets (organizationId = NULL) are templates managed by site admins
+ * that can be referenced by organizations in reports.
  */
 
 import { useState } from "react";
-import { useBenchmarkSets, type BenchmarkSetWithVisibility } from "@/lib/benchmark-sets-api";
+import { useBenchmarkSets, useSiteBenchmarkSets, type BenchmarkSetWithVisibility } from "@/lib/benchmark-sets-api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,12 +15,10 @@ import { Plus, Search, Layers, AlertCircle, EyeOff } from "lucide-react";
 import { BenchmarkSetCard } from "./BenchmarkSetCard";
 import { BenchmarkSetForm } from "./BenchmarkSetForm";
 import { useAuth } from "@/lib/auth";
+import type { BenchmarkScope } from "@/components/benchmarks/benchmark-scope";
 
-interface BenchmarkSetListProps {
-  organizationId: string;
-}
-
-export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
+export function BenchmarkSetList(props: BenchmarkScope) {
+  const isSite = props.scope === "site";
   const { user } = useAuth();
   const [showForm, setShowForm] = useState(false);
   const [editingSet, setEditingSet] = useState<BenchmarkSetWithVisibility | null>(null);
@@ -27,13 +27,15 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
   const [searchQuery, setSearchQuery] = useState("");
 
   // Check if user can manage site set visibility (coaches, org admins, site admins)
-  const canManageVisibility = user?.role === 'coach' || user?.role === 'org_admin' || user?.isSiteAdmin;
+  const canManageVisibility = !isSite && (user?.role === 'coach' || user?.role === 'org_admin' || user?.isSiteAdmin);
 
-  // Fetch benchmark sets for this organization
-  const { data: sets, isLoading, error } = useBenchmarkSets(organizationId, {
+  // Only the query of this scope is enabled
+  const siteSets = useSiteBenchmarkSets(includeInactive, isSite);
+  const orgSets = useBenchmarkSets(props.organizationId ?? "", {
     includeInactive,
     includeHiddenSiteSets: showHiddenSiteSets,
   });
+  const { data: sets, isLoading, error } = isSite ? siteSets : orgSets;
 
   // Filter sets by search query
   const filteredSets = sets?.filter((set) => {
@@ -62,20 +64,22 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
     setShowForm(true);
   };
 
+  const includeInactiveId = isSite ? "include-inactive-site-sets" : "include-inactive-sets";
+
   if (error) {
     return (
-      <div className="container mx-auto p-6">
+      <div className={isSite ? undefined : "container mx-auto p-6"}>
         <Card>
           <CardHeader>
             <CardTitle className="text-destructive">
-              Error Loading Benchmark Sets
+              Error Loading {isSite ? "Site Benchmark Sets" : "Benchmark Sets"}
             </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-muted-foreground">
               {error instanceof Error
                 ? error.message
-                : "Failed to load benchmark sets. Please try again."}
+                : `Failed to load ${isSite ? "site " : ""}benchmark sets. Please try again.`}
             </p>
           </CardContent>
         </Card>
@@ -84,34 +88,39 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
   }
 
   return (
-    <div className="container mx-auto p-6">
-      {/* Header */}
-      <div className="flex justify-between items-center mb-6">
+    <div className={isSite ? "space-y-6" : "container mx-auto p-6 space-y-6"}>
+      {/* Header (the site page has its own title) */}
+      <div className="flex justify-between items-center">
         <div>
-          <h1 className="text-3xl font-bold">Benchmark Sets</h1>
-          <p className="text-muted-foreground mt-1">
-            Create named collections of benchmarks for use in reports and analytics
+          {!isSite && <h1 className="text-3xl font-bold">Benchmark Sets</h1>}
+          <p className={isSite ? "text-muted-foreground" : "text-muted-foreground mt-1"}>
+            {isSite
+              ? "Site-level benchmark sets serve as templates that organizations can reference"
+              : "Create named collections of benchmarks for use in reports and analytics"}
           </p>
         </div>
-        <Button onClick={handleNewSet} data-testid="new-benchmark-set-button">
+        <Button
+          onClick={handleNewSet}
+          data-testid={isSite ? "new-site-benchmark-set-button" : "new-benchmark-set-button"}
+        >
           <Plus className="mr-2 h-4 w-4" />
           New Benchmark Set
         </Button>
       </div>
 
       {/* Info Banner */}
-      <Card className="mb-6 bg-blue-50 border-blue-200">
+      <Card className="bg-blue-50 border-blue-200">
         <CardContent className="pt-6">
           <div className="flex gap-3">
             <AlertCircle className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
             <div>
               <p className="text-sm font-medium text-blue-900">
-                Benchmark Sets for Quick Selection
+                {isSite ? "Site-Level Benchmark Sets" : "Benchmark Sets for Quick Selection"}
               </p>
               <p className="text-sm text-blue-700 mt-1">
-                Benchmark sets allow you to group multiple benchmarks together (e.g., "NCAA D1
-                Women's Soccer") for quick selection in reports and analytics. Create sets
-                based on sport, level, or any criteria that makes sense for your organization.
+                {isSite
+                  ? "These benchmark sets are available site-wide and can only contain site benchmarks (not organization-specific custom benchmarks). Organizations can reference these sets as templates for their reports."
+                  : "Benchmark sets allow you to group multiple benchmarks together (e.g., \"NCAA D1 Women's Soccer\") for quick selection in reports and analytics. Create sets based on sport, level, or any criteria that makes sense for your organization."}
               </p>
             </div>
           </div>
@@ -119,7 +128,7 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
       </Card>
 
       {/* Filters */}
-      <Card className="mb-6">
+      <Card>
         <CardContent className="pt-6">
           <div className="flex flex-col sm:flex-row gap-4">
             {/* Search */}
@@ -137,12 +146,12 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
             {/* Include Inactive Toggle */}
             <div className="flex items-center gap-2">
               <Switch
-                id="include-inactive-sets"
+                id={includeInactiveId}
                 checked={includeInactive}
                 onCheckedChange={setIncludeInactive}
               />
               <label
-                htmlFor="include-inactive-sets"
+                htmlFor={includeInactiveId}
                 className="text-sm font-medium cursor-pointer"
               >
                 Show Inactive
@@ -172,17 +181,17 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
 
       {/* Sets List */}
       {isLoading ? (
-        <LoadingSpinner text="Loading benchmark sets..." />
+        <LoadingSpinner text={`Loading ${isSite ? "site " : ""}benchmark sets...`} />
       ) : !filteredSets || filteredSets.length === 0 ? (
         <Card>
           <CardContent className="pt-6">
             <div className="text-center py-12">
               <Layers className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-              <h3 className="text-lg font-semibold mb-2">No Benchmark Sets Found</h3>
+              <h3 className="text-lg font-semibold mb-2">No {isSite ? "Site Benchmark Sets" : "Benchmark Sets"} Found</h3>
               <p className="text-muted-foreground mb-4">
                 {searchQuery
                   ? "No benchmark sets match your search criteria."
-                  : "Create your first benchmark set to group benchmarks together."}
+                  : `Create your first ${isSite ? "site-level " : ""}benchmark set to group benchmarks together.`}
               </p>
               {!searchQuery && (
                 <Button onClick={handleNewSet}>
@@ -198,8 +207,8 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
           {filteredSets.map((set) => (
             <BenchmarkSetCard
               key={set.id}
+              {...props}
               benchmarkSet={set}
-              organizationId={organizationId}
               onEdit={handleEdit}
             />
           ))}
@@ -208,9 +217,9 @@ export function BenchmarkSetList({ organizationId }: BenchmarkSetListProps) {
 
       {/* Form Dialog */}
       <BenchmarkSetForm
+        {...props}
         open={showForm}
         onClose={handleCloseForm}
-        organizationId={organizationId}
         benchmarkSet={editingSet}
       />
     </div>

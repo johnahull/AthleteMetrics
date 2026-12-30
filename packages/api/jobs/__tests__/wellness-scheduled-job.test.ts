@@ -22,11 +22,13 @@ const {
   mockIsTemplateUsableBy,
   mockGetWellnessTemplate,
   mockUpdateWellnessSchedule,
+  mockCheckWellnessEnabled,
 } = vi.hoisted(() => ({
   mockFilterTargetsToOrganization: vi.fn(),
   mockIsTemplateUsableBy: vi.fn(),
   mockGetWellnessTemplate: vi.fn(),
   mockUpdateWellnessSchedule: vi.fn(),
+  mockCheckWellnessEnabled: vi.fn(),
   mockSchedule: vi.fn(),
   mockStop: vi.fn(),
   mockGetDueScheduledRequests: vi.fn(),
@@ -37,6 +39,10 @@ const {
   mockCreateWellnessRequest: vi.fn(),
   mockGenerateMagicLinkToken: vi.fn(),
   mockComputeNextRunAt: vi.fn(),
+}));
+
+vi.mock('../../middleware/require-wellness-enabled', () => ({
+  checkWellnessEnabled: mockCheckWellnessEnabled,
 }));
 
 vi.mock('node-cron', () => ({
@@ -101,6 +107,7 @@ describe('Wellness Scheduled Job', () => {
     mockFilterTargetsToOrganization.mockImplementation(async (_org: string, athleteIds: string[] = [], teamIds: string[] = []) => ({ athleteIds, teamIds }));
     mockGetWellnessTemplate.mockResolvedValue({ id: 'tmpl-1', organizationId: 'org-1' });
     mockIsTemplateUsableBy.mockReturnValue(true);
+    mockCheckWellnessEnabled.mockResolvedValue({ enabled: true });
     stopWellnessScheduledJob();
     __resetJobStateForTesting(); // Reset job state between tests
   });
@@ -347,6 +354,52 @@ describe('Wellness Scheduled Job', () => {
       const cronCallback = mockSchedule.mock.calls[0][1];
       await expect(cronCallback()).resolves.not.toThrow();
 
+      expect(mockUpdateScheduleAfterRun).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('organizations with wellness off', () => {
+    const due = {
+      id: 'sched-off', organizationId: 'org-off', templateId: 'tmpl-1', createdBy: 'user-1',
+      distributionMethod: 'athlete_account', recurrenceType: 'daily', scheduledTime: '09:00',
+      timezone: 'UTC', occurrencesSent: 2,
+    };
+    const run = async () => {
+      startWellnessScheduledJob(mockDb);
+      await mockSchedule.mock.calls[0][1]();
+    };
+
+    it('leaves a one-time request pending', async () => {
+      mockCheckWellnessEnabled.mockResolvedValue({ enabled: false, disabledBy: 'org_admin' });
+      mockGetDueScheduledRequests.mockResolvedValue([{ id: 'r1', organizationId: 'org-off', requestedBy: 'u1' }]);
+
+      await run();
+
+      expect(mockCheckWellnessEnabled).toHaveBeenCalledWith('org-off');
+      expect(mockActivateScheduledRequest).not.toHaveBeenCalled();
+      expect(mockSendWellnessRequestNotifications).not.toHaveBeenCalled();
+    });
+
+    it('advances a recurring schedule without sending or counting an occurrence', async () => {
+      const nextRun = new Date('2025-06-16T09:00:00Z');
+      mockCheckWellnessEnabled.mockResolvedValue({ enabled: false, disabledBy: 'site_admin' });
+      mockGetSchedulesDueNow.mockResolvedValue([due]);
+      mockComputeNextRunAt.mockReturnValue(nextRun);
+
+      await run();
+
+      expect(mockCreateWellnessRequest).not.toHaveBeenCalled();
+      expect(mockSendWellnessRequestNotifications).not.toHaveBeenCalled();
+      expect(mockUpdateScheduleAfterRun).toHaveBeenCalledWith('sched-off', nextRun, 2);
+    });
+
+    it('keeps a recurring schedule due when the setting cannot be read', async () => {
+      mockCheckWellnessEnabled.mockResolvedValue({ enabled: false });
+      mockGetSchedulesDueNow.mockResolvedValue([due]);
+
+      await run();
+
+      expect(mockCreateWellnessRequest).not.toHaveBeenCalled();
       expect(mockUpdateScheduleAfterRun).not.toHaveBeenCalled();
     });
   });

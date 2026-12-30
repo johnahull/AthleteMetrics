@@ -16,5 +16,5 @@ export default function BenchmarkSetDetailPage() {
     return <LoadingSpinner text="Loading benchmark set..." />;
   }
 
-  return <BenchmarkSetDetail organizationId={organizationId} setId={setId} />;
+  return <BenchmarkSetDetail scope="organization" organizationId={organizationId} setId={setId} />;
 }

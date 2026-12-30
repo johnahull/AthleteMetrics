@@ -717,6 +717,11 @@ describe('Benchmark Service', () => {
       expect(result).toBe(false);
     });
 
+    it('treats eq as met within the shared 0.01 tolerance', () => {
+      expect(benchmarkService.evaluateBenchmark(100.005, 100, 'eq')).toBe(true);
+      expect(benchmarkService.getBenchmarkProgress(100.005, 100, 'eq')).toBe(100);
+    });
+
     it('should throw error for invalid comparison operator', () => {
       expect(() => {
         benchmarkService.evaluateBenchmark(100, 100, 'invalid' as any);

@@ -372,11 +372,12 @@ export async function fetchAthleteBenchmarkStatus(
 /**
  * Hook to fetch all site benchmarks (site admin only)
  */
-export function useSiteBenchmarks(includeInactive = false) {
+export function useSiteBenchmarks(includeInactive = false, enabled = true) {
   return useQuery({
     queryKey: ['siteBenchmarks', includeInactive],
     queryFn: () => fetchSiteBenchmarks(includeInactive),
     staleTime: STALE_TIME.DEFAULT,
+    enabled,
   });
 }
 

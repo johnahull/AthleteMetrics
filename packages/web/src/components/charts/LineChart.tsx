@@ -16,7 +16,7 @@ import { parseColorToRgba } from '@/lib/color-utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { ChevronUpIcon, ChevronDownIcon } from 'lucide-react';
-import { getAthleteColor } from '@/utils/chart-constants';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { durationAxis } from './utils/durationAxis';
 import { formatMeasurement } from '@shared/duration-format';
 import { isLowerBetterType } from '@shared/analytics-types';
@@ -52,6 +52,8 @@ export function LineChart({
   // State for athlete visibility toggles
   const [athleteToggles, setAthleteToggles] = useState<Record<string, boolean>>({});
   const [showGroupAverage, setShowGroupAverage] = useState(true);
+  // An average of one athlete is not a group comparison
+  const hasGroup = new Set(data?.map(trend => trend.athleteId)).size > 1;
   const [isSelectionExpanded, setIsSelectionExpanded] = useState(false);
 
   // Smart default selection for athletes when not controlled by parent
@@ -97,20 +99,6 @@ export function LineChart({
     }
   }, [allAthletes, maxAthletes, selectedAthleteIds, effectiveSelectedIds.length]);
 
-  // Get athletes that should be displayed on chart (filtered by selection)
-  const displayedAthletes = useMemo(() => {
-    if (effectiveSelectedIds.length > 0) {
-      // Use selected athletes in selection order
-      return effectiveSelectedIds.map((id, index) => {
-        const athlete = allAthletes.find(a => a.id === id);
-        return athlete ? { ...athlete, color: index } : null;
-      }).filter(Boolean) as Array<{ id: string; name: string; color: number }>;
-    } else {
-      // Fallback to first N athletes for backwards compatibility
-      return allAthletes.slice(0, maxAthletes);
-    }
-  }, [allAthletes, effectiveSelectedIds, maxAthletes]);
-
   // Track if toggles have been initialized to prevent unnecessary resets
   const hasInitialized = useRef(false);
   const lastAthleteCount = useRef(0);
@@ -134,6 +122,15 @@ export function LineChart({
   const selectedAthleteIdsSet = useMemo(
     () => new Set(Object.keys(athleteToggles).filter(id => athleteToggles[id])),
     [athleteToggles]
+  );
+
+  // Same athlete -> colour mapping for lines and selector dots
+  const colorIndexes = useMemo(
+    () => getAthleteColorIndexes(
+      (data ?? []).map(trend => trend.athleteId),
+      highlightAthlete ? [highlightAthlete] : selectedAthleteIdsSet
+    ),
+    [data, highlightAthlete, selectedAthleteIdsSet]
   );
 
   const lineData = useMemo(() => {
@@ -174,10 +171,7 @@ export function LineChart({
         return point ? point.value : null;
       });
 
-      // Find displayed athlete index for consistent color mapping
-      const displayedIndex = displayedAthletes.findIndex(a => a.id === trend.athleteId);
-      const safeIndex = displayedIndex >= 0 ? displayedIndex : 0;
-      const color = getAthleteColor(safeIndex); // Use shared color constants
+      const color = getAthleteColor(colorIndexes.get(trend.athleteId) ?? 0);
       const isHighlighted = trend.athleteId === highlightAthlete;
 
       return {
@@ -198,7 +192,7 @@ export function LineChart({
     });
 
     // Add group average line if available and enabled
-    if (showGroupAverage && trendsToShow.length > 0 && trendsToShow[0].data[0]?.groupAverage !== undefined) {
+    if (hasGroup && showGroupAverage && trendsToShow.length > 0 && trendsToShow[0].data[0]?.groupAverage !== undefined) {
       const groupAverageData = sortedDates.map(dateStr => {
         // Find the group average for this specific date from any athlete's data
         // Since group average is per-date, we can use any athlete that has data for this date
@@ -248,7 +242,7 @@ export function LineChart({
       metricLabel,
       sortedDates
     };
-  }, [data, highlightAthlete, selectedAthleteIdsSet, showGroupAverage, getMetricConfig]);
+  }, [data, highlightAthlete, selectedAthleteIdsSet, colorIndexes, hasGroup, showGroupAverage, getMetricConfig]);
 
   // Find personal bests - calculate actual best value based on metric type
   const personalBests = useMemo(() => {
@@ -593,19 +587,7 @@ export function LineChart({
               {/* Athletes Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 mb-3">
                 {allAthletes.map(athlete => {
-                  const colors = [
-                    'rgba(59, 130, 246, 1)',    // Blue
-                    'rgba(16, 185, 129, 1)',    // Green
-                    'rgba(239, 68, 68, 1)',     // Red
-                    'rgba(245, 158, 11, 1)',    // Amber
-                    'rgba(139, 92, 246, 1)',    // Purple
-                    'rgba(236, 72, 153, 1)',    // Pink
-                    'rgba(20, 184, 166, 1)',    // Teal
-                    'rgba(251, 146, 60, 1)',    // Orange
-                    'rgba(124, 58, 237, 1)',    // Violet
-                    'rgba(34, 197, 94, 1)'      // Emerald - 10th color
-                  ];
-                  const athleteColor = colors[athlete.color % colors.length];
+                  const athleteColor = getAthleteColor(colorIndexes.get(athlete.id) ?? 0);
 
                   return (
                     <div key={athlete.id} className="flex items-center gap-x-2">
@@ -630,17 +612,19 @@ export function LineChart({
               </div>
 
               {/* Group Average Toggle */}
-              <div className="flex items-center gap-x-2 pt-2 border-t">
-                <Checkbox
-                  id="group-average"
-                  checked={showGroupAverage}
-                  onCheckedChange={(checked) => setShowGroupAverage(checked === true)}
-                />
-                <div className="w-3 h-3 rounded-full shrink-0 bg-gray-400" />
-                <label htmlFor="group-average" className="text-sm cursor-pointer">
-                  Group Average
-                </label>
-              </div>
+              {hasGroup && (
+                <div className="flex items-center gap-x-2 pt-2 border-t">
+                  <Checkbox
+                    id="group-average"
+                    checked={showGroupAverage}
+                    onCheckedChange={(checked) => setShowGroupAverage(checked === true)}
+                  />
+                  <div className="w-3 h-3 rounded-full shrink-0 bg-gray-400" />
+                  <label htmlFor="group-average" className="text-sm cursor-pointer">
+                    Group Average
+                  </label>
+                </div>
+              )}
             </div>
           )}
         </div>

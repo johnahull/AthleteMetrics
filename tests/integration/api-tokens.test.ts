@@ -264,16 +264,6 @@ describe('requireApiToken', () => {
 });
 
 describe('password change revokes every token of the user', () => {
-  it('storage.updateUserPassword (the change path) revokes; other users keep theirs', async () => {
-    const who = await mkUser('changer');
-    await join(who.id, orgB, 'coach');
-    const mine = await mkToken(who.id);
-    const other = await mkToken(u.coach.id);
-    await storage.updateUserPassword(who.id, await bcrypt.hash('Zq7!velocityRun', BCRYPT_SALT_ROUNDS));
-    expect((await stored(mine.row.id)).revokedAt).not.toBeNull();
-    expect((await stored(other.row.id)).revokedAt).toBeNull();
-  });
-
   it('storage.changeUserPassword (the reset and profile change paths) revokes; other users keep theirs', async () => {
     const who = await mkUser('changer2');
     await join(who.id, orgB, 'coach');
@@ -425,7 +415,7 @@ describe('review hardening', () => {
     const who = await mkUser('racer');
     await join(who.id, orgB, 'coach');
     const staleHash = (await storage.getUser(who.id))!.password!;
-    await storage.updateUserPassword(who.id, 'AnotherPass456!');
+    await storage.changeUserPassword(who.id, 'AnotherPass456!');
     await expect(createApiToken(who.id, { name: 'late', scope: 'read', expiresInDays: 30 }, staleHash)).rejects.toThrow(ApiTokenPasswordChangedError);
     expect(await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).toHaveLength(0);
   });
@@ -442,7 +432,7 @@ describe('review hardening', () => {
     const hash = (await storage.getUser(who.id))!.password!;
     const results = await Promise.allSettled([
       createApiToken(who.id, { name: 'race', scope: 'read', expiresInDays: 30 }, hash),
-      storage.updateUserPassword(who.id, 'AnotherPass789!'),
+      storage.changeUserPassword(who.id, 'AnotherPass789!'),
     ]);
     expect(results[1].status).toBe('fulfilled');
     const active = (await db.select().from(apiTokens).where(eq(apiTokens.userId, who.id))).filter((t) => t.revokedAt === null);

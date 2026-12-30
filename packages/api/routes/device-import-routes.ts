@@ -27,6 +27,7 @@ const SAFE_ERROR_PATTERNS = [
   'Cannot import to a frozen event',
   'Batch has no parsed data',
   'Import batch not found',
+  'Event not found',
   'Can only rollback completed batches',
   'Batch is completed',
   'Batch is rolled_back',
@@ -161,6 +162,7 @@ export function registerDeviceImportRoutes(app: Express) {
           user.id,
           eventId,
           sessionDate,
+          isSiteAdmin(user),
         );
 
         return res.json(result);
@@ -209,6 +211,7 @@ export function registerDeviceImportRoutes(app: Express) {
           athletes,
           committedBy: user.id,
           organizationId,
+          isSiteAdmin: isSiteAdmin(user),
         });
 
         return res.json(result);

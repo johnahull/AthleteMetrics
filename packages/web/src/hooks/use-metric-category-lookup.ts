@@ -3,11 +3,11 @@ import { useSiteMetrics } from "@/lib/metrics-api";
 import { useMetricConfig } from "@/hooks/use-metric-config";
 
 /**
- * Resolves a metric code to its raw category for an organization's benchmark lists.
+ * Resolves a metric code to its raw category for benchmark lists (an organization's, or the site's when no id is given).
  * Benchmarks always point at a site metric, but /api/metrics filters by org type, so codes it
  * does not return fall back to the org metric config (which also covers custom org metrics).
  */
-export function useMetricCategoryLookup(organizationId: string) {
+export function useMetricCategoryLookup(organizationId?: string) {
   const { data: siteMetrics, isLoading, isError } = useSiteMetrics(true, organizationId);
   const { getMetricConfig } = useMetricConfig();
 
