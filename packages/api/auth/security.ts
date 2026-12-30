@@ -174,13 +174,6 @@ export class AuthSecurity {
   }
 
   /**
-   * Revoke session
-   */
-  static async revokeSession(sessionToken: string): Promise<void> {
-    await storage.revokeLoginSession(sessionToken);
-  }
-
-  /**
    * Revoke all sessions for a user
    * @param userId - The user ID whose sessions should be revoked
    * @param options - Optional settings (throwOnError: fail-secure for critical operations, tx: database transaction)

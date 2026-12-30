@@ -7,7 +7,6 @@ import { loginAsDefaultUser } from './helpers/auth';
  * Feature: Replace text input with dropdown for selecting targeted athletes
  * - Displays dropdown of targeted athletes (from targetAthleteIds and targetTeamIds)
  * - Format: "Athlete Name (Team Name)"
- * - Manual entry fallback: "Not listed? Enter manually"
  * - Multiple submissions allowed (same athlete can submit multiple times)
  * - Security: Verify athlete is authorized for this request
  *
@@ -253,9 +252,6 @@ test.describe('Wellness Athlete Dropdown Selector', () => {
 
       // Should NOT see team2 athlete (not targeted)
       await expect(page.locator(`text=Charlie Chen`)).not.toBeVisible();
-
-      // Should see manual entry option
-      await expect(page.locator('text=Not listed? Enter manually')).toBeVisible();
 
       // Cleanup
       const cleanupContext = await browser.newContext();
@@ -509,109 +505,6 @@ test.describe('Wellness Athlete Dropdown Selector', () => {
     });
   });
 
-  test.describe('Manual Entry Fallback', () => {
-    test('should allow manual entry when "Not listed" selected', async ({ page, browser }) => {
-      const context = await browser.newContext();
-      const adminPage = await context.newPage();
-      await loginAsDefaultUser(adminPage);
-
-      // Create wellness request
-      const request = await createWellnessRequest(adminPage, testOrgId, {
-        templateId: testTemplate.id,
-        targetTeamIds: [team1.id],
-      });
-
-      await context.close();
-
-      const magicLink = `${BASE_URL}/wellness/submit/${request.publicToken}`;
-      await page.goto(magicLink);
-      await page.waitForLoadState('networkidle');
-
-      // Select manual entry
-      await page.locator('[data-testid="athlete-selector"]').click();
-      await page.locator('text=Not listed? Enter manually').click();
-
-      // Should see text input
-      const manualInput = page.locator('[data-testid="manual-name-input"]');
-      await expect(manualInput).toBeVisible();
-
-      // Should see back button
-      await expect(page.locator('text=Back to athlete list')).toBeVisible();
-
-      // Enter name
-      await manualInput.fill('Jane Doe');
-
-      // Fill questionnaire and submit
-      await fillWellnessQuestions(page);
-      await page.locator('button:has-text("Submit")').click();
-
-      await expect(page.locator('text=Your wellness response has been submitted')).toBeVisible();
-
-      // Verify submission stored with magic-link-submission user ID
-      const verifyContext = await browser.newContext();
-      const verifyPage = await verifyContext.newPage();
-      await loginAsDefaultUser(verifyPage);
-
-      const responsesResp = await verifyPage.request.get(
-        `${BASE_URL}/api/organizations/${testOrgId}/wellness/responses?startDate=2024-01-01&endDate=2099-12-31`
-      );
-      const responsesData = await responsesResp.json();
-
-      const submission = responsesData.find(
-        (r: any) => r.requestId === request.id && r.userFullName === 'Jane Doe'
-      );
-      expect(submission).toBeDefined();
-      expect(submission.userId).toBe('magic-link-submission');
-
-      // Cleanup
-      await verifyPage.request.delete(
-        `${BASE_URL}/api/organizations/${testOrgId}/wellness/requests/${request.id}`
-      );
-      await verifyContext.close();
-    });
-
-    test('should allow switching back to dropdown from manual entry', async ({ page, browser }) => {
-      const context = await browser.newContext();
-      const adminPage = await context.newPage();
-      await loginAsDefaultUser(adminPage);
-
-      // Create wellness request
-      const request = await createWellnessRequest(adminPage, testOrgId, {
-        templateId: testTemplate.id,
-        targetTeamIds: [team1.id],
-      });
-
-      await context.close();
-
-      const magicLink = `${BASE_URL}/wellness/submit/${request.publicToken}`;
-      await page.goto(magicLink);
-      await page.waitForLoadState('networkidle');
-
-      // Select manual entry
-      await page.locator('[data-testid="athlete-selector"]').click();
-      await page.locator('text=Not listed? Enter manually').click();
-
-      // Should see manual input
-      await expect(page.locator('[data-testid="manual-name-input"]')).toBeVisible();
-
-      // Click back button
-      await page.locator('button:has-text("Back to athlete list")').click();
-
-      // Should see dropdown again
-      await expect(page.locator('[data-testid="athlete-selector"]')).toBeVisible();
-      await expect(page.locator('[data-testid="manual-name-input"]')).not.toBeVisible();
-
-      // Cleanup
-      const cleanupContext = await browser.newContext();
-      const cleanupPage = await cleanupContext.newPage();
-      await loginAsDefaultUser(cleanupPage);
-      await cleanupPage.request.delete(
-        `${BASE_URL}/api/organizations/${testOrgId}/wellness/requests/${request.id}`
-      );
-      await cleanupContext.close();
-    });
-  });
-
   test.describe('Validation', () => {
     test('should validate athlete selection is required', async ({ page, browser }) => {
       const context = await browser.newContext();
@@ -638,46 +531,6 @@ test.describe('Wellness Athlete Dropdown Selector', () => {
 
       // Should see validation error
       await expect(page.locator('text=Please select your name')).toBeVisible();
-
-      // Cleanup
-      const cleanupContext = await browser.newContext();
-      const cleanupPage = await cleanupContext.newPage();
-      await loginAsDefaultUser(cleanupPage);
-      await cleanupPage.request.delete(
-        `${BASE_URL}/api/organizations/${testOrgId}/wellness/requests/${request.id}`
-      );
-      await cleanupContext.close();
-    });
-
-    test('should validate manual entry name is required', async ({ page, browser }) => {
-      const context = await browser.newContext();
-      const adminPage = await context.newPage();
-      await loginAsDefaultUser(adminPage);
-
-      // Create wellness request
-      const request = await createWellnessRequest(adminPage, testOrgId, {
-        templateId: testTemplate.id,
-        targetTeamIds: [team1.id],
-      });
-
-      await context.close();
-
-      const magicLink = `${BASE_URL}/wellness/submit/${request.publicToken}`;
-      await page.goto(magicLink);
-      await page.waitForLoadState('networkidle');
-
-      // Select manual entry but don't fill name
-      await page.locator('[data-testid="athlete-selector"]').click();
-      await page.locator('text=Not listed? Enter manually').click();
-
-      // Fill questions
-      await fillWellnessQuestions(page);
-
-      // Try to submit
-      await page.locator('button:has-text("Submit")').click();
-
-      // Should see validation error
-      await expect(page.locator('text=Please enter your name')).toBeVisible();
 
       // Cleanup
       const cleanupContext = await browser.newContext();

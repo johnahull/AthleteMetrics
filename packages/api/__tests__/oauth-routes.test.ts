@@ -10,10 +10,9 @@ import { users, accountLinkingTokens } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { hashToken } from '../lib/token-hash';
 import crypto from "crypto";
-import type { OAuthProfile, OAuthResult } from "../services/oauth-service";
+import { OAuthService, type OAuthProfile, type OAuthResult } from "../services/oauth-service";
 
-// TODO: These tests need to be fixed - they have issues with mock setup and database isolation
-describe.skip("OAuth Routes", () => {
+describe("OAuth Routes", () => {
   const timestamp = Date.now().toString();
   const testSuffix = `_oauth_test_${timestamp}`;
 
@@ -355,7 +354,7 @@ describe.skip("OAuth Routes", () => {
 
         await db.insert(accountLinkingTokens).values({
           userId: testAthleteId,
-          token,
+          token: hashToken(token),
           provider: 'google',
           providerId: `google_link_${testSuffix}`,
           providerEmail: EXISTING_USER_EMAIL,
@@ -372,7 +371,7 @@ describe.skip("OAuth Routes", () => {
         expect(linkingToken?.usedAt).toBeNull();
 
         // Confirm linking
-        const result = await storage.confirmAccountLinking(token);
+        const result = await new OAuthService().confirmAccountLinking(token);
         expect(result.success).toBe(true);
 
         // Verify user was updated
@@ -389,7 +388,7 @@ describe.skip("OAuth Routes", () => {
       it("should reject invalid token", async () => {
         const invalidToken = "invalid_token_that_does_not_exist";
 
-        const result = await storage.confirmAccountLinking(invalidToken);
+        const result = await new OAuthService().confirmAccountLinking(invalidToken);
         expect(result.success).toBe(false);
         expect(result.error).toMatch(/invalid|expired/i);
       });
@@ -408,7 +407,7 @@ describe.skip("OAuth Routes", () => {
           expiresAt: expiredAt,
         });
 
-        const result = await storage.confirmAccountLinking(expiredToken);
+        const result = await new OAuthService().confirmAccountLinking(expiredToken);
         expect(result.success).toBe(false);
         expect(result.error).toMatch(/expired/i);
 
@@ -431,7 +430,7 @@ describe.skip("OAuth Routes", () => {
           usedAt: new Date(), // Already used
         });
 
-        const result = await storage.confirmAccountLinking(usedToken);
+        const result = await new OAuthService().confirmAccountLinking(usedToken);
         expect(result.success).toBe(false);
         expect(result.error).toMatch(/already.*used/i);
 
@@ -464,11 +463,11 @@ describe.skip("OAuth Routes", () => {
         });
 
         // First use - success
-        const firstResult = await storage.confirmAccountLinking(oneTimeToken);
+        const firstResult = await new OAuthService().confirmAccountLinking(oneTimeToken);
         expect(firstResult.success).toBe(true);
 
         // Second use - should fail
-        const secondResult = await storage.confirmAccountLinking(oneTimeToken);
+        const secondResult = await new OAuthService().confirmAccountLinking(oneTimeToken);
         expect(secondResult.success).toBe(false);
         expect(secondResult.error).toMatch(/already.*used/i);
 
@@ -503,7 +502,7 @@ describe.skip("OAuth Routes", () => {
 
         await db.insert(accountLinkingTokens).values({
           userId: testAthleteId,
-          token,
+          token: hashToken(token),
           provider: 'google',
           providerId: 'google_123',
           providerEmail: 'test@example.com',
@@ -565,7 +564,7 @@ describe.skip("OAuth Routes", () => {
 
         await db.insert(accountLinkingTokens).values({
           userId: testAthleteId,
-          token,
+          token: hashToken(token),
           provider: 'google',
           providerId: `google_security_${testSuffix}`,
           providerEmail: EXISTING_USER_EMAIL,
@@ -587,7 +586,7 @@ describe.skip("OAuth Routes", () => {
 
         await db.insert(accountLinkingTokens).values({
           userId: testAthleteId,
-          token,
+          token: hashToken(token),
           provider: 'apple',
           providerId: `apple_reuse_${testSuffix}`,
           providerEmail: EXISTING_USER_EMAIL,
@@ -595,11 +594,11 @@ describe.skip("OAuth Routes", () => {
         });
 
         // Use token
-        const firstResult = await storage.confirmAccountLinking(token);
+        const firstResult = await new OAuthService().confirmAccountLinking(token);
         expect(firstResult.success).toBe(true);
 
         // Attempt reuse
-        const secondResult = await storage.confirmAccountLinking(token);
+        const secondResult = await new OAuthService().confirmAccountLinking(token);
         expect(secondResult.success).toBe(false);
 
         await db.delete(accountLinkingTokens).where(eq(accountLinkingTokens.token, hashToken(token)));
@@ -611,14 +610,14 @@ describe.skip("OAuth Routes", () => {
 
         await db.insert(accountLinkingTokens).values({
           userId: testAthleteId,
-          token,
+          token: hashToken(token),
           provider: 'google',
           providerId: `google_expiry_${testSuffix}`,
           providerEmail: EXISTING_USER_EMAIL,
           expiresAt: expiredAt,
         });
 
-        const result = await storage.confirmAccountLinking(token);
+        const result = await new OAuthService().confirmAccountLinking(token);
         expect(result.success).toBe(false);
         expect(result.error).toMatch(/expired/i);
 
@@ -905,8 +904,7 @@ describe.skip("OAuth Routes", () => {
   });
 });
 
-// TODO: These tests need to be fixed - they have issues with mock setup and database isolation
-describe.skip("OAuth Service Business Logic", () => {
+describe("OAuth Service Business Logic", () => {
   const timestamp = Date.now().toString();
   const testSuffix = `_oauth_service_${timestamp}`;
 

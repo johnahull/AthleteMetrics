@@ -1,5 +1,5 @@
 import { MQI_BANDS } from "@shared/mqi-band";
-import { LOAD_LABELS, BALANCE_LABELS, LEFT_RIGHT_SUFFIX, RESULTS_TITLE, formatValue } from "@shared/eval-report-copy";
+import { LOAD_LABELS, BALANCE_LABELS, LEFT_RIGHT_SUFFIX, RESULTS_TITLE, formatValue, EVAL_BAND_LABEL } from "@shared/eval-report-copy";
 import type { EvalMetricKey } from "./metric-key-map";
 import { resultNoteStrings } from "../result-note";
 
@@ -89,9 +89,9 @@ export const PDF_COPY = {
   trendDeclined: "Behind the last evaluation by",
   trendUnchanged: "No change",
   trendSame: "About the same as the last evaluation",
-  bandAhead: "Ahead",
-  bandNear: "Near average",
-  bandBehind: "Behind",
+  bandAhead: EVAL_BAND_LABEL.ahead,
+  bandNear: EVAL_BAND_LABEL.near,
+  bandBehind: EVAL_BAND_LABEL.behind,
   agePrefix: "Age",
   classOfPrefix: "Class of",
   evaluatedPrefix: "Evaluated",

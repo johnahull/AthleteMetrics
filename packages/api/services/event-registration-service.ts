@@ -5,6 +5,7 @@
  * TDD Phase 1.4: GREEN - Implementation to make tests pass
  */
 
+import { canManageEvent } from '../permissions/event-helpers';
 import {
   type EventRegistration,
   type InsertEventRegistration,
@@ -14,6 +15,7 @@ import { events as eventsTable, eventRegistrations, users, userOrganizations, or
 import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { db } from '../db';
 import type { IStorage } from '../storage';
+import { EventService, type IEventStorage } from './event-service';
 
 /** Thrown by addAthletesDirectly when the request conflicts with the event's state; routes answer 409. */
 export class EventRegistrationConflictError extends Error {
@@ -51,6 +53,8 @@ export class RegistrationChangedError extends EventRegistrationConflictError {
 export interface RegisterOptions {
   discoveryMethod?: 'event_code' | 'direct_link' | 'invitation' | 'org_roster' | null;
   athleteNotes?: string | null;
+  /** The event's code: what lets someone outside the organization register for a private event */
+  eventCode?: string | null;
 }
 
 export interface RegistrationFilters {
@@ -109,6 +113,18 @@ export class EventRegistrationService {
     const event = await this.storage.getEvent(eventId);
     if (!event) {
       throw new Error('Event not found');
+    }
+
+    // Outsiders: never a draft, and a private event only with its code
+    const isPrivate = event.visibility !== 'public';
+    if ((event.status === 'draft' || isPrivate)
+      && !(await new EventService(this.storage as IEventStorage).isInsider(event, userId))) {
+      if (event.status === 'draft') {
+        throw new Error('Event not found');
+      }
+      if (!event.eventCode || options.eventCode?.toUpperCase() !== event.eventCode.toUpperCase()) {
+        throw new Error('Access denied: this event needs its event code');
+      }
     }
 
     // Check if event is frozen
@@ -227,12 +243,8 @@ export class EventRegistrationService {
 
     // Check authorization - user can cancel their own, admins can cancel any
     if (registration.userId !== cancelledBy) {
-      if (!event.organizationId) {
-        throw new Error('Not authorized to cancel this registration');
-      }
-      const roles = await this.storage.getUserRoles(cancelledBy, event.organizationId);
-      const isAdmin = roles.includes('org_admin') || roles.includes('coach');
-      if (!isAdmin) {
+      // No session flag here: a site admin is not accepted by this check
+      if (!(await canManageEvent({ id: cancelledBy }, event, 'coach', this.storage))) {
         throw new Error('Not authorized to cancel this registration');
       }
     }

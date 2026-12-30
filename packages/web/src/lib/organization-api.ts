@@ -6,6 +6,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Organization, UpdateOrganization } from "@shared/schema";
 import type { OrgAIPromptOverrideKey } from "@shared/ai-prompt-overrides";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // API Client Functions
@@ -15,12 +16,7 @@ import type { OrgAIPromptOverrideKey } from "@shared/ai-prompt-overrides";
  * Fetch organization by ID
  */
 export async function fetchOrganization(organizationId: string): Promise<Organization> {
-  const response = await fetch(`/api/organizations/${organizationId}`);
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to fetch organization');
-  }
-  return response.json();
+  return request(`/api/organizations/${organizationId}`, { fallback: 'Failed to fetch organization' });
 }
 
 /**
@@ -30,18 +26,11 @@ export async function updateOrganization(
   organizationId: string,
   updates: UpdateOrganization
 ): Promise<Organization> {
-  const response = await fetch(`/api/organizations/${organizationId}`, {
+  return request(`/api/organizations/${organizationId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updates),
+    fallback: 'Failed to update organization',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update organization');
-  }
-
-  return response.json();
 }
 
 /**
@@ -67,18 +56,11 @@ export async function updateOrgAdminSettings(
   organizationId: string,
   settings: OrgAdminSettings
 ): Promise<Organization> {
-  const response = await fetch(`/api/organizations/${organizationId}/org-settings`, {
+  return request(`/api/organizations/${organizationId}/org-settings`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
+    fallback: 'Failed to update organization settings',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update organization settings');
-  }
-
-  return response.json();
 }
 
 // ============================================================================

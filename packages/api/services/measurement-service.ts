@@ -9,6 +9,7 @@ import {
   measurements,
   teams,
   organizations,
+  userOrganizations,
   users,
   userTeams,
   siteMetrics,
@@ -22,8 +23,10 @@ import { validateMeasurementValue, MeasurementValueValidationError } from '@shar
 import { assertFlyInDistanceMatches, assertFlyInDistanceOnUpdate } from '@shared/fly-run-in';
 import { isMovementQualityMetric } from '@shared/peer-comparison-exclusions';
 import { db } from '../db';
+import type { MetricWriteConfig } from '../storage';
 import { eq, and, gte, lte, or, isNull, sql, desc, inArray, arrayContains } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { onCurrentRoster } from '../utils/current-roster';
 import { PAGINATION } from '../constants/pagination';
 import { DerivedMetricCalculator, type TriggerContext } from './derived-metric-calculator';
 import {
@@ -97,6 +100,11 @@ export class MeasurementAccessDeniedError extends Error {
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** The organization every one of these teams belongs to, or null when there are none or they differ. */
+function soleOrganizationId(rows: Array<{ organizationId: string }>): string | null {
+  return new Set(rows.map((r) => r.organizationId)).size === 1 ? rows[0].organizationId : null;
+}
+
 /**
  * The team membership had started by the measurement's calendar day. joined_at is the (UTC) moment of the add, the
  * measurement date a calendar day in the entering client's unknown timezone, so the membership counts from the UTC day
@@ -139,13 +147,36 @@ export interface MeasurementWriteOptions {
    * transaction (the athlete's teams changing in between, a backdated date resolving to another team).
    */
   expectedOrganizationId?: string | null;
+  /**
+   * The organization the caller is authorized to write in. A named team must belong to it. For a write that does not
+   * name a team, team context is taken only from that organization, and a row that gets no team (none, or several)
+   * belongs to it when the athlete does.
+   */
+  authorizedOrganizationId?: string;
   /** Store the row unverified even for a coach / org admin submitter (AI-pushed rows wait for a coach to verify them) */
   forceUnverified?: boolean;
   /** import_source stored on the row (the MCP tools use AI_IMPORT_SOURCE) */
   importSource?: string;
   /** Stored on a directly entered row (manual run entry: run id, split marker). Paired-input metrics keep their own. */
   calculationMetadata?: Measurement['calculationMetadata'];
+  /** The unit to store instead of the metric's configured one; blank is ignored, and an MQ score keeps its own unit */
+  units?: string | null;
+  /**
+   * The site_metrics row of the metric, fetched once by a bulk import (storage.getMetricWriteConfigs, issue #527).
+   * null: looked up, no such metric; undefined: look it up here.
+   */
+  metricConfig?: MetricWriteConfig | null;
+  /**
+   * A CSV or photo row, stored as the file gives it: the date as written (Postgres refuses a day that does not exist),
+   * and the value of a paired-input metric as the final result. Files hold older results, so the athlete's current
+   * only team is used even when they joined it after the date. The season of a named team is not copied, and no
+   * organization is guessed for a site admin who has none.
+   */
+  imported?: boolean;
 }
+
+/** Units of imported metrics that site_metrics gives none (RSI is seeded with '' in some databases) */
+const IMPORT_FALLBACK_UNITS: Readonly<Record<string, string>> = { FLY10_TIME: 's', T_TEST: 's', DASH_40YD: 's', RSI: 'ratio' };
 
 /** import_source of rows an AI agent pushed over MCP (AM-FEAT-036): unverified, no notification until a coach verifies */
 export const AI_IMPORT_SOURCE = 'mcp';
@@ -179,6 +210,11 @@ export interface MeasurementFilters {
    * Required for filterMode queries unless allowCrossOrganization (site admin).
    */
   personalOwnerId?: string;
+  /**
+   * Who is asking, when not a site admin: rows of organizations in readerOrgIds (coach / org admin there), and in
+   * any other organization only the viewer's own rows.
+   */
+  viewer?: { userId: string; readerOrgIds: string[] };
 }
 
 export interface PaginatedMeasurements {
@@ -259,8 +295,9 @@ export class MeasurementService {
    */
   /**
    * The organization a new measurement would belong to, using the same rules createMeasurement applies:
-   * an explicit team gives that team's organization; otherwise the single team the athlete was active on at
-   * the measurement date; several teams, or none, give null (createMeasurement then stores no organization).
+   * an explicit team gives that team's organization; otherwise the organization of the teams the athlete was active
+   * on at the measurement date, when it is one. No team, or teams of several organizations (`ambiguous`), give null
+   * (createMeasurement then uses organizationWithoutTeam).
    * Routes use this to authorize a write against the row's real organization before creating it (issue #514).
    */
   async resolveMeasurementOrganization(
@@ -289,8 +326,56 @@ export class MeasurementService {
         )
       );
 
-    if (activeTeams.length === 1) return { organizationId: activeTeams[0].organizationId, ambiguous: false };
-    return { organizationId: null, ambiguous: activeTeams.length > 1 };
+    const organizationId = soleOrganizationId(activeTeams);
+    return { organizationId, ambiguous: !organizationId && activeTeams.length > 0 };
+  }
+
+  /**
+   * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
+   * admin (authorized for all), the athlete's only one. "Only" counts every membership and every team not left before
+   * the measurement date, whenever recorded as starting (removing and re-adding restarts the start date); that one must
+   * also have started by the date. null when the athlete does not belong to the authorized one, when a site admin's
+   * athlete has none or several or a start after the date, and for the submitter's own row.
+   */
+  private async organizationWithoutTeam(
+    tx: DbTransaction, athleteId: string, submittedBy: string, submitterRole: string, measurementDate: Date,
+    options: MeasurementWriteOptions
+  ): Promise<string | null> {
+    const authorized = options.authorizedOrganizationId;
+    if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
+    if (authorized) {
+      const rows = await tx
+        .select({ id: userOrganizations.organizationId })
+        .from(userOrganizations)
+        .where(eq(userOrganizations.userId, athleteId))
+        .union(tx
+          .select({ id: teams.organizationId })
+          .from(userTeams)
+          .innerJoin(teams, eq(userTeams.teamId, teams.id))
+          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
+      return rows.some((r) => r.id === authorized) ? authorized : null;
+    }
+
+    const day = measurementDate.toISOString().slice(0, 10);
+    const ties = await tx
+      .select({
+        id: userOrganizations.organizationId,
+        started: sql<boolean>`${userOrganizations.createdAt} < (${day}::date + 2)`,
+      })
+      .from(userOrganizations)
+      .where(eq(userOrganizations.userId, athleteId))
+      .union(tx
+        .select({
+          id: teams.organizationId,
+          // Inactive without left_at: ended at an unknown time, so it proves nothing about the date
+          started: sql<boolean>`${joinedByMeasurementDay(measurementDate)}
+            AND (${userTeams.isActive} OR ${userTeams.leftAt} IS NOT NULL)`,
+        })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(eq(userTeams.userId, athleteId), or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)))));
+    if (new Set(ties.map((t) => t.id)).size !== 1) return null;
+    return ties.some((t) => t.started) ? ties[0].id : null;
   }
 
   async createMeasurement(
@@ -317,7 +402,7 @@ export class MeasurementService {
       const [user] = await tx
         .select()
         .from(users)
-        .where(eq(users.id, measurement.userId))
+        .where(and(eq(users.id, measurement.userId), isNull(users.deletedAt)))
         .for('share');
 
       if (!user) throw new Error('User not found');
@@ -327,7 +412,7 @@ export class MeasurementService {
 
       // Get units AND paired-input config from siteMetrics table
       // (supports derived metrics, custom metrics, and paired-input metrics)
-      const [metricConfig] = await tx
+      const metricConfig = options.metricConfig !== undefined ? options.metricConfig : (await tx
         .select({
           unit: siteMetrics.unit,
           auxiliaryInputConfig: siteMetrics.auxiliaryInputConfig,
@@ -337,7 +422,8 @@ export class MeasurementService {
           isDerived: siteMetrics.isDerived,
         })
         .from(siteMetrics)
-        .where(eq(siteMetrics.code, measurement.metric));
+        .where(eq(siteMetrics.code, measurement.metric)))[0];
+      const auxiliaryInputConfig = options.imported ? null : metricConfig?.auxiliaryInputConfig;
 
       // MQ totals (MQI_TOTAL, MQ_TRANSITION_TOTAL) are only ever calculated from
       // the base scores; a manual entry would shadow the calculated total.
@@ -350,14 +436,19 @@ export class MeasurementService {
       // Metric-aware value validation: positive by default, 0-allowed range
       // check for MQ metrics (0-3 scores). Paired-input metrics validate their
       // own inputs, so skip them here.
-      if (!metricConfig?.auxiliaryInputConfig) {
+      if (!auxiliaryInputConfig) {
         const valueError = validateMeasurementValue(measurement.value, metricConfig, measurement.metric);
         if (valueError) throw new MeasurementValueValidationError(valueError);
       }
 
       // Use metric's configured unit, or default to 'in' for unknown metrics
       // Use nullish coalescing to allow empty string units (e.g., RSI is a ratio)
-      let units = metricConfig?.unit ?? 'in';
+      let units = options.imported
+        ? metricConfig?.unit || (IMPORT_FALLBACK_UNITS[measurement.metric] ?? 'in')
+        : metricConfig?.unit ?? 'in';
+      if (options.units?.trim() && !(isMovementQualityMetric(measurement.metric) && metricConfig?.unit)) {
+        units = options.units;
+      }
 
       // PAIRED-INPUT METRICS: If the metric defines an auxiliaryInputConfig,
       // the incoming `value` is the primary input (e.g., weight lifted) and
@@ -370,8 +461,8 @@ export class MeasurementService {
       let pairedInputMetadata: NonNullable<Measurement['calculationMetadata']> | null = null;
       let isCalculatedFromPairedInput = false;
 
-      if (metricConfig?.auxiliaryInputConfig) {
-        const config = metricConfig.auxiliaryInputConfig as AuxiliaryInputConfig;
+      if (auxiliaryInputConfig) {
+        const config = auxiliaryInputConfig as AuxiliaryInputConfig;
         if (typeof config.computeFormula !== 'string' || !config.computeFormula) {
           throw new PairedInputValidationError('formula', 'Metric has invalid auxiliary input configuration');
         }
@@ -404,6 +495,9 @@ export class MeasurementService {
       let teamNameSnapshot: string | null = null;
       let organizationId: string | null = null;
 
+      // Team context comes only from the organization this write is for, when one is given
+      const teamOrganizationId = eventContext?.organizationId || options.authorizedOrganizationId;
+
       // Check if this is athlete self-entry (personal measurement)
       const isAthleteSelfEntry = submitterRole === 'athlete' && measurement.userId === submittedBy;
 
@@ -430,12 +524,11 @@ export class MeasurementService {
             .where(
               and(
                 eq(userTeams.userId, measurement.userId),
-                joinedByMeasurementDay(measurementDate),
+                options.imported ? undefined : joinedByMeasurementDay(measurementDate),
                 or(isNull(userTeams.leftAt), gte(userTeams.leftAt, measurementDate)),
                 eq(userTeams.isActive, true),
                 eq(teams.isArchived, false),
-                // Event writes take team context only from the event's organization
-                eventContext?.organizationId ? eq(teams.organizationId, eventContext.organizationId) : undefined
+                teamOrganizationId ? eq(teams.organizationId, teamOrganizationId) : undefined
               )
             )
             .for('update'); // Prevent race condition with row-level lock
@@ -448,9 +541,10 @@ export class MeasurementService {
             teamContextAuto = true;
             // Auto-assigned measurement to team: ${activeTeams[0].teamName} (${season || 'no season'})
           } else if (activeTeams.length > 1) {
-            // Multiple teams - cannot auto-assign
+            // Multiple teams - cannot auto-assign a team; the organization is set when they share one
             // Athlete is on ${activeTeams.length} teams - team context not auto-assigned
             teamContextAuto = false;
+            organizationId = soleOrganizationId(activeTeams);
           } else {
             // No active teams - measurement without team context
             teamContextAuto = false;
@@ -473,8 +567,20 @@ export class MeasurementService {
           teamNameSnapshot = team.teams.name;
           organizationId = team.teams.organizationId;
           // Use undefined for optional fields per TypeScript schema
-          season = season ?? team.teams.season ?? undefined;
+          if (!options.imported) season = season ?? team.teams.season ?? undefined;
+          if (options.authorizedOrganizationId && organizationId !== options.authorizedOrganizationId) {
+            throw new MeasurementAccessDeniedError(
+              'The team belongs to a different organization than the one this write is authorized for'
+            );
+          }
         }
+      }
+
+      if (!eventContext?.organizationId && !organizationId && !isAthleteSelfEntry &&
+          (options.authorizedOrganizationId || !options.imported)) {
+        organizationId = await this.organizationWithoutTeam(
+          tx, measurement.userId, submittedBy, submitterRole, measurementDate, options
+        );
       }
 
       // The caller authorized this write against one organization (issue #514): the organization the row
@@ -544,14 +650,15 @@ export class MeasurementService {
         .values({
           userId: measurement.userId,
           submittedBy,
-          date: measurementDate.toISOString(),
+          date: options.imported ? measurement.date : measurementDate.toISOString(),
           metric: measurement.metric,
           value: String(computedNumericValue),
           units,
           age,
           notes: measurement.notes || null,
           mediaUrl: measurement.mediaUrl ?? null,
-          flyInDistance: measurement.flyInDistance ? String(measurement.flyInDistance) : null,
+          flyInDistance: measurement.flyInDistance || (options.imported && measurement.flyInDistance === 0)
+            ? String(measurement.flyInDistance) : null,
           auxiliaryValue: auxiliaryNumericValue !== null ? String(auxiliaryNumericValue) : null,
           teamId: teamId || null,
           season: season || null,
@@ -609,7 +716,7 @@ export class MeasurementService {
           throw error;
         }
         // Generic database error - preserve original message for debugging
-        throw new Error(`Failed to create measurement: ${error.message}`);
+        throw Object.assign(new Error(`Failed to create measurement: ${error.message}`), { cause: error });
       }
       // Unknown error type - wrap with context
       throw new Error(`Failed to create measurement due to unexpected error: ${String(error)}`);
@@ -630,7 +737,7 @@ export class MeasurementService {
     const calculator = new DerivedMetricCalculator(db);
     try {
       await calculator.processNewMeasurement(newMeasurement, {
-        event: 'measurement_insert',
+        event: options.imported ? 'bulk_import' : 'measurement_insert',
         userId: submittedBy,
         sourceMeasurementId: newMeasurement.id,
       });
@@ -854,7 +961,9 @@ export class MeasurementService {
       }
 
       try {
-        await this.createMeasurement(measurements[i], user.id, user.role);
+        await this.createMeasurement(measurements[i], user.id, user.role, undefined, {
+          authorizedOrganizationId: isSiteAdmin ? undefined : user.primaryOrganizationId,
+        });
         created++;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error';
@@ -1741,6 +1850,16 @@ export class MeasurementService {
       conditions.push(eq(measurements.metric, filters.metric));
     }
 
+    // SECURITY: ANDed with every other filter, so no query parameter can widen it
+    if (filters?.viewer) {
+      conditions.push(
+        or(
+          eq(measurements.userId, filters.viewer.userId),
+          inArray(measurements.organizationId, filters.viewer.readerOrgIds)
+        )!
+      );
+    }
+
     // CROSS-ORG MEASUREMENT QUERIES (filterMode parameter)
     // Handle new filter modes: 'personal', 'all', 'org'
     // SECURITY: personal rows (organizationId IS NULL) belong to their athlete only;
@@ -1828,9 +1947,10 @@ export class MeasurementService {
       conditions.push(eq(measurements.isVerified, true));
     }
 
-    // Team filtering (teamIds array)
+    // Team filtering: the athlete's CURRENT roster, not the team stamped on the row, which is
+    // empty or different for results entered on two teams or before the athlete joined
     if (filters?.teamIds && filters.teamIds.length > 0) {
-      conditions.push(inArray(measurements.teamId, filters.teamIds));
+      conditions.push(onCurrentRoster(filters.teamIds));
     }
 
     // Gender filtering (applied to users table)

@@ -249,7 +249,7 @@ const MAX_USERNAME_ATTEMPTS = 5;
 
 function isUsernameCollision(err: unknown): boolean {
   const pgError = getPgError(err);
-  return pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint === "users_username_unique";
+  return pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint_name === "users_username_unique";
 }
 
 /**

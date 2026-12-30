@@ -13,6 +13,7 @@ import { db } from "../db";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { DURATION_UNIT_ERROR } from "@shared/duration-format";
+import { createErrorSanitizer } from "../lib/sanitize-error";
 import { validateFormula, detectCircularDependencies } from "../services/formula-service";
 
 const metricService = new MetricService();
@@ -47,18 +48,8 @@ async function validateSportAssociations(sportCodes: string[] | null | undefined
   }
 }
 
-function sanitizeError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) return fallback;
-
-  const isProduction = process.env.NODE_ENV === 'production';
-  const safeErrors = ['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'Cannot disable', 'not active', 'Invalid sport codes', DURATION_UNIT_ERROR,
-    'Invalid computeFormula', 'validationMin cannot be greater than validationMax', 'A derived metric cannot have a paired-input config'];
-
-  if (isProduction) {
-    return safeErrors.some(safe => error.message.includes(safe)) ? error.message : fallback;
-  }
-  return error.message;
-}
+const sanitizeError = createErrorSanitizer(['Unauthorized', 'not found', 'already exists', 'Cannot delete', 'Cannot disable', 'not active', 'Invalid sport codes', DURATION_UNIT_ERROR,
+  'Invalid computeFormula', 'validationMin cannot be greater than validationMax', 'A derived metric cannot have a paired-input config']);
 
 // Rate limiters
 const metricCreateLimiter = rateLimit({

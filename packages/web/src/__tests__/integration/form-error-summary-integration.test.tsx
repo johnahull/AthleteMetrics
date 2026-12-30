@@ -115,7 +115,7 @@ describe("FormErrorSummary Integration", () => {
     vi.clearAllMocks();
   });
 
-  it.skip("should display error summary when form submission fails validation", async () => {
+  it("should display error summary when form submission fails validation", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
 
@@ -131,9 +131,9 @@ describe("FormErrorSummary Integration", () => {
     });
 
     // Should show all three errors
-    expect(screen.getByText(/athlete name is required/i)).toBeInTheDocument();
-    expect(screen.getByText(/date is required/i)).toBeInTheDocument();
-    expect(screen.getByText(/value must be greater than 0/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/athlete name is required/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/date is required/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/value must be greater than 0/i).length).toBeGreaterThan(0);
 
     // Should show correct count
     expect(screen.getByText(/3 errors/i)).toBeInTheDocument();
@@ -169,6 +169,7 @@ describe("FormErrorSummary Integration", () => {
     expect(screen.queryByText(/athlete name is required/i)).not.toBeInTheDocument();
   });
 
+  // Skipped: onSubmit never fires after typing into the date and number inputs under happy-dom.
   it.skip("should remove error summary when all errors are fixed", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
@@ -204,7 +205,7 @@ describe("FormErrorSummary Integration", () => {
         athleteName: "John Doe",
         date: "2025-01-15",
         value: 10.5,
-      });
+      }, expect.anything());
     });
   });
 
@@ -233,6 +234,7 @@ describe("FormErrorSummary Integration", () => {
     expect(athleteErrorButton).toBeInTheDocument();
   });
 
+  // Skipped: onSubmit never fires after typing into the date and number inputs under happy-dom.
   it.skip("should handle rapid form changes without errors", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
@@ -267,7 +269,7 @@ describe("FormErrorSummary Integration", () => {
         athleteName: "Bob Smith",
         date: "2025-01-15",
         value: 10.25,
-      });
+      }, expect.anything());
     });
 
     // No error summary

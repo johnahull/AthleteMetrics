@@ -5,6 +5,8 @@
  */
 export const FORBIDDEN_DB_URL_PATTERNS = [
   'railway.app',      // Railway production/staging
+  'rlwy.net',         // Railway public database proxy
+  'railway.internal', // Railway private network
   'neon.tech',        // Neon production/staging
   'supabase.co',      // Supabase production/staging
   'amazonaws.com',    // AWS RDS

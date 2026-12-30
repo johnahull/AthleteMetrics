@@ -1,10 +1,11 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import "@testing-library/jest-dom";
 import { AddFormReviewDialog } from "../AddFormReviewDialog";
 import type { FormReviewRow } from "@/lib/athlete-form-reviews-api";
+import { renderWithClient } from "@/test-utils/render";
 
 const toast = vi.fn();
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
@@ -40,11 +41,7 @@ const existing: FormReviewRow = {
 };
 
 const renderDialog = (props: Partial<React.ComponentProps<typeof AddFormReviewDialog>> = {}) =>
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AddFormReviewDialog open onOpenChange={vi.fn()} athlete={{ id: "a1", name: "Sam Sprinter" }} organizationOptions={[{ id: ORG, name: "Org One" }]} {...props} />
-    </QueryClientProvider>,
-  );
+  renderWithClient(<AddFormReviewDialog open onOpenChange={vi.fn()} athlete={{ id: "a1", name: "Sam Sprinter" }} organizationOptions={[{ id: ORG, name: "Org One" }]} {...props} />);
 
 const fillValid = () => {
   fireEvent.change(screen.getByLabelText("YouTube link"), { target: { value: URL_OK } });
@@ -283,13 +280,10 @@ describe("AddFormReviewDialog kinogram image (AM-FEAT-035)", () => {
   });
 
   it("previews the chosen image; closing the dialog revokes the preview URL and forgets the file", () => {
-    const client = new QueryClient();
     const ui = (open: boolean) => (
-      <QueryClientProvider client={client}>
-        <AddFormReviewDialog open={open} onOpenChange={vi.fn()} athlete={{ id: "a1", name: "Sam Sprinter" }} organizationOptions={[{ id: ORG, name: "Org One" }]} />
-      </QueryClientProvider>
+      <AddFormReviewDialog open={open} onOpenChange={vi.fn()} athlete={{ id: "a1", name: "Sam Sprinter" }} organizationOptions={[{ id: ORG, name: "Org One" }]} />
     );
-    const view = render(ui(true));
+    const view = renderWithClient(ui(true));
     chooseImage(jpeg());
     expect(screen.getByTestId("kinogram-preview")).toHaveAttribute("src", "blob:preview-1");
     view.rerender(ui(false));
@@ -331,11 +325,7 @@ describe("AddFormReviewDialog kinogram image (AM-FEAT-035)", () => {
     const onOpenChange = vi.fn();
     const client = new QueryClient();
     const invalidate = vi.spyOn(client, "invalidateQueries");
-    render(
-      <QueryClientProvider client={client}>
-        <AddFormReviewDialog open onOpenChange={onOpenChange} athlete={{ id: "a1", name: "Sam Sprinter" }} review={{ ...existing, hasImage: true }} />
-      </QueryClientProvider>,
-    );
+    renderWithClient(<AddFormReviewDialog open onOpenChange={onOpenChange} athlete={{ id: "a1", name: "Sam Sprinter" }} review={{ ...existing, hasImage: true }} />, client);
     chooseImage(jpeg());
     fireEvent.click(screen.getByTestId("save-form-review"));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Server error", variant: "destructive" })));

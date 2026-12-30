@@ -5,6 +5,7 @@
  * TDD Phase 4.3: GREEN - Implementation to make tests pass
  */
 
+import { canManageEvent } from '../permissions/event-helpers';
 import {
   type Event,
   type ResultsVisibility,
@@ -45,18 +46,13 @@ export class EventResultsService {
    */
   private async isCoachOrAdmin(eventId: string, userId: string): Promise<boolean> {
     const event = await this.storage.getEvent(eventId);
-    if (!event || !event.organizationId) {
-      return false;
-    }
-
-    const userOrgs = await this.storage.getUserOrganizations(userId);
-    const orgMembership = userOrgs.find(uo => uo.organization.id === event.organizationId);
-
-    if (!orgMembership) {
-      return false;
-    }
-
-    return ['org_admin', 'coach'].includes(orgMembership.role);
+    // Membership role only: unlike getUserRoles, a site admin's flag does not count here
+    return canManageEvent({ id: userId }, event, 'coach', {
+      getUserRoles: async (id, organizationId) =>
+        (await this.storage.getUserOrganizations(id))
+          .filter(uo => uo.organization.id === organizationId)
+          .map(uo => uo.role),
+    });
   }
 
   /**

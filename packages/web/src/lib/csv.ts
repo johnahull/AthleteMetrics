@@ -1,3 +1,4 @@
+import { csvCell, neutralizeCsvFormula } from "@shared/csv-sanitize";
 import Papa from 'papaparse';
 
 // Constants for batch processing
@@ -62,20 +63,7 @@ export function downloadCSV(csvContent: string, filename: string) {
 export function sanitizeCSVCell(value: any): string {
   if (value === null || value === undefined) return '';
 
-  const strValue = String(value);
-
-  // Prevent CSV formula injection by prefixing dangerous characters with a single quote
-  // Dangerous characters: =, +, -, @, tab, carriage return
-  // Exception: Allow negative numbers (e.g., -10, -3.14)
-  if (/^[=+\-@\t\r]/.test(strValue)) {
-    // Allow negative numbers: starts with - and is followed by digits
-    if (/^-\d+\.?\d*$/.test(strValue)) {
-      return strValue;
-    }
-    return `'${strValue}`;
-  }
-
-  return strValue;
+  return neutralizeCsvFormula(String(value));
 }
 
 /**
@@ -118,14 +106,7 @@ export function arrayToCSV(data: any[], headers?: string[]): string {
 
   const rows = data.map(row =>
     csvHeaders.map(header => {
-      const rawValue = row[header] || '';
-      const sanitizedValue = sanitizeCSVCell(rawValue);
-
-      // Escape commas and quotes
-      if (typeof sanitizedValue === 'string' && (sanitizedValue.includes(',') || sanitizedValue.includes('"'))) {
-        return `"${sanitizedValue.replace(/"/g, '""')}"`;
-      }
-      return sanitizedValue;
+      return csvCell(String(row[header] || ''));
     }).join(',')
   );
 
