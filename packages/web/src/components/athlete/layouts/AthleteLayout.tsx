@@ -16,7 +16,6 @@ import { useAthleteContext } from '@/hooks/useAthleteContext';
 import { useAthleteProfile } from '@/hooks/useAthleteProfile';
 import { AthleteSidebar } from '../navigation/AthleteSidebar';
 import AthleteMeasurementForm from '@/components/athlete-measurement-form';
-import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { X } from 'lucide-react';
 
@@ -34,7 +33,6 @@ export function AthleteLayout({
   isOwnProfile: propIsOwnProfile,
 }: AthleteLayoutProps) {
   const context = useAthleteContext();
-  const queryClient = useQueryClient();
 
   // Use props if provided, otherwise use context
   const athleteId = propAthleteId || context.athleteId;
@@ -51,9 +49,6 @@ export function AthleteLayout({
   // Handle successful measurement addition
   const handleMeasurementSuccess = () => {
     setShowAddMeasurement(false);
-    // Invalidate queries to refresh data
-    queryClient.invalidateQueries({ queryKey: ['/api/measurements', { athleteId }] });
-    queryClient.invalidateQueries({ queryKey: ['athlete', athleteId, 'profile'] });
   };
 
   // If no athlete ID, show error state

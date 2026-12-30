@@ -49,8 +49,8 @@ export async function requireWellnessEnabled(
     // Extract organization ID from various possible sources
     let organizationId: string | undefined;
 
-    // Try to get from route params first
-    organizationId = req.params.organizationId;
+    // Try to get from route params first (the schedule routes name it orgId)
+    organizationId = req.params.organizationId ?? req.params.orgId;
 
     // If not in params, try to get from user's organization membership
     if (!organizationId && req.user) {

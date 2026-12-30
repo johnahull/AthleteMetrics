@@ -18,8 +18,16 @@ import request from "supertest";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { storage } from "../../storage";
+import { db } from "../../db";
+import { MeasurementService } from "../../services/measurement-service";
+import { users, type InsertMeasurement } from "@shared/schema";
+import { eq } from "drizzle-orm";
 import { registerDashboardTrendsRoutes } from "../dashboard-trends";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
+
+// Only the row: with a transaction the service leaves derived metrics, achievements and notifications to the caller
+const createMeasurement = (row: InsertMeasurement, submittedBy: string) =>
+  db.transaction((tx) => new MeasurementService().createMeasurement(row, submittedBy, 'coach', undefined, { tx }));
 
 // These tests fake the session without a users row: skip the per-request user re-check (auth/live-session.ts)
 vi.mock('../../auth/live-session', () => ({ verifyLiveSession: async () => true }));
@@ -185,7 +193,7 @@ describe("GET /api/dashboard/trends", () => {
 
     // Create 10 measurements in prior period for 2 athletes
     for (let i = 0; i < 5; i++) {
-      await storage.createMeasurement({
+      await createMeasurement({
         userId: testAthlete1Id,
         date: new Date(priorPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "FLY10_TIME",
@@ -194,7 +202,7 @@ describe("GET /api/dashboard/trends", () => {
         organizationId: testOrgId1,
       }, testCoachId);
 
-      await storage.createMeasurement({
+      await createMeasurement({
         userId: testAthlete2Id,
         date: new Date(priorPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "VERTICAL_JUMP",
@@ -208,7 +216,7 @@ describe("GET /api/dashboard/trends", () => {
     const currentPeriodStart = now - (15 * 86400000); // 15 days ago
 
     for (let i = 0; i < 5; i++) {
-      await storage.createMeasurement({
+      await createMeasurement({
         userId: testAthlete1Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "FLY10_TIME",
@@ -217,7 +225,7 @@ describe("GET /api/dashboard/trends", () => {
         organizationId: testOrgId1,
       }, testCoachId);
 
-      await storage.createMeasurement({
+      await createMeasurement({
         userId: testAthlete2Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "VERTICAL_JUMP",
@@ -226,7 +234,7 @@ describe("GET /api/dashboard/trends", () => {
         organizationId: testOrgId1,
       }, testCoachId);
 
-      await storage.createMeasurement({
+      await createMeasurement({
         userId: testAthlete3Id,
         date: new Date(currentPeriodStart + i * 86400000).toISOString().split('T')[0],
         metric: "DASH_40YD",
@@ -483,6 +491,33 @@ describe("GET /api/dashboard/trends", () => {
   });
 
   describe("Edge Cases", () => {
+    it("counts the same athletes as the stat cards: not those whose team membership ended", async () => {
+      mockSessionUser = { id: testCoachId, role: "coach", isSiteAdmin: false };
+      const url = `/api/dashboard/trends?organizationId=${testOrgId1}`;
+      const before = (await request(app).get(url)).body.athletes.current;
+
+      const former = await storage.createAthlete({
+        firstName: "Former",
+        lastName: "Member",
+        emails: [`former_trends_${Date.now()}@example.com`],
+        birthDate: "2005-01-01",
+        gender: "Male",
+      });
+      try {
+        await storage.addUserToOrganization(former.id, testOrgId1, "athlete");
+        await storage.addUserToTeam(former.id, testTeamId1);
+        await storage.removeUserFromTeam(former.id, testTeamId1);
+        // The current period ends at today 00:00 UTC, so date the account inside it
+        await db.update(users).set({ createdAt: new Date(Date.now() - 2 * 86400000) }).where(eq(users.id, former.id));
+
+        const response = await request(app).get(url);
+        expect(response.status).toBe(200);
+        expect(response.body.athletes.current).toBe(before);
+      } finally {
+        await purgeTestRows({ userIds: [former.id] });
+      }
+    });
+
     it("should handle zero division gracefully (previous = 0)", async () => {
       // Create a new organization with no previous data
       const emptyOrg = await storage.createOrganization({
