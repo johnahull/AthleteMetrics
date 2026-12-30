@@ -15,7 +15,7 @@ export default defineConfig({
     environment: 'node', // server tests; a file needing a DOM can set // @vitest-environment happy-dom
     setupFiles: ['./tests/setup/integration-setup.ts'],
     // Fails the run when an integration test leaves organizations, users, teams or measurements behind (issue #539).
-    // Covers this lane only: packages/api/__tests__ and packages/api/routes/__tests__ run in the unit lane.
+    // Covers this lane only: packages/api/__tests__ (except the files listed below) and packages/api/routes/__tests__ run in the unit lane.
     // SKIP_LEAK_CHECK=1 opts out; see tests/setup/leak-check-global.ts.
     globalSetup: ['./tests/setup/leak-check-global.ts'],
     hookTimeout: 30000,
@@ -42,6 +42,9 @@ export default defineConfig({
       // Other tests that require real database
       // global-athlete-*: whole-table deletes, so they must not run in parallel (issue #538)
       'packages/api/__tests__/global-athlete-*.test.ts',
+      // Need a database; excluded from the unit config
+      'packages/api/__tests__/organization-type-api.test.ts',
+      'packages/api/__tests__/site-benchmark-sets.test.ts',
       'tests/import/import-flow-integration.test.ts',
       'tests/import/import-security.test.ts',
       'tests/email/**/*.{test,spec}.{ts,tsx}',
