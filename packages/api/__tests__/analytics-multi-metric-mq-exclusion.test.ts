@@ -57,4 +57,22 @@ describe('AnalyticsService multi-metric percentile ranks', () => {
     expect(a.percentileRanks).toEqual({ VERTICAL_JUMP: 0, NO_TYPE: 0 });
     expect(a.metrics.BODY_WEIGHT).toBe(200);
   });
+
+  it('ranks the lowest value highest for a lower-is-better metric', () => {
+    const service = new AnalyticsService() as any;
+    const data = [
+      point('fast', 'FLY10_TIME', 1.5),
+      point('slow', 'FLY10_TIME', 1.7),
+      point('fast', 'VERTICAL_JUMP', 30),
+      point('slow', 'VERTICAL_JUMP', 20),
+    ];
+
+    const result = service.generateMultiMetricData(data, ['FLY10_TIME', 'VERTICAL_JUMP'], {
+      FLY10_TIME: 'lower_is_better',
+      VERTICAL_JUMP: 'higher_is_better',
+    });
+
+    const fast = result.find((r: any) => r.athleteId === 'fast');
+    expect(fast.percentileRanks).toEqual({ FLY10_TIME: 100, VERTICAL_JUMP: 100 });
+  });
 });

@@ -19,6 +19,7 @@ import { canManageEvent } from "@/lib/event-permissions";
 import { AddRunButton } from "@/components/run-entry/AddRunButton";
 import { LlmExportButton } from "@/components/athletes/LlmExportButton";
 import { useAuth } from "@/lib/auth";
+import { athleteMeasurementOrgs, fetchAthleteMeasurements } from "@/lib/measurement-scope";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -47,6 +48,7 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { isUnderAgeOrUnknownDob } from "@shared/coppa-utils";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { toCalendarDate } from "@/utils/date-utils";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Edit measurement form schema
 const editMeasurementSchema = z.object({
@@ -103,13 +105,10 @@ export default function AthleteProfile() {
     enabled: !!athleteId,
   });
 
+  const measurementOrgs = athleteMeasurementOrgs(athleteId, user, userOrganizations);
   const { data: measurements = [], isLoading: measurementsLoading } = useQuery<Measurement[]>({
-    queryKey: ["/api/measurements", { athleteId }],
-    queryFn: async () => {
-      const response = await fetch(`/api/measurements?athleteId=${athleteId}`);
-      if (!response.ok) throw new Error('Failed to fetch measurements');
-      return response.json();
-    },
+    queryKey: ["/api/measurements", { athleteId }, ...measurementOrgs],
+    queryFn: () => fetchAthleteMeasurements<Measurement>({ athleteId: athleteId! }, measurementOrgs),
   });
 
   const { data: teams = [] } = useQuery({
@@ -149,8 +148,7 @@ export default function AthleteProfile() {
   const updateMeasurementMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: any }) => mutations.updateMeasurement(id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements", { athleteId }] });
-      queryClient.invalidateQueries({ queryKey: ["/api/athletes", athleteId] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement updated successfully" });
       setShowEditDialog(false);
       setEditingMeasurement(null);
@@ -167,8 +165,7 @@ export default function AthleteProfile() {
   const deleteMeasurementMutation = useMutation({
     mutationFn: mutations.deleteMeasurement,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements", { athleteId }] });
-      queryClient.invalidateQueries({ queryKey: ["/api/athletes", athleteId] });
+      invalidateMeasurementQueries(queryClient);
       toast({ title: "Success", description: "Measurement deleted successfully" });
       setDeleteConfirmId(null);
     },

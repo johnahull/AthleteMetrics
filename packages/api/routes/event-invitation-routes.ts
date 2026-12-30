@@ -16,8 +16,10 @@ import type { Express, Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 import { EventInvitationService, type CreateInvitationOptions, type InvitationFilters, type IInvitationStorage } from "../services/event-invitation-service";
 import { requireAuth } from "../middleware";
-import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { type SessionUser } from "../utils/auth-helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import { storage } from "../storage";
+import { EventService, type IEventStorage } from "../services/event-service";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
 // Token security constants
@@ -52,24 +54,9 @@ const tokenValidationLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-/**
- * Check if user has permission to manage event invitations
- */
-async function canManageEventInvitations(user: SessionUser, organizationId: string | null): Promise<boolean> {
-  if (isSiteAdmin(user)) {
-    return true;
-  }
-
-  if (!organizationId) {
-    return false;
-  }
-
-  const roles = await storage.getUserRoles(user.id, organizationId);
-  return roles.includes('org_admin') || roles.includes('coach');
-}
-
 export function registerEventInvitationRoutes(app: Express) {
   const invitationService = new EventInvitationService(storage as IInvitationStorage);
+  const eventService = new EventService(storage as IEventStorage);
 
   // ============================================================
   // PUBLIC TOKEN-BASED ROUTES (no auth required)
@@ -229,7 +216,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventInvitations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to send invitations"
@@ -285,7 +272,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventInvitations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to view invitations"
@@ -339,7 +326,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventInvitations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to cancel invitations"
@@ -383,7 +370,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       // Permission check
-      const canManage = await canManageEventInvitations(user, event.organizationId);
+      const canManage = await canManageEvent(user, event, 'coach', storage);
       if (!canManage) {
         return res.status(403).json({
           message: "Access denied - you must be an org admin or coach to resend invitations"
@@ -422,7 +409,7 @@ export function registerEventInvitationRoutes(app: Express) {
       }
 
       const invitations = await storage.getUserPendingInvitations(user.id);
-      res.json(invitations);
+      res.json(await eventService.hideCodesFromOutsiders(invitations, user.id));
     } catch (error) {
       console.error("Get my event invitations error:", error);
       const message = error instanceof Error ? error.message : "Failed to get invitations";

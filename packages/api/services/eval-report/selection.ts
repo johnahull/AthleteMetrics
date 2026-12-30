@@ -2,7 +2,7 @@ import { METRIC_LABELS, OTHER_METRIC_LABELS } from "./copy";
 import type { EvalPreset } from "./model";
 import { FLY10_RUN_IN_YD } from "@shared/fly-run-in";
 import { EVAL_METRIC_CODES, metricCode, type EvalMetricKey } from "./metric-key-map";
-import { ageAtDate, parseYmd } from "./tier-match";
+import { ageAtDate, parseYmd } from "@shared/age";
 
 export type MetricGroup = "speed" | "power" | "change_of_direction" | "movement";
 

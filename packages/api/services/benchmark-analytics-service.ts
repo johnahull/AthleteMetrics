@@ -16,6 +16,7 @@ import {
 } from '@shared/schema';
 import { eq, and, inArray, gte, lte, sql } from 'drizzle-orm';
 import { latestBestFirst } from './best-of-day-order';
+import { benchmarkAgeOn, benchmarkApplies, meetsTarget } from '@shared/benchmark-utils';
 
 // Query result size limits to prevent OOM errors with large datasets
 const MAX_MEASUREMENT_ROWS = 50000;   // ~50MB typical payload (1KB/row) - prevents memory exhaustion
@@ -151,6 +152,7 @@ export class BenchmarkAnalyticsService extends BaseService {
           birthDate: users.birthDate,
           gender: users.gender,
           positions: users.positions,
+          sports: users.sports,
         })
         .from(users)
         .innerJoin(userTeams, eq(users.id, userTeams.userId))
@@ -191,6 +193,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   inArray(measurements.metric, metricCodes)
                 )
               )
@@ -217,7 +220,7 @@ export class BenchmarkAnalyticsService extends BaseService {
       for (const benchmark of allBenchmarks) {
         // Filter athletes applicable to this benchmark
         const applicableAthletes = filteredAthletes.filter((athlete) =>
-          this.isAthleteApplicableToBenchmark(athlete, benchmark)
+          benchmarkApplies(benchmark, { ...athlete, age: benchmarkAgeOn(athlete.birthDate) }, { requireAge: true })
         );
 
         let athletesMet = 0;
@@ -260,7 +263,7 @@ export class BenchmarkAnalyticsService extends BaseService {
                   : benchmark.benchmarkValue;
 
               if (benchmarkValue !== null) {
-                isMet = this.evaluateBenchmark(
+                isMet = meetsTarget(
                   athleteValue,
                   benchmarkValue,
                   benchmark.comparisonOperator as 'lte' | 'gte' | 'eq'
@@ -514,6 +517,7 @@ export class BenchmarkAnalyticsService extends BaseService {
           birthDate: users.birthDate,
           gender: users.gender,
           positions: users.positions,
+          sports: users.sports,
         })
         .from(users)
         .innerJoin(userTeams, eq(users.id, userTeams.userId))
@@ -534,7 +538,7 @@ export class BenchmarkAnalyticsService extends BaseService {
 
       // Filter athletes applicable to this benchmark
       const applicableAthletes = athletes.filter((athlete) =>
-        this.isAthleteApplicableToBenchmark(athlete, benchmark)
+        benchmarkApplies(benchmark, { ...athlete, age: benchmarkAgeOn(athlete.birthDate) }, { requireAge: true })
       );
 
       // Get all measurements for this metric in date range
@@ -547,6 +551,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   eq(measurements.metric, benchmark.metricCode),
                   gte(measurements.date, startDate.toISOString()),
                   lte(measurements.date, endDate.toISOString())
@@ -656,6 +661,7 @@ export class BenchmarkAnalyticsService extends BaseService {
           birthDate: users.birthDate,
           gender: users.gender,
           positions: users.positions,
+          sports: users.sports,
         })
         .from(users)
         .innerJoin(userTeams, eq(users.id, userTeams.userId))
@@ -687,7 +693,7 @@ export class BenchmarkAnalyticsService extends BaseService {
 
       // Filter athletes applicable to this benchmark
       const applicableAthletes = filteredAthletes.filter((athlete) =>
-        this.isAthleteApplicableToBenchmark(athlete, benchmark)
+        benchmarkApplies(benchmark, { ...athlete, age: benchmarkAgeOn(athlete.birthDate) }, { requireAge: true })
       );
 
       // Get latest measurements for these athletes for this metric
@@ -700,6 +706,7 @@ export class BenchmarkAnalyticsService extends BaseService {
               .where(
                 and(
                   inArray(measurements.userId, athleteIds),
+                  eq(measurements.isVerified, true),
                   eq(measurements.metric, benchmark.metricCode)
                 )
               )
@@ -755,7 +762,7 @@ export class BenchmarkAnalyticsService extends BaseService {
                 : benchmark.benchmarkValue;
 
             if (benchmarkValue !== null) {
-              isMet = this.evaluateBenchmark(
+              isMet = meetsTarget(
                 athleteValue,
                 benchmarkValue,
                 benchmark.comparisonOperator as 'lte' | 'gte' | 'eq'
@@ -782,92 +789,6 @@ export class BenchmarkAnalyticsService extends BaseService {
   // ========================================================================
 
   /**
-   * Check if an athlete is applicable to a benchmark based on demographic filters
-   */
-  private isAthleteApplicableToBenchmark(
-    athlete: {
-      birthDate: string | null;
-      gender: string | null;
-      positions: string[] | null;
-    },
-    benchmark: {
-      gender: string | null;
-      ageMin: number | null;
-      ageMax: number | null;
-      position: string | null;
-    }
-  ): boolean {
-    // Gender filter
-    if (benchmark.gender !== null && athlete.gender !== benchmark.gender) {
-      return false;
-    }
-
-    // Age filter
-    if (benchmark.ageMin !== null || benchmark.ageMax !== null) {
-      if (!athlete.birthDate) {
-        return false; // Cannot determine age
-      }
-
-      const age = this.calculateAge(athlete.birthDate);
-
-      if (benchmark.ageMin !== null && age < benchmark.ageMin) {
-        return false;
-      }
-
-      if (benchmark.ageMax !== null && age > benchmark.ageMax) {
-        return false;
-      }
-    }
-
-    // Position filter
-    if (benchmark.position !== null) {
-      if (!athlete.positions || athlete.positions.length === 0) {
-        return false;
-      }
-
-      if (!athlete.positions.includes(benchmark.position)) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  /**
-   * Calculate age from birthDate
-   */
-  private calculateAge(birthDate: string): number {
-    const today = new Date();
-    const birth = new Date(birthDate);
-    let age = today.getFullYear() - birth.getFullYear();
-    const monthDiff = today.getMonth() - birth.getMonth();
-    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
-      age--;
-    }
-    return age;
-  }
-
-  /**
-   * Evaluate if an athlete's value meets a benchmark
-   */
-  private evaluateBenchmark(
-    athleteValue: number,
-    benchmarkValue: number,
-    operator: 'lte' | 'gte' | 'eq'
-  ): boolean {
-    switch (operator) {
-      case 'lte':
-        return athleteValue <= benchmarkValue;
-      case 'gte':
-        return athleteValue >= benchmarkValue;
-      case 'eq':
-        return athleteValue === benchmarkValue;
-      default:
-        throw new Error(`Invalid comparison operator: ${operator}`);
-    }
-  }
-
-  /**
    * Calculate progress percentage towards a benchmark
    */
   private getBenchmarkProgress(
@@ -876,7 +797,7 @@ export class BenchmarkAnalyticsService extends BaseService {
     operator: 'lte' | 'gte' | 'eq'
   ): number {
     if (operator === 'eq') {
-      return athleteValue === benchmarkValue ? 100 : 0;
+      return meetsTarget(athleteValue, benchmarkValue, operator) ? 100 : 0;
     }
 
     if (benchmarkValue === 0) {
@@ -1068,7 +989,7 @@ export class BenchmarkAnalyticsService extends BaseService {
             isMet = bestValue >= minValue && bestValue <= maxValue;
           } else if (benchmarkValue !== null && operator !== 'range') {
             // Single-value benchmark
-            isMet = this.evaluateBenchmark(
+            isMet = meetsTarget(
               bestValue,
               benchmarkValue,
               operator as 'lte' | 'gte' | 'eq'

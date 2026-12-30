@@ -57,7 +57,7 @@ vi.mock('../../services/push-notification-service', () => ({
 
 // Organization filtering is covered by tests/integration/wellness-org-scoping.test.ts
 vi.mock('../../lib/wellness-org-scope', () => ({
-  filterTargetsToOrganization: async (_organizationId: string, athleteIds: string[] = [], teamIds: string[] = []) => ({ athleteIds, teamIds }),
+  getRequestTargetAthleteIds: async (request: { targetAthleteIds?: string[] }) => request.targetAthleteIds ?? [],
 }));
 
 import { sendWellnessRequestNotifications } from '../wellness-notification-service';
@@ -208,6 +208,57 @@ describe('sendWellnessRequestNotifications', () => {
     );
 
     expect(results.pushNotifications!.noSubscription).toBe(1);
+  });
+
+  it('should count every push outcome and send the request notification', async () => {
+    const outcomes: Record<string, () => unknown> = {
+      ok: () => ({ successful: 1, failed: 1 }),
+      none: () => ({ successful: 0, failed: 0, noSubscription: true }),
+      muted: () => ({ successful: 0, failed: 0, skipped: true, reason: 'quiet_hours' }),
+      dead: () => ({ successful: 0, failed: 2 }),
+      boom: () => { throw new Error('Push error'); },
+    };
+    const ids = Object.keys(outcomes);
+    mockGetUsersByIds.mockResolvedValue(ids.map(id => ({ id, fullName: `Name ${id}`, emails: [] })));
+    mockSendToUser.mockImplementation(async (id: string) => outcomes[id]());
+
+    const results = await sendWellnessRequestNotifications(
+      request,
+      { templateId: 'tmpl-1', distributionMethod: 'athlete_account', targetAthleteIds: [...ids, 'deleted'] },
+      userId,
+      orgId
+    );
+
+    expect(results.pushNotifications).toEqual({
+      sent: 1,
+      failed: 2,
+      noSubscription: 1,
+      skipped: 1,
+      errors: [
+        { athleteName: 'Name muted', reason: 'quiet_hours' },
+        { athleteName: 'Name dead', reason: 'delivery_failed' },
+        { athleteName: 'Name boom', reason: 'Push error' },
+      ],
+    });
+    expect(mockSendToUser.mock.calls[0][1]).toMatchObject({
+      title: 'New Wellness Check',
+      body: 'Coach Smith sent you a wellness questionnaire',
+      tag: 'wellness-req-1',
+      data: { requestId: 'req-1', templateName: 'Daily Check', coachName: 'Coach Smith' },
+    });
+  });
+
+  it('should report no pushes when they cannot be prepared', async () => {
+    mockGetUsersByIds.mockRejectedValue(new Error('DB down'));
+
+    const results = await sendWellnessRequestNotifications(
+      request,
+      { templateId: 'tmpl-1', distributionMethod: 'athlete_account', targetAthleteIds: ['a-1'] },
+      userId,
+      orgId
+    );
+
+    expect(results.pushNotifications).toEqual({ sent: 0, failed: 0, noSubscription: 0, skipped: 0, errors: [] });
   });
 
   it('should skip email sending when publicToken is null', async () => {

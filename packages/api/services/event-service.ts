@@ -157,6 +157,12 @@ export class EventService {
       return null;
     }
 
+    // Drafts do not exist for outsiders, except those invited or registered, who get no code
+    // (an org_private one is refused below, like any org_private event)
+    if (event.status === 'draft' && event.visibility !== 'org_private' && !(await this.isInsider(event, requestingUserId))) {
+      return (await this.isInvitedOrRegistered(event.id, requestingUserId)) ? { ...event, eventCode: null } : null;
+    }
+
     // Public events are accessible to anyone
     if (event.visibility === 'public') {
       return event;
@@ -171,9 +177,33 @@ export class EventService {
       if (!hasAccess) {
         throw new Error('Access denied: You are not a member of this organization');
       }
+      return event;
     }
 
-    return event;
+    // invite_only: the code lets its holder register, so it is not handed to outsiders
+    return (await this.isInsider(event, requestingUserId)) ? event : { ...event, eventCode: null };
+  }
+
+  /**
+   * Whether the user belongs to the event's organization in any role, is a site admin, or created an event
+   * that has no organization
+   */
+  async isInsider(event: Event, userId: string): Promise<boolean> {
+    if (!event.organizationId && event.createdBy === userId) return true;
+    return this.checkUserOrgAccess(userId, event.organizationId);
+  }
+
+  private async isInvitedOrRegistered(eventId: string, userId: string): Promise<boolean> {
+    const invitations = await this.storage.getUserPendingInvitations(userId); // pending and unexpired only
+    if (invitations.some((i) => i.eventId === eventId)) return true;
+    const registrations = await this.storage.getUserEventRegistrations(userId);
+    return registrations.some((r) => r.eventId === eventId && r.status !== 'cancelled');
+  }
+
+  /** For lists of the user's own invitations or registrations, which carry the whole event */
+  async hideCodesFromOutsiders<T extends { event: Event }>(rows: T[], userId: string): Promise<T[]> {
+    return Promise.all(rows.map(async (row) =>
+      (await this.isInsider(row.event, userId)) ? row : { ...row, event: { ...row.event, eventCode: null } }));
   }
 
   /**
@@ -346,12 +376,14 @@ export class EventService {
   /**
    * Check if user has access to an organization
    */
-  private async checkUserOrgAccess(userId: string, organizationId: string): Promise<boolean> {
+  private async checkUserOrgAccess(userId: string, organizationId: string | null): Promise<boolean> {
     // Check if user is site admin
     const user = await this.storage.getUser(userId);
     if (user?.isSiteAdmin) {
       return true;
     }
+
+    if (!organizationId) return false;
 
     // Check user's organization membership via getUserRoles
     const roles = await this.storage.getUserRoles(userId, organizationId);
