@@ -168,7 +168,6 @@ The project has **excellent memory leak prevention** configured in `vitest.confi
    ```
 
 2. **Add memory monitoring to CI/CD**
-   - Run `scripts/check-memory-leaks.js` in CI pipeline
    - Alert on heap growth > 100MB per test file
    - Track memory usage trends over time
 
@@ -204,9 +203,6 @@ useEffect(() => {
 ### How to run memory leak detection
 
 ```bash
-# Run automated detection script
-node scripts/check-memory-leaks.js
-
 # Run tests with memory profiling
 NODE_OPTIONS="--expose-gc --max-old-space-size=4096 --trace-warnings" npm test
 

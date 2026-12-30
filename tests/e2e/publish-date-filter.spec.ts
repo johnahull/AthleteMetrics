@@ -1,176 +1,49 @@
 import { test, expect } from '@playwright/test';
-import { loginAsDefaultUser } from './helpers/auth';
+import { createWorld, type World } from './helpers/world';
+import { connect } from './helpers/organization';
 
-/**
- * E2E test for publish page date filter functionality
- * Tests the specific bug where dates before the 2nd of the month caused crashes
- */
-test.describe('Publish Page - Date Filter E2E', () => {
-  test.beforeEach(async ({ page, baseURL }) => {
-    const targetURL = process.env.TESTING_URL || baseURL || 'http://localhost:5000';
+/** Measurements page date range: calendar dates, the first of a month included (it once crashed the page). */
 
-    // Use auth helper that handles storageState and proper selectors
-    await loginAsDefaultUser(page);
+let world: World;
 
-    // Navigate to publish page
-    await page.goto(`${targetURL}/publish`);
-    await page.waitForLoadState('networkidle');
-  });
-
-  test('should not crash when selecting date on 1st of month', async ({ page }) => {
-    // Select a metric first (required to enable filtering)
-    const metricSelect = page.getByTestId('select-metric');
-    await metricSelect.click();
-
-    // Wait for dropdown and select first available metric
-    await page.waitForSelector('[role="option"]', { timeout: 5000 });
-    const firstMetric = page.locator('[role="option"]').first();
-    await firstMetric.click();
-
-    // Wait for initial data to load after metric selection
-    await page.waitForLoadState('networkidle');
-
-    // Set dateFrom to January 1st (the problematic date)
-    const dateFromInput = page.getByTestId('input-date-from');
-    await dateFromInput.fill('2024-01-01');
-
-    // Wait for query to complete after date input
-    await page.waitForLoadState('networkidle');
-
-    // Page should not have crashed - check for error messages
-    const errorMessage = page.locator('text=/error|crash|failed/i').first();
-    await expect(errorMessage).not.toBeVisible();
-
-    // Results heading should be visible (might be empty or have data)
-    const resultsHeading = page.getByRole('heading', { name: /Results -/ });
-    await expect(resultsHeading).toBeVisible();
-  });
-
-  test('should filter measurements by date range correctly', async ({ page }) => {
-    // Select a metric
-    const metricSelect = page.getByTestId('select-metric');
-    await metricSelect.click();
-    await page.waitForSelector('[role="option"]', { timeout: 5000 });
-    const firstMetric = page.locator('[role="option"]').first();
-    await firstMetric.click();
-
-    // Wait for initial data to load after metric selection
-    await page.waitForLoadState('networkidle');
-
-    // Get initial count of results
-    const initialResults = page.locator('table tbody tr');
-    const initialCount = await initialResults.count();
-
-    // Set a date range (last 30 days)
-    const today = new Date();
-    const thirtyDaysAgo = new Date(today);
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-    const dateFromInput = page.getByTestId('input-date-from');
-    const dateToInput = page.getByTestId('input-date-to');
-
-    await dateFromInput.fill(thirtyDaysAgo.toISOString().split('T')[0]);
-    await dateToInput.fill(today.toISOString().split('T')[0]);
-
-    // Wait for filtered query to complete
-    await page.waitForLoadState('networkidle');
-
-    // Should have results or "no measurements found" message
-    const hasTable = await page.locator('table tbody tr').count();
-    const noResultsMessage = page.locator('text=No measurements found');
-
-    // Either we have results or we have the "no results" message
-    expect(hasTable > 0 || await noResultsMessage.isVisible()).toBeTruthy();
-  });
-
-  test('should handle dates on 2nd of month', async ({ page }) => {
-    // Select a metric
-    const metricSelect = page.getByTestId('select-metric');
-    await metricSelect.click();
-    await page.waitForSelector('[role="option"]', { timeout: 5000 });
-    const firstMetric = page.locator('[role="option"]').first();
-    await firstMetric.click();
-
-    // Wait for initial data to load after metric selection
-    await page.waitForLoadState('networkidle');
-
-    // Set dateFrom to 2nd of month
-    const dateFromInput = page.getByTestId('input-date-from');
-    await dateFromInput.fill('2024-01-02');
-
-    // Wait for query to complete after date input
-    await page.waitForLoadState('networkidle');
-
-    // Should not crash - check results heading is visible
-    const resultsHeading = page.getByRole('heading', { name: /Results -/ });
-    await expect(resultsHeading).toBeVisible();
-  });
-
-  test('should reset date filters when Reset Filters is clicked', async ({ page }) => {
-    // Select a metric
-    const metricSelect = page.getByTestId('select-metric');
-    await metricSelect.click();
-    await page.waitForSelector('[role="option"]', { timeout: 5000 });
-    const firstMetric = page.locator('[role="option"]').first();
-    await firstMetric.click();
-
-    // Set date filters
-    const dateFromInput = page.getByTestId('input-date-from');
-    const dateToInput = page.getByTestId('input-date-to');
-
-    await dateFromInput.fill('2024-01-01');
-    await dateToInput.fill('2024-12-31');
-
-    // Verify dates are set
-    await expect(dateFromInput).toHaveValue('2024-01-01');
-    await expect(dateToInput).toHaveValue('2024-12-31');
-
-    // Click Reset Filters
-    const resetButton = page.getByTestId('reset-filters-button');
-    await resetButton.click();
-
-    // Wait for reset to complete (filters should be cleared)
-    await expect(dateFromInput).toHaveValue('', { timeout: 1000 });
-
-    // Date filters should be cleared
-    await expect(dateFromInput).toHaveValue('');
-    await expect(dateToInput).toHaveValue('');
-  });
-
-  test('should send calendar dates to API', async ({ page }) => {
-    // Listen for API calls
-    const apiCalls: string[] = [];
-    page.on('request', request => {
-      const url = request.url();
-      if (url.includes('/api/measurements')) {
-        apiCalls.push(url);
-      }
-    });
-
-    // Select a metric
-    const metricSelect = page.getByTestId('select-metric');
-    await metricSelect.click();
-    await page.waitForSelector('[role="option"]', { timeout: 5000 });
-    const firstMetric = page.locator('[role="option"]').first();
-    await firstMetric.click();
-
-    // Set date filter
-    const dateFromInput = page.getByTestId('input-date-from');
-    await dateFromInput.fill('2024-01-15');
-
-    // Wait for API call to complete
-    await page.waitForLoadState('networkidle');
-
-    // Check that the date was sent as typed
-    const measurementCall = apiCalls.find(url => url.includes('dateFrom='));
-    expect(measurementCall).toBeDefined();
-
-    // Extract dateFrom parameter
-    if (measurementCall) {
-      const urlObj = new URL(measurementCall);
-      const dateFrom = urlObj.searchParams.get('dateFrom');
-
-      expect(dateFrom).toBe('2024-01-15');
+test.beforeAll(async () => {
+  world = await createWorld('Date filter', { athletes: 3, measurements: false });
+  const sql = connect();
+  try {
+    for (const [i, date] of ['2023-12-31', '2024-01-01', '2024-01-02'].entries()) {
+      await sql`
+        INSERT INTO measurements (user_id, submitted_by, verified_by, is_verified, date, age, metric, value, units, organization_id, team_id)
+        VALUES (${world.athletes[i].id}, ${world.users.coach.id}, ${world.users.coach.id}, true, ${date}, 30, 'FLY10_TIME', 1.2, 's', ${world.org.id}, ${world.team.id})`;
     }
-  });
+  } finally {
+    await sql.end();
+  }
+});
+
+test.afterAll(() => world?.remove());
+
+test('the date range keeps its own end days, and Reset Filters clears it', async ({ page }) => {
+  await world.signIn(page, 'coach');
+  await page.goto('/publish');
+  await page.getByTestId('select-metric').click();
+  await page.getByRole('option', { name: /^10-Yard Fly, 20 yd/ }).click();
+  const [before, first, second] = world.athletes.map((a) => page.getByRole('cell', { name: new RegExp(`^${a.name}`) }));
+  await expect(before).toBeVisible();
+
+  const from = page.getByTestId('input-date-from');
+  const to = page.getByTestId('input-date-to');
+  const sent = page.waitForRequest((r) => r.url().includes('dateFrom=2024-01-01'));
+  await from.fill('2024-01-01');
+  await sent;
+  await expect(before).toHaveCount(0);
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+
+  await to.fill('2024-01-01');
+  await expect(second).toHaveCount(0);
+  await expect(first).toBeVisible();
+
+  await page.getByTestId('reset-filters-button').click();
+  await expect(from).toHaveValue('');
+  await expect(to).toHaveValue('');
 });

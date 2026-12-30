@@ -6,6 +6,7 @@
  * checks who may act: a coach of the session's organization, the athlete, or a linked parent; and that Sessions is on.
  * The emails to the family are queued in the same transaction (session-email-service.ts); programs send their own.
  * A booking is never edited back to life: it ends with a reason, and booking again adds a row.
+ * setReply is the one place that writes a later answer to "is the athlete coming?"; a No keeps the spot.
  */
 
 import { and, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -13,7 +14,7 @@ import { db } from "../db";
 import {
   programEnrollments, sessionAthleteSettings, sessionBookings, sessionSettings, sessionStandingSpots, trainingSessions, userOrganizations, users,
 } from "@shared/schema";
-import { bookingBlock, fitsLevels, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride } from "@shared/session-bookings";
+import { bookingBlock, currentReply, fitsLevels, hasParentEmail, type BookingBlock, type BookingEndReason, type BookingOverride, type BookingReply } from "@shared/session-bookings";
 import { isAdultOn, todayIn, type AgeFacts } from "@shared/session-athletes";
 import { AthleteGoneError, lockAthlete, type SessionAthlete } from "./session-athlete-service";
 import { isSessionFull, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
@@ -62,9 +63,10 @@ export function familyRefusal(session: SessionRow, athlete: SessionAthlete, full
  * Books the athlete, or throws a SessionRuleError and writes nothing. The session row is locked, so of two bookings
  * for the last spot the second one sees the first (B9). A coach gets every warning at once (code needs_confirmation)
  * and repeats the call with them in `accept`; the ones that applied are stored. A family can accept none.
+ * reply: a family that signs up is coming; whoever a coach places still has to answer, unless the family asked for it.
  */
-export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor, accept = [], enrollmentId = null }: {
-  sessionId: string; athleteId: string; actor: BookingActor & { type: "coach" | "family" }; accept?: BookingOverride[]; enrollmentId?: string | null;
+export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor, accept = [], enrollmentId = null, reply = actor.type === "family" ? "yes" : null }: {
+  sessionId: string; athleteId: string; actor: BookingActor & { type: "coach" | "family" }; accept?: BookingOverride[]; enrollmentId?: string | null; reply?: BookingReply | null;
 }): Promise<BookingRow> {
   const session = await lockSession(tx, sessionId);
   const { organizationId } = session;
@@ -75,7 +77,7 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
   const athlete = await lockMember(tx, organizationId, athleteId);
   const active = await tx.select({ athleteId: sessionBookings.athleteId }).from(sessionBookings)
     .where(and(eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active")));
-  if (active.some((b) => b.athleteId === athleteId)) throw new SessionRuleError(409, "The athlete is already booked on this session.", "already_booked");
+  if (active.some((b) => b.athleteId === athleteId)) throw new SessionRuleError(409, "The athlete is already on this session.", "already_booked");
 
   const full = await isSessionFull(tx, sessionId);
   const refusal = family ? familyRefusal(session, athlete, full) : null;
@@ -88,11 +90,12 @@ export async function bookAthlete(tx: Transaction, { sessionId, athleteId, actor
     throw new SessionRuleError(409, "Confirm that you want to add this athlete.", "needs_confirmation", { warnings });
   }
 
+  const now = new Date();
   const [booking] = await tx.insert(sessionBookings)
-    .values({ organizationId, sessionId, athleteId, enrollmentId, bookedBy: actor.id, bookedAt: new Date(), overrides: warnings }).returning();
+    .values({ organizationId, sessionId, athleteId, enrollmentId, bookedBy: actor.id, bookedAt: now, overrides: warnings, ...(reply && { reply, replyStartsAt: session.startsAt, repliedAt: now }) }).returning();
   await record(tx, {
     organizationId, entityType: "booking", entityId: booking.id, athleteId, sessionId, action: "booked",
-    newValues: { status: "active", overrides: warnings, enrollmentId }, actorType: actor.type, actorId: actor.id,
+    newValues: { status: "active", overrides: warnings, enrollmentId, ...(reply && { reply }) }, actorType: actor.type, actorId: actor.id,
   });
   // A draft is announced when it is published (M1), and an enrollment sends one email for all its dates (G6)
   if (session.status === "published" && session.startsAt > new Date() && !enrollmentId) await queueFamilyEmails(tx, "booked", organizationId, [booking]);
@@ -111,18 +114,55 @@ export async function adoptBookings(tx: Transaction, sessionIds: string[], athle
   return rows;
 }
 
-/** Ends one active booking and tells who should know. A family can cancel until the start (B6); a coach also later, as a correction. */
+/**
+ * Saves the family's answer; false when it is the answer already. Until the start or the check-in. A program date takes Yes
+ * or No; any other session only Yes, because giving up that spot is cancelling it. athleteIds: who the caller may answer
+ * for, checked against the row when it is written. startsAt: the start the family saw. Does not touch
+ * training_sessions.updated_at: an answer is not an edit of the session.
+ */
+export async function setReply(tx: Transaction, { sessionId, bookingId, athleteIds, reply, startsAt, actor }: {
+  sessionId: string; bookingId: string; athleteIds: string[]; reply: BookingReply; startsAt: string; actor: BookingActor & { type: "family" | "email_link" };
+}): Promise<boolean> {
+  const session = await lockSession(tx, sessionId);
+  if (session.status === "draft") throw notFound();
+  if (session.status === "cancelled") throw sessionCancelled();
+  if (session.startsAt <= new Date()) throw started();
+  // The history row needs the athlete; locked before the booking, like a deletion does
+  await tx.select({ id: users.id }).from(users).where(inArray(users.id, athleteIds)).orderBy(users.id).for("key share");
+  const [before] = await tx.select().from(sessionBookings).where(and(
+    eq(sessionBookings.id, bookingId), eq(sessionBookings.sessionId, sessionId), inArray(sessionBookings.athleteId, athleteIds), eq(sessionBookings.status, "active"),
+  )).for("no key update");
+  if (!before) throw new SessionRuleError(404, "The athlete is not signed up for this session any more.");
+  if (before.checkedInAt) throw new SessionRuleError(409, "The athlete is already checked in. Contact your coach.", "checked_in");
+  if (session.startsAt.getTime() !== Date.parse(startsAt)) throw new SessionRuleError(409, "The time of this session changed. Check the new time and answer again.", "time_changed");
+  if (reply === "no" && !session.programId) throw new SessionRuleError(409, "Cancel the spot instead.", "cancel_instead");
+  const earlier = currentReply(before, session.startsAt);
+  if (earlier === reply) return false;
+
+  const now = new Date();
+  const next = { reply, replyStartsAt: session.startsAt };
+  await tx.update(sessionBookings).set({ ...next, repliedAt: now, updatedAt: now }).where(eq(sessionBookings.id, bookingId));
+  await record(tx, {
+    organizationId: session.organizationId, entityType: "booking", entityId: bookingId, athleteId: before.athleteId, sessionId, action: "replied",
+    earlierValues: { reply: earlier }, newValues: next, actorType: actor.type, actorId: actor.id,
+  });
+  if (reply === "no" && session.sessionDate === todayIn(session.timeZone)) await queueCoachEmails(tx, session.organizationId, before, "said_no", session.startsAt.toISOString()); // R5
+  return true;
+}
+
+/** Ends one active booking and tells who should know. A family can cancel until the start (B6), but not a program date: there it answers No. A coach also later, as a correction. */
 export async function endBooking(tx: Transaction, { sessionId, bookingId, reason, actor }: {
   sessionId: string; bookingId: string; reason: BookingEndReason; actor: BookingActor;
 }): Promise<BookingRow> {
   const session = await lockSession(tx, sessionId);
   if (session.status === "cancelled") throw sessionCancelled();
   const byFamily = actor.type === "family" || actor.type === "email_link";
+  if (byFamily && session.programId) throw new SessionRuleError(409, "Your place in the program stays. Answer No for this date instead.", "answer_instead");
   const hasStarted = session.startsAt <= new Date();
   if (byFamily && hasStarted) throw started();
   const where = and(eq(sessionBookings.id, bookingId), eq(sessionBookings.sessionId, sessionId), eq(sessionBookings.status, "active"));
   const [before] = await tx.select({ checkedInAt: sessionBookings.checkedInAt }).from(sessionBookings).where(where);
-  if (!before) throw new SessionRuleError(404, "The athlete is not booked on this session any more.");
+  if (!before) throw new SessionRuleError(404, "The athlete is not signed up for this session any more.");
   if (before.checkedInAt) throw new SessionRuleError(409, byFamily ? "The athlete is already checked in. Contact your coach." : "The athlete is checked in. Undo the check-in first.", "checked_in");
   const [ended] = await endBookings(tx, eq(sessionBookings.id, bookingId), reason, actor);
   if (!ended) throw notFound(); // the athlete left at the same moment
@@ -235,6 +275,8 @@ export function activeBookings(executor: Transaction | typeof db, which: SQL | u
     sessionId: sessionBookings.sessionId,
     checkedInAt: sessionBookings.checkedInAt,
     checkedInBy: sessionBookings.checkedInBy,
+    reply: sessionBookings.reply,
+    replyStartsAt: sessionBookings.replyStartsAt,
     overrides: sessionBookings.overrides,
     id: users.id,
     name: users.fullName,

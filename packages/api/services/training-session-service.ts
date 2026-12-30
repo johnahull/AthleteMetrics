@@ -13,10 +13,10 @@ import {
   addDays, mondayOf, type CoachSessionView, type CoachSessionWeek, type SessionCreateInput, type SessionLocationInput, type SessionLocationView,
   type SessionUpdateInput,
 } from "@shared/training-sessions";
-import { checkInOpensAt } from "@shared/session-bookings";
+import { checkInOpensAt, type BookingReply } from "@shared/session-bookings";
 import { waiversOnFile } from "./session-athlete-service";
 import { activeBookings, endBookings, losesLevel } from "./session-booking-service";
-import { dateText, holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
+import { currentReplySql, dateText, holdsPlace, lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
 import { declineRequests, hasWaitingRequests, requestsHeldAt, sendDeclinedEmails, sendPlaceChangedEmails, type DeclinedRequests } from "./evaluation-request-service";
 import { queueFamilyEmails, startsWithin12Hours } from "./session-email-service";
 
@@ -123,9 +123,12 @@ async function countMissingWaivers(tx: Transaction | typeof db, sessions: Sessio
 }
 
 export async function selectViews(tx: Transaction | typeof db, where: ReturnType<typeof and>): Promise<CoachSessionView[]> {
+  const answered = (reply: BookingReply) => sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active' AND ${currentReplySql} = ${reply})`.mapWith(Number);
   const rows = await tx.select({
     session: trainingSessions,
     location: sessionLocations,
+    yes: answered("yes"),
+    no: answered("no"),
     bookedCount: sql<number>`count(*) FILTER (WHERE ${sessionBookings.status} = 'active')`.mapWith(Number),
     everBooked: sql<boolean>`count(${sessionBookings.id}) > 0`.mapWith(Boolean),
     waitingRequests: sql<number>`(SELECT count(*) FROM evaluation_requests r WHERE r.session_id = training_sessions.id AND (r.status = 'requested' OR ${holdsPlace("r")}))`.mapWith(Number),
@@ -137,10 +140,10 @@ export async function selectViews(tx: Transaction | typeof db, where: ReturnType
     .groupBy(trainingSessions.id, sessionLocations.id)
     .orderBy(asc(trainingSessions.startsAt), asc(trainingSessions.name), asc(trainingSessions.id));
   const missing = await countMissingWaivers(tx, rows.map((r) => r.session));
-  return rows.map(({ session: s, location, bookedCount, everBooked, waitingRequests }) => ({
+  return rows.map(({ session: s, location, bookedCount, yes, no, everBooked, waitingRequests }) => ({
     id: s.id, organizationId: s.organizationId, name: s.name, focus: s.focus, levels: s.levels, location: locationView(location),
     sessionDate: s.sessionDate, startTime: hhmm(s.startTime), endTime: hhmm(s.endTime), timeZone: s.timeZone, startsAt: s.startsAt.toISOString(), endsAt: s.endsAt.toISOString(), spots: s.spots,
-    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, repeatId: s.repeatId, repeatSlot: s.repeatSlot, bookedCount, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
+    bookingMode: s.bookingMode, hidden: s.hidden, status: s.status, programId: s.programId, repeatId: s.repeatId, repeatSlot: s.repeatSlot, bookedCount, replies: { yes, no, none: bookedCount - yes - no }, missingWaivers: missing.get(s.id) ?? 0, everBooked, waitingRequests,
     ended: hasEnded(s), updatedAt: s.updatedAt.toISOString(),
   }));
 }

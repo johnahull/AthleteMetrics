@@ -460,6 +460,35 @@ describe('the roster and the week (R1, R2, R6)', () => {
     expect(JSON.stringify(body)).not.toMatch(/Gran|512-555/);
   });
 
+  it('shows who is coming, in the order of the names, and counts the answers of active bookings in the week', async () => {
+    const session = await mkSession({ spots: 6 });
+    const answered = (reply: 'yes' | 'no', startsAt = session.startsAt) => ({ reply, replyStartsAt: startsAt, repliedAt: new Date() });
+    const names = { a_no: answered('no'), b_yes: answered('yes'), c_none: {}, d_moved: answered('yes', new Date('2027-01-05T20:00:00Z')), e_gone: answered('yes') };
+    for (const [tag, values] of Object.entries(names)) {
+      const id = await added(session, await mkAthlete(tag));
+      await db.update(sessionBookings).set({ ...values, updatedAt: new Date() }).where(eq(sessionBookings.id, id));
+      if (tag === 'e_gone') expect((await remove(session, id)).status).toBe(200);
+    }
+    await mkSession({ name: 'Empty' });
+    const body = await roster(session);
+    expect(body.athletes.map((a: any) => [a.name, a.reply])).toEqual([['Test a_no', 'no'], ['Test b_yes', 'yes'], ['Test c_none', null], ['Test d_moved', null]]);
+    expect(body.session).toMatchObject({ bookedCount: 4, replies: { yes: 1, no: 1, none: 2 } });
+    const { sessions } = (await send(u.coach, 'get', `/api/organizations/${orgB}/sessions`)).body;
+    expect(Object.fromEntries(sessions.map((s: any) => [s.name, s.replies]))).toEqual({ Acceleration: { yes: 1, no: 1, none: 2 }, Empty: { yes: 0, no: 0, none: 0 } });
+  });
+
+  it('A5: a No does not stop the check-in, and shows as "said no" only without one', async () => {
+    const session = await mkSession(ENDED);
+    const no = { reply: 'no' as const, replyStartsAt: session.startsAt, repliedAt: new Date() };
+    for (const athlete of [u.athlete, u.athlete2]) {
+      await db.update(sessionBookings).set(no).where(eq(sessionBookings.id, await added(session, athlete)));
+      await giveWaiver(athlete);
+    }
+    expect((await checkIn(session, (await bookingsOf(u.athlete))[0].id)).status).toBe(200);
+    expect((await attendance(u.athlete)).body.entries[0].outcome).toBe('attended');
+    expect((await attendance(u.athlete2)).body.entries[0].outcome).toBe('said_no');
+  });
+
   it('flags an athlete whose date of birth or consent changed after the booking', async () => {
     const session = await mkSession();
     const athlete = await mkAthlete('changed');

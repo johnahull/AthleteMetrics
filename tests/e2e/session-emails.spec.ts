@@ -105,7 +105,9 @@ test('a coach messages the roster, the cancel link frees one spot, and a coach c
     const messages = await sql`SELECT athlete_id, payload->>'note' AS note FROM session_email_outbox WHERE session_id = ${session.id} AND kind = 'message'`;
     expect(messages.map((m) => [m.athlete_id, m.note])).toEqual([[ben.id, 'Bring spikes.\nPark behind the gym']]);
 
-    // The family, signed out
+    // The family, signed out. A link works only while its address is verified.
+    const [ana] = await sql`SELECT u.id, u.emails[1] AS email FROM users u JOIN session_bookings b ON u.id = b.athlete_id WHERE b.id = ${booking.id}`;
+    await verify(ana.id, ana.email);
     const signedOut = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     const family = await signedOut.newPage();
     await family.goto(`${BASE_URL}/cancel-booking?token=${token}`);

@@ -13,7 +13,7 @@ vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiClient: api }));
 
-const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, levels: ["high_school"], flags: [], canMarkWaiver: true, ...over });
+const athlete = (over: Partial<RosterAthlete> = {}): RosterAthlete => ({ bookingId: "b1", athleteId: "a1", name: "Ana Lee", checkedInAt: null, reply: null, levels: ["high_school"], flags: [], canMarkWaiver: true, ...over });
 const roster = (over: Partial<SessionRoster> = {}, session: Partial<SessionRoster["session"]> = {}): SessionRoster => ({
   session: coachSession({ bookedCount: 1, ...session }),
   checkInOpensAt: "2027-01-05T22:00:00.000Z", checkInOpen: true, waiverRequired: true, waiverVersion: 2, attendanceDoneAt: null, athletes: [athlete()], ...over,
@@ -76,7 +76,7 @@ describe("Session roster", () => {
         athlete({ flags: ["no_waiver", "paused", "no_emergency_contact", "wrong_level"] }),
         athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", checkedInAt: "2027-01-05T22:50:00.000Z" }),
       ],
-    }, { bookedCount: 2, missingWaivers: 1 }));
+    }, { bookedCount: 2, missingWaivers: 1, replies: { yes: 1, no: 0, none: 1 } }));
     for (const label of ["No waiver", "Paused", "No emergency contact", "Other level"]) expect(within(await row("Ana Lee")).getByText(label)).toBeInTheDocument();
     expect(await row("Ben Ray")).toHaveTextContent("Checked in 4:50 PM"); // in the session's time zone
     const page = document.body;
@@ -84,8 +84,18 @@ describe("Session roster", () => {
     expect(page).toHaveTextContent("5:00 PM – 6:15 PM");
     expect(page).toHaveTextContent("1 Track Rd");
     expect(page).toHaveTextContent("2 of 6 booked");
-    expect(page).toHaveTextContent("1 checked in");
+    expect(page).toHaveTextContent("1 yes · 0 no · 1 no reply · 1 checked in");
     expect(page).toHaveTextContent("1 missing waiver");
+  });
+
+  it("says beside each name who is coming, as words, in the order it got", async () => {
+    renderPage(roster({ athletes: [
+      athlete({ reply: "no" }), athlete({ bookingId: "b2", athleteId: "a2", name: "Ben Ray", reply: "yes" }), athlete({ bookingId: "b3", athleteId: "a3", name: "Cy Fox" }),
+    ] }));
+    expect(await row("Ana Lee")).toHaveTextContent("Reply: No");
+    expect(await row("Ben Ray")).toHaveTextContent("Reply: Yes");
+    expect(await row("Cy Fox")).toHaveTextContent("No reply");
+    expect(screen.getAllByRole("button", { name: /^Open card/ }).map((b) => b.textContent)).toEqual(["Ana Lee", "Ben Ray", "Cy Fox"]);
   });
 
   it("checks in with one tap and undoes it", async () => {

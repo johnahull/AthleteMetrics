@@ -31,7 +31,7 @@ function SessionRow({ session: s, athletes, organizationName }: { session: Famil
       <p className="break-words text-sm text-muted-foreground">{organizationName && `${organizationName} · `}{levelsText(s.levels)} · {s.area}</p>
       <div className="flex flex-wrap gap-1 pt-1">
         <Badge variant={s.availability === "cancelled" ? "destructive" : s.availability === "full" || s.availability === "unavailable" ? "secondary" : "outline"}>{AVAILABILITY[s.availability]}</Badge>
-        {booked.length > 0 && <Badge className="whitespace-normal">Booked: {booked.join(", ")}</Badge>}
+        {booked.length > 0 && <Badge className="whitespace-normal">Signed up: {booked.join(", ")}</Badge>}
       </div>
       {refusals(s, name).map((reason) => <p key={reason} className="text-sm text-muted-foreground">{reason}</p>)}
     </li>
@@ -48,7 +48,7 @@ export default function MySessionsSchedule() {
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold text-gray-900">Book a session</h1>
+        <h1 className="text-2xl font-semibold text-gray-900">Sign up for a session</h1>
         {data && <Button asChild variant="outline" className="h-11"><Link href="/my-sessions">My sessions</Link></Button>}
       </div>
       {!data && (error ? <FamilySessionsError error={error} /> : <p role="status" className="text-muted-foreground">Loading sessions...</p>)}

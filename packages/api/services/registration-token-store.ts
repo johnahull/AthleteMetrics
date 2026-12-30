@@ -12,6 +12,7 @@
  */
 
 import crypto from 'crypto';
+import { hashToken } from '../lib/token-hash';
 
 const TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000; // Purge expired entries every 15 minutes
@@ -22,10 +23,6 @@ interface TokenEntry {
 }
 
 const store = new Map<string, TokenEntry>();
-
-function hashToken(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
-}
 
 /**
  * Generate an opaque token for a parent who just granted consent, so the

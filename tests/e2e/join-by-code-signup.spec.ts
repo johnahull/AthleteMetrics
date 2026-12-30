@@ -25,7 +25,7 @@ async function fillAndSubmitRegistration(page: Page) {
 }
 
 // A service worker would answer requests before page.route sees them
-test.use({ serviceWorkers: 'block' });
+test.use({ serviceWorkers: 'block', storageState: { cookies: [], origins: [] } });
 
 test.describe('Join link signup', () => {
   // Signed out, whatever the target environment (or none) says

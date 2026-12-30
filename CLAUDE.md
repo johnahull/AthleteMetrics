@@ -807,6 +807,9 @@ The application runs as a **single-process Node.js server** without clustering:
 #### MCP server
 - `MCP_ENABLED` - Set to "true" to serve `POST /mcp` (default: off, 404). See `docs/MCP_SERVER.md`.
 
+#### Weekly session email
+- `SESSION_WEEKLY_EMAIL_ENABLED` - Set to "true" to email families on Sunday from 16:00 which sessions of the coming week need an answer (default: off, read on every run of the job). See `docs/SESSION_EMAILS.md`.
+
 #### Kinogram storage
 - `BUCKET_ENDPOINT`, `BUCKET_NAME`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` - Private S3-compatible bucket (Railway bucket) for form-review kinogram images. Unless all four are set, image upload answers 503 and everything else works. The bucket must stay private: images are served only through `GET /api/athlete-form-reviews/:id/image`.
 - `BUCKET_REGION` - Region for the S3 client (default: `auto`)

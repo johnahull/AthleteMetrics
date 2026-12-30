@@ -33,7 +33,7 @@ From the roster page a coach emails a short text to the families of everyone boo
 
 ## The day-before reminder (E9)
 
-Each athlete with an active booking on a published session tomorrow gets one "Reminder" email: session, time, address and map link, the waiver link when no waiver is on file, and a cancel link. It covers training, program dates and evaluations. There is no setting for it.
+Each athlete with an active booking on a published session tomorrow gets one "Reminder" email: session, time, address and map link, the waiver link when no waiver is on file, and a link to answer (program date) or cancel (any other session). It covers training, program dates and evaluations. There is no setting for it.
 
 ### When
 
@@ -41,7 +41,9 @@ Each athlete with an active booking on a published session tomorrow gets one "Re
 - Reminders are queued from **9:00 to 21:00 the day before, in the time zone of the session**. When no server ran at 9:00, they go out later that day.
 - The 21:00 limit covers queueing only. A retry of a refused email can be sent after 21:00. A minor's own copy that is still unsent at 21:00 is held until 7:00, which is the day of the session, and is then dropped. The parent's copy still goes.
 - Not queued for a booking made, or a session published, edited or moved, at 9:00 or later that day.
-- An error while queueing one session is logged by name and does not stop the reminders of later sessions or the other emails. Reminders are sent after all other emails that are due.
+- Not after a No. A reminder that waits when the No comes is dropped.
+- An unanswered program date on Monday can wait for the weekly email, see below.
+- An error while queueing one session is logged by name and does not stop the reminders of later sessions or the other emails. Reminders are sent after all other emails that are due, except the weekly ones.
 
 ### Who
 
@@ -54,19 +56,68 @@ Nothing is queued while Sessions is off or the organization is deactivated.
 - One email per booking, session date and recipient (`dedupe_key` `reminder:<booking>:<date>:<recipient>`), also with several servers. A session that moves to another day gets a new reminder for that day.
 - It is checked again when it is sent: nothing when the booking ended, the session was cancelled, or it is not tomorrow any more. So a reminder that the provider refused is never sent on the day of the session.
 
+## Is the athlete coming? (answers and the weekly email)
+
+A family answers Yes or No for each program date. For any other session it answers Yes or cancels the spot. The rules are in CLAUDE.md.
+
+### Links
+
+| Email | Program date | Any other session |
+|-------|--------------|-------------------|
+| `booked` | "Answer", or "Change your answer" after a Yes | "Cancel here" |
+| `reminder` | the same | "Cancel here"; without an answer "Answer" (its page also cancels) |
+| `enrolled`, `times_changed`, `repeat_changed`, `booked` with several dates | the same, one per date | "Cancel <date>" |
+| `changed` | "Answer" | "Answer" (its page also cancels) |
+| `weekly` | one link "Answer for this week" | the same link |
+
+Answer links open `/session-reply`, cancel links `/cancel-booking`. An old cancel link of a program date shows Yes and No. Opening a page changes nothing.
+
+A link works only while the address is still that of the same recipient, parent or athlete, and still verified. The page shows the first name, the sessions and the times, never an address. The link of a weekly email opens the dates that were in that email when it was sent (`payload.sentBookingIds`; the dates of every try count, because a refused one may have arrived). A date the athlete was taken off is not shown: its session may have changed since. A session that was cancelled, or a spot the family cancelled, is shown as such. When no date is left, the link does not work.
+
+Limits: 30 requests per 15 minutes per link and IP address, and 300 per IP address, because families can share a network.
+
+### The weekly email
+
+- Off by default. `SESSION_WEEKLY_EMAIL_ENABLED=true` turns it on for every organization with Sessions on; the job reads it on every run. With the switch off, emails that are queued or wait for another try are dropped, and the reminder of Monday goes out.
+- `queueWeeklyEmails()` runs before the reminders are queued, on **Sunday from 16:00 to 21:00 in the time zone of the session**.
+- One email per athlete, organization, week and recipient (`dedupe_key` `weekly:<organization>:<athlete>:<Monday>:<recipient>`), with every date from Monday to Sunday that has no answer. Nothing unanswered, no email. A date added after it was queued is not in it.
+- It has the name, time, address and map link of each date, the waiver link once when no waiver is on file, and one answer link.
+- Checked again when it is sent: a date that was answered, ended, cancelled or moved out of that week is left out, and an email without dates is dropped.
+- Sent after every other email that is due, reminders included.
+
+### The reminder of a Monday program date
+
+The reminder is due on Sunday at 9:00 and the weekly email asks the same at 16:00, with the same facts.
+
+A recipient who **got** the date in a weekly email gets no reminder for it, also after an answer. Only the address counts that the reminder would go to now: when it was corrected since, the new address gets the reminder, once it is verified.
+
+While the weekly email is on, the reminder of an **unanswered** program date on Monday also
+
+- is not queued before 16:00;
+- waits until 19:00 for a weekly email that is still waiting or being sent, and then goes out;
+- goes out when that recipient has no weekly email with that date, or it was dropped or given up.
+
+A date that was answered before the weekly email was sent, any other session and any other day follow the normal rule.
+
+### No on the day of the session
+
+A No for a session today sends `said_no` to every coach and org admin, once per coach, booking and start time. It is dropped when the answer changed or the session moved before it was sent. A later No puts the dropped email back in the queue, also while the job is dropping it. The email points to the roster for the current answer.
+
 ## Add to calendar
 
 `booked`, `reminder`, `changed`, `enrolled`, `times_changed` and `repeat_changed` carry "Add to Google Calendar" links (`packages/shared/session-calendar.ts`); cancellations and removals do not.
 
 - A link is a **one-time copy**: the calendar entry does not follow later changes. The three change emails ask the family to delete the old entry.
-- Only for dates that have not started. After each date's cancel link; with several dates, each label names its date.
-- Above 30 dates an email has one link to `/my-sessions` instead (it needs a login), because Gmail cuts off long emails, which would hide cancel links.
+- Only for dates that have not started. After each date's answer or cancel link; with several dates, each label names its date.
+- Above 30 dates an email has one link to `/my-sessions` instead (it needs a login), because Gmail cuts off long emails, which would hide the answer and cancel links.
 - The link holds the session's name, focus, time, zone and place as in the email. Never an athlete name.
 
 ## Before you release
 
-Check the daily and monthly limit of the Resend plan. Reminders and messages to a roster share it with invitations, password resets and every other email, and most of them go out right after 9:00.
+Check the daily and monthly limit of the Resend plan. Reminders and messages to a roster share it with invitations, password resets and every other email, and most of them go out right after 9:00. The weekly emails are all queued at 16:00 on Sunday, at 2 per second for every organization together.
+
+During a deploy, a server with older code cannot send `weekly` and `said_no`. It puts them back, and they go out after the deploy.
 
 ## Files and tests
 
-`packages/api/services/session-email-service.ts`, `packages/api/jobs/session-email-job.ts`. Tests: `tests/integration/session-emails.test.ts` ("reminder the day before", "a message from the coach"), `packages/api/jobs/__tests__/session-email-job.test.ts`.
+`packages/api/services/session-email-service.ts`, `packages/api/jobs/session-email-job.ts`. Tests: `tests/integration/session-emails.test.ts` ("reminder the day before", "the weekly question", "No on the day of the session", "a message from the coach"), `packages/api/jobs/__tests__/session-email-job.test.ts`.

@@ -6,7 +6,7 @@ import { clock, day, instantIn } from "@/lib/session-format";
 import { useAttendance } from "@/lib/session-roster-api";
 
 const LABEL: Record<AttendanceOutcome, string> = {
-  attended: "Attended", not_checked_in: "Not checked in", attendance_not_taken: "Attendance not taken", upcoming: "Booked",
+  attended: "Attended", not_checked_in: "Not checked in", attendance_not_taken: "Attendance not taken", upcoming: "Booked", said_no: "Said no",
   cancelled_by_family: "Cancelled by family", session_cancelled: "Cancelled by coach", removed_by_coach: "Removed by coach",
   times_changed: "Moved to another time", left_organization: "Left the organization", consent_revoked: "Consent withdrawn",
 };

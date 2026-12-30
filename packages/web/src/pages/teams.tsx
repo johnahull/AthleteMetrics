@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,7 @@ export default function Teams() {
   const [managingAthletes, setManagingAthletes] = useState<{ team: Team; defaultTab?: 'current' | 'add' } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [, setLocation] = useLocation();
+  const search = useSearch();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { organizationContext, userOrganizations, user } = useAuth();
@@ -44,6 +45,14 @@ export default function Teams() {
   };
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
+
+  // "Add Team" in the command palette
+  useEffect(() => {
+    if (new URLSearchParams(search).get('action') === 'add') {
+      setShowAddModal(true);
+      setLocation('/teams', { replace: true });
+    }
+  }, [search, setLocation]);
 
   const { data: teams, isLoading } = useQuery({
     queryKey: ["/api/teams", effectiveOrganizationId],

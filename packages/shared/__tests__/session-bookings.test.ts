@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, hasParentEmail, levelsOn } from "../session-bookings";
+import { attendanceOutcome, bookingBlock, checkInOpensAt, currentReply, fitsLevels, hasParentEmail, levelsOn } from "../session-bookings";
 import type { SessionLevel } from "../session-athletes";
 
 const athlete = { birthDate: "2009-06-15" as string | null, coachSetGroup: null, birthYear: 2009, coppaStatus: "not_applicable", pausedAt: null };
@@ -80,7 +80,24 @@ describe("attendanceOutcome (A5, A6)", () => {
     // Never an absence, also when others were checked in, and even after this athlete was
     ["session_cancelled", { endReason: "session_cancelled", checkedIn: true }],
     ["removed_by_coach", { endReason: "removed_by_coach" }],
+    // The family said No and nobody checked the athlete in, whether or not attendance was taken
+    ["said_no", { reply: "no" }],
+    ["said_no", { reply: "no", attendanceTaken: false }],
+    ["attended", { reply: "no", checkedIn: true }],
+    ["session_cancelled", { reply: "no", endReason: "session_cancelled" }],
+    ["upcoming", { reply: "no", sessionEnded: false }],
+    ["not_checked_in", { reply: "yes" }],
   ] as const)("%s for %o", (expected, over) => {
     expect(attendanceOutcome({ ...facts, ...over })).toBe(expected);
+  });
+});
+
+describe("currentReply", () => {
+  const at = (iso: string) => new Date(iso);
+  it("counts only for the start time it was given for", () => {
+    const reply = { reply: "yes" as const, replyStartsAt: at("2027-01-05T23:00:00Z") };
+    expect(currentReply(reply, at("2027-01-05T23:00:00Z"))).toBe("yes");
+    expect(currentReply(reply, at("2027-01-06T23:00:00Z"))).toBeNull();
+    expect(currentReply({ reply: null, replyStartsAt: null }, at("2027-01-05T23:00:00Z"))).toBeNull();
   });
 });

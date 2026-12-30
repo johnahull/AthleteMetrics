@@ -18,6 +18,16 @@ describe('report sections: duration (mm:ss) metrics', () => {
     expect(screen.getByText('6:42.5')).toBeInTheDocument();
   });
 
+  it('TrendAtAGlanceCards rounds a team average to two decimals', () => {
+    render(
+      <TrendAtAGlanceCards
+        entries={[['TOP_SPEED', { delta: { from: 16.6, to: 17.599999999999998, pct: 6 }, benchmark: { kind: 'none' } }]]}
+        metricUnits={{ TOP_SPEED: 'mph' }}
+      />
+    );
+    expect(screen.getByText('17.6 mph')).toBeInTheDocument();
+  });
+
   it('DistributionSection shows the athlete value as m:ss', () => {
     render(
       <DistributionSection

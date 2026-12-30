@@ -4,7 +4,7 @@
  */
 
 import type { SessionLevel } from "./session-athletes";
-import type { AttendanceOutcome } from "./session-bookings";
+import type { AttendanceOutcome, BookingReply } from "./session-bookings";
 
 /** Someone the viewer may book for */
 export interface FamilyAthlete {
@@ -21,6 +21,8 @@ export interface FamilyPlace {
   /** Null when not booked */
   bookingId: string | null;
   canCancel: boolean;
+  reply: BookingReply | null;
+  canReply: boolean;
   /** Why the athlete cannot be booked, in words for the family. Null when booked or bookable. */
   refusal: { code?: string; message: string } | null;
   /** Booked, without a waiver on file */
@@ -45,6 +47,8 @@ export interface FamilySession {
   address: string | null;
   mapUrl: string | null;
   availability: SessionAvailability;
+  /** Yes or No, and no cancelling; any other session: Yes or cancel the spot */
+  programDate: boolean;
   places: FamilyPlace[];
 }
 
@@ -85,6 +89,28 @@ export interface FamilyBooking {
   /** Only the coach can give the spot back (B12) */
   coachAssigned: boolean;
   canCancel: boolean;
+  programDate: boolean;
+  reply: BookingReply | null;
+  canReply: boolean;
+}
+
+/** One date behind a link in an email, signed out. No address: an email can be forwarded. */
+export interface LinkedDate {
+  bookingId: string;
+  session: string;
+  /** "Thursday, January 7, 5:00 PM to 6:00 PM (Central Time)" */
+  when: string;
+  startsAt: string;
+  programDate: boolean;
+  reply: BookingReply | null;
+  canReply: boolean;
+  /** The spot ended */
+  ended: FamilyOutcome | null;
+}
+export interface LinkedDates {
+  /** First name */
+  athlete: string;
+  dates: LinkedDate[];
 }
 
 /** "My sessions": what is ahead first, then what is past, newest first */

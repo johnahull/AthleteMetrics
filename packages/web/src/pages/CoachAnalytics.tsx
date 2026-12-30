@@ -32,7 +32,7 @@ export function CoachAnalytics() {
   // Header actions for coach-specific navigation
   // Note: Refresh and Export buttons are provided by AnalyticsToolbar
   const headerActions = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="outline"
         size="sm"
