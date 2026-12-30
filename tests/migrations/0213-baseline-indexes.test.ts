@@ -29,6 +29,9 @@ describe.skipIf(!isDisposableTestDb)('Migration 0213: against a disposable DB (r
 
       await tx`CREATE TABLE IF NOT EXISTS manual_migrations (id SERIAL PRIMARY KEY, migration_name TEXT NOT NULL UNIQUE, applied_at TIMESTAMP DEFAULT NOW() NOT NULL)`;
       await tx`INSERT INTO manual_migrations (migration_name) VALUES (${NAME}) ON CONFLICT DO NOTHING`;
+      await tx.unsafe(read(`${NAME}.sql`));
+      expect(await present()).toBe(INDEXES.length);
+
       await tx.unsafe(read(`${NAME}_down.sql`));
       expect(await present()).toBe(0);
       expect(await tx`SELECT 1 FROM manual_migrations WHERE migration_name = ${NAME}`).toHaveLength(0);
