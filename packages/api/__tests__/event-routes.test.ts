@@ -420,6 +420,7 @@ describe("Event Routes", () => {
         name: "Public Event",
         startDate: new Date("2025-04-02T09:00:00Z"),
         visibility: "public",
+        status: "published",
       }, testOrgAdminId);
       publicEventId = publicEvent.id;
     });

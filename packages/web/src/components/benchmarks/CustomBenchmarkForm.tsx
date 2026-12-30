@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -153,7 +153,7 @@ export function CustomBenchmarkForm({
       metricCode: "",
       name: "",
       description: "",
-      benchmarkValue: 0,
+      benchmarkValue: undefined,
       comparisonOperator: "lte",
       minValue: undefined,
       maxValue: undefined,
@@ -219,7 +219,7 @@ export function CustomBenchmarkForm({
         metricCode: "",
         name: "",
         description: "",
-        benchmarkValue: 0,
+        benchmarkValue: undefined,
         comparisonOperator: "lte",
         minValue: undefined,
         maxValue: undefined,
@@ -239,7 +239,11 @@ export function CustomBenchmarkForm({
     }
   }, [benchmark, form]);
 
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async (form: FormData) => {
+    // A field hidden by an operator switch keeps its value: send only the mode in use
+    const data = form.comparisonOperator === 'range'
+      ? { ...form, benchmarkValue: undefined }
+      : { ...form, minValue: undefined, maxValue: undefined };
     try {
       if (isEditing) {
         await updateMutation.mutateAsync({
@@ -271,6 +275,18 @@ export function CustomBenchmarkForm({
     }
   };
 
+  // Show validation errors when form submission fails
+  const onFormError = (errors: FieldErrors<FormData>) => {
+    const firstError = Object.values(errors)[0];
+    if (firstError?.message) {
+      toast({
+        title: "Validation Error",
+        description: firstError.message,
+        variant: "destructive",
+      });
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl">
@@ -286,7 +302,7 @@ export function CustomBenchmarkForm({
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          <form onSubmit={form.handleSubmit(onSubmit, onFormError)} className="space-y-4">
             <ScrollArea className="max-h-[60vh] pr-4">
               <div className="space-y-4">
                 {/* Metric Code */}

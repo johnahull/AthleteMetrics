@@ -21,6 +21,7 @@ import { storage } from '../storage';
 import { WellnessAccessService } from '../auth/wellness-access';
 import { computeNextRunAt } from '../lib/wellness-schedule-utils';
 import { filterTargetsToOrganization, isTemplateUsableBy } from '../lib/wellness-org-scope';
+import { checkWellnessEnabled } from '../middleware/require-wellness-enabled';
 
 let scheduledTask: ScheduledTask | null = null;
 let isRunning = false;
@@ -101,6 +102,9 @@ async function processScheduledRequests(): Promise<void> {
 
   for (const request of dueRequests) {
     try {
+      // Left pending: it activates on the first run after wellness is switched back on
+      if (!(await checkWellnessEnabled(request.organizationId)).enabled) continue;
+
       // Activate the request
       const activated = await wellnessRepository.activateScheduledRequest(request.id);
 
@@ -145,6 +149,20 @@ async function processRecurringSchedules(
 
   for (const schedule of dueSchedules) {
     try {
+      const wellness = await checkWellnessEnabled(schedule.organizationId);
+      if (!wellness.enabled) {
+        // No disabledBy means the check itself failed: stay due and retry next minute
+        if (wellness.disabledBy) {
+          // This run is dropped, not sent, so it does not count as an occurrence
+          const skippedTo = computeNextRunAt({
+            ...schedule,
+            recurrenceType: schedule.recurrenceType as 'daily' | 'weekly' | 'custom',
+          });
+          await wellnessRepository.updateScheduleAfterRun(schedule.id, skippedTo, schedule.occurrencesSent);
+        }
+        continue;
+      }
+
       // A schedule on a missing or another organization's template is paused instead of sending it
       const template = await storage.getWellnessTemplate(schedule.templateId);
       if (!template || !isTemplateUsableBy(template, schedule.organizationId)) {

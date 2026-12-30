@@ -101,7 +101,7 @@ export async function authorizeMeasurementCreate(
     const target = await measurementService.resolveMeasurementOrganization(data);
     if (!target.organizationId) {
       throw new MeasurementCreateDenied(400, target.ambiguous
-        ? "This athlete is on several teams: choose a team (teamId) for this measurement"
+        ? "This athlete is on teams of several organizations: choose a team (teamId) for this measurement"
         : "This athlete had no team on that date: choose a team (teamId) for this measurement");
     }
     // SECURITY: the athlete must belong to the organization the row will be attributed to,

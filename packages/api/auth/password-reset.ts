@@ -7,6 +7,7 @@ import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { verifyUserPassword } from './pending-password';
 import { globalAthleteService } from '../services/global-athlete-service';
 import { emailService } from '../services/email-service';
+import { appUrl } from '../utils/url-utils';
 
 export class PasswordResetService {
   private static readonly RESET_TOKEN_EXPIRY = 60 * 60 * 1000; // 1 hour
@@ -76,7 +77,7 @@ export class PasswordResetService {
 
       // Send the reset link. The raw token is only ever transmitted here (never
       // logged or stored) — the database holds only its hash.
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const resetLink = `${baseUrl}/reset-password?token=${token}`;
       const recipient = user.emails?.[0];
       if (recipient) {
@@ -159,18 +160,10 @@ export class PasswordResetService {
       // Hash new password
       const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
       
-      // Update password and mark token as used
-      await storage.updateUserPassword(userId, hashedPassword);
-      await storage.markPasswordResetTokenUsed(token);
-      
-      // Update password changed timestamp
-      await storage.updatePasswordChangedAt(userId);
-
-      // A reset proves control of the account: clear any active login lock
-      await storage.resetLoginAttempts(userId);
-      
-      // Revoke all existing sessions for security
-      await AuthSecurity.revokeAllSessions(userId);
+      // One transaction: claims the token, sets the password, clears the lock, revokes sessions and API tokens
+      if (!await storage.changeUserPassword(userId, hashedPassword, { resetToken: token })) {
+        return { success: false, message: 'Reset token has already been used.' };
+      }
       
       // Log successful password reset
       await AuthSecurity.logSecurityEvent({
@@ -219,7 +212,7 @@ export class PasswordResetService {
       // Send the verification link. The raw token is only ever transmitted here
       // (never logged) — the database holds only its hash.
       const user = await storage.getUser(userId);
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const verificationLink = `${baseUrl}/verify-email?token=${token}`;
       await emailService.sendEmailVerification(email, {
         userName: user?.firstName || 'there',
