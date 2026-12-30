@@ -149,12 +149,15 @@ export class OAuthService extends BaseService {
         );
 
         // Send email confirmation
-        await this.emailService.sendAccountLinkingEmail(
+        const sent = await this.emailService.sendAccountLinkingEmail(
           existingEmailUser.emails[0],
           existingEmailUser.firstName,
           profile.provider,
           linkingToken
         );
+        if (!sent) {
+          throw new Error('Account linking email was not sent');
+        }
 
         return {
           success: false,
