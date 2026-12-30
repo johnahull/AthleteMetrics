@@ -25,7 +25,9 @@ describe('copyNewInvitationLink', () => {
 
   it('shows the new link when the browser refuses to copy, because the earlier ones ended', async () => {
     writeText.mockRejectedValue(new Error('denied'));
-    expect((await copyNewInvitationLink({ id: 'inv-1' })).description).toContain(LINK);
+    const toast = await copyNewInvitationLink({ id: 'inv-1' });
+    expect(toast.description).toContain(LINK);
+    expect(toast.duration).toBe(Infinity); // the only place this link is shown
   });
 
   it('says why the server refused, and copies nothing', async () => {

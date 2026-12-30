@@ -39,7 +39,7 @@ export const COPY_INVITATION_LINK_LABEL = 'Copy a new invitation link. Earlier l
  */
 export async function copyNewInvitationLink(
   invitation: { id: string; email?: string | null },
-): Promise<{ title: string; description: string; variant?: 'destructive' }> {
+): Promise<{ title: string; description: string; variant?: 'destructive'; duration?: number }> {
   let inviteLink: string;
   try {
     ({ inviteLink } = await apiClient.post<{ inviteLink: string }>(`/invitations/${invitation.id}/link`, {}));
@@ -49,8 +49,13 @@ export async function copyNewInvitationLink(
   try {
     await navigator.clipboard.writeText(inviteLink);
   } catch {
-    // The earlier links have ended already, so show the new one
-    return { title: 'Copy this link yourself', description: `${inviteLink} (earlier links no longer work)`, variant: 'destructive' };
+    // The earlier links have ended already, so show the new one until the user closes the message
+    return {
+      title: 'Copy this link yourself',
+      description: `${inviteLink} (earlier links no longer work)`,
+      variant: 'destructive',
+      duration: Infinity,
+    };
   }
   return {
     title: 'Copied to clipboard',

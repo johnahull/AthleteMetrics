@@ -759,6 +759,11 @@ export function registerImportExportRoutes(app: Express) {
 
       const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
 
+      const repeated = headers.find((header, index) => columnMappings?.get(header) && headers.indexOf(header) !== index);
+      if (repeated) {
+        return res.status(400).json({ message: `The file has more than one column named "${repeated}". Rename one of them.` });
+      }
+
       for (let i = 1; i < lines.length; i++) {
         const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''));
         const row: any = {};
@@ -1115,7 +1120,8 @@ export function registerImportExportRoutes(app: Express) {
                       birthDate: birthDateLocked ? undefined : athleteData.birthDate,
                       birthYear: birthDateLocked ? undefined : athleteData.birthYear,
                       graduationYear: athleteData.graduationYear,
-                      sports: athleteData.sports,
+                      // As the other fields: a row without a valid sport keeps the sports on file
+                      sports: athleteData.sports.length > 0 ? athleteData.sports : undefined,
                       height: athleteData.height,
                       weight: athleteData.weight,
                       school: athleteData.school,

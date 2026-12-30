@@ -261,6 +261,31 @@ describe('CSV import and export security', () => {
       expect(row).toMatchObject({ lastName, school: null, gender: null });
     });
 
+    it.each([
+      ['no sports column', { sports: '' }, 'Basketball', 172],
+      ['only names and a team', { sports: '', height: '' }, 'Basketball', 60],
+      ['an empty sports cell', {}, '', 172],
+      ['an unknown sport', {}, 'No Such Sport', 172],
+    ])('keeps the sports of an existing athlete with %s', async (_label, unmapped, sport, height) => {
+      await db.update(users).set({ sports: ['SOCCER'], height: 60 }).where(eq(users.id, athlete.id));
+      const res = await send('athletes', `First,Last,Squad,sports,height\nAthlete,${lastName},${teamNameA},${sport},172`, {
+        columnMappings: { First: 'firstName', Last: 'lastName', Squad: 'teamName', sports: 'sports', height: 'height', ...unmapped },
+      });
+      expect(res.body.errors).toEqual([]);
+      const [row] = await db.select().from(users).where(eq(users.id, athlete.id));
+      expect(row).toMatchObject({ sports: ['SOCCER'], height });
+    });
+
+    it('refuses a mapped column name that the file has twice', async () => {
+      const columnMappings = { Given: 'firstName', lastName: 'lastName', Squad: 'teamName' };
+      const twice = await send('athletes', `Given,Given,lastName,Squad\nTwice,Other,${lastName},${teamNameA}`, { columnMappings });
+      expect(twice.status).toBe(400);
+      expect(twice.body.message).toContain('"Given"');
+      expect(await namesInDb()).not.toContain('Other');
+      const unmapped = await send('athletes', `Given,lastName,Squad,x,x\nOnce,${lastName},${teamNameA},1,2`, { columnMappings });
+      expect(unmapped.body.errors).toEqual([]);
+    });
+
     it('checks the teams of the mapped column in the preview', async () => {
       const res = await send('athletes', `Given,Family,Squad\nPreview,${lastName},No Such ${suffix}`, {
         columnMappings: { Given: 'firstName', Family: 'lastName', Squad: 'teamName' },

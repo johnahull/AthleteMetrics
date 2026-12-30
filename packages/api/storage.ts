@@ -732,6 +732,12 @@ export class DatabaseStorage implements IStorage {
       updateData.birthYear = new Date(user.birthDate).getFullYear();
     }
 
+    if (Object.keys(updateData).length === 0) {
+      const unchanged = await this.getUser(id, executor);
+      if (!unchanged) throw new Error(`User ${id} not found`);
+      return unchanged;
+    }
+
     // A new password (reset, change, admin set) ends every API token of the user (AM-FEAT-036). The password is written
     // first and the revoke shares its transaction, so a token being created against the old password waits for the row
     // lock and is then refused; and tokens are never revoked without the new password.
