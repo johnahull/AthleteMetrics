@@ -42,7 +42,7 @@ test.describe('COPPA: invite-create age capture', () => {
     await page.fill('input[name="username"], #username', admin.username);
     await page.fill('input[name="password"], #password', admin.password);
     await page.click('button[type="submit"]');
-    await page.waitForLoadState('networkidle');
+    await page.waitForURL((url) => !url.pathname.startsWith('/login'));
 
     // Open the athlete invite modal from the athletes page
     await page.goto(`${BASE_URL}/athletes`);
