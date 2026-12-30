@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { insertMeasurementSchema, insertAthleteSchema, Gender, type InsertMeasurement, type InsertAthlete, type Team } from "@shared/schema";
 import { Save, Calculator, AlertCircle } from "lucide-react";
-import { useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
+import { teamIsOptional, useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
 import { AthleteSelector } from "@/components/ui/athlete-selector";
 import { useAuth } from "@/lib/auth";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
@@ -26,6 +26,7 @@ import { PairedInputFields } from "@/components/measurement/PairedInputFields";
 import { LastSetContextLine } from "@/components/measurement/LastSetContextLine";
 import { parseFieldError } from "@/lib/parse-field-error";
 import { DurationInput } from "@/components/duration-input";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Create dynamic measurement schema that accepts any metric string
 // Backend will validate against org-enabled metrics
@@ -117,12 +118,7 @@ export default function MeasurementForm() {
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/search/global"] });
-      // Invalidate the last-set context too — the measurement we just created
-      // may now be the "last set" the next entry should reference.
-      queryClient.invalidateQueries({ queryKey: ["last-set-context"] });
+      invalidateMeasurementQueries(queryClient);
       toast({
         title: "Success",
         description: "Measurement added successfully",
@@ -602,7 +598,9 @@ export default function MeasurementForm() {
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-blue-800">
-                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - please select {labels.team.toLowerCase()} context:
+                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - {teamIsOptional(activeTeams, selectedAthlete.id === user?.id)
+                    ? `${labels.team.toLowerCase()} context is optional:`
+                    : `please select ${labels.team.toLowerCase()} context:`}
                 </p>
                 <FormField
                   control={form.control}

@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import postgres from 'postgres';
+import { isDisposableTestDb } from './helpers/disposable-db';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (f: string) => fs.readFileSync(path.resolve(__dirname, '../../migrations', f), 'utf-8');
@@ -15,8 +16,6 @@ const UP = read(`${NAME}.sql`);
 const DOWN = read(`${NAME}_down.sql`);
 
 const dbUrl = process.env.DATABASE_URL || '';
-const isDisposableTestDb =
-  process.env.NODE_ENV === 'test' && (/@(localhost|127\.0\.0\.1)[:/]/.test(dbUrl) || process.env.CI === 'true');
 
 describe('Migration 0198: static analysis', () => {
   it('is idempotent, runs no BEGIN/COMMIT, and down drops the table and forgets the tracking row', () => {
@@ -28,7 +27,7 @@ describe('Migration 0198: static analysis', () => {
   });
 });
 
-describe.skipIf(!isDisposableTestDb)('Migration 0198: against a disposable DB (rolled back)', () => {
+describe.skipIf(!isDisposableTestDb())('Migration 0198: against a disposable DB (rolled back)', () => {
   let sql: ReturnType<typeof postgres>;
   beforeAll(() => {
     sql = postgres(dbUrl, { max: 1, onnotice: () => {} });

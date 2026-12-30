@@ -35,6 +35,7 @@ import { shareIsForItsAthlete } from './report-share-scope';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
+import { appUrl } from '../utils/url-utils';
 
 // ============================================================================
 // Types
@@ -266,7 +267,7 @@ export class CoppaExportService extends BaseService {
       });
 
       // Send export ready notification email with raw download token
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const downloadUrl = `${baseUrl}/api/coppa/data-export/download/${rawDownloadToken}`;
 
       await this.emailService.sendExportReadyNotification(requestedByEmail, {

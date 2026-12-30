@@ -111,6 +111,7 @@ describe('TeamReportView - PDF Export', () => {
 
     // Reset mock implementation
     mockGenerateReportMutate.mockReset();
+    global.fetch = mockFetch as any; // the shared setup replaces fetch between tests
     mockFetch.mockClear();
     mockCreateObjectURL.mockClear();
     mockRevokeObjectURL.mockClear();
@@ -164,6 +165,7 @@ describe('TeamReportView - PDF Export', () => {
     );
   };
 
+  // Skipped: the export menu item never calls fetch under happy-dom. Covered in part by hooks/__tests__ and E2E.
   it.skip('should successfully download PDF when Export PDF button is clicked', async () => {
     // Mock successful PDF response
     const mockPdfBlob = new Blob(['mock pdf content'], { type: 'application/pdf' });
@@ -192,10 +194,11 @@ describe('TeamReportView - PDF Export', () => {
 
     // Spy on anchor click
     const mockClick = vi.fn();
-    const createElementSpy = vi.spyOn(document, 'createElement');
-    const mockAnchorElement = document.createElement('a');
-    mockAnchorElement.click = mockClick;
-    createElementSpy.mockReturnValueOnce(mockAnchorElement as any);
+    let mockAnchorElement!: HTMLAnchorElement;
+    const createElementSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      mockAnchorElement = this;
+      mockClick();
+    });
 
     // Click Export PDF dropdown trigger
     const user = userEvent.setup();
@@ -331,6 +334,7 @@ describe('TeamReportView - PDF Export', () => {
     });
   });
 
+  // Skipped: the export menu item never calls fetch under happy-dom. Covered in part by hooks/__tests__ and E2E.
   it.skip('should properly sanitize report name in PDF filename', async () => {
     const user = userEvent.setup();
 
@@ -370,10 +374,11 @@ describe('TeamReportView - PDF Export', () => {
 
     // Spy on anchor click
     const mockClick = vi.fn();
-    const createElementSpy = vi.spyOn(document, 'createElement');
-    const mockAnchorElement = document.createElement('a');
-    mockAnchorElement.click = mockClick;
-    createElementSpy.mockReturnValueOnce(mockAnchorElement as any);
+    let mockAnchorElement!: HTMLAnchorElement;
+    const createElementSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      mockAnchorElement = this;
+      mockClick();
+    });
 
     // Click Export PDF dropdown
     const exportButton = screen.getByRole('button', { name: /export pdf/i });
@@ -597,7 +602,7 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
     queryClient.clear();
   });
 
-  it.skip('should calculate benchmark achievements correctly', async () => {
+  it('should calculate benchmark achievements correctly', async () => {
     const reportDataWithBenchmarks = {
       reportType: 'team' as const,
       reportConfig: mockReport.config,
@@ -658,6 +663,7 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
       isError: false,
       data: reportDataWithBenchmarks,
     } as any);
+    mockGenerateReportMutate.mockImplementation((_: unknown, o: any) => o?.onSuccess?.({ data: reportDataWithBenchmarks }));
 
     renderComponent();
 
@@ -676,7 +682,7 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
     expect(screen.queryByText(/Elite Level/i)).not.toBeInTheDocument();
   });
 
-  it.skip('should count athletes meeting multiple benchmarks separately', async () => {
+  it('should count athletes meeting multiple benchmarks separately', async () => {
     const reportDataWithMultipleBenchmarks = {
       reportType: 'team' as const,
       reportConfig: mockReport.config,
@@ -719,6 +725,7 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
       isError: false,
       data: reportDataWithMultipleBenchmarks,
     } as any);
+    mockGenerateReportMutate.mockImplementation((_: unknown, o: any) => o?.onSuccess?.({ data: reportDataWithMultipleBenchmarks }));
 
     renderComponent();
 
@@ -728,21 +735,21 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
 
     // Both athletes meet "Good"
     await waitFor(() => {
-      const goodBenchmark = screen.getByText(/Good/i).closest('div');
+      const goodBenchmark = screen.getByText(/Good/i).closest('div.space-y-2');
       expect(goodBenchmark).toBeInTheDocument();
       expect(goodBenchmark?.textContent).toContain('100%'); // 2 out of 2
     }, { timeout: 5000 });
 
     // Only athlete-1 meets "Great"
-    const greatBenchmark = screen.getByText(/Great/i).closest('div');
+    const greatBenchmark = screen.getByText(/Great/i).closest('div.space-y-2');
     expect(greatBenchmark?.textContent).toContain('50%'); // 1 out of 2
 
     // Only athlete-1 meets "Elite"
-    const eliteBenchmark = screen.getByText(/Elite/i).closest('div');
+    const eliteBenchmark = screen.getByText(/Elite/i).closest('div.space-y-2');
     expect(eliteBenchmark?.textContent).toContain('50%'); // 1 out of 2
   });
 
-  it.skip('should show "No benchmark met" when athletes do not meet any benchmarks', async () => {
+  it('should show "No benchmark met" when athletes do not meet any benchmarks', async () => {
     const reportDataNoBenchmarksMet = {
       reportType: 'team' as const,
       reportConfig: mockReport.config,
@@ -782,6 +789,7 @@ describe('TeamReportView - Benchmark Achievement Summary', () => {
       isError: false,
       data: reportDataNoBenchmarksMet,
     } as any);
+    mockGenerateReportMutate.mockImplementation((_: unknown, o: any) => o?.onSuccess?.({ data: reportDataNoBenchmarksMet }));
 
     renderComponent();
 

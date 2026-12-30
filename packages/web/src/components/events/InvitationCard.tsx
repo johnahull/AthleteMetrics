@@ -10,9 +10,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Calendar, MapPin, Clock } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
 import type { EventInvitationWithEvent } from "@/lib/events-api";
-import { toCalendarDate } from "@/utils/date-utils";
+import { toCalendarDate, formatEventDateRange } from "@/utils/date-utils";
 
 // Event type display mapping
 const eventTypeLabels: Record<string, string> = {
@@ -40,12 +40,7 @@ export function InvitationCard({
   const startDate = toCalendarDate(event.startDate)!;
   const endDate = toCalendarDate(event.endDate);
 
-  const formatDateRange = () => {
-    if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
-      return format(startDate, "EEEE, MMMM d, yyyy");
-    }
-    return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
-  };
+  const formatDateRange = () => formatEventDateRange(startDate, endDate);
 
   const eventTypeLabel = event.eventType ? eventTypeLabels[event.eventType] || "Event" : "Event";
   const expiresAt = new Date(invitation.expiresAt);

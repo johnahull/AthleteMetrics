@@ -15,7 +15,7 @@ process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
@@ -231,11 +231,31 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
       expect(await rowsOf(aA.id)).toHaveLength(0);
     });
 
-    it('asks for a teamId instead of silently creating an unowned row when the athlete is on several teams', async () => {
+    it('needs no teamId when the several teams are all of one organization', async () => {
       const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aTwo.id));
-      expect(res.status, JSON.stringify(res.body)).toBe(400);
-      expect(res.body.message).toMatch(/team/i);
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const [row] = await rowsOf(aTwo.id);
+      expect(row.organizationId).toBe(orgA);
+      expect(row.teamId).toBeNull();
+      expect(row.isVerified).toBe(true);
+    });
+
+    it('refuses a coach of another organization for that athlete', async () => {
+      const res = await request(app).post('/api/measurements').set('Cookie', cookies.athleteAcoachB).send(body(aTwo.id));
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(await rowsOf(aTwo.id)).toHaveLength(0);
+    });
+
+    it('asks for a teamId when the teams are of several organizations', async () => {
+      await db.insert(userTeams).values({ userId: aTwo.id, teamId: teamB, joinedAt: new Date('2020-01-01'), isActive: true });
+      try {
+        const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aTwo.id));
+        expect(res.status, JSON.stringify(res.body)).toBe(400);
+        expect(res.body.message).toMatch(/team/i);
+        expect(await rowsOf(aTwo.id)).toHaveLength(0);
+      } finally {
+        await db.delete(userTeams).where(and(eq(userTeams.userId, aTwo.id), eq(userTeams.teamId, teamB)));
+      }
     });
 
     it('an athlete can enter their own measurement on a team of their organization (unverified)', async () => {

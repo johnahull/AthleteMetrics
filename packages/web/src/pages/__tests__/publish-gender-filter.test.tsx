@@ -5,12 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Publish from '../publish';
 
 // Mock useAuth hook
-vi.mock('@/lib/auth', () => ({
-  useAuth: () => ({
-    user: { id: 'test-user', username: 'testuser', isSiteAdmin: true },
-    isAuthenticated: true,
-  }),
-}));
+const auth = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => auth.value }));
+const siteAdmin = { user: { id: 'test-user', username: 'testuser', isSiteAdmin: true }, isAuthenticated: true };
 
 // Mock useMetricConfig hook
 vi.mock('@/hooks/use-metric-config', () => ({
@@ -132,6 +129,7 @@ describe('Publish Page - Gender Filter', () => {
     });
 
     vi.clearAllMocks();
+    auth.value = siteAdmin;
     fetchMock = vi.fn();
     global.fetch = fetchMock;
   });
@@ -363,6 +361,30 @@ describe('Publish Page - Gender Filter', () => {
         );
         expect(callsWithGenderFilter.length).toBe(0);
       });
+    });
+  });
+
+  describe('Organization scope', () => {
+    const measurementUrl = () => fetchMock.mock.calls.map((c: any) => c[0]).find((u: string) => u.includes('/api/measurements'));
+
+    it('sends the coached organization for a user who is an athlete elsewhere', async () => {
+      auth.value = {
+        user: { id: 'test-user', isSiteAdmin: false },
+        organizationContext: null,
+        userOrganizations: [{ organizationId: 'a', role: 'athlete' }, { organizationId: 'b', role: 'coach' }],
+      };
+      setupFetchMocks(mockMeasurementsWithGender);
+      renderWithProviders(<Publish />);
+      await selectMetric();
+      expect(measurementUrl()).toContain('organizationId=b');
+    });
+
+    it('does not narrow a site admin who chose no organization', async () => {
+      auth.value = { ...siteAdmin, organizationContext: null, userOrganizations: [{ organizationId: 'a', role: 'coach' }] };
+      setupFetchMocks(mockMeasurementsWithGender);
+      renderWithProviders(<Publish />);
+      await selectMetric();
+      expect(measurementUrl()).not.toContain('organizationId');
     });
   });
 

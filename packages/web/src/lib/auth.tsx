@@ -80,12 +80,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (user && user.isSiteAdmin) {
       checkImpersonationStatus();
     }
-    if (user && !user.isSiteAdmin) {
-      fetchUserOrganizations();
-    }
+    if (!user || user.isSiteAdmin) return;
+    let active = true; // false once the user changes: a late answer must not pick their organization
+    fetchUserOrganizations().then((organizations) => {
+      if (active && organizations?.length === 1) {
+        setOrganizationContext((current) => current ?? organizations[0].organizationId);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [user]);
 
-  const fetchUserOrganizations = async () => {
+  const fetchUserOrganizations = async (): Promise<UserOrganization[] | undefined> => {
     setOrganizationsLoading(true);
     setOrganizationsError(false);
     try {
@@ -95,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (response.ok) {
         const data = await response.json();
         setUserOrganizations(data);
+        return data;
       } else {
         setUserOrganizations(null);
         setOrganizationsError(true);
@@ -168,8 +176,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const startImpersonation = async (userId: string): Promise<{ success: boolean; message?: string }> => {
     try {
       const data = await apiClient.post<{ user: EnhancedUser; impersonationStatus: ImpersonationStatus; message: string }>(`/admin/impersonate/${userId}`, {});
+      // The previous user's organization and memberships must not apply to the next one
+      setOrganizationContext(null);
+      setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
+      // Cached responses belong to the previous user
+      queryClient.resetQueries();
       return { success: true, message: data.message };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Network error occurred';
@@ -180,8 +193,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const stopImpersonation = async (): Promise<{ success: boolean; message?: string }> => {
     try {
       const data = await apiClient.post<{ user: EnhancedUser; impersonationStatus: ImpersonationStatus; message: string }>('/admin/stop-impersonation', {});
+      // The previous user's organization and memberships must not apply to the next one
+      setOrganizationContext(null);
+      setUserOrganizations(null);
       setUser(data.user);
       setImpersonationStatus(data.impersonationStatus);
+      // Cached responses belong to the previous user
+      queryClient.resetQueries();
       return { success: true, message: data.message };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Network error occurred';
@@ -267,7 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userOrganizations,
       organizationsLoading,
       organizationsError,
-      refetchOrganizations: fetchUserOrganizations,
+      refetchOrganizations: async () => { await fetchUserOrganizations(); },
       setOrganizationContext,
       impersonationStatus,
       startImpersonation,

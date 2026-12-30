@@ -5,10 +5,8 @@
  */
 import { useState } from "react";
 import { Link, Redirect, useLocation, useParams } from "wouter";
-import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, X } from "lucide-react";
 import type { CreateReportTemplateInput } from "@shared/report-template-schemas";
-import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { canManageEvent } from "@/lib/event-permissions";
 import { useOrganizationMetrics } from "@/lib/metrics-api";
@@ -38,6 +36,7 @@ import { saveErrorMessage } from "@/components/reports/SaveReportTemplateDialog"
 import { setTemplateCharts, templateCharts } from "@/components/reports/report-template";
 import type { ReportTemplateCharts } from "@shared/report-template-schemas";
 import { withRunLevel } from "@shared/report-charts";
+import { useSprintFvEnabled } from "@/hooks/useSprintFvEnabled";
 
 const LIST_PATH = "/reports/templates";
 
@@ -121,17 +120,7 @@ function EditorForm({ organizationId, template, back }: { organizationId: string
   const { queries: setQueries, ready: setsReady, failed: setsFailed, goneIds } = useBenchmarkSetDetails(organizationId, setIds);
 
   // Same source of truth the wizard uses: the Force-Velocity chart needs the site AND the org module on
-  const { data: siteSettings } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: ["/api/site-settings/public"],
-    queryFn: async () => (await apiRequest("GET", "/api/site-settings/public")).json(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const { data: org } = useQuery<{ sprintFvEnabled?: boolean }>({
-    queryKey: [`/api/organizations/${organizationId}`],
-    queryFn: async () => (await apiRequest("GET", `/api/organizations/${organizationId}`)).json(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const fvEnabled = (siteSettings?.sprintFvEnabled ?? false) && (org?.sprintFvEnabled ?? false);
+  const fvEnabled = useSprintFvEnabled(organizationId);
 
   const listsLoading = metricsQuery.isLoading || benchmarksQuery.isLoading || setsQuery.isLoading;
   const listsFailed = !!(metricsQuery.error || benchmarksQuery.error || setsQuery.error);

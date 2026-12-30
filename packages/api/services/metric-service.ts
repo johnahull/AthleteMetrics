@@ -127,6 +127,18 @@ export class MetricService extends BaseService {
     }
   }
 
+  private validatePairedInputConfig(config: InsertSiteMetric['auxiliaryInputConfig']): void {
+    if (!config) return;
+    // The only variables computePairedInputMeasurement supplies
+    const formula = validateFormula(config.computeFormula, ['load', 'reps']);
+    if (!formula.valid) {
+      throw new Error(`Invalid computeFormula: ${formula.errors.join(', ')}`);
+    }
+    if (config.validationMin !== undefined && config.validationMax !== undefined && config.validationMin > config.validationMax) {
+      throw new Error("validationMin cannot be greater than validationMax");
+    }
+  }
+
   /**
    * Create a new site metric (site admin only)
    */
@@ -142,6 +154,7 @@ export class MetricService extends BaseService {
 
       // Validate input
       const validatedData = insertSiteMetricSchema.parse(metricData);
+      this.validatePairedInputConfig(validatedData.auxiliaryInputConfig);
 
       // Check for duplicate code
       const existing = await this.storage.getSiteMetric(validatedData.code);
@@ -256,6 +269,18 @@ export class MetricService extends BaseService {
 
       // Validate input
       const validatedData = updateSiteMetricSchema.parse(metricData);
+      this.validatePairedInputConfig(validatedData.auxiliaryInputConfig);
+
+      // Paired-input and derived are exclusive; the schema only sees this patch
+      if (validatedData.auxiliaryInputConfig || validatedData.isDerived === true) {
+        const stored = await this.storage.getSiteMetric(code);
+        const paired = validatedData.auxiliaryInputConfig !== undefined
+          ? validatedData.auxiliaryInputConfig
+          : stored?.auxiliaryInputConfig;
+        if (paired && (validatedData.isDerived ?? stored?.isDerived)) {
+          throw new Error('A derived metric cannot have a paired-input config');
+        }
+      }
 
       // DERIVED METRIC VALIDATION
       // If metric is being marked as derived, validate formula requirements

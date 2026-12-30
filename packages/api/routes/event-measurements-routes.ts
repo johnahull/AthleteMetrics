@@ -27,6 +27,7 @@ import { requireAuth } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
 import { DuplicateRunError } from "../services/run-entry-service";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { getEventRole } from "../permissions/event-helpers";
 import { storage } from "../storage";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import { mediaUrlSchema } from "@shared/schema";
@@ -100,29 +101,6 @@ const movementQualitySaveSchema = z.object({
     .refine((ids) => new Set(ids).size === ids.length, { message: "deletes must not contain duplicate ids" }),
 });
 
-/**
- * Role with which the user manages measurements for an event (used for auto-verification),
- * or null when the user may not manage them: site admin, or org_admin / coach of the
- * event's organization.
- */
-async function getEventManagerRole(user: SessionUser, eventId: string): Promise<string | null> {
-  if (isSiteAdmin(user)) {
-    return "site_admin";
-  }
-
-  // Get the event to check organization
-  const event = await storage.getEvent(eventId);
-  if (!event || !event.organizationId) {
-    return null;
-  }
-
-  // Check if user has org_admin or coach role in this organization
-  const roles = await storage.getUserRoles(user.id, event.organizationId);
-  if (roles.includes("org_admin")) return "org_admin";
-  if (roles.includes("coach")) return "coach";
-  return null;
-}
-
 /** Map service errors to HTTP statuses by type; unexpected errors never leak their message. */
 export function sendEventMeasurementError(res: Response, error: unknown) {
   if (error instanceof MovementQualitySaveError) {
@@ -168,7 +146,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
         if (!user?.id) {
           return res.status(401).json({ error: "User not authenticated" });
         }
-        const role = await getEventManagerRole(user, eventId);
+        const role = await getEventRole(user, await storage.getEvent(eventId), storage);
         if (!role) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -215,7 +193,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
         }
 
         // Check if user has management access (coach/org_admin/site_admin)
-        const hasManagementAccess = (await getEventManagerRole(user, eventId)) !== null;
+        const hasManagementAccess = (await getEventRole(user, event, storage)) !== null;
 
         // Athletes can only view their own measurements if results are published
         const isViewingOwnData = requestedUserId === user.id;
@@ -272,7 +250,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
         }
 
         // Check if user has access
-        if (!(await getEventManagerRole(user, eventId))) {
+        if (!(await getEventRole(user, await storage.getEvent(eventId), storage))) {
           return res.status(403).json({ error: "Access denied" });
         }
 
@@ -302,7 +280,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
         }
 
         // Check permissions
-        const role = await getEventManagerRole(user, eventId);
+        const role = await getEventRole(user, await storage.getEvent(eventId), storage);
         if (!role) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -365,7 +343,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
         }
 
         // Check permissions
-        const role = await getEventManagerRole(user, eventId);
+        const role = await getEventRole(user, await storage.getEvent(eventId), storage);
         if (!role) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -451,7 +429,7 @@ export function registerEventMeasurementsRoutes(app: Express) {
           return res.status(401).json({ error: "User not authenticated" });
         }
 
-        const role = await getEventManagerRole(user, eventId);
+        const role = await getEventRole(user, await storage.getEvent(eventId), storage);
         if (!role) {
           return res.status(403).json({ error: "Access denied" });
         }

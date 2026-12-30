@@ -1,4 +1,5 @@
 import { ExtractedMeasurementData, OCRConfig } from '@shared/ocr-types';
+import { checkOutlier } from '@shared/outlier-ranges';
 
 export interface ValidationResult {
   isValid: boolean;
@@ -109,22 +110,10 @@ export class MeasurementValidator {
       } else if (numericValue > range.max) {
         errors.push(`Value too high for ${displayMetric(metric)}: ${numericValue} (maximum: ${range.max})`);
       }
-      
-      // Add warnings for values near the limits
-      const rangeSpan = range.max - range.min;
-      const lowThreshold = range.min + (rangeSpan * 0.1); // Bottom 10%
-      const highThreshold = range.max - (rangeSpan * 0.1); // Top 10%
-      
-      if (numericValue <= lowThreshold) {
-        warnings.push(`Unusually low value for ${displayMetric(metric)}: ${numericValue}`);
-      } else if (numericValue >= highThreshold) {
-        warnings.push(`Unusually high value for ${displayMetric(metric)}: ${numericValue}`);
-      }
     }
 
-    // Metric-specific validations
-    const metricWarnings = this.getMetricSpecificWarnings(metric, numericValue);
-    warnings.push(...metricWarnings);
+    const outlier = checkOutlier(metric, numericValue);
+    if (outlier) warnings.push(outlier);
 
     return {
       isValid: errors.length === 0,
@@ -212,72 +201,6 @@ export class MeasurementValidator {
     }
 
     return { warnings };
-  }
-
-  private getMetricSpecificWarnings(metric: string, value: number): string[] {
-    const warnings: string[] = [];
-
-    switch (metric) {
-      case 'DASH_40YD':
-        if (value < 4.0) {
-          warnings.push('Exceptionally fast 40-yard dash time - verify accuracy');
-        } else if (value > 6.0) {
-          warnings.push('Slow 40-yard dash time - confirm measurement conditions');
-        }
-        break;
-
-      case 'FLY10_TIME':
-      case 'FLY10_TIME_UNRESOLVED':
-        if (value < 1.0) {
-          warnings.push('Very fast 10-yard fly time - verify measurement setup');
-        } else if (value > 2.5) {
-          warnings.push('Slow 10-yard fly time - check measurement conditions');
-        }
-        break;
-
-      case 'VERTICAL_JUMP':
-        if (value < 15) {
-          warnings.push('Low vertical jump - confirm measurement technique');
-        } else if (value > 40) {
-          warnings.push('Very high vertical jump - verify measurement accuracy');
-        }
-        break;
-
-      case 'AGILITY_505_UNRESOLVED':
-      case 'AGILITY_5105':
-        if (value < 2.0) {
-          warnings.push('Very fast agility time - verify measurement setup');
-        } else if (value > 3.5) {
-          warnings.push('Slow agility time - check measurement conditions');
-        }
-        break;
-
-      case 'T_TEST':
-        if (value < 8.0) {
-          warnings.push('Very fast T-test time - verify measurement setup');
-        } else if (value > 12.0) {
-          warnings.push('Slow T-test time - check measurement conditions');
-        }
-        break;
-
-      case 'RSI':
-        if (value < 1.0) {
-          warnings.push('Low RSI value - verify calculation method');
-        } else if (value > 3.0) {
-          warnings.push('High RSI value - confirm measurement technique');
-        }
-        break;
-
-      case 'TOP_SPEED':
-        if (value < 12) {
-          warnings.push('Low top speed - verify measurement accuracy');
-        } else if (value > 22) {
-          warnings.push('Very high top speed - confirm measurement method');
-        }
-        break;
-    }
-
-    return warnings;
   }
 
   validateBatch(measurements: ExtractedMeasurementData[]): {
