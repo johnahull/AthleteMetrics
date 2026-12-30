@@ -262,8 +262,8 @@ git diff main develop                     # Full diff
 
 ### Database Operations
 - `npm run db:push` - Apply schema changes from `packages/shared/schema.ts` to database (development only)
-- `npm run db:migrate` - Run drizzle migrations (0000-0013)
-- `npm run db:migrate:manual` - Run manual SQL migrations (see `docs/MIGRATION_SYSTEM_REMEDIATION.md`)
+- `npm run db:migrate` - Run drizzle migrations (`drizzle/migrations/`)
+- `npm run db:migrate:manual` - Run manual SQL migrations in `migrations/`, 0014 and above (see `docs/MIGRATION_SYSTEM_REMEDIATION.md`)
 - `npm run db:migrate:all` - Run all migrations (drizzle + manual)
 - `npm run db:validate` - Validate migration safety before applying
 
@@ -271,23 +271,20 @@ git diff main develop                     # Full diff
 
 This project uses a **dual migration system**:
 
-1. **Drizzle migrations (0000-0013)**: Applied via `npm run db:migrate`
-   - Uses drizzle-orm's migrate() function
-   - Requires both SQL files and snapshot JSON files
-   - Tracked in `drizzle.__drizzle_migrations` table
+1. **Drizzle migrations** (`drizzle/migrations/`, 0000-0006): applied via `npm run db:migrate`
+   - Uses drizzle-orm's migrate() function, tracked in `drizzle.__drizzle_migrations`
+   - On a database made with `db:push` the runner only marks them as applied
+   - They do not replay on an empty database; build a new one with `db:push`
 
-2. **Manual SQL migrations** (see `docs/MIGRATION_SYSTEM_REMEDIATION.md`): Applied via `npm run db:migrate:manual`
-   - Pure SQL migrations without drizzle snapshots
-   - Applied using scripts/apply-manual-migrations.js
-   - Tracked in `manual_migrations` table
+2. **Manual SQL migrations** (`migrations/`, 0014 and above): applied via `npm run db:migrate:manual`
+   - Pure SQL, tracked in the `manual_migrations` table, `*_down.sql` files are never applied
 
-**Why two systems?** The manual migrations were created without drizzle snapshot files and cannot be applied by drizzle's migrate() function. See `docs/MIGRATION_SYSTEM_REMEDIATION.md` for the current range, reserved numbers and history.
+**`migrations/0000-0013` are run by neither runner.** They are history. 0213 added the indexes from them that were
+still missing; a new index or constraint belongs in a new `migrations/` file, never in one of these.
 
-**For new migrations**: Always use drizzle-kit to generate migrations with proper snapshots:
-```bash
-npm run db:generate  # Generate migration from schema changes
-npm run db:migrate   # Apply drizzle migrations
-```
+**For new migrations**: add an idempotent `migrations/NNNN_name.sql` (next free number, with a `_down.sql`), and declare
+the same change in `packages/shared/schema/` because CI builds its database with `db:push`. See
+`docs/MIGRATION_SYSTEM_REMEDIATION.md` for reserved numbers and history.
 
 ## Test-Driven Development (TDD) — Universal Policy
 

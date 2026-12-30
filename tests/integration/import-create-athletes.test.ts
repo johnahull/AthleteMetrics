@@ -6,7 +6,7 @@
  * left behind. Also covered: one athlete per name across rows, no orphan when the row fails afterwards, tenant
  * isolation of the team lookup, and org membership for an auto-created team.
  *
- * Needs a database built with db:push + db:migrate:manual (MQ_JUMP is seeded by migration 0146).
+ * MQ_JUMP comes from migration 0146, which a db:push database does not have, so the suite adds it when missing.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
@@ -17,7 +17,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { db } from '../../packages/api/db';
-import { measurements, organizations, teams, userOrganizations, userTeams, users } from '@shared/schema';
+import { measurements, organizations, siteMetrics, teams, userOrganizations, userTeams, users } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
 vi.mock('../../packages/api/vite.js', () => ({
@@ -46,6 +46,7 @@ describe('CSV import with create_athletes (issue #536)', () => {
   let otherTeamId: string;
   let coachId: string;
   let cookie: string;
+  let addedMqJump = false;
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const teamName = `CA Team ${suffix}`;
   const otherTeamName = `CA Other Team ${suffix}`;
@@ -66,6 +67,13 @@ describe('CSV import with create_athletes (issue #536)', () => {
     app = express();
     app.use(express.json());
     await registerRoutes(app);
+
+    const added = await db
+      .insert(siteMetrics)
+      .values({ code: 'MQ_JUMP', label: 'Jump', category: 'Movement Quality', unit: 'score', metricType: 'higher_is_better', validationMin: '0', validationMax: '3' })
+      .onConflictDoNothing()
+      .returning();
+    addedMqJump = added.length > 0;
 
     const [org] = await db.insert(organizations).values({ name: `CA Org ${suffix}` }).returning();
     const [otherOrg] = await db.insert(organizations).values({ name: `CA Other Org ${suffix}` }).returning();
@@ -115,6 +123,7 @@ describe('CSV import with create_athletes (issue #536)', () => {
     await db.delete(userOrganizations).where(eq(userOrganizations.userId, coachId));
     await db.delete(users).where(eq(users.id, coachId));
     await db.delete(organizations).where(inArray(organizations.id, [orgId, otherOrgId]));
+    if (addedMqJump) await db.delete(siteMetrics).where(eq(siteMetrics.code, 'MQ_JUMP'));
   });
 
   it('creates the athlete and writes the measurement for an unknown name', async () => {

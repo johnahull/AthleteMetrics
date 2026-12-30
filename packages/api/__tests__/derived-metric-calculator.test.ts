@@ -130,6 +130,8 @@ describe('DerivedMetricCalculator', () => {
     await db.delete(siteMetrics).where(eq(siteMetrics.code, 'DUMMY_METRIC'));
     await db.delete(siteMetrics).where(eq(siteMetrics.code, 'DUMMY2_METRIC'));
     await db.delete(siteMetrics).where(eq(siteMetrics.code, 'SPEED_SCORE'));
+    // Left behind, it adds a derived row to every later FLY10_TIME in the serial lane
+    await db.delete(siteMetrics).where(eq(siteMetrics.code, 'TOP_SPEED_CALC'));
     // Don't delete system default metrics - they're shared across tests
     await db.delete(organizations).where(eq(organizations.id, testOrg.id));
   });

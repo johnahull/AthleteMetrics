@@ -358,6 +358,8 @@ describe('Organization-Scoped Derived Metrics Recalculation', () => {
     if (testOrg2?.id) {
       await db.delete(organizations).where(eq(organizations.id, testOrg2.id));
     }
+    // Left behind, it adds a derived row to every later FLY10_TIME in the serial lane
+    await db.delete(siteMetrics).where(eq(siteMetrics.code, 'TOP_SPEED_CALC'));
   });
 
   it('should recalculate all derived metrics for a specific organization', async () => {

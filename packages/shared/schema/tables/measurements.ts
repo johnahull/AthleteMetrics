@@ -81,6 +81,9 @@ export const measurements = pgTable("measurements", {
   // for array containment queries on calculated_from_measurement_ids. Drizzle doesn't support
   // specifying GIN index type, so this index is created manually in the migration.
   // Index name: idx_measurements_calculated_from (partial: WHERE is_calculated = true)
+  submittedByIdx: index("idx_measurements_submitted_by").on(table.submittedBy),
+  verifiedByIdx: index("idx_measurements_verified_by").on(table.verifiedBy).where(sql`${table.verifiedBy} IS NOT NULL`),
+  teamIdIdx: index("idx_measurements_team_id").on(table.teamId).where(sql`${table.teamId} IS NOT NULL`),
   userMetricVerifiedDateIdx: index("idx_measurements_user_metric_verified_date").on(table.userId, table.metric, table.date).where(sql`${table.isVerified} = true`),
 }));
 

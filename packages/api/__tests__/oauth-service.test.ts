@@ -450,7 +450,7 @@ describe("OAuth Service", () => {
     afterEach(async () => {
       // Clean up test users
       await db.delete(users).where(eq(users.username, `edgecase${testSuffix}`));
-      await db.delete(users).where(eq(users.username, `unverified${testSuffix}`));
+      await db.delete(users).where(like(users.username, `unverified${testSuffix}%`));
     });
 
     it("should handle OAuth profile without email verification", async () => {

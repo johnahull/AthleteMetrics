@@ -17,7 +17,8 @@ export const userOrganizations = pgTable("user_organizations", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
   // Enforce exactly one role per user per organization
-  uniqueUserOrgRole: sql`UNIQUE(${table.userId}, ${table.organizationId})`
+  uniqueUserOrgRole: sql`UNIQUE(${table.userId}, ${table.organizationId})`,
+  orgUserIdx: index("idx_user_organizations_org_user").on(table.organizationId, table.userId),
 }));
 
 export const invitations = pgTable("invitations", {
