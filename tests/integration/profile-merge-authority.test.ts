@@ -92,20 +92,21 @@ describe('merging a profile with a staff role in another organization', () => {
     expect(await deletedAt(source)).toBeNull();
   });
 
-  it('refuses when the staff role arrives after the check inside the transaction', async () => {
+  it.each(['source', 'target'])('refuses when the staff role of the %s arrives after the check inside the transaction', async (side) => {
     const source = await fx.mkUser('source', { [orgA]: 'athlete' });
     const target = await fx.mkUser('target', { [orgA]: 'athlete' });
+    const promoted = side === 'source' ? source : target;
     // Runs right after the role check: first before the transaction, then inside it
     const detectConflicts = (ProfileMergeService.prototype as any).detectConflicts;
     let calls = 0;
     vi.spyOn(ProfileMergeService.prototype as any, 'detectConflicts').mockImplementation(async function (this: any, ...args: any[]) {
-      if (++calls === 2) await fx.join(source.id, orgB, 'coach');
+      if (++calls === 2) await fx.join(promoted.id, orgB, 'coach');
       return detectConflicts.apply(this, args);
     });
 
     expect((await merge(orgAdmin, source, target)).status).toBe(403);
     expect(calls).toBe(2);
-    expect((await memberships(source)).map((m) => m.role).sort()).toEqual(['athlete', 'coach']);
+    expect((await memberships(promoted)).map((m) => m.role).sort()).toEqual(['athlete', 'coach']);
     expect(await deletedAt(source)).toBeNull();
   });
 
