@@ -111,11 +111,11 @@ describe('duplicate site benchmark name', () => {
     const message = 'A benchmark with this name already exists for this metric';
     const dup = await create('Alpha');
     expect(dup.status).toBe(409);
-    expect(dup.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
+    expect(dup.body).toEqual({ message });
 
     const rename = await request(app).patch(`/api/benchmarks/${beta.body.id}`).set('Cookie', cookie).send({ name: 'Alpha' });
     expect(rename.status).toBe(409);
-    expect(rename.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
+    expect(rename.body).toEqual({ message });
   });
 });
 
@@ -226,7 +226,7 @@ describe('benchmark database errors', () => {
     });
     spy.mockRestore();
     expect(res.status).toBe(status);
-    expect(res.body).toEqual({ message, errorCode: 'DUPLICATE_TEAM_NAME' });
+    expect(res.body).toEqual({ message });
   });
 });
 
