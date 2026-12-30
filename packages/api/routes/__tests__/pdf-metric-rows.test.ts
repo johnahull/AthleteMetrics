@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { reportGrowthLine } from '@shared/result-note-copy';
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, calculateBenchmarkAchievements, groupLabelFor } from '../pdf-metric-rows';
+import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from '../pdf-metric-rows';
 
 const groups = [
   { group: 'speed', label: 'Speed', codes: ['DASH_10YD', 'DASH_20YD'] },
@@ -167,26 +167,6 @@ describe('buildStatsRows unranked metrics', () => {
   });
 });
 
-describe('buildAchievementRows', () => {
-  const ach = (metric: string, count: number) => ({
-    metric, benchmarkName: 'Elite', benchmarkValue: 2, units: 's', count, percentage: 50,
-  });
-
-  it('labels metrics and orders them by group, keeping per-metric order', () => {
-    const rows = buildAchievementRows({
-      achievements: [ach('JUMP_CMJ_HOH', 3), ach('DASH_10YD', 5), ach('DASH_10YD', 2)],
-      labels, durationText, metricGroups: groups,
-    });
-    expect(rows).toEqual([
-      [heading('Speed', 5)],
-      ['10 yd', 'Elite', '2.00 s', '5', '50%'],
-      ['10 yd', 'Elite', '2.00 s', '2', '50%'],
-      [heading('Power', 5)],
-      ['CMJ', 'Elite', '2.00 s', '3', '50%'],
-    ]);
-  });
-});
-
 describe('groupLabelFor', () => {
   it('returns the group label for a code, null when ungrouped or no groups', () => {
     expect(groupLabelFor('DASH_20YD', groups)).toBe('Speed');
@@ -257,10 +237,19 @@ describe('reportGrowthLine (individual PDF)', () => {
   });
 });
 
-describe('calculateBenchmarkAchievements', () => {
-  it('counts an athlete once per benchmark, even when two benchmarks on a metric share a name', () => {
-    const hit = { benchmarkName: 'D1', benchmarkValue: 1.1, meetsOrExceeds: true };
-    const [row] = calculateBenchmarkAchievements([{ userId: 'a', benchmarkComparisons: { FLY10_TIME: [hit, hit] } }]);
-    expect(row).toMatchObject({ count: 1, percentage: 100 });
+describe('PDF benchmark achievement rows (same counting as the screen)', () => {
+  const comp = (benchmarkName: string, meetsOrExceeds: boolean) => ({ benchmarkName, meetsOrExceeds });
+
+  it('one row per benchmark name, each athlete once, plus those who met none', () => {
+    const rows = buildAchievementRows([
+      // same name twice on one metric and again on another: one athlete
+      { userId: 'a', benchmarkComparisons: { FLY10_TIME: [comp('D1', true), comp('D1', true)], DASH_40YD: [comp('D1', true)] } },
+      { userId: 'b', benchmarkComparisons: { FLY10_TIME: [comp('D1', false)] } },
+    ]);
+    expect(rows).toEqual([['D1', '1', '50%'], ['No benchmark met', '1', '50%']]);
+  });
+
+  it('is empty without benchmarks', () => {
+    expect(buildAchievementRows([{ userId: 'a' }])).toEqual([]);
   });
 });

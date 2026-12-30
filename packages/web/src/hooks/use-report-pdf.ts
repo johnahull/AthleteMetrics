@@ -4,7 +4,7 @@
  * This hook consolidates the PDF download logic previously duplicated across:
  * - IndividualReportView.tsx
  * - TeamReportView.tsx
- * - AthleteReportView.tsx (both individual and team variants)
+ * - AthleteReportView.tsx (team variant)
  *
  * It handles:
  * - Fetching the PDF from the API

@@ -645,11 +645,12 @@ export async function reorderSiteBenchmarkSetItems(
 /**
  * Hook to fetch all site-level benchmark sets
  */
-export function useSiteBenchmarkSets(includeInactive = false) {
+export function useSiteBenchmarkSets(includeInactive = false, enabled = true) {
   return useQuery({
     queryKey: [...benchmarkSetKeys.siteLists(), includeInactive],
     queryFn: () => fetchSiteBenchmarkSets(includeInactive),
     staleTime: STALE_TIME.STATIC,
+    enabled,
   });
 }
 

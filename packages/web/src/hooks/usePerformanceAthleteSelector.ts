@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { useAthleteSelector } from './useAthleteSelector';
 import { isLowerBetterType, type TrendData } from '@shared/analytics-types';
 import { formatMeasurement } from '@shared/duration-format';
@@ -77,6 +78,12 @@ export function usePerformanceAthleteSelector({
     searchEnabled: true
   });
 
+  // Same athlete -> colour mapping as the charts
+  const athleteColorMap = useMemo(() => {
+    const indexes = getAthleteColorIndexes(data.map(trend => trend.athleteId), selectedAthleteIds);
+    return new Map([...indexes].map(([id, index]) => [id, getAthleteColor(index)]));
+  }, [data, selectedAthleteIds]);
+
   // Override selection handlers to use the parent callback
   const toggleAthlete = (athleteId: string) => {
     const newSelection = selectedAthleteIds.includes(athleteId)
@@ -122,6 +129,7 @@ export function usePerformanceAthleteSelector({
 
   return {
     ...selectorState,
+    athleteColorMap,
     // Override with performance-specific data
     athleteOptions,
 

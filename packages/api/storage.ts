@@ -381,7 +381,6 @@ export interface IStorage {
   createLoginSession(session: any): Promise<void>;
   findLoginSession(token: string): Promise<any>;
   updateSessionActivity(sessionId: string): Promise<void>;
-  revokeLoginSession(token: string): Promise<void>;
   revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number>;
   revokeSessionsForUsers(userIds: string[], options?: { tx?: any; exceptSid?: string }): Promise<number>;
   updateUserBackupCodes(userId: string, codes: string[]): Promise<void>;
@@ -4540,11 +4539,6 @@ export class DatabaseStorage implements IStorage {
     console.log('Updating session activity:', sessionId);
   }
 
-  async revokeLoginSession(token: string): Promise<void> {
-    // Would need loginSessions table implementation
-    console.log('Revoking login session:', token);
-  }
-
   async revokeAllUserSessions(userId: string, options?: { throwOnError?: boolean; tx?: any; exceptSid?: string }): Promise<number> {
     // Revoke all sessions for a user by deleting them from the session store
     // SECURITY: Default to fail-secure (throwOnError = true)
@@ -5517,6 +5511,9 @@ export class DatabaseStorage implements IStorage {
         benchmarkValue: benchmark.benchmarkValue !== undefined ? Number(benchmark.benchmarkValue).toFixed(3) : undefined,
         minValue: benchmark.minValue !== undefined ? Number(benchmark.minValue).toFixed(3) : undefined,
         maxValue: benchmark.maxValue !== undefined ? Number(benchmark.maxValue).toFixed(3) : undefined,
+        // A benchmark holds a single value or a range: a new operator clears the other one
+        ...(benchmark.comparisonOperator === 'range' ? { benchmarkValue: null } : {}),
+        ...(benchmark.comparisonOperator && benchmark.comparisonOperator !== 'range' ? { minValue: null, maxValue: null } : {}),
         updatedAt: new Date(),
       })
       .where(eq(siteBenchmarks.id, id))

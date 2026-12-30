@@ -1,5 +1,5 @@
 import { BenchmarkList } from "@/components/benchmarks";
-import { SiteBenchmarkSetList } from "@/components/benchmark-sets/SiteBenchmarkSetList";
+import { BenchmarkSetList } from "@/components/benchmark-sets";
 import { useAuth } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -46,11 +46,11 @@ export default function BenchmarksPage() {
         </TabsList>
 
         <TabsContent value="benchmarks">
-          <BenchmarkList />
+          <BenchmarkList scope="site" />
         </TabsContent>
 
         <TabsContent value="sets">
-          <SiteBenchmarkSetList />
+          <BenchmarkSetList scope="site" />
         </TabsContent>
       </Tabs>
     </div>

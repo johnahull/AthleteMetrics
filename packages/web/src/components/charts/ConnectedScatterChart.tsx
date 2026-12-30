@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { AthleteSelector } from './components/AthleteSelector';
+import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { useAthleteSelection } from '@/hooks/useAthleteSelection';
 import {
   parseValue,
@@ -41,7 +42,6 @@ import {
   hasDate,
   safeDate
 } from '@/utils/data-safety';
-import { getChartColor, getChartBackgroundColor } from '@/utils/chart-colors';
 import { CHART_CONFIG } from '@/constants/chart-config';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 
@@ -284,9 +284,12 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
       return acc;
     }, {} as Record<string, AthleteData>);
 
-    const colors = [getChartColor(0), getChartColor(1), getChartColor(2)];
+    const colorIndexes = getAthleteColorIndexes(
+      allAthletes.map(a => a.id),
+      Object.keys(athleteTrends)
+    );
 
-    const datasets = Object.values(athleteTrends).map((athlete: AthleteData, index) => {
+    const datasets = Object.values(athleteTrends).map((athlete: AthleteData) => {
       const xData = athlete.metrics[xMetric] || [];
       const yData = athlete.metrics[yMetric] || [];
 
@@ -319,7 +322,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
           return dateA.getTime() - dateB.getTime();
         });
 
-      const color = colors[index % colors.length];
+      const color = getAthleteColor(colorIndexes.get(athlete.athleteId) ?? 0);
       const isHighlighted = athlete.athleteId === highlightAthlete;
 
       return {
@@ -375,6 +378,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
 
     return {
       datasets,
+      colorIndexes,
       xMetric,
       yMetric,
       xUnit,
@@ -630,7 +634,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
       {!highlightAthlete && allAthletes.length > 0 && (
         <>
           <AthleteSelector
-            athletes={allAthletes}
+            athletes={allAthletes.map(a => ({ ...a, color: scatterData?.colorIndexes.get(a.id) ?? a.color }))}
             athleteToggles={athleteToggles}
             onToggleAthlete={handleToggleAthlete}
             onSelectAll={handleSelectAll}

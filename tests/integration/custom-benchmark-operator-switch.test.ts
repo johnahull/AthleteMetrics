@@ -3,7 +3,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { storage } from '../../packages/api/storage';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
-describe('updateCustomBenchmark operator switch', () => {
+describe('benchmark operator switch', () => {
   let orgId: string;
   let userId: string;
 
@@ -29,5 +29,20 @@ describe('updateCustomBenchmark operator switch', () => {
 
     const single = await storage.updateCustomBenchmark(orgId, bench.id, { comparisonOperator: 'lte', benchmarkValue: 4.8 });
     expect([single.minValue, single.maxValue]).toEqual([null, null]);
+  });
+
+  it('does the same for a site benchmark', async () => {
+    const bench = await storage.createSiteBenchmark({
+      name: `Site window ${Date.now()}`, metricCode: 'DASH_40YD', comparisonOperator: 'lte', benchmarkValue: 5,
+    } as any, userId);
+    try {
+      const range = await storage.updateSiteBenchmark(bench.id, { comparisonOperator: 'range', minValue: 4, maxValue: 5 });
+      expect(range.benchmarkValue).toBeNull();
+
+      const single = await storage.updateSiteBenchmark(bench.id, { comparisonOperator: 'lte', benchmarkValue: 4.8 });
+      expect([single.minValue, single.maxValue]).toEqual([null, null]);
+    } finally {
+      await storage.deleteSiteBenchmark(bench.id);
+    }
   });
 });
