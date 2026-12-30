@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
@@ -217,6 +218,8 @@ function AthleteIndividualReportView({ report }: { report: Report }) {
           generatedAt={report.coachingInsightsGeneratedAt}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={resolveLabel} />
 
       {/* Performance Table */}
       {athlete.measurements && Object.keys(athlete.measurements).length > 0 && (
@@ -513,6 +516,8 @@ function AthleteTeamReportView({ report }: { report: Report }) {
           generatedAt={report.coachingInsightsGeneratedAt}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={resolveLabel} />
 
       {/* Team Statistics */}
       {Array.isArray(teamStatistics) && teamStatistics.length > 0 && (

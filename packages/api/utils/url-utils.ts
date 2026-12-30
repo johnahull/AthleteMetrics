@@ -7,6 +7,12 @@ import type { Request } from 'express';
  */
 const TOKEN_VERSION = 'v4' as const;
 
+/** Base URL for links made without a request (emails, jobs); never "undefined" and no trailing slash */
+export const appUrl = () =>
+  // Only absolute values: BASE_URL can be "/" (Vite), which would give relative links in emails
+  ([process.env.APP_URL, process.env.BASE_URL].find((url) => url && /^https?:\/\//.test(url))
+    ?? 'https://athletemetrics.app').replace(/\/$/, '');
+
 /**
  * Gets the base URL for the application, removing any trailing slash
  * to ensure consistent URL generation.

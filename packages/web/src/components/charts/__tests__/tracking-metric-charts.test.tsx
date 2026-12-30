@@ -128,3 +128,20 @@ describe('charts: tracking metrics are not ranked', () => {
     expect(screen.queryByText(/Elite|Strong|Needs/)).not.toBeInTheDocument();
   });
 });
+
+describe('RadarChart percentile direction', () => {
+  it('plots the faster athlete higher on a lower-is-better axis', () => {
+    const athlete = (id: string, jump: number, fly: number) =>
+      ({ athleteId: id, athleteName: id, metrics: { VERTICAL_JUMP: jump, FLY10_TIME: fly }, percentileRanks: {} });
+    render(
+      <RadarChart
+        data={[athlete('fast', 30, 1.5), athlete('slow', 20, 1.7)] as any}
+        config={config}
+        statistics={{ VERTICAL_JUMP: stats(20, 30), FLY10_TIME: stats(1.5, 1.7) }}
+      />
+    );
+    const plotted = (name: string) => captured.data.datasets.find((d: any) => d.label === name).data;
+    expect(plotted('fast')).toEqual([100, 100]);
+    expect(plotted('slow')).toEqual([0, 0]);
+  });
+});

@@ -124,9 +124,9 @@ export function describeCalendarDateCases(zone: string, expectNegativeOffset: bo
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(2026, 2, 11, 10, 0));
       const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-      client.setQueryData(['last-set-context', 'u1', 'FLY10_TIME'], {
-        measurements: [{ id: 'm1', date: DAY, value: '1.52', units: 's', auxiliaryValue: null, isCalculated: false, calculationMetadata: null }],
-      });
+      client.setQueryData(['last-set-context', 'u1', 'FLY10_TIME'], [
+        { id: 'm1', date: DAY, value: '1.52', units: 's', auxiliaryValue: null, isCalculated: false, calculationMetadata: null },
+      ]);
       function Harness() {
         const form = useForm();
         return (

@@ -20,7 +20,8 @@ import type { Request, Response, NextFunction } from "express";
 import { storage } from "../../storage";
 import { db } from "../../db";
 import { MeasurementService } from "../../services/measurement-service";
-import type { InsertMeasurement } from "@shared/schema";
+import { users, type InsertMeasurement } from "@shared/schema";
+import { eq } from "drizzle-orm";
 import { registerDashboardTrendsRoutes } from "../dashboard-trends";
 import { purgeTestRows } from "../../../../tests/helpers/purge-test-rows";
 
@@ -490,6 +491,33 @@ describe("GET /api/dashboard/trends", () => {
   });
 
   describe("Edge Cases", () => {
+    it("counts the same athletes as the stat cards: not those whose team membership ended", async () => {
+      mockSessionUser = { id: testCoachId, role: "coach", isSiteAdmin: false };
+      const url = `/api/dashboard/trends?organizationId=${testOrgId1}`;
+      const before = (await request(app).get(url)).body.athletes.current;
+
+      const former = await storage.createAthlete({
+        firstName: "Former",
+        lastName: "Member",
+        emails: [`former_trends_${Date.now()}@example.com`],
+        birthDate: "2005-01-01",
+        gender: "Male",
+      });
+      try {
+        await storage.addUserToOrganization(former.id, testOrgId1, "athlete");
+        await storage.addUserToTeam(former.id, testTeamId1);
+        await storage.removeUserFromTeam(former.id, testTeamId1);
+        // The current period ends at today 00:00 UTC, so date the account inside it
+        await db.update(users).set({ createdAt: new Date(Date.now() - 2 * 86400000) }).where(eq(users.id, former.id));
+
+        const response = await request(app).get(url);
+        expect(response.status).toBe(200);
+        expect(response.body.athletes.current).toBe(before);
+      } finally {
+        await purgeTestRows({ userIds: [former.id] });
+      }
+    });
+
     it("should handle zero division gracefully (previous = 0)", async () => {
       // Create a new organization with no previous data
       const emptyOrg = await storage.createOrganization({

@@ -253,3 +253,15 @@ describe('public report: form review videos', () => {
     expect(screen.queryByText('Form reviews')).toBeNull();
   });
 });
+
+describe('public report: force-velocity profile filtered out', () => {
+  const reportConfig = { ...individual.reportConfig, charts: { fvProfile: true } };
+  it('says there is no profile from verified results, only when flagged', () => {
+    show({ ...individual, reportConfig, fvProfileUnverified: true });
+    expect(screen.getByText('No force-velocity profile from verified results')).toBeInTheDocument();
+  });
+  it('says nothing for an old snapshot without the flag', () => {
+    show({ ...individual, reportConfig });
+    expect(screen.queryByText(/force-velocity profile/i)).not.toBeInTheDocument();
+  });
+});

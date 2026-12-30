@@ -3,12 +3,16 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Publish from '../publish';
 
-const auth = vi.hoisted(() => ({ organizationContext: 'org-1' as string | null }));
+const auth = vi.hoisted(() => ({
+  isSiteAdmin: true,
+  organizationContext: 'org-1' as string | null,
+  userOrganizations: [] as { organizationId: string; role: string }[],
+}));
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({
-    user: { id: 'u', username: 'u', isSiteAdmin: true },
+    user: { id: 'u', username: 'u', isSiteAdmin: auth.isSiteAdmin },
     organizationContext: auth.organizationContext,
-    userOrganizations: [],
+    userOrganizations: auth.userOrganizations,
     isAuthenticated: true,
   }),
 }));
@@ -128,7 +132,9 @@ describe('Publish page multi-metric grid', () => {
     failing = '';
     requests = [];
     teamRequests = [];
+    auth.isSiteAdmin = true;
     auth.organizationContext = 'org-1';
+    auth.userOrganizations = [];
     autoTable.mockClear();
     pdfText.mockClear();
     pdfSave.mockClear();
@@ -198,6 +204,16 @@ describe('Publish page multi-metric grid', () => {
       expect(r.get('dateFrom')).toBe('2026-12-28');
       expect(r.get('dateTo')).toBe('2026-12-28');
     }
+  });
+
+  it('asks the coached organization in every request for a user who is an athlete elsewhere', async () => {
+    auth.isSiteAdmin = false;
+    auth.organizationContext = null;
+    auth.userOrganizations = [{ organizationId: 'a', role: 'athlete' }, { organizationId: 'b', role: 'coach' }];
+    await sessionGrid();
+    expect(requests.map((r) => r.get('metric'))).toEqual(expect.arrayContaining(['DASH_30YD', 'JUMP_BROAD']));
+    expect(requests.every((r) => r.get('organizationId') === 'b')).toBe(true);
+    expect(teamRequests.every((r) => r.get('organizationId') === 'b')).toBe(true);
   });
 
   it('does not send a request for an incomplete birth year', async () => {
