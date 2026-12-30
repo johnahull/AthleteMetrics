@@ -29,7 +29,7 @@ import {
 } from "@shared/schema";
 import { eq, and, asc, inArray } from "drizzle-orm";
 import { getAthleteTierStandings } from "../services/athlete-tier-standing";
-import { isAthleteReader, readerOrgIds } from "../permissions/measurement-helpers";
+import { athleteOrgIds as getAthleteOrgIds, readerOrgIds } from "../permissions/measurement-helpers";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import {
   getPresetDateRange,
@@ -83,12 +83,16 @@ export function registerAnalyticsRoutes(app: Express) {
       const userId = req.params.userId;
 
       // The athlete reads their own stats; anyone else needs coach / org admin in an organization the athlete
-      // belongs to (the role there, never the session role), or site admin
-      if (user.id !== userId && !(await isAthleteReader(user, userId))) {
+      // belongs to (the role there, never the session role) and gets the rows of those organizations only.
+      // The athlete and a site admin get every row.
+      const organizationIds = user.id === userId || isSiteAdmin(user)
+        ? undefined
+        : [...await readerOrgIds(user, await getAthleteOrgIds(userId))];
+      if (organizationIds?.length === 0) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
-      const stats = await analyticsService.getAthleteStats(userId);
+      const stats = await analyticsService.getAthleteStats(userId, organizationIds);
       res.json(stats);
     } catch (error) {
       console.error("Get athlete stats error:", error);
@@ -335,12 +339,16 @@ export function registerAnalyticsRoutes(app: Express) {
       const userId = req.params.userId;
 
       // The athlete reads their own stats; anyone else needs coach / org admin in an organization the athlete
-      // belongs to (the role there, never the session role), or site admin
-      if (user.id !== userId && !(await isAthleteReader(user, userId))) {
+      // belongs to (the role there, never the session role) and gets the rows of those organizations only.
+      // The athlete and a site admin get every row.
+      const organizationIds = user.id === userId || isSiteAdmin(user)
+        ? undefined
+        : [...await readerOrgIds(user, await getAthleteOrgIds(userId))];
+      if (organizationIds?.length === 0) {
         return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.ATHLETE_ORG_MISMATCH) });
       }
 
-      const stats = await analyticsService.getUserStats(userId);
+      const stats = await analyticsService.getUserStats(userId, organizationIds);
       res.json(stats);
     } catch (error) {
       console.error("Get user stats error:", error);

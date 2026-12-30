@@ -580,8 +580,10 @@ verified row without one counts for the athlete's current teams in that organiza
 
 **Organization analytics count only the organization's own rows:** use `verifiedInOrg(orgId)`
 (`packages/api/utils/measurement-scope.ts`) for dashboard, leaderboard, trends, most-improved, at-risk, team stats, chart
-and benchmark analytics, never the athlete's memberships or teams; a row without an organization is in no organization view. An
-athlete's view of their own data stays cross-organization (own stats, and an individual analysis of themself in
+and benchmark analytics, never the athlete's memberships or teams; a row without an organization is in no organization view.
+One athlete's benchmark status (also in MCP) counts that organization's rows, and one athlete's stats count the
+organizations where the caller is coach / org admin of the athlete (site admin: all). An athlete's view of their own data
+stays cross-organization (own stats, own benchmark status, and an individual analysis of themself in
 `POST /api/analytics/dashboard`). Tests: `tests/integration/org-scoped-analytics.test.ts`.
 
 **Migration Note:** `RoleManager.requirePermission()` and `RoleManager.requireRole()` are deprecated. Use the `permissions` module instead.

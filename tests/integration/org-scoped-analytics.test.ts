@@ -23,6 +23,7 @@ import { customBenchmarks, measurements, organizationBenchmarks, organizationMet
 import { AnalyticsService } from '../../packages/api/services/analytics-service';
 import { BenchmarkAnalyticsService } from '../../packages/api/services/benchmark-analytics-service';
 import { registerAnalyticsRoutes } from '../../packages/api/routes/analytics-routes';
+import { registerBenchmarkRoutes } from '../../packages/api/routes/benchmark-routes';
 import { registerDashboardTrendsRoutes } from '../../packages/api/routes/dashboard-trends';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -39,6 +40,9 @@ describe('organization analytics count only the organization\'s own rows', () =>
   let shared: string;
   let onlyA: string;
   let coach: string;
+  let mixed: string; // coach in A, athlete in B
+  let coachBoth: string;
+  let siteAdmin: string;
   let sessionUser: any = null;
 
   const app = express();
@@ -49,6 +53,7 @@ describe('organization analytics count only the organization\'s own rows', () =>
   });
   registerAnalyticsRoutes(app);
   registerDashboardTrendsRoutes(app);
+  registerBenchmarkRoutes(app);
 
   const addRow = (userId: string, organizationId: string | null, value: number, date: string, metric = METRIC, teamId: string | null = null, isVerified = true) =>
     db.insert(measurements).values({
@@ -80,14 +85,16 @@ describe('organization analytics count only the organization\'s own rows', () =>
     ]).returning();
     teamA = tA.id;
     await db.insert(organizationMetrics).values({ organizationId: orgA, metricCode: METRIC, isEnabled: true } as any);
-    const people = await db.insert(users).values(['shared', 'onlya', 'coach'].map((name) => ({
+    const people = await db.insert(users).values(['shared', 'onlya', 'coach', 'mixed', 'coachboth', 'siteadmin'].map((name) => ({
       username: `orgscope_${name}_${suffix}`, emails: [`orgscope_${name}_${suffix}@test.com`],
       firstName: 'Scope', lastName: name, fullName: `Scope ${name}`, birthDate: '2008-01-01', birthYear: 2008,
     })) as any).returning();
-    [shared, onlyA, coach] = people.map((u) => u.id);
+    [shared, onlyA, coach, mixed, coachBoth, siteAdmin] = people.map((u) => u.id);
     await db.insert(userOrganizations).values([
       { userId: shared, organizationId: orgA, role: 'athlete' }, { userId: shared, organizationId: orgB, role: 'athlete' },
       { userId: onlyA, organizationId: orgA, role: 'athlete' }, { userId: coach, organizationId: orgA, role: 'coach' },
+      { userId: mixed, organizationId: orgA, role: 'coach' }, { userId: mixed, organizationId: orgB, role: 'athlete' },
+      { userId: coachBoth, organizationId: orgA, role: 'coach' }, { userId: coachBoth, organizationId: orgB, role: 'coach' },
     ]);
     await db.insert(userTeams).values([
       { userId: shared, teamId: teamA }, { userId: shared, teamId: tB.id }, { userId: onlyA, teamId: teamA },
@@ -106,7 +113,7 @@ describe('organization analytics count only the organization\'s own rows', () =>
   afterAll(async () => {
     await db.delete(organizationBenchmarks).where(inArray(organizationBenchmarks.organizationId, [orgA, orgB]));
     await db.delete(customBenchmarks).where(inArray(customBenchmarks.organizationId, [orgA, orgB]));
-    await purgeTestRows({ userIds: [shared, onlyA, coach], orgIds: [orgA, orgB] });
+    await purgeTestRows({ userIds: [shared, onlyA, coach, mixed, coachBoth, siteAdmin], orgIds: [orgA, orgB] });
     await db.delete(siteMetrics).where(inArray(siteMetrics.code, [METRIC, DECLINE]));
   });
 
@@ -200,8 +207,38 @@ describe('organization analytics count only the organization\'s own rows', () =>
     expect(snapshots.map((s) => s.athletesMet).filter(Boolean)).toEqual([]);
   });
 
-  it('an athlete\'s own stats stay cross-organization', async () => {
-    // 4 verified METRIC rows (2 in A, 1 in B, 1 personal) plus the 6 of the decline
-    expect((await service.getAthleteStats(shared)).measurementCount).toBe(10);
+  it.each(['athletes', 'users'])('%s stats count the organizations where the caller coaches the athlete; the athlete and a site admin see all', async (path) => {
+    const count = async (id: string, extra: Record<string, unknown> = {}) => {
+      sessionUser = { id, isSiteAdmin: false, ...extra };
+      const res = await request(app).get(`/api/analytics/${path}/${shared}/stats`);
+      expect(res.status).toBe(200);
+      return res.body.measurementCount;
+    };
+    // `shared` has 2 verified rows in A, 7 in B and 1 without an organization
+    expect(await count(coach)).toBe(2);
+    expect(await count(mixed, { role: 'org_admin' })).toBe(2); // the session role does not count
+    expect(await count(coachBoth)).toBe(9);
+    expect(await count(shared)).toBe(10);
+    expect(await count(siteAdmin, { isSiteAdmin: true })).toBe(10);
+
+    sessionUser = { id: onlyA, isSiteAdmin: false, role: 'coach' };
+    expect((await request(app).get(`/api/analytics/${path}/${shared}/stats`)).status).toBe(403);
+  });
+
+  it('benchmark status uses the organization\'s rows, except for the athlete themself', async () => {
+    const [{ id }] = await db.insert(customBenchmarks).values({
+      organizationId: orgA, name: `OrgScope status ${suffix}`, metricCode: METRIC, benchmarkValue: '4.2', comparisonOperator: 'lte',
+    }).returning();
+    await db.insert(organizationBenchmarks).values({ organizationId: orgA, benchmarkId: id, benchmarkType: 'custom', isEnabled: true });
+    const status = async (userId: string, isSiteAdmin = false) => {
+      sessionUser = { id: userId, isSiteAdmin };
+      const res = await request(app).get(`/api/organizations/${orgA}/athletes/${shared}/benchmark-status`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const { athleteValue, isMet } = res.body.find((b: any) => b.benchmarkId === id);
+      return { athleteValue, isMet };
+    };
+    expect(await status(coach)).toEqual({ athleteValue: 4.8, isMet: false });
+    expect(await status(siteAdmin, true)).toEqual({ athleteValue: 4.8, isMet: false });
+    expect(await status(shared)).toEqual({ athleteValue: 3.5, isMet: true });
   });
 });

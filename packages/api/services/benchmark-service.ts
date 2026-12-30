@@ -1143,10 +1143,12 @@ export class BenchmarkService extends BaseService {
    * Cycle 19: Returns met/unmet status for all applicable benchmarks
    * Cycle 22: Now supports range-based benchmarks
    * Filters benchmarks by athlete attributes (age, gender, position, level)
+   * Uses the organization's own results only; isOwnView (the athlete reads their own status) uses all of them
    */
   async getAthleteBenchmarkStatus(
     athleteId: string,
-    organizationId: string
+    organizationId: string,
+    isOwnView = false
   ): Promise<Array<{
     benchmarkId: string;
     benchmarkName: string;
@@ -1209,7 +1211,9 @@ export class BenchmarkService extends BaseService {
       const applicableBenchmarks = allBenchmarks.filter(benchmark => benchmarkApplies(benchmark, attributes));
 
       // Get latest measurements for each metric
-      const measurements = await this.storage.getMeasurements({ userId: athleteId });
+      // Filtered here: the organizationId filter of getMeasurements checks the athlete's membership, not the row
+      const measurements = (await this.storage.getMeasurements({ userId: athleteId }))
+        .filter(m => isOwnView || m.organizationId === organizationId);
 
       // Group measurements by metric and get latest for each (measurements are sorted by date, newest first).
       // Several runs on that date (a device import keeps every run): the date's best by the metric's direction.
