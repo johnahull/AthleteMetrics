@@ -14,7 +14,8 @@ import { EventNotFoundError } from "../services/event-registration-service";
 import { fetchEligibilityRows, ineligibleReason, INELIGIBLE_MESSAGE } from "../services/event-metric-eligibility";
 import { orgTypeOf } from "../services/eval-template-service";
 import { requireAuth } from "../middleware";
-import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
+import { type SessionUser } from "../utils/auth-helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import { storage } from "../storage";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 
@@ -60,24 +61,6 @@ const bulkAddSchema = z.object({
     .max(100),
 });
 
-/**
- * Check if user has permission to manage events for an organization
- */
-async function canManageOrgEvents(user: SessionUser, organizationId: string | null): Promise<boolean> {
-  if (isSiteAdmin(user)) {
-    return true;
-  }
-
-  // An event with no organization can be managed by site admins only
-  if (!organizationId) {
-    return false;
-  }
-
-  // Check if user has org_admin or coach role in this organization
-  const roles = await storage.getUserRoles(user.id, organizationId);
-  return roles.includes('org_admin') || roles.includes('coach');
-}
-
 export function registerEventMetricsRoutes(app: Express) {
   const eventMetricsService = new EventMetricsService(storage);
 
@@ -106,7 +89,7 @@ export function registerEventMetricsRoutes(app: Express) {
           return res.status(400).json({ error: "Event has no organization" });
         }
 
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -160,7 +143,7 @@ export function registerEventMetricsRoutes(app: Express) {
           return res.status(400).json({ error: "Event has no organization" });
         }
 
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -226,7 +209,7 @@ export function registerEventMetricsRoutes(app: Express) {
 
         const user = req.user as SessionUser;
         // Permission first: a caller who may not manage the event must not learn whether it has an organization
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -278,7 +261,7 @@ export function registerEventMetricsRoutes(app: Express) {
           return res.status(400).json({ error: "Event has no organization" });
         }
 
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -341,7 +324,7 @@ export function registerEventMetricsRoutes(app: Express) {
           return res.status(400).json({ error: "Event has no organization" });
         }
 
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
@@ -398,7 +381,7 @@ export function registerEventMetricsRoutes(app: Express) {
           return res.status(400).json({ error: "Event has no organization" });
         }
 
-        const hasAccess = await canManageOrgEvents(user, event.organizationId);
+        const hasAccess = await canManageEvent(user, event, 'coach', storage);
         if (!hasAccess) {
           return res.status(403).json({ error: "Access denied" });
         }
