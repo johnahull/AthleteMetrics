@@ -14,8 +14,6 @@ function appThrowing(props: object) {
     throw Object.assign(new Error(secret), props);
   });
   app.use(errorHandler);
-  // the handler rethrows outside production; keep express from printing it
-  app.use((_err: unknown, _req: express.Request, _res: express.Response, _next: express.NextFunction) => {});
   return app;
 }
 
@@ -52,5 +50,13 @@ describe('errorHandler', () => {
     vi.stubEnv('NODE_ENV', 'development');
     const response = await request(appThrowing({ status: 400 })).get('/test');
     expect(response.body).toEqual({ message: secret });
+  });
+
+  it('does not throw after answering, which would make express close the connection', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const json = vi.fn();
+    const res = { headersSent: false, status: () => ({ json }) } as unknown as express.Response;
+    expect(() => errorHandler(new Error(secret), {} as express.Request, res, vi.fn())).not.toThrow();
+    expect(json).toHaveBeenCalledWith({ message: secret });
   });
 });
