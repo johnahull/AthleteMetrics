@@ -377,9 +377,8 @@ describe('AchievementService', () => {
   });
 
   describe('checkImprovementBadges', () => {
+    // Product bug: exactly 10% (1.2 to 1.08) misses the threshold through float rounding (fixed in a separate PR)
     it.skip('should award RISING_STAR for 10% improvement over 3 months', async () => {
-      // TODO: This test has flaky date calculation issues - the mock doesn't properly
-      // simulate the storage layer's date filtering behavior
       const now = new Date();
       const oldDate = subMonths(now, 4); // 4 months ago (safely > 3 months)
       const newDate = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000); // 1 day ago
@@ -394,7 +393,7 @@ describe('AchievementService', () => {
           units: 's',
           date: oldDate.toISOString(),
           age: 16,
-          isVerified: false,
+          isVerified: true,
           createdAt: new Date(),
         },
         {
@@ -402,11 +401,11 @@ describe('AchievementService', () => {
           userId: mockUserId,
           organizationId: mockOrgId,
           metric: 'FLY10_TIME',
-          value: '1.08', // 10% improvement (1.2 → 1.08 = 0.12 / 1.2 = 10%)
+          value: '1.08', // 10% improvement (1.2 to 1.08)
           units: 's',
           date: newDate.toISOString(),
           age: 16,
-          isVerified: false,
+          isVerified: true,
           createdAt: new Date(),
         },
       ];
