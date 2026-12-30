@@ -156,7 +156,7 @@ export default function DataEntry() {
     );
 
     // Use setValue for atomic update (better performance than multiple append calls)
-    form.setValue('measurements', [...fields, ...newRows], { shouldDirty: true });
+    form.setValue('measurements', [...form.getValues('measurements'), ...newRows], { shouldDirty: true });
 
     toast({
       title: 'Grid Generated',

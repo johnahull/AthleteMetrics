@@ -48,21 +48,8 @@ import { useMetricLabels } from "@/hooks/use-metric-labels";
 import { isUnderAgeOrUnknownDob } from "@shared/coppa-utils";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { toCalendarDate } from "@/utils/date-utils";
+import { editMeasurementSchema, toMeasurementUpdate } from "@/lib/edit-measurement-schema";
 import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
-
-// Edit measurement form schema
-const editMeasurementSchema = z.object({
-  value: z.string().min(1, "Value is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) > 0,
-    "Value must be a positive number"
-  ),
-  date: z.string().min(1, "Date is required"),
-  age: z.string().min(1, "Age is required").refine(
-    (val) => !isNaN(Number(val)) && Number(val) >= 10 && Number(val) <= 25,
-    "Age must be between 10 and 25"
-  ),
-  notes: z.string().optional(),
-});
 
 export default function AthleteProfile() {
   const { id: athleteId } = useParams();
@@ -254,12 +241,7 @@ export default function AthleteProfile() {
   const onEditSubmit = (values: z.infer<typeof editMeasurementSchema>) => {
     if (!editingMeasurement) return;
     
-    const updateData = {
-      value: parseFloat(values.value),
-      date: values.date,
-      age: parseInt(values.age),
-      notes: values.notes || null,
-    };
+    const updateData = toMeasurementUpdate(values);
     
     updateMeasurementMutation.mutate({ 
       id: editingMeasurement.id, 

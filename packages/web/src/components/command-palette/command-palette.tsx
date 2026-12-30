@@ -49,7 +49,10 @@ export function CommandPalette() {
   }, [isOpen]);
 
   // Get actions and filter by permissions
-  const allActions = getCommandActions(navigate, openAddNote);
+  // Site settings are for site admins; an org admin gets the settings of their organization
+  const adminOrgId = userOrganizations?.find((org) => org.role === 'org_admin')?.organizationId;
+  const settingsPath = user?.isSiteAdmin || !adminOrgId ? '/admin' : `/organizations/${adminOrgId}/settings/admin`;
+  const allActions = getCommandActions(navigate, openAddNote, settingsPath);
   // No single organization is in scope: available if any membership grants it (site admins
   // always), matching Ctrl+M. Never the session role.
   const userHasPermission = (permission: Permission) => anyOrgGrants(user, userOrganizations, permission);
@@ -81,8 +84,8 @@ export function CommandPalette() {
       subtitle: team.level || undefined,
     });
 
-    // Navigate to team page
-    navigate(`/teams/${team.id}`);
+    // A team has no page of its own: show its athletes
+    navigate(`/athletes?teamId=${team.id}`);
     close();
   };
 
@@ -102,7 +105,7 @@ export function CommandPalette() {
     if (item.type === 'athlete') {
       navigate(`/athletes/${item.id}`);
     } else if (item.type === 'team') {
-      navigate(`/teams/${item.id}`);
+      navigate(`/athletes?teamId=${item.id}`);
     }
     close();
   };

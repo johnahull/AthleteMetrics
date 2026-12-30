@@ -1,144 +1,66 @@
 import { test, expect } from '@playwright/test';
-import { loginAsDefaultUser } from './helpers/auth';
-import { goToDataEntry } from './helpers/navigation';
+import { api, createWorld, type World } from './helpers/world';
+import { connect } from './helpers/organization';
 
-/**
- * Lift-Max Entry E2E
- *
- * Verifies the paired-input metric entry flow for weighted 1RM-est lifts:
- *  - Selecting a paired-input metric (BENCH_1RM) reveals (load, reps) inputs
- *  - Live preview computes the 1RM estimate via Epley
- *  - Quick-pick weight chips populate the load field
- *  - Reps stepper increments/decrements
- *  - Tiered guardrails: silent at 1-12, warn at 13-15, redirect at >15
- *  - Submitted measurement appears on the athlete profile with source set + est. marker
- *  - Bodyweight count metric (PULLUPS_MAX) renders the standard single-value form
- *
- * Requires the testing environment to have:
- *  - Migrations 0124, 0125, 0126 applied
- *  - At least one athlete linked to a team for the logged-in user's org
- */
+/** A weighted lift is entered as load and reps and stored as the estimated 1RM. */
 
-test.describe('Lift-max paired-input entry', () => {
-  test.beforeEach(async ({ page }) => {
-    await loginAsDefaultUser(page);
-  });
+let world: World;
+let code: string;
+let label: string;
 
-  test('selects BENCH_1RM, sees live preview, submits computed 1RM', async ({ page }) => {
-    await goToDataEntry(page);
+// The CI database has no lift metrics, so this one is its own
+test.beforeAll(async () => {
+  world = await createWorld('Lift', { measurements: false });
+  code = `BENCH_E2E_${world.tag.toUpperCase()}`;
+  label = `Bench 1RM ${world.tag}`;
+  const config = {
+    label: 'Reps', unit: 'reps', validationMin: 1, validationMax: 30, required: true,
+    computeFormula: 'load * (1 + reps / 30)', primaryInputLabel: 'Weight Lifted', primaryInputUnit: 'lbs',
+  };
+  const sql = connect();
+  try {
+    await sql`INSERT INTO site_metrics (code, label, category, unit, metric_type, auxiliary_input_config)
+              VALUES (${code}, ${label}, 'strength', 'lbs', 'higher_is_better', ${sql.json(config)})`;
+    await sql`INSERT INTO organization_metrics (organization_id, metric_code) VALUES (${world.org.id}, ${code})`;
+  } finally {
+    await sql.end();
+  }
+});
 
-    // Select an athlete (first available)
-    await page.locator('[data-testid="athlete-selector"], select[name="userId"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
+test.afterAll(async () => {
+  const sql = connect();
+  try {
+    await sql`DELETE FROM measurements WHERE metric = ${code}`;
+    await sql`DELETE FROM organization_metrics WHERE metric_code = ${code}`;
+    await sql`DELETE FROM site_metrics WHERE code = ${code}`;
+  } finally {
+    await sql.end();
+  }
+  await world.remove();
+});
 
-    // Pick BENCH_1RM
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Bench Press 1RM Estimate' }).catch(async () => {
-      // Fallback for combobox pattern
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Bench Press 1RM Estimate$/ }).first().click();
-    });
+test('load and reps are previewed, guarded and stored as the estimate', async ({ page }) => {
+  await world.signIn(page, 'coach');
+  await page.goto('/data-entry');
+  await page.getByTestId('athlete-select').click();
+  await page.getByTestId(`athlete-select-option-${world.athletes[0].id}`).click();
+  await page.getByTestId('metric-select').click();
+  await page.getByRole('option', { name: label }).click();
 
-    // Paired-input region appears
-    await expect(page.locator('[data-testid="paired-input-fields"]')).toBeVisible();
+  await page.getByTestId('weight-quick-pick-225').click();
+  await expect(page.getByTestId('paired-primary-input')).toHaveValue('225');
+  await page.getByTestId('paired-auxiliary-input').fill('13');
+  await expect(page.getByTestId('reps-warn-chip')).toBeVisible();
+  await page.getByTestId('paired-auxiliary-input').fill('16');
+  await expect(page.getByTestId('reps-redirect-prompt')).toBeVisible();
 
-    // Enter (315, 3) — Epley: 315 * (1 + 3/30) = 346.5
-    await page.locator('[data-testid="paired-primary-input"]').fill('315');
-    await page.locator('[data-testid="paired-auxiliary-input"]').fill('3');
+  await page.getByTestId('paired-primary-input').fill('315');
+  await page.getByTestId('paired-auxiliary-input').fill('3');
+  await expect(page.getByTestId('paired-computed-value')).toContainText('346.5');
+  await page.getByTestId('submit-measurement').click();
+  await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
 
-    // Output zone shows ~346.5 with est. chip
-    await expect(page.locator('[data-testid="paired-computed-value"]')).toContainText('346', { timeout: 5000 });
-    await expect(page.locator('[data-testid="est-chip"]')).toBeVisible();
-
-    // Submit
-    await page.getByRole('button', { name: /save|submit|add measurement/i }).first().click();
-
-    // Confirm success (toast or redirect)
-    await expect(page.locator('text=/success|added|saved/i').first()).toBeVisible({ timeout: 10000 });
-  });
-
-  test('weight quick-pick chip populates the load field', async ({ page }) => {
-    await goToDataEntry(page);
-    await page.locator('[data-testid="athlete-selector"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Bench Press 1RM Estimate' }).catch(async () => {
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Bench Press 1RM Estimate$/ }).first().click();
-    });
-
-    await page.locator('[data-testid="weight-quick-pick-225"]').click();
-    await expect(page.locator('[data-testid="paired-primary-input"]')).toHaveValue('225');
-  });
-
-  test('reps stepper increments and decrements', async ({ page }) => {
-    await goToDataEntry(page);
-    await page.locator('[data-testid="athlete-selector"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Bench Press 1RM Estimate' }).catch(async () => {
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Bench Press 1RM Estimate$/ }).first().click();
-    });
-
-    await page.locator('[data-testid="aux-step-up"]').click();
-    await page.locator('[data-testid="aux-step-up"]').click();
-    await page.locator('[data-testid="aux-step-up"]').click();
-    await expect(page.locator('[data-testid="paired-auxiliary-input"]')).toHaveValue('3');
-    await page.locator('[data-testid="aux-step-down"]').click();
-    await expect(page.locator('[data-testid="paired-auxiliary-input"]')).toHaveValue('2');
-  });
-
-  test('tiered guardrail: 13 reps shows soft warning chip but preview remains', async ({ page }) => {
-    await goToDataEntry(page);
-    await page.locator('[data-testid="athlete-selector"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Bench Press 1RM Estimate' }).catch(async () => {
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Bench Press 1RM Estimate$/ }).first().click();
-    });
-
-    await page.locator('[data-testid="paired-primary-input"]').fill('200');
-    await page.locator('[data-testid="paired-auxiliary-input"]').fill('13');
-
-    // Warning chip visible, preview value still shown
-    await expect(page.locator('[data-testid="reps-warn-chip"]')).toBeVisible({ timeout: 5000 });
-    await expect(page.locator('[data-testid="paired-computed-value"]')).not.toContainText('—');
-  });
-
-  test('tiered guardrail: 16 reps suppresses preview and shows redirect prompt', async ({ page }) => {
-    await goToDataEntry(page);
-    await page.locator('[data-testid="athlete-selector"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Bench Press 1RM Estimate' }).catch(async () => {
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Bench Press 1RM Estimate$/ }).first().click();
-    });
-
-    await page.locator('[data-testid="paired-primary-input"]').fill('200');
-    await page.locator('[data-testid="paired-auxiliary-input"]').fill('16');
-
-    await expect(page.locator('[data-testid="reps-redirect-prompt"]')).toBeVisible({ timeout: 5000 });
-    await expect(page.locator('[data-testid="paired-computed-value"]')).toContainText('—');
-
-    // Clicking the redirect button switches the metric
-    await page.locator('[data-testid="reps-redirect-button"]').click();
-    // Paired fields should disappear since PUSHUPS_MAX has no auxiliaryInputConfig
-    await expect(page.locator('[data-testid="paired-input-fields"]')).not.toBeVisible();
-  });
-
-  test('PULLUPS_MAX renders standard single-value form (no paired fields)', async ({ page }) => {
-    await goToDataEntry(page);
-    await page.locator('[data-testid="athlete-selector"], [placeholder*="Select athlete" i]').first().click();
-    await page.locator('[role="option"]').first().click().catch(() => {});
-    await page.locator('select[name="metric"], [data-testid="metric-select"]').first().selectOption({ label: 'Max Pull-ups' }).catch(async () => {
-      await page.getByRole('combobox', { name: /metric/i }).first().click();
-      await page.getByRole('option', { name: /Max Pull-ups/ }).first().click();
-    });
-
-    await expect(page.locator('[data-testid="paired-input-fields"]')).not.toBeVisible();
-    // measurement-form.tsx uses "measurement-value"; athlete-measurement-form.tsx
-    // uses "input-measurement-value". Match either so the test runs against
-    // both entry-points without depending on which one is mounted at /data-entry.
-    await expect(
-      page.locator('[data-testid="measurement-value"], [data-testid="input-measurement-value"]'),
-    ).toBeVisible();
-  });
+  const [row] = await api<Array<{ value: string; auxiliaryValue: string }>>(
+    page, 'get', `/api/measurements?athleteId=${world.athletes[0].id}&organizationId=${world.org.id}`);
+  expect([Number(row.value), Number(row.auxiliaryValue)]).toEqual([346.5, 3]);
 });

@@ -40,4 +40,9 @@ describe('custom metric meaning validation', () => {
     expect(updateCustomMetricSchema.safeParse({ meaning: 'cleared for sport' }).success).toBe(false);
     expect(updateCustomMetricSchema.parse({ label: 'x' }).meaning).toBeUndefined();
   });
+
+  it('update accepts null explanations, which the edit form sends when they are empty', () => {
+    const empty = { shortDescription: null, whatItMeasures: null, whyItMatters: null };
+    expect(updateCustomMetricSchema.parse(empty)).toEqual(empty);
+  });
 });

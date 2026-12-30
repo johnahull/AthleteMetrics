@@ -6,6 +6,7 @@
 
 import { Page, expect } from '@playwright/test';
 import { getUserByRole } from '../fixtures/test-users';
+import { ownIp } from './own-ip';
 
 const TESTING_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
 
@@ -19,11 +20,13 @@ const TESTING_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http:
  * but — unlike the app's own React client — never fetch or attach a CSRF token on
  * their own, so without this every page.request.post/put/patch/delete call would
  * be rejected with 403 "CSRF token missing".
+ *
+ * It also gives the test an address of its own (see own-ip.ts).
  */
 export async function setCsrfHeader(page: Page): Promise<void> {
   const response = await page.request.get(`${TESTING_URL}/api/csrf-token`);
   const { csrfToken } = await response.json();
-  await page.context().setExtraHTTPHeaders({ 'x-csrf-token': csrfToken });
+  await page.context().setExtraHTTPHeaders({ 'x-csrf-token': csrfToken, ...ownIp() });
 }
 
 /**
@@ -49,6 +52,7 @@ export async function loginWithCredentials(
   // cookie silently destroys that shared session as a side effect, breaking every other
   // test relying on it.
   await page.context().clearCookies();
+  await page.context().setExtraHTTPHeaders(ownIp());
 
   // Navigate to login page
   await page.goto(`${TESTING_URL}/login`);
@@ -115,6 +119,7 @@ export async function loginAsDefaultUser(page: Page): Promise<void> {
   // 2. Session might not exist on the server even if cookie is present
   // 3. StorageState loading timing issues in Playwright
 
+  await page.context().setExtraHTTPHeaders(ownIp());
   // Navigate to a protected page to check auth status
   await page.goto(`${TESTING_URL}/dashboard`, { timeout: 30000 });
   await page.waitForLoadState('domcontentloaded');
