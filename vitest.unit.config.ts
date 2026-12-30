@@ -25,6 +25,12 @@ export default mergeConfig(
         'tests/server/**/*.{test,spec}.{ts,tsx}', // Server unit tests (startup, error handling, etc.)
         'tests/auth/site-admin.test.ts', // Logic tests
         'tests/helpers/**/*.test.ts', // Pure helpers (leak-check diff, forbidden DB url guard); no DB needed
+        'tests/unit/**/*.{test,spec}.{ts,tsx}',
+        'tests/shared/**/*.{test,spec}.{ts,tsx}',
+        // Tests kept beside their source rather than in __tests__
+        'packages/api/services/*.test.ts',
+        'packages/web/src/components/**/*.test.{ts,tsx}',
+        'scripts/__tests__/**/*.test.ts',
       ],
       exclude: [
         '**/node_modules/**',
@@ -38,7 +44,6 @@ export default mergeConfig(
         'tests/email/**',
         'tests/security/**',
         'tests/invitation/**',
-        'tests/import/import-security.test.ts',
 
         // API integration tests that require database
         'packages/api/__tests__/organization-type-api.test.ts',

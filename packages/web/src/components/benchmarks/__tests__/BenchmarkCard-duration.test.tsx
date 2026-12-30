@@ -6,6 +6,7 @@ import { BenchmarkCard } from '../BenchmarkCard';
 
 vi.mock('@/lib/benchmarks-api', () => ({
   useToggleSiteBenchmarkStatus: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteCustomBenchmark: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteSiteBenchmark: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -27,7 +28,7 @@ describe('BenchmarkCard: duration (mm:ss) metric', () => {
     } as any;
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <BenchmarkCard benchmark={benchmark} onEdit={vi.fn()} />
+        <BenchmarkCard scope="site" benchmark={benchmark} onEdit={vi.fn()} />
       </QueryClientProvider>
     );
     expect(screen.getByText('6:30.0')).toBeInTheDocument();

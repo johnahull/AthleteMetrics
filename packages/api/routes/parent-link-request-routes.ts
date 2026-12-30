@@ -17,7 +17,7 @@
  *  - Expired requests (expiresAt < now) are filtered from the coach view.
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { eq, and, inArray, gt } from "drizzle-orm";
 import { db } from "../db";
@@ -64,6 +64,44 @@ async function getCoachOrgIds(userId: string): Promise<string[]> {
       return level !== undefined && level >= COACH_LEVEL;
     })
     .map(m => m.orgId);
+}
+
+/** The pending, unexpired request if this coach may decide it (or a site admin); otherwise answers and returns null. */
+async function loadPendingRequest(res: Response, id: string, userId: string, isAdmin: boolean) {
+  const [linkReq] = await db
+    .select()
+    .from(parentLinkRequests)
+    .where(eq(parentLinkRequests.id, id));
+
+  if (!linkReq) {
+    res.status(404).json({ message: "Link request not found" });
+    return null;
+  }
+
+  if (linkReq.status !== 'pending') {
+    res.status(400).json({ message: "Request is no longer pending" });
+    return null;
+  }
+
+  if (new Date() > linkReq.expiresAt) {
+    res.status(400).json({ message: "Request has expired" });
+    return null;
+  }
+
+  // Verify coach is in the request's org (or is site admin)
+  if (!isAdmin) {
+    if (!linkReq.organizationId) {
+      res.status(403).json({ message: "Only site admins can process requests for athletes without an organization" });
+      return null;
+    }
+    const coachOrgIds = await getCoachOrgIds(userId);
+    if (!coachOrgIds.includes(linkReq.organizationId)) {
+      res.status(403).json({ message: "You do not have access to this organization" });
+      return null;
+    }
+  }
+
+  return linkReq;
 }
 
 const ANTI_ENUM_MESSAGE = "If this user exists, your request has been submitted.";
@@ -405,33 +443,8 @@ export function registerParentLinkRequestRoutes(app: Express) {
 
       const { id } = req.params;
 
-      const [linkReq] = await db
-        .select()
-        .from(parentLinkRequests)
-        .where(eq(parentLinkRequests.id, id));
-
-      if (!linkReq) {
-        return res.status(404).json({ message: "Link request not found" });
-      }
-
-      if (linkReq.status !== 'pending') {
-        return res.status(400).json({ message: "Request is no longer pending" });
-      }
-
-      if (new Date() > linkReq.expiresAt) {
-        return res.status(400).json({ message: "Request has expired" });
-      }
-
-      // Verify coach is in the request's org (or is site admin)
-      if (!isAdmin) {
-        if (!linkReq.organizationId) {
-          return res.status(403).json({ message: "Only site admins can process requests for athletes without an organization" });
-        }
-        const coachOrgIds = await getCoachOrgIds(sessionUser.id);
-        if (!coachOrgIds.includes(linkReq.organizationId)) {
-          return res.status(403).json({ message: "You do not have access to this organization" });
-        }
-      }
+      const linkReq = await loadPendingRequest(res, id, sessionUser.id, isAdmin);
+      if (!linkReq) return;
 
       // Get parent email for the link record
       const parentRecord = await storage.getUser(linkReq.parentUserId);
@@ -516,33 +529,8 @@ export function registerParentLinkRequestRoutes(app: Express) {
       const rawReason = (req.body as { reason?: string })?.reason;
       const reason = typeof rawReason === 'string' ? rawReason.trim().slice(0, 500) || undefined : undefined;
 
-      const [linkReq] = await db
-        .select()
-        .from(parentLinkRequests)
-        .where(eq(parentLinkRequests.id, id));
-
-      if (!linkReq) {
-        return res.status(404).json({ message: "Link request not found" });
-      }
-
-      if (linkReq.status !== 'pending') {
-        return res.status(400).json({ message: "Request is no longer pending" });
-      }
-
-      if (new Date() > linkReq.expiresAt) {
-        return res.status(400).json({ message: "Request has expired" });
-      }
-
-      // Verify coach is in the request's org (or is site admin)
-      if (!isAdmin) {
-        if (!linkReq.organizationId) {
-          return res.status(403).json({ message: "Only site admins can process requests for athletes without an organization" });
-        }
-        const coachOrgIds = await getCoachOrgIds(sessionUser.id);
-        if (!coachOrgIds.includes(linkReq.organizationId)) {
-          return res.status(403).json({ message: "You do not have access to this organization" });
-        }
-      }
+      const linkReq = await loadPendingRequest(res, id, sessionUser.id, isAdmin);
+      if (!linkReq) return;
 
       // Atomic deny with re-check to prevent double-deny race
       const now = new Date();

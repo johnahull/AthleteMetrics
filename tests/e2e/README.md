@@ -199,17 +199,7 @@ tests/e2e/
 │   └── csv-files/        # CSV test files
 ├── helpers/               # Reusable helper functions
 │   ├── auth.ts           # Login, logout, session helpers
-│   ├── athlete.ts        # Create, edit, delete athletes
-│   ├── measurement.ts    # Add, verify measurements
-│   ├── csv.ts            # CSV upload and import helpers
-│   ├── navigation.ts     # Navigation utilities
-│   └── assertions.ts     # Custom assertions
-├── pages/                 # Page Object Models
-│   ├── LoginPage.ts      # Login page interactions
-│   ├── DashboardPage.ts  # Dashboard page
-│   ├── AthletesPage.ts   # Athletes list/management
-│   ├── MeasurementPage.ts # Measurement entry
-│   └── ImportPage.ts     # CSV import page
+│   └── navigation.ts     # Navigation utilities
 ├── global-setup.ts        # Test environment setup
 ├── global-teardown.ts     # Test environment cleanup
 ├── auth-flows.spec.ts     # Authentication tests (8 tests)

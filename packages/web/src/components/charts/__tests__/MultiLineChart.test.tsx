@@ -95,7 +95,8 @@ vi.mock('@/utils/chart-validation', () => ({
 }));
 
 // Mock chart constants
-vi.mock('@/utils/chart-constants', () => ({
+vi.mock('@/utils/chart-constants', async (importOriginal) => ({
+  getAthleteColorIndexes: (await importOriginal<typeof import('@/utils/chart-constants')>()).getAthleteColorIndexes,
   ATHLETE_COLORS: ['#FF0000', '#00FF00', '#0000FF'],
   METRIC_COLORS: ['#FF00FF', '#00FFFF'],
   METRIC_STYLES: [

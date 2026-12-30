@@ -1,7 +1,6 @@
 /**
- * AM-FEAT-015 R2 on the storage-based import paths: the CSV import and the photo
- * (OCR) import write through storage.createMeasurement,
- * not MeasurementService, so each applies the MQ role allowlist itself.
+ * AM-FEAT-015 R2 on the import paths: the CSV import and the photo (OCR) import
+ * apply the MQ role allowlist themselves, before any athlete is matched or created.
  * Only coach, org_admin and site_admin may write a Movement Quality score;
  * athlete, parent and guest sessions are denied and nothing is written.
  * Re-applies migration 0146 in beforeAll.

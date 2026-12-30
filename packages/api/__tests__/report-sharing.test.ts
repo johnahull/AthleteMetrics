@@ -1122,22 +1122,4 @@ describe("Report Sharing", () => {
       expect(updatedShare.athleteId).toBe(testAthleteId);
     });
   });
-
-  describe("Coaching Insights Role-Based Access Control", () => {
-    // Tests for requireRole('coach') middleware on coaching insights endpoints
-    // These tests verify that athletes cannot access coach-only actions
-    //
-    // Implementation details:
-    // - POST /api/reports/:id/generate-insights: requireRole('coach') at line ~1130
-    // - PATCH /api/reports/:id/insights: requireRole('coach') at line ~1275
-    // - Role hierarchy: athlete (40) < coach (60) < org_admin (80) < site_admin (100)
-
-    it.todo("should restrict POST /api/reports/:id/generate-insights to coaches and above");
-
-    it.todo("should restrict PATCH /api/reports/:id/insights to coaches and above");
-
-    it.todo("should allow athletes to view existing coaching insights (read-only)");
-
-    it.todo("should verify role hierarchy for coaching insights");
-  });
 });

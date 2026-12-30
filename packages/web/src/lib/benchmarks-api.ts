@@ -16,6 +16,7 @@ import type {
   InsertTierGroup,
 } from "@shared/schema";
 import { STALE_TIME } from "@/lib/queryClient";
+import { request } from "@/lib/request";
 
 // ============================================================================
 // Type Definitions
@@ -104,68 +105,40 @@ export async function fetchSiteBenchmark(id: string): Promise<SiteBenchmark> {
  * Create a new site benchmark (site admin only)
  */
 export async function createSiteBenchmark(data: InsertSiteBenchmark): Promise<SiteBenchmark> {
-  const response = await fetch('/api/benchmarks', {
+  return request('/api/benchmarks', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to create benchmark');
-  }
-
-  return response.json();
 }
 
 /**
  * Update site benchmark (site admin only)
  */
 export async function updateSiteBenchmark(id: string, data: Partial<UpdateSiteBenchmark>): Promise<SiteBenchmark> {
-  const response = await fetch(`/api/benchmarks/${id}`, {
+  return request(`/api/benchmarks/${id}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update benchmark');
-  }
-
-  return response.json();
 }
 
 /**
  * Toggle benchmark active status (site admin only)
  */
 export async function toggleSiteBenchmarkStatus(id: string, isActive: boolean): Promise<SiteBenchmark> {
-  const response = await fetch(`/api/benchmarks/${id}/status`, {
+  return request(`/api/benchmarks/${id}/status`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ isActive }),
+    fallback: 'Failed to toggle benchmark status',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to toggle benchmark status');
-  }
-
-  return response.json();
 }
 
 /**
  * Delete site benchmark (site admin only)
  */
 export async function deleteSiteBenchmark(id: string): Promise<void> {
-  const response = await fetch(`/api/benchmarks/${id}`, {
-    method: 'DELETE',
-  });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to delete benchmark');
-  }
+  return request(`/api/benchmarks/${id}`, { method: 'DELETE', fallback: 'Failed to delete benchmark' });
 }
 
 /**
@@ -173,18 +146,11 @@ export async function deleteSiteBenchmark(id: string): Promise<void> {
  * Creates multiple benchmarks with shared tierGroupId in a single transaction
  */
 export async function createTierGroup(data: InsertTierGroup): Promise<{ tierGroupId: string; benchmarks: SiteBenchmark[] }> {
-  const response = await fetch('/api/site-benchmarks/tier-group', {
+  return request('/api/site-benchmarks/tier-group', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create tier group',
   });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({ message: 'Failed to create tier group' }));
-    throw new Error(errorData.message || 'Failed to create tier group');
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -217,18 +183,11 @@ export async function createCustomBenchmark(
   organizationId: string,
   data: Omit<InsertCustomBenchmark, 'organizationId'>
 ): Promise<CustomBenchmark> {
-  const response = await fetch(`/api/organizations/${organizationId}/benchmarks/custom`, {
+  return request(`/api/organizations/${organizationId}/benchmarks/custom`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to create custom benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to create custom benchmark');
-  }
-
-  return response.json();
 }
 
 /**
@@ -239,32 +198,21 @@ export async function updateCustomBenchmark(
   benchmarkId: string,
   data: Partial<UpdateCustomBenchmark>
 ): Promise<CustomBenchmark> {
-  const response = await fetch(`/api/organizations/${organizationId}/benchmarks/custom/${benchmarkId}`, {
+  return request(`/api/organizations/${organizationId}/benchmarks/custom/${benchmarkId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
+    fallback: 'Failed to update custom benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to update custom benchmark');
-  }
-
-  return response.json();
 }
 
 /**
  * Delete custom benchmark
  */
 export async function deleteCustomBenchmark(organizationId: string, benchmarkId: string): Promise<void> {
-  const response = await fetch(`/api/organizations/${organizationId}/benchmarks/custom/${benchmarkId}`, {
+  return request(`/api/organizations/${organizationId}/benchmarks/custom/${benchmarkId}`, {
     method: 'DELETE',
+    fallback: 'Failed to delete custom benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to delete custom benchmark');
-  }
 }
 
 // ============================================================================
@@ -298,18 +246,11 @@ export async function enableBenchmarkForOrganization(
   benchmarkId: string,
   benchmarkType: 'site' | 'custom'
 ): Promise<OrganizationBenchmark> {
-  const response = await fetch(`/api/organizations/${organizationId}/benchmarks/${benchmarkId}/enable`, {
+  return request(`/api/organizations/${organizationId}/benchmarks/${benchmarkId}/enable`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ benchmarkType }),
+    fallback: 'Failed to enable benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to enable benchmark');
-  }
-
-  return response.json();
 }
 
 /**
@@ -320,20 +261,11 @@ export async function disableBenchmarkForOrganization(
   benchmarkId: string,
   benchmarkType: 'site' | 'custom'
 ): Promise<OrganizationBenchmark> {
-  const response = await fetch(`/api/organizations/${organizationId}/benchmarks/${benchmarkId}/disable`, {
+  return request(`/api/organizations/${organizationId}/benchmarks/${benchmarkId}/disable`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify({ benchmarkType }),
+    fallback: 'Failed to disable benchmark',
   });
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.message || 'Failed to disable benchmark');
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -372,11 +304,12 @@ export async function fetchAthleteBenchmarkStatus(
 /**
  * Hook to fetch all site benchmarks (site admin only)
  */
-export function useSiteBenchmarks(includeInactive = false) {
+export function useSiteBenchmarks(includeInactive = false, enabled = true) {
   return useQuery({
     queryKey: ['siteBenchmarks', includeInactive],
     queryFn: () => fetchSiteBenchmarks(includeInactive),
     staleTime: STALE_TIME.DEFAULT,
+    enabled,
   });
 }
 

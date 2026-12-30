@@ -45,14 +45,10 @@ jobs:
       - name: Setup project
         uses: ./.github/actions/setup
 
-      - name: Run database migrations
-        run: npm run db:push
-
-      - name: Seed default metrics
-        run: npx tsx scripts/seed-default-metrics.ts
-
-      - name: Apply cascade delete triggers
-        run: ./scripts/apply-cascade-triggers.sh
+      - name: Set up test database
+        uses: ./.github/actions/setup-ci-db
+        with:
+          database-url: ${{ env.DATABASE_URL }}
 
       # Admin credentials are left unset: tests/setup/integration-setup.ts supplies the defaults
       - name: Run integration tests

@@ -28,7 +28,6 @@ import postgres from 'postgres';
 import {
   users,
   userOrganizations,
-  userTeams,
   measurements,
   invitations,
   auditLogs,
@@ -39,6 +38,7 @@ import {
   membershipRequests,
 } from '../packages/shared/schema';
 import { eq, sql, and, inArray, isNull } from 'drizzle-orm';
+import { lockUserForTeams, mergeTeamMemberships } from '../packages/api/lib/team-membership';
 
 // Parse command line arguments
 const DRY_RUN = process.argv.includes('--dry-run');
@@ -265,32 +265,9 @@ async function mergeUsers(
           }
         }
 
-        // 3. Transfer team memberships (avoiding duplicates)
-        const secondaryTeams = await tx
-          .select()
-          .from(userTeams)
-          .where(eq(userTeams.userId, secondaryId));
-
-        const primaryTeams = await tx
-          .select()
-          .from(userTeams)
-          .where(eq(userTeams.userId, primaryId));
-
-        const primaryTeamIds = new Set(primaryTeams.map((t) => t.teamId));
-
-        for (const team of secondaryTeams) {
-          if (!primaryTeamIds.has(team.teamId)) {
-            await tx
-              .update(userTeams)
-              .set({ userId: primaryId })
-              .where(eq(userTeams.id, team.id));
-            teamsCount++;
-            log(`    ✓ Transferred team membership: ${team.teamId}`, true);
-          } else {
-            await tx.delete(userTeams).where(eq(userTeams.id, team.id));
-            log(`    ⚠ Removed duplicate team membership: ${team.teamId}`, true);
-          }
-        }
+        // 3. Transfer team memberships, past stints included
+        for (const id of [primaryId, secondaryId].sort()) await lockUserForTeams(tx, id);
+        teamsCount += await mergeTeamMemberships(tx, secondaryId, primaryId);
 
         // 4. Transfer goals
         await tx.update(goals).set({ userId: primaryId }).where(eq(goals.userId, secondaryId));

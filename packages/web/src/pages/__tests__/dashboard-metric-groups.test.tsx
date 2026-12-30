@@ -32,7 +32,7 @@ vi.mock('@/lib/auth', () => ({
     userOrganizations: [{ organizationId: 'org-1', role: 'coach' }],
   }),
 }));
-vi.mock('@/lib/org-roles', () => ({ anyOrgGrants: () => false }));
+vi.mock('@/lib/org-roles', async (orig) => ({ ...(await orig<typeof import('@/lib/org-roles')>()), anyOrgGrants: () => false }));
 vi.mock('@/components/athlete/add-note-dialog-provider', () => ({ useAddNoteDialog: () => ({ openAddNote: vi.fn() }) }));
 vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => metricsState }));
 vi.mock('@/hooks/use-metric-labels', () => ({

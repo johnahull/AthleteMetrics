@@ -46,7 +46,7 @@ describe('coachNotesSchema', () => {
 
 describe('generic write schemas never accept the coach-notes / style-example columns', () => {
   it('insertReportSchema and insertOrganizationSchema drop them', async () => {
-    const { insertReportSchema, insertOrganizationSchema } = await import('../schema-original');
+    const { insertReportSchema, insertOrganizationSchema } = await import('../schema');
     expect(insertReportSchema.shape).not.toHaveProperty('coachNotes');
     expect(insertOrganizationSchema.shape).not.toHaveProperty('aiStyleExample');
     expect(insertOrganizationSchema.shape).not.toHaveProperty('aiPromptOverrides');

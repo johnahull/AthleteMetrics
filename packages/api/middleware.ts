@@ -49,6 +49,22 @@ const canAccessOrganization = async (req: Request, user: SessionUser, organizati
   return userOrgs.some(org => org.organizationId === organizationId);
 };
 
+/** Answers 403 (and audits it under `resource`) when the user is not in the organization; true when refused */
+const refuseOrganizationAccess = async (req: Request, res: Response, user: SessionUser, organizationId: string, resource: string): Promise<boolean> => {
+  if (await canAccessOrganization(req, user, organizationId)) return false;
+  const userOrgs = await getCachedUserOrganizations(req, user.id);
+  logAuthorizationFailure(user.id, 'access', resource, {
+    attemptedOrgId: organizationId,
+    userOrgIds: userOrgs.map(o => o.organizationId),
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent'),
+    route: req.path,
+    method: req.method,
+  });
+  res.status(403).json({ message: "Access denied to this organization" });
+  return true;
+};
+
 // Base authentication middleware
 export const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -123,19 +139,7 @@ export const requireOrganizationAccess = (roleRequired?: string) => {
     }
 
     // Check organization access
-    const hasAccess = await canAccessOrganization(req, user, organizationId);
-    if (!hasAccess) {
-      const userOrgs = await getCachedUserOrganizations(req, user.id);
-      logAuthorizationFailure(user.id, 'access', 'organization', {
-        attemptedOrgId: organizationId,
-        userOrgIds: userOrgs.map(o => o.organizationId),
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        route: req.path,
-        method: req.method,
-      });
-      return res.status(403).json({ message: "Access denied to this organization" });
-    }
+    if (await refuseOrganizationAccess(req, res, user, organizationId, 'organization')) return;
 
     // Check specific role if required
     if (roleRequired) {
@@ -235,19 +239,7 @@ export const requireAIEnabled = async (req: AuthenticatedRequest, res: Response,
 
   // Check organization access before revealing AI status
   // This prevents information disclosure about AI being enabled for orgs user can't access
-  const hasAccess = await canAccessOrganization(req, user, organizationId);
-  if (!hasAccess) {
-    const userOrgs = await getCachedUserOrganizations(req, user.id);
-    logAuthorizationFailure(user.id, 'access', 'ai_insights', {
-      attemptedOrgId: organizationId,
-      userOrgIds: userOrgs.map(o => o.organizationId),
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent'),
-      route: req.path,
-      method: req.method,
-    });
-    return res.status(403).json({ message: "Access denied to this organization" });
-  }
+  if (await refuseOrganizationAccess(req, res, user, organizationId, 'ai_insights')) return;
 
   // Get organization and check AI flags
   const organization = await storage.getOrganization(organizationId);

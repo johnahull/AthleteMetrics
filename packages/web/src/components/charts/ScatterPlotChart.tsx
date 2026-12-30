@@ -403,8 +403,8 @@ export const ScatterPlotChart = React.memo(function ScatterPlotChart({
       }
     }
 
-    // Add group averages using validated statistics
-    if (validatedStats[xMetric]?.mean !== undefined && validatedStats[yMetric]?.mean !== undefined) {
+    // Add group averages using validated statistics (an average of one athlete is not a group comparison)
+    if (new Set(data.map(d => d.athleteId)).size > 1 && validatedStats[xMetric]?.mean !== undefined && validatedStats[yMetric]?.mean !== undefined) {
       datasets.push({
         type: 'scatter' as const,
         label: 'Group Average',
