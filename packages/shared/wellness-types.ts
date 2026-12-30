@@ -198,6 +198,8 @@ export interface WellnessRequest {
   createdAt: Date;
   /** Set by the request lists: the template's name when it is this organization's or a system template */
   templateName?: string;
+  /** Set by the coach's request list for one-time requests */
+  completion?: { completed: number; total: number };
   /** Set by GET /api/wellness/my-requests for the request card */
   templateDescription?: string;
   templateQuestionCount?: number;

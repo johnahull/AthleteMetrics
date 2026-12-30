@@ -41,7 +41,7 @@ export default function WellnessTemplates() {
   });
 
   // Fetch requests
-  const { data: requests, isLoading: requestsLoading } = useWellnessRequests({
+  const { data: requests, isLoading: requestsLoading, refetch: refetchRequests } = useWellnessRequests({
     organizationId: effectiveOrganizationId || '',
   });
 
@@ -67,7 +67,14 @@ export default function WellnessTemplates() {
       </div>
 
       {/* Tabs */}
-      <Tabs value={selectedTab} onValueChange={(value) => setSelectedTab(value as any)} className="flex flex-col gap-y-6 [&>[role=tabpanel]]:mt-0">
+      <Tabs
+        value={selectedTab}
+        onValueChange={(value) => {
+          setSelectedTab(value as any);
+          // Athletes answer elsewhere: the one-time counts would otherwise be those of the page load
+          if (value === 'requests') refetchRequests();
+        }}
+        className="flex flex-col gap-y-6 [&>[role=tabpanel]]:mt-0">
         <TabsList className="self-start">
           <TabsTrigger value="dashboard" role="tab">
             Dashboard

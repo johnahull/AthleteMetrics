@@ -319,6 +319,14 @@ describe('request-by-id routes', () => {
     expect(res.body.total).toBe(2);
   });
 
+  it('completion-rate athletes never include a member of another organization, and an athlete cannot read them', async () => {
+    const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id, athleteB.id], teams: [teamB.id] });
+    const url = `/api/organizations/${orgA.id}/wellness/requests/${r.id}/completion-rate`;
+    const res = await request(app).get(url).set('Cookie', cookies.coachA);
+    expect(res.body.athletes).toEqual([{ id: athleteA.id, name: athleteA.fullName, lastResponseDate: null }]);
+    expect((await request(app).get(url).set('Cookie', cookies.athleteA)).status).toBe(403);
+  });
+
   it('GET own request: 200', async () => {
     const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id] });
     expect((await request(app).get(`/api/organizations/${orgA.id}/wellness/requests/${r.id}`).set('Cookie', cookies.coachA)).status).toBe(200);

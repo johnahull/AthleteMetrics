@@ -38,6 +38,8 @@ export function useWellnessRequests(options: UseWellnessRequestsOptions) {
       return response.json();
     },
     enabled: !!organizationId,
+    // Athletes answer elsewhere, so the counts go stale without any action here
+    staleTime: 0,
   });
 }
 
@@ -202,5 +204,6 @@ export function useRequestCompletionRate(requestId: string, organizationId: stri
       return response.json();
     },
     enabled: !!requestId && !!organizationId,
+    staleTime: 0,
   });
 }
