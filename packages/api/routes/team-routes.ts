@@ -231,7 +231,7 @@ export function registerTeamRoutes(app: Express) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
-        return res.status(409).json({ message: DUPLICATE_TEAM_NAME });
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME, errorCode: 'DUPLICATE_TEAM_NAME' });
       }
       res.status(400).json({ message: "Failed to create team" });
     }
@@ -269,7 +269,7 @@ export function registerTeamRoutes(app: Express) {
         return res.status(400).json({ message: "Invalid input data", errors: error.issues });
       }
       if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
-        return res.status(409).json({ message: DUPLICATE_TEAM_NAME });
+        return res.status(409).json({ message: DUPLICATE_TEAM_NAME, errorCode: 'DUPLICATE_TEAM_NAME' });
       }
       const known = error instanceof Error && UPDATE_TEAM_ERRORS.includes(error.message);
       res.status(400).json({ message: known ? error.message : "Failed to update team" });
