@@ -11,6 +11,7 @@ import { useQuery, useMutation, useQueryClient, UseQueryResult } from '@tanstack
 import type { Measurement } from '@shared/schema';
 import { useContext } from 'react';
 import { AthleteOrgContext } from '@/lib/athlete-org-context';
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 interface UseAthleteMeasurementsOptions {
   /** Whether to fetch the data */
@@ -212,8 +213,7 @@ export function useCreateSelfMeasurement() {
       return response.json();
     },
     onSuccess: () => {
-      // Invalidate all measurement queries to refetch
-      queryClient.invalidateQueries({ queryKey: ['/api/measurements'] });
+      invalidateMeasurementQueries(queryClient);
     },
   });
 }
@@ -255,8 +255,7 @@ export function useUpdateSelfMeasurement() {
       return response.json();
     },
     onSuccess: () => {
-      // Invalidate all measurement queries to refetch
-      queryClient.invalidateQueries({ queryKey: ['/api/measurements'] });
+      invalidateMeasurementQueries(queryClient);
     },
   });
 }
@@ -283,8 +282,7 @@ export function useDeleteSelfMeasurement() {
       return response.json();
     },
     onSuccess: () => {
-      // Invalidate all measurement queries to refetch
-      queryClient.invalidateQueries({ queryKey: ['/api/measurements'] });
+      invalidateMeasurementQueries(queryClient);
     },
   });
 }

@@ -19,6 +19,7 @@ import { PairedInputFields } from "@/components/measurement/PairedInputFields";
 import { LastSetContextLine } from "@/components/measurement/LastSetContextLine";
 import { parseFieldError } from "@/lib/parse-field-error";
 import { z } from "zod";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 interface AthleteMeasurementFormProps {
   athleteId: string;
@@ -69,15 +70,11 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/athlete", athleteId] });
+      invalidateMeasurementQueries(queryClient);
       toast({
         title: "Success",
         description: "Measurement added successfully",
       });
-      // Invalidate last-set context so the next entry references this submission
-      queryClient.invalidateQueries({ queryKey: ["last-set-context"] });
       // Batch-entry preservation: keep metric + date so the athlete can log a
       // second working set without re-picking the metric. Clear only the
       // values, then return focus to the primary input field.

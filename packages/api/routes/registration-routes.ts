@@ -24,6 +24,7 @@ import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { db } from "../db";
 import { parentalConsents, parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { appUrl } from "../utils/url-utils";
 
 // Rate limiting for registration endpoints (stricter than normal auth)
 const registrationLimiter = rateLimit({
@@ -389,7 +390,7 @@ export function registerRegistrationRoutes(app: Express) {
       }
 
       // Send verification email (outside transaction - email failure shouldn't rollback registration)
-      const verificationLink = `${process.env.APP_URL}/verify-email?token=${verificationToken}`;
+      const verificationLink = `${appUrl()}/verify-email?token=${verificationToken}`;
       const emailSent = await emailService.sendEmailVerification(email, {
         userName: firstName,
         verificationLink,
@@ -590,7 +591,7 @@ export function registerRegistrationRoutes(app: Express) {
 
       // Send email verification
       const { token: verificationToken } = await storage.createEmailVerificationToken(userId, email);
-      const verificationLink = `${process.env.APP_URL}/verify-email?token=${verificationToken}`;
+      const verificationLink = `${appUrl()}/verify-email?token=${verificationToken}`;
       const emailSent = await emailService.sendEmailVerification(email, {
         userName: firstName,
         verificationLink,
@@ -639,7 +640,7 @@ export function registerRegistrationRoutes(app: Express) {
         const { token } = await storage.createEmailVerificationToken(user.id, email);
 
         // Send verification email
-        const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
+        const verificationLink = `${appUrl()}/verify-email?token=${token}`;
         await emailService.sendEmailVerification(email, {
           userName: user.firstName,
           verificationLink,
