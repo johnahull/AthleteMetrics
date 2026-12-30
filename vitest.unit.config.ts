@@ -23,7 +23,6 @@ export default mergeConfig(
         'tests/validation/**/*.{test,spec}.{ts,tsx}',
         'tests/analytics/**/*.{test,spec}.{ts,tsx}', // Analytics tests
         'tests/server/**/*.{test,spec}.{ts,tsx}', // Server unit tests (startup, error handling, etc.)
-        'tests/import/csv-parsing.test.ts', // Parsing logic only
         'tests/auth/site-admin.test.ts', // Logic tests
         'tests/helpers/**/*.test.ts', // Pure helpers (leak-check diff, forbidden DB url guard); no DB needed
         'tests/unit/**/*.{test,spec}.{ts,tsx}',
@@ -45,7 +44,6 @@ export default mergeConfig(
         'tests/email/**',
         'tests/security/**',
         'tests/invitation/**',
-        'tests/import/import-flow-integration.test.ts',
 
         // API integration tests that require database
         'packages/api/__tests__/organization-type-api.test.ts',

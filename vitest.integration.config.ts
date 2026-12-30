@@ -45,7 +45,6 @@ export default defineConfig({
       // Need a database; excluded from the unit config
       'packages/api/__tests__/organization-type-api.test.ts',
       'packages/api/__tests__/site-benchmark-sets.test.ts',
-      'tests/import/import-flow-integration.test.ts',
       'tests/email/**/*.{test,spec}.{ts,tsx}',
       'tests/security/**/*.{test,spec}.{ts,tsx}',
       'tests/invitation/**/*.{test,spec}.{ts,tsx}',
