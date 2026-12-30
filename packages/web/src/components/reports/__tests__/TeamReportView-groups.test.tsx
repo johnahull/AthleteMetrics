@@ -85,11 +85,11 @@ describe('TeamReportView: metric group headings', () => {
 describe('TeamReportView: empty report', () => {
   it('shows an empty state when no athlete has measurements', () => {
     renderWith({ metricGroups: groups, athleteRankings: [] });
-    expect(screen.getByText(/No measurements recorded for this .* in this report yet\./)).toBeInTheDocument();
+    expect(screen.getByText(/No verified results for this .* in this report yet\./)).toBeInTheDocument();
   });
 
   it('shows no empty state when there are measurements', () => {
     renderWith({ metricGroups: groups });
-    expect(screen.queryByText(/No measurements recorded/)).toBeNull();
+    expect(screen.queryByText(/No verified results/)).toBeNull();
   });
 });

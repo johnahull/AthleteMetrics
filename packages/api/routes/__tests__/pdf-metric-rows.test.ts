@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { reportGrowthLine } from '@shared/result-note-copy';
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from '../pdf-metric-rows';
+import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, calculateBenchmarkAchievements, groupLabelFor } from '../pdf-metric-rows';
 
 const groups = [
   { group: 'speed', label: 'Speed', codes: ['DASH_10YD', 'DASH_20YD'] },
@@ -254,5 +254,13 @@ describe('reportGrowthLine (individual PDF)', () => {
     ['chip without note text', true, { A: { band: 'near', note: null } }],
   ])('returns null: %s', (_n, flag, notes) => {
     expect(reportGrowthLine(flag as any, notes as any)).toBeNull();
+  });
+});
+
+describe('calculateBenchmarkAchievements', () => {
+  it('counts an athlete once per benchmark, even when two benchmarks on a metric share a name', () => {
+    const hit = { benchmarkName: 'D1', benchmarkValue: 1.1, meetsOrExceeds: true };
+    const [row] = calculateBenchmarkAchievements([{ userId: 'a', benchmarkComparisons: { FLY10_TIME: [hit, hit] } }]);
+    expect(row).toMatchObject({ count: 1, percentage: 100 });
   });
 });

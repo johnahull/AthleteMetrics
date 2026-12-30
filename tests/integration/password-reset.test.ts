@@ -131,6 +131,50 @@ describe('Password reset flow', () => {
     await storage.deleteUser(user.id);
   });
 
+  it('lets only one of two concurrent resets with one token win', async () => {
+    await request(app).post('/api/auth/forgot-password').send({ email }).expect(200);
+    const token = tokenFromLink(sentResetEmails[0].resetLink);
+
+    const passwords = [NEW_PASSWORD, 'AnotherPass789!'];
+    const results = await Promise.all(passwords.map((p) => PasswordResetService.resetPassword(token, p, '127.0.0.1')));
+
+    expect(results.filter((r) => r.success)).toHaveLength(1);
+    expect(results.find((r) => !r.success)?.message).toBe('Reset token has already been used.');
+    const winner = passwords[results.findIndex((r) => r.success)];
+    await request(app).post('/api/auth/login').send({ username: user.username, password: winner }).expect(200);
+
+    await storage.deleteUser(user.id);
+  });
+
+  it('retires every other reset link of the user, and records when the password changed', async () => {
+    await request(app).post('/api/auth/forgot-password').send({ email }).expect(200);
+    await request(app).post('/api/auth/forgot-password').send({ email }).expect(200);
+    const [first, second] = sentResetEmails.map((m) => tokenFromLink(m.resetLink));
+    const before = Date.now();
+
+    expect((await PasswordResetService.resetPassword(second, NEW_PASSWORD, '127.0.0.1')).success).toBe(true);
+
+    expect((await PasswordResetService.resetPassword(first, 'AnotherPass789!', '127.0.0.1')).success).toBe(false);
+    expect((await storage.getUser(user.id))!.passwordChangedAt!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+
+    await storage.deleteUser(user.id);
+  });
+
+  it('changes nothing and leaves the token usable when session revocation fails', async () => {
+    await request(app).post('/api/auth/forgot-password').send({ email }).expect(200);
+    const token = tokenFromLink(sentResetEmails[0].resetLink);
+
+    const spy = vi.spyOn(storage, 'revokeAllUserSessions').mockRejectedValueOnce(new Error('boom'));
+    const failed = await PasswordResetService.resetPassword(token, NEW_PASSWORD, '127.0.0.1');
+    spy.mockRestore();
+
+    expect(failed.success).toBe(false);
+    expect((await storage.findPasswordResetToken(token))?.isUsed).toBe(false);
+    await request(app).post('/api/auth/login').send({ username: user.username, password: OLD_PASSWORD }).expect(200);
+
+    await storage.deleteUser(user.id);
+  });
+
   it('does not persist the raw token (stored value is hashed)', async () => {
     await request(app).post('/api/auth/forgot-password').send({ email }).expect(200);
     const token = tokenFromLink(sentResetEmails[0].resetLink);

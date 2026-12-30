@@ -79,6 +79,7 @@ describe("EventService", () => {
     name: "Open Combine",
     organizationId: null,
     visibility: "public",
+    status: "published",
     eventCode: "PUB12345",
   } as Event;
 

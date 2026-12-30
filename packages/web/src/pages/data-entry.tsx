@@ -30,6 +30,7 @@ import { formatMeasurement } from '@shared/duration-format';
 import { RESPONSIVE_BREAKPOINTS } from '@shared/constants';
 import type { UserOrganization } from '@shared/schema';
 import { formatValueWithUnit } from "@/lib/metrics";
+import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 
 // Lazy load the Import/Export panel to keep initial page load fast
 const ImportExportPanel = lazy(() => import('@/components/import/ImportExportPanel'));
@@ -40,7 +41,7 @@ const ImportBatchHistory = lazy(() => import('@/components/device-import').then(
 
 export default function DataEntry() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, organizationContext, userOrganizations: memberships } = useAuth();
   const { getLabel, formats } = useMetricLabels();
   const canDeviceImport = user?.isSiteAdmin || user?.role === 'org_admin' || user?.role === 'coach';
   const isMobile = useMediaQuery(`(max-width: ${RESPONSIVE_BREAKPOINTS.MOBILE_BREAKPOINT - 1}px)`);
@@ -81,8 +82,17 @@ export default function DataEntry() {
     window.history.replaceState(null, '', newUrl);
   };
 
+  const recentOrgId = selectedMeasurementOrg(user, organizationContext, memberships);
   const { data: recentMeasurements = [] } = useQuery({
-    queryKey: ["/api/measurements"],
+    queryKey: recentOrgId ? ["/api/measurements", recentOrgId] : ["/api/measurements"],
+    queryFn: async () => {
+      const response = await fetch(
+        recentOrgId ? `/api/measurements?organizationId=${recentOrgId}` : "/api/measurements",
+        { credentials: "include" }
+      );
+      if (!response.ok) throw new Error('Failed to fetch measurements');
+      return response.json();
+    },
   }) as { data: any[] };
 
   const {
