@@ -17,6 +17,7 @@ import { reports, insertReportSchema, events, measurements } from "@shared/schem
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { isSiteAdmin } from "../permissions/helpers";
+import { canManageEvent } from "../permissions/event-helpers";
 import {
   EvalReportInputError,
   buildEvalReportModel,
@@ -68,8 +69,8 @@ async function canAccessEventReports(
 
   // If event has an organization, check org membership
   if (event.organizationId) {
-    const roles = await storage.getUserRoles(userId, event.organizationId);
-    return roles.includes('org_admin') || roles.includes('coach');
+    // Site admins returned above (from the users row), so the role in the organization decides
+    return canManageEvent({ id: userId }, event, 'coach', storage);
   }
 
   // Public events - creator can access

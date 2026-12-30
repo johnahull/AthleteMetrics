@@ -23,6 +23,7 @@ import { Lock } from "lucide-react";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useToast } from "@/hooks/use-toast";
 import { MetricExplanation } from "@/components/reports/MetricExplanation";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { MetricGroupRowHeading, MetricGroupHeading } from "@/components/reports/MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
@@ -271,6 +272,8 @@ export default function PublicReport() {
             {/* Coaching Insights (the coach's words, before any metrics) */}
             {insightsCard}
 
+            <MetricsWithoutResults codes={snapshotData.metricsWithoutResults as string[] | undefined} getLabel={(code) => metricLabels[code] ?? code} />
+
             {/* Performance Snapshot */}
             {teamStatistics.length > 0 && (
               <Card>
@@ -487,6 +490,8 @@ export default function PublicReport() {
             {/* Coaching Insights (the coach's words, before any metrics) */}
             {insightsCard}
 
+            <MetricsWithoutResults codes={snapshotData.metricsWithoutResults as string[] | undefined} getLabel={(code) => metricLabels[code] ?? code} />
+
             {/* Performance Table */}
             {athlete.measurements && Object.keys(athlete.measurements).length > 0 && (
               <Card>
@@ -676,6 +681,10 @@ export default function PublicReport() {
                 comparisonLabel={snapshotData.comparisonLabel}
                 unrankedMetrics={unrankedMetrics}
               />
+            )}
+
+            {sel.fvProfile && Boolean(snapshotData.fvProfileUnverified) && (
+              <p className="text-sm text-muted-foreground">No force-velocity profile from verified results</p>
             )}
 
             {sel.fvProfile && fvProfile && (

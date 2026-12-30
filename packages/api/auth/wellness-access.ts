@@ -8,6 +8,18 @@
 import crypto from 'crypto';
 import { storage } from '../storage';
 import { getRequestTargetAthleteIds } from '../lib/wellness-org-scope';
+import { appUrl } from '../utils/url-utils';
+
+// Any user_teams row counts here, also a former one or one of another organization's team
+async function isInTargetList(
+  request: { targetAthleteIds?: string[] | null; targetTeamIds?: string[] | null },
+  athleteId: string
+): Promise<boolean> {
+  if (request.targetAthleteIds?.includes(athleteId)) return true;
+  if (!request.targetTeamIds?.length) return false;
+  const athleteTeams = await storage.getUserTeams(athleteId);
+  return athleteTeams.some(ut => request.targetTeamIds!.includes(ut.team.id));
+}
 
 export class WellnessAccessService {
   /**
@@ -41,30 +53,12 @@ export class WellnessAccessService {
     }
 
     // Verify athlete is in target list
-    let isTargeted = false;
-
-    // Check direct athlete targeting
-    if (request.targetAthleteIds?.includes(athleteId)) {
-      isTargeted = true;
-    }
-
-    // Check team-based targeting - verify athlete actually belongs to target teams
-    if (!isTargeted && request.targetTeamIds && request.targetTeamIds.length > 0) {
-      const athleteTeams = await storage.getUserTeams(athleteId);
-      const athleteTeamIds = athleteTeams.map(ut => ut.team.id);
-      isTargeted = request.targetTeamIds.some((teamId: string) => athleteTeamIds.includes(teamId));
-    }
-
-    if (!isTargeted) {
+    if (!(await isInTargetList(request, athleteId))) {
       throw new Error('Athlete is not in target list for this request');
     }
 
     // Construct magic link URL
-    const baseUrl = process.env.BASE_URL;
-    if (!baseUrl) {
-      throw new Error('BASE_URL environment variable is required for magic link generation');
-    }
-    const magicLink = `${baseUrl}/wellness/submit/${request.publicToken}`;
+    const magicLink = `${appUrl()}/wellness/submit/${request.publicToken}`;
 
     return magicLink;
   }
@@ -132,22 +126,10 @@ export class WellnessAccessService {
 
       // Verify athlete is in target list
       let isTargeted = false;
-
-      // Check direct athlete targeting
-      if (request.targetAthleteIds?.includes(athleteId)) {
-        isTargeted = true;
-      }
-
-      // Check team-based targeting
-      if (!isTargeted && request.targetTeamIds && request.targetTeamIds.length > 0) {
-        try {
-          const { storage } = await import('../storage');
-          const athleteTeams = await storage.getUserTeams(athleteId);
-          const athleteTeamIds = athleteTeams.map(ut => ut.team.id);
-          isTargeted = request.targetTeamIds.some((teamId: string) => athleteTeamIds.includes(teamId));
-        } catch (error) {
-          console.error('Error checking team membership:', error);
-        }
+      try {
+        isTargeted = await isInTargetList(request, athleteId);
+      } catch (error) {
+        console.error('Error checking team membership:', error);
       }
 
       if (!isTargeted) {
@@ -184,22 +166,7 @@ export class WellnessAccessService {
       const request = await storage.getWellnessRequest(requestId);
       if (!request) return false;
 
-      // Check direct athlete targeting
-      if (request.targetAthleteIds?.includes(athleteId)) {
-        return true;
-      }
-
-      // Check team-based targeting
-      if (request.targetTeamIds && request.targetTeamIds.length > 0) {
-        const athleteTeams = await storage.getUserTeams(athleteId);
-        const athleteTeamIds = athleteTeams.map(ut => ut.team.id);
-
-        return request.targetTeamIds.some((teamId: string) =>
-          athleteTeamIds.includes(teamId)
-        );
-      }
-
-      return false;
+      return await isInTargetList(request, athleteId);
     } catch (error) {
       console.error('Error checking athlete targeting:', error);
       return false;

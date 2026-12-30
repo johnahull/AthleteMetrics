@@ -6,7 +6,8 @@ import { Users, UsersRound, Clock, ArrowUp, Activity, NotebookPen } from "lucide
 import { formatFly10TimeWithSpeed } from "@/lib/speed-utils";
 import { formatValueWithUnit } from "@/lib/metrics";
 import { useAuth } from "@/lib/auth";
-import { anyOrgGrants } from "@/lib/org-roles";
+import { anyOrgGrants, getOrgRole } from "@/lib/org-roles";
+import { canUseParentPages } from "@/lib/types/user";
 import { Button } from "@/components/ui/button";
 import { useAddNoteDialog } from "@/components/athlete/add-note-dialog-provider";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
@@ -92,7 +93,7 @@ interface RecentMeasurement {
 export default function Dashboard() {
   const isMobile = useIsMobile();
   const labels = useContextualLabels();
-  const { user, organizationContext, userOrganizations } = useAuth();
+  const { user, organizationContext, userOrganizations, organizationsLoading, organizationsError, refetchOrganizations } = useAuth();
   const { openAddNote } = useAddNoteDialog();
   const canAddNote = anyOrgGrants(user, userOrganizations, "CREATE_MEASUREMENTS");
   const [, setLocation] = useLocation();
@@ -117,6 +118,20 @@ export default function Dashboard() {
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
 
+  // Organization analytics are for coaches and org admins of THIS organization, never decided by the session role
+  const orgRole = getOrgRole(user, userOrganizations, effectiveOrganizationId);
+  // Guests are read-only members and may view
+  const canViewOrgAnalytics = orgRole === 'site_admin' || orgRole === 'org_admin' || orgRole === 'coach' || orgRole === 'guest';
+  // Until the memberships arrive no role is known, so nothing is decided yet (a failed fetch is shown with a retry)
+  const membershipsMissing = !!user && !isSiteAdmin && !userOrganizations;
+  // With no organization in scope there is only the session role to redirect by
+  const redirectRole = membershipsMissing ? undefined : effectiveOrganizationId ? orgRole : userRole;
+  const redirectPath =
+    isSiteAdmin || !user ? null
+    : redirectRole === 'parent' && canUseParentPages(user) ? '/parent-dashboard'
+    : redirectRole === 'athlete' ? `/athletes/${user.athleteId || user.id}`
+    : null;
+
   // Dashboard scope (organization/team/athlete view) with URL state sync
   const { scope, setTeamScope, setAthleteScope, setTimeframe, resetScope, getQueryParams } = useDashboardScope(effectiveOrganizationId);
 
@@ -136,7 +151,7 @@ export default function Dashboard() {
 
   // Fetch dashboard trends with scope and timeframe filters
   const { data: trendsData, isLoading: trendsLoading } = useDashboardTrends(
-    effectiveOrganizationId,
+    canViewOrgAnalytics && orgRole !== 'guest' ? effectiveOrganizationId : null,
     filterParams.teamId,
     filterParams.athleteId,
     filterParams.timeframe,
@@ -172,7 +187,7 @@ export default function Dashboard() {
       }
       return response.json();
     },
-    enabled: !!user && !!effectiveOrganizationId // Require organization for all users
+    enabled: !!user && !!effectiveOrganizationId && canViewOrgAnalytics
   });
 
   const { data: recentMeasurements, isLoading: measurementsLoading, error: measurementsError } = useQuery({
@@ -194,13 +209,13 @@ export default function Dashboard() {
       }
       return response.json();
     },
-    enabled: !!user && !!effectiveOrganizationId // Only fetch measurements when org is selected
+    enabled: !!user && !!effectiveOrganizationId && canViewOrgAnalytics
   });
 
   // Get organization name for context indicator
   const { data: currentOrganization } = useQuery({
     queryKey: ['organizations', effectiveOrganizationId, 'details'],
-    enabled: !!effectiveOrganizationId && !!user,
+    enabled: !!effectiveOrganizationId && !!user && canViewOrgAnalytics,
     queryFn: async () => {
       const response = await fetch(`/api/organizations/${effectiveOrganizationId}`, {
         credentials: 'include'
@@ -223,7 +238,7 @@ export default function Dashboard() {
       if (!response.ok) throw new Error('Failed to fetch teams');
       return response.json();
     },
-    enabled: !!effectiveOrganizationId && !!user,
+    enabled: !!effectiveOrganizationId && !!user && canViewOrgAnalytics,
   });
 
   // Fetch athlete-specific data when in athlete view
@@ -283,16 +298,21 @@ export default function Dashboard() {
 
   // Redirect athletes and parents away from organization dashboard (MUST be before any early returns)
   useEffect(() => {
-    if (!isSiteAdmin && userRole === "parent") {
-      setLocation("/parent-dashboard");
-    } else if (!isSiteAdmin && userRole === "athlete" && user?.athleteId) {
-      setLocation(`/athletes/${user.athleteId}`);
-    }
-  }, [isSiteAdmin, userRole, user?.athleteId, setLocation]);
+    if (redirectPath) setLocation(redirectPath);
+  }, [redirectPath, setLocation]);
 
-  if (isLoading) {
+  if (membershipsMissing && organizationsError && !organizationsLoading) {
     return (
-      <div className="p-6">
+      <div className="p-6" role="alert">
+        <p className="mb-4 text-gray-700">Could not load your organizations.</p>
+        <Button variant="outline" onClick={() => refetchOrganizations()}>Try again</Button>
+      </div>
+    );
+  }
+
+  if (isLoading || membershipsMissing) {
+    return (
+      <div className="p-6" data-testid="dashboard-skeleton">
         <div className="space-y-6">
           {/* Header Skeleton */}
           <div>
@@ -333,9 +353,10 @@ export default function Dashboard() {
     );
   }
 
-  // Don't render dashboard for athletes (after all hooks are called)
-  if (!isSiteAdmin && userRole === "athlete") {
-    return null;
+  // Render no widgets (so no widget fetches) unless the viewer may see this organization (after all hooks are called)
+  if (redirectPath) return null;
+  if (effectiveOrganizationId ? !canViewOrgAnalytics : !isSiteAdmin && userRole === "athlete") {
+    return <div className="p-6 text-gray-700">You have no access to this organization's dashboard.</div>;
   }
 
   // Show error state if dashboard stats failed to load

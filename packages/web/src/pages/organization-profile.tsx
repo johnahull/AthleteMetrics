@@ -23,6 +23,7 @@ import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { mutations } from "@/lib/api";
 import { validateUsername } from "@shared/username-validation";
+import { passwordSchema } from "@shared/password-validation";
 import OrganizationMetricsCard from "@/components/organization-metrics-card";
 import { getInvitationStatusMessage } from "@/lib/invitation-helpers";
 
@@ -73,7 +74,7 @@ const OrganizationDisplay = ({ organization, isLoading, error }: OrganizationDis
 // Form schemas
 const createUserSchema = z.object({
   email: z.string().email("Invalid email format"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  password: passwordSchema,
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
   username: z.string().refine(
@@ -183,8 +184,8 @@ function UserManagementModal({ organizationId }: { organizationId: string }) {
   });
 
   const createUserMutation = useMutation({
-    mutationFn: async (data: CreateUserForm) => {
-      const res = await apiRequest("POST", `/api/organizations/${organizationId}/users`, data);
+    mutationFn: async ({ email, ...data }: CreateUserForm) => {
+      const res = await apiRequest("POST", `/api/organizations/${organizationId}/users`, { ...data, emails: [email] });
       return res.json();
     },
     onSuccess: () => {

@@ -43,8 +43,6 @@ export default defineConfig({
       // Other tests that require real database
       // packages/api tests that write to the database, so they must not run in parallel (issue #538)
       ...DB_WRITING_TESTS,
-      'tests/import/import-flow-integration.test.ts',
-      'tests/import/import-security.test.ts',
       'tests/email/**/*.{test,spec}.{ts,tsx}',
       'tests/security/**/*.{test,spec}.{ts,tsx}',
       'tests/invitation/**/*.{test,spec}.{ts,tsx}',

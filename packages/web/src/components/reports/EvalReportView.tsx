@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { exportEventReportPDF } from "@/lib/events-api";
-import { LOAD_LABELS, RESULTS_TITLE, balanceText, formatValue as formatValueWithUnit } from "@shared/eval-report-copy";
+import { LOAD_LABELS, RESULTS_TITLE, balanceText, formatValue as formatValueWithUnit, EVAL_BAND_LABEL } from "@shared/eval-report-copy";
 import { UNDER_16_LINE, showGrowthLine } from "@shared/result-note-copy";
 import type { EvalReportModelView, EvalMetricResultView, Report } from "@/types/report-types";
 
@@ -53,9 +53,6 @@ function collegeText(m: EvalMetricResultView): string | null {
   if (!c) return null;
   return c.status === "at_or_better" ? "At or better than the college average" : "Below the college average";
 }
-
-/** Position chip text; the chip is neutral for every band, it states a position and is not a grade. */
-const BAND_LABEL = { ahead: "Ahead", near: "Near average", behind: "Behind" } as const;
 
 /** Models saved before result notes have no trendBand and keep the raw "Improved by ..." line. */
 function trendText(m: EvalMetricResultView): string | null {
@@ -144,7 +141,7 @@ export function EvalReportBody({ model }: { model: EvalReportModelView }) {
                     {m.label}
                     {m.band && (
                       <Badge variant="outline" className="ml-2 align-middle font-normal text-muted-foreground" data-testid={`eval-band-${m.code}`}>
-                        {BAND_LABEL[m.band]}
+                        {EVAL_BAND_LABEL[m.band]}
                       </Badge>
                     )}
                   </span>

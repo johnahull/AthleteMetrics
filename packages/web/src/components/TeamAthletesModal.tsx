@@ -18,6 +18,7 @@ import { sanitizeSearchTerm } from "@shared/input-sanitization";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import type { Team, User } from "@shared/schema";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
+import { initials } from '@/utils/initials';
 
 // Extended User type for team management with memberships
 interface UserWithTeamMemberships extends User {
@@ -858,7 +859,7 @@ export default function TeamAthletesModal({ isOpen, onClose, team, defaultTab = 
                           />
                           <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center">
                             <span className="text-white font-medium text-sm">
-                              {athlete.firstName.charAt(0)}{athlete.lastName.charAt(0)}
+                              {initials(athlete.firstName, athlete.lastName)}
                             </span>
                           </div>
                           <div className="flex-1">
@@ -1083,7 +1084,7 @@ export default function TeamAthletesModal({ isOpen, onClose, team, defaultTab = 
                             aria-hidden="true"
                           >
                             <span className="text-white font-medium text-sm">
-                              {athlete.firstName.charAt(0)}{athlete.lastName.charAt(0)}
+                              {initials(athlete.firstName, athlete.lastName)}
                             </span>
                           </div>
                           <div className="flex-1">

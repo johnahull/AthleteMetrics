@@ -11,7 +11,7 @@ export function getPgErrorCode(err: unknown): string | undefined {
 }
 
 // Walk the cause chain to find the raw PostgreSQL error object, which carries
-// both `.code` and `.constraint`. Needed when callers inspect `.constraint`.
+// both `.code` and `.constraint_name` (postgres-js, not `.constraint`).
 export function getPgError(err: unknown): any {
   let current: any = err;
   while (current) {
