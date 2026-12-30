@@ -298,6 +298,7 @@ describe('ReportService', () => {
         measurements_data.push({
           userId: athlete.id,
           submittedBy: testUserId,
+          isVerified: true,
           organizationId: testOrgId,
           metric: metricCode,
           value: String(20 + i * 5),

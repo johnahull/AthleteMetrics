@@ -66,7 +66,7 @@ export default function OrganizationBenchmarksPage() {
         </TabsContent>
 
         <TabsContent value="sets">
-          <BenchmarkSetList organizationId={id} />
+          <BenchmarkSetList scope="organization" organizationId={id} />
         </TabsContent>
       </Tabs>
     </div>

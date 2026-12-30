@@ -18,7 +18,6 @@ import {
   EVAL_METRIC_CODES,
   METRIC_LABELS,
   OTHER_METRIC_LABELS,
-  ageAtDate,
   balanceLine,
   defaultHeadlineKeys,
   eventBests,
@@ -42,6 +41,7 @@ import {
   type LoadLevel,
   type TierCandidateRow,
 } from "./eval-report";
+import { ageAtDate } from "@shared/age";
 
 type Db = typeof database;
 

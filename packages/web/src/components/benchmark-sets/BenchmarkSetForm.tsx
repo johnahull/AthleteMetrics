@@ -1,9 +1,11 @@
-import type { z } from "zod";
 /**
  * BenchmarkSetForm - Create/Edit dialog for benchmark sets
+ * Site-level sets (organizationId = NULL) are managed by site admins only.
  */
 
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Dialog,
@@ -35,7 +37,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import {
   useCreateBenchmarkSet,
+  useCreateSiteBenchmarkSet,
   useUpdateBenchmarkSet,
+  useUpdateSiteBenchmarkSet,
 } from "@/lib/benchmark-sets-api";
 import {
   insertBenchmarkSetSchema,
@@ -44,40 +48,69 @@ import {
 } from "@shared/schema";
 import { useSports } from "@/lib/sports-api";
 import { Loader2 } from "lucide-react";
+import type { BenchmarkScope } from "@/components/benchmarks/benchmark-scope";
 
-interface BenchmarkSetFormProps {
+// "All" is null or "" in the form (react-hook-form shows the default again for undefined) and undefined once parsed
+const { sport, level, gender } = insertBenchmarkSetSchema.shape;
+const formSchema = insertBenchmarkSetSchema.extend({
+  sport: sport.nullable().transform((v) => v || undefined),
+  level: level.nullable().transform((v) => v || undefined),
+  gender: gender.nullable().transform((v) => v ?? undefined),
+});
+
+type BenchmarkSetFormProps = BenchmarkScope & {
   open: boolean;
   onClose: () => void;
-  organizationId: string;
   benchmarkSet: BenchmarkSet | null;
-}
+};
 
 export function BenchmarkSetForm({
   open,
   onClose,
-  organizationId,
+  scope,
+  organizationId = "",
   benchmarkSet,
 }: BenchmarkSetFormProps) {
   const { toast } = useToast();
   const isEditing = !!benchmarkSet;
+  const isSite = scope === "site";
 
   // Fetch available sports
   const { data: sports = [], isError: sportsError } = useSports();
 
-  const createMutation = useCreateBenchmarkSet(organizationId);
-  const updateMutation = useUpdateBenchmarkSet(organizationId, benchmarkSet?.id ?? '');
+  const createSiteSet = useCreateSiteBenchmarkSet();
+  const createOrgSet = useCreateBenchmarkSet(organizationId);
+  const updateSiteSet = useUpdateSiteBenchmarkSet(benchmarkSet?.id ?? '');
+  const updateOrgSet = useUpdateBenchmarkSet(organizationId, benchmarkSet?.id ?? '');
+  const createMutation = isSite ? createSiteSet : createOrgSet;
+  const updateMutation = isSite ? updateSiteSet : updateOrgSet;
 
-  const form = useForm<z.input<typeof insertBenchmarkSetSchema>, unknown, InsertBenchmarkSet>({
-    resolver: zodResolver(insertBenchmarkSetSchema),
+  const form = useForm<z.input<typeof formSchema>, unknown, InsertBenchmarkSet>({
+    resolver: zodResolver(formSchema),
     defaultValues: {
-      name: benchmarkSet?.name ?? "",
-      description: benchmarkSet?.description ?? "",
-      sport: benchmarkSet?.sport ?? "",
-      level: benchmarkSet?.level ?? "",
-      gender: (benchmarkSet?.gender as 'Male' | 'Female' | 'Not Specified' | undefined) ?? undefined,
-      isTemplate: benchmarkSet?.isTemplate ?? false,
+      name: "",
+      description: "",
+      sport: "",
+      level: "",
+      gender: undefined,
+      isTemplate: isSite, // Site sets are templates by default
     },
   });
+
+  // Reset form when benchmarkSet changes (the dialog stays mounted)
+  useEffect(() => {
+    if (open) {
+      form.reset({
+        name: benchmarkSet?.name ?? "",
+        description: benchmarkSet?.description ?? "",
+        sport: benchmarkSet?.sport ?? "",
+        level: benchmarkSet?.level ?? "",
+        gender: (benchmarkSet?.gender as 'Male' | 'Female' | 'Not Specified' | undefined) ?? undefined,
+        isTemplate: benchmarkSet?.isTemplate ?? isSite,
+      });
+    }
+    // Keyed on the id: a refetch of the same set must not wipe what was typed
+  }, [benchmarkSet?.id, open, form, isSite]);
 
   const handleSubmit = async (data: InsertBenchmarkSet) => {
     try {
@@ -118,12 +151,14 @@ export function BenchmarkSetForm({
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {isEditing ? "Edit Benchmark Set" : "Create Benchmark Set"}
+            {isEditing ? "Edit" : "Create"} {isSite ? "Site Benchmark Set" : "Benchmark Set"}
           </DialogTitle>
           <DialogDescription>
             {isEditing
-              ? "Update the benchmark set details below."
-              : "Create a named collection of benchmarks for use in reports and analytics."}
+              ? `Update the ${isSite ? "site-level " : ""}benchmark set details below.`
+              : isSite
+                ? "Create a site-level benchmark set template. This set can only contain site benchmarks (not organization-specific custom benchmarks)."
+                : "Create a named collection of benchmarks for use in reports and analytics."}
           </DialogDescription>
         </DialogHeader>
 

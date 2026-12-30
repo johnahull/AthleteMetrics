@@ -7,7 +7,7 @@
  */
 
 import { useParams } from "wouter";
-import { SiteBenchmarkSetDetail } from "@/components/benchmark-sets/SiteBenchmarkSetDetail";
+import { BenchmarkSetDetail } from "@/components/benchmark-sets";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useAuth } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,5 +36,5 @@ export default function SiteBenchmarkSetDetailPage() {
     return <LoadingSpinner text="Loading benchmark set..." />;
   }
 
-  return <SiteBenchmarkSetDetail setId={setId} />;
+  return <BenchmarkSetDetail scope="site" setId={setId} />;
 }

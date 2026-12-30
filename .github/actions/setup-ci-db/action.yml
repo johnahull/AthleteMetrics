@@ -1,0 +1,28 @@
+name: 'Set up CI database'
+description: 'Push the schema, seed default metrics and apply cascade triggers to a throwaway CI database (requires ./.github/actions/setup first)'
+
+inputs:
+  database-url:
+    description: 'Connection string of the job-local Postgres'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run database migrations
+      shell: bash
+      run: npm run db:push
+      env:
+        DATABASE_URL: ${{ inputs.database-url }}
+
+    - name: Seed default metrics
+      shell: bash
+      run: npx tsx scripts/seed-default-metrics.ts
+      env:
+        DATABASE_URL: ${{ inputs.database-url }}
+
+    - name: Apply cascade delete triggers
+      shell: bash
+      run: ./scripts/apply-cascade-triggers.sh
+      env:
+        DATABASE_URL: ${{ inputs.database-url }}
