@@ -621,10 +621,10 @@ export function registerInvitationRoutes(app: Express) {
 
       await storage.createAuditLog({
         userId: req.session.user!.id,
-        action: 'invitation_link_created',
+        action: 'invitation_resent',
         resourceType: 'invitation',
         resourceId: invitation.id,
-        details: JSON.stringify({ email: invitation.email }),
+        details: JSON.stringify({ email: invitation.email, copiedLink: true }),
         ipAddress: req.ip,
         userAgent: req.get('user-agent')
       });

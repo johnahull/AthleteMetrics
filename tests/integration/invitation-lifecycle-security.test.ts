@@ -140,7 +140,8 @@ describe('invitation lifecycle security', () => {
       const token = tokenIn(res.body.inviteLink);
       expect((await request(app).get(`/api/invitations/${token}`)).status).toBe(200);
       expect((await request(app).get(`/api/invitations/${inv.token}`)).status).toBe(404);
-      const log = await audit(inv.id, 'invitation_link_created');
+      const log = await audit(inv.id, 'invitation_resent');
+      expect(log?.details).toContain('"copiedLink":true');
       expect(log?.userId).toBe(coach.id);
       expect(JSON.stringify(log)).not.toContain(token);
     });
