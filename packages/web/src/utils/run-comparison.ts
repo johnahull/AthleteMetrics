@@ -221,8 +221,7 @@ export function quadrant(ten: number, fly: number, medianTen: number, medianFly:
 
 /**
  * Where a run is in the ghost race: its gates from `start`, as seconds since `start` and percent of the way to its
- * final gate. Between gates the position is an even-speed estimate.
- */
+ * final gate. Between gates the position is an even-speed estimate. `start` must be 0 or a gate distance of the run. */
 export function racePoints(run: SprintRun, start = 0): { time: number; percent: number }[] {
   const zero = gateTime(run, start)!;
   const gates = run.gates.filter(g => g.distance > start && g.distance <= run.finalDistance);

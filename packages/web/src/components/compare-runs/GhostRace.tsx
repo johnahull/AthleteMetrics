@@ -14,7 +14,10 @@ const SLOWED = 1.6;
 export function GhostRace({ entries, unit }: { entries: Entry[]; unit: SprintUnit }) {
   const suffix = unit === 'YD' ? 'yd' : 'm';
   const { start, control } = useLateStart(entries, suffix);
-  const [plays, setPlays] = useState(0);
+  // Plays count for one set of runs and one start gate; a new set waits for Play
+  const shown = `${start}-${entries.map(e => e.run.id).join('-')}`;
+  const [played, setPlayed] = useState({ shown, times: 0 });
+  const plays = played.shown === shown ? played.times : 0;
   // No animation to start: the dots stand at the finish
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -24,13 +27,13 @@ export function GhostRace({ entries, unit }: { entries: Entry[]; unit: SprintUni
   // Same band as the tables: near finishes have no winner
   const marks = markColumn(lanes.map(finish), entries[0].run.finalDistance - start);
   // A new set of runs or start gate is a new animation
-  const race = `${plays}-${start}-${entries.map(e => e.run.id).join()}`.replace(/[^a-zA-Z0-9-]/g, '');
+  const race = `${plays}-${shown}`.replace(/[^a-zA-Z0-9-]/g, '');
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-4">
         {!still && (
-          <Button variant="outline" size="sm" onClick={() => setPlays(p => p + 1)}>
+          <Button variant="outline" size="sm" onClick={() => setPlayed({ shown, times: plays + 1 })}>
             <Play className="mr-1 h-4 w-4" aria-hidden />
             {plays === 0 ? 'Play' : 'Replay'}
           </Button>

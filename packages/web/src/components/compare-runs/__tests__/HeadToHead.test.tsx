@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { ComparisonRow } from '@shared/run-comparison';
 import { localDateString } from '@/utils/sprint-runs';
@@ -73,6 +73,14 @@ describe('HeadToHead ghost race', () => {
     expect(screen.getByText(/not a head-to-head race/)).toBeInTheDocument();
     expect(screen.getAllByText('too close to call')).toHaveLength(2);
     expect(screen.queryByText('fastest')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+  });
+
+  it('offers Play again, not Replay, for a new set of runs', () => {
+    const { rerender } = render(<HeadToHead organizationId="o" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeInTheDocument();
+    rerender(<HeadToHead organizationId="o" view="race" picked={[picked[1], picked[0]]} onPick={() => {}} />);
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
   });
 });
