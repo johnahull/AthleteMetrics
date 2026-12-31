@@ -8,12 +8,13 @@ process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import express, { type Express } from 'express';
+import request from 'supertest';
 import { randomUUID } from 'crypto';
 import { and, eq, inArray, like } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
-  achievementDefinitions, athleteFormReviews, athleteProfiles, auditLogs, coppaAuditLog, evaluationRefundChecks, eventInvitations, eventRegistrations, events,
+  achievementDefinitions, athleteFormReviews, athleteProfiles, auditLogs, coppaAuditLog, dataExportRequests, evaluationRefundChecks, eventInvitations, eventRegistrations, events,
   evaluationRequests, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, goals, invitations, measurements, parentalConsents, parentAthleteLinks, parentLinkRequests, reports, reportShares,
   sessionLocations, sprintFvProfiles, teams, trainingSessions, userAchievements, userGlobalAthleteLinks, userOrganizations, users, userTeams, waiverSubmissions,
 } from '@shared/schema';
@@ -434,6 +435,123 @@ describe('a waiver on the wrong account', () => {
   });
 });
 
+it('a parent sends only the athlete, like the parent page does, and the link comes to them', async () => {
+  const kid = await child('Page');
+  await parentLink(mom, kid);
+  const res = await fx.send(mom, 'post', '/api/coppa/data-export/request', { athleteUserId: kid.id });
+  expect(res.status).toBe(200);
+  expect(res.body.sentToParent).toBe(false);
+  expect(mails.sendExportReadyNotification.mock.calls.map((call: any) => call[0])).toEqual([mom.emails[0]]);
+});
+
+describe('an org admin who asks', () => {
+  let admin: any;
+  const consent = (kid: any, parentEmail: string, extra: object = {}) =>
+    db.insert(parentalConsents).values({ athleteUserId: kid.id, parentEmail, tokenHash: uid(), status: 'confirmed', confirmedAt: new Date(), expiresAt: tomorrow, ...extra }).returning();
+  const sentTo = () => mails.sendExportReadyNotification.mock.calls.map((call: any) => call[0]);
+  const refusedFor = async (kid: any, who = admin) => {
+    const res = await askExport(kid, who);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/verified/);
+    expect(sentTo()).toEqual([]);
+    expect(await db.select().from(dataExportRequests).where(eq(dataExportRequests.athleteUserId, kid.id))).toEqual([]);
+  };
+
+  beforeAll(async () => { admin = await fx.mkUser('orgadmin', { [org]: 'org_admin' }); });
+
+  it('does not get the link: it goes to the verified address of the parent, whose view the file has', async () => {
+    const kid = await child('Asked', { parentEmail: mom.emails[0] });
+    await parentLink(dad, kid);
+    await parentLink(mom, kid);
+    await consent(kid, mom.emails[0]);
+    const res = await askExport(kid, admin);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ success: true, exportRequestId: expect.any(String), sentToParent: true });
+    expect(sentTo()).toEqual([mom.emails[0]]);
+    const [asked] = await db.select().from(coppaAuditLog).where(and(eq(coppaAuditLog.athleteUserId, kid.id), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_EXPORT_REQUESTED)));
+    expect(asked).toMatchObject({ actorUserId: admin.id, actorEmail: admin.emails[0] });
+    const bundle = (await download()).body;
+    expect(bundle.athlete.parentEmail).toBe(mom.emails[0]);
+    expect(JSON.stringify(bundle)).not.toContain(dad.emails[0]);
+  });
+
+  it('is told when no parent address is verified, and a site admin can still ask', async () => {
+    const kid = await child('Unproven', { parentEmail: dad.emails[0] });
+    await parentLink(dad, kid);
+    await consent(kid, mom.emails[0], { status: 'pending', confirmedAt: null });
+    await refusedFor(kid);
+    expect((await askExport(kid, siteAdmin)).body.sentToParent).toBe(false);
+    expect(sentTo()).toEqual([siteAdmin.emails[0]]);
+  });
+
+  it('a parent whose link ended is not a parent any more, also with a confirmed consent', async () => {
+    const kid = await child('Ended');
+    await parentLink(mom, kid);
+    await consent(kid, mom.emails[0]);
+    await db.update(parentAthleteLinks).set({ isActive: false }).where(eq(parentAthleteLinks.athleteUserId, kid.id));
+    await refusedFor(kid);
+  });
+
+  it('finds the parent on a joined account', async () => {
+    const [source, target] = [await child('Old'), await child('New')];
+    await consent(source, mom.emails[0]);
+    await joinAccounts(source, target);
+    expect((await askExport(target, admin)).status).toBe(200);
+    expect(sentTo()).toEqual([mom.emails[0]]);
+  });
+
+  it('cannot be the parent who receives it: not by the own address, a link or a consent', async () => {
+    const kid = await child('Own', { parentEmail: admin.emails[0] });
+    await parentLink(admin, kid);
+    await parentLink({ id: admin.id, emails: ['alias@example.com'] }, kid);
+    await consent(kid, 'alias@example.com');
+    const [{ id: consentId }] = await consent(kid, admin.emails[0]);
+    await refusedFor(kid);
+    const colleague = await fx.mkUser('colleague', { [org]: 'org_admin' });
+    await refusedFor(kid, colleague);
+    // Without a login, with the consent id
+    const res = await request(app).post('/api/coppa/data-export/request').send({ consentId, parentEmail: admin.emails[0].toUpperCase() });
+    expect(res.status).toBe(409);
+    expect(sentTo()).toEqual([]);
+  });
+
+  it('is an org admin also when another role comes first in the session', async () => {
+    const first = await fx.mkOrg('aaa');
+    const who = await fx.mkUser('twohats', { [first]: 'coach', [org]: 'org_admin' });
+    const kid = await child('Hats');
+    await parentLink(who, kid);
+    await consent(kid, who.emails[0]);
+    await refusedFor(kid, who);
+  });
+
+  it('cannot use a link that was sent to them, and the parent can use theirs after the admin has left', async () => {
+    const kid = await child('Later');
+    const who = await fx.mkUser('becomesadmin');
+    await parentLink(who, kid);
+    expect((await askExport(kid, who)).status).toBe(200);
+    await db.insert(userOrganizations).values({ userId: who.id, organizationId: org, role: 'org_admin' });
+    expect((await download()).status).toBe(403);
+
+    await consent(kid, mom.emails[0]);
+    expect((await askExport(kid, who)).status).toBe(200);
+    expect(sentTo().at(-1)).toBe(mom.emails[0]);
+    await db.delete(userOrganizations).where(eq(userOrganizations.userId, who.id));
+    await db.update(users).set({ isActive: false }).where(eq(users.id, who.id));
+    expect((await download()).status).toBe(200);
+  });
+
+  it('the link stops when the parent is not verified any more', async () => {
+    const kid = await child('Revoked');
+    await consent(kid, mom.emails[0]);
+    expect((await askExport(kid, admin)).status).toBe(200);
+    const set = (status: 'revoked' | 'confirmed') => db.update(parentalConsents).set({ status }).where(eq(parentalConsents.athleteUserId, kid.id));
+    await set('revoked');
+    expect((await download()).status).toBe(403);
+    await set('confirmed');
+    expect((await download()).status).toBe(200);
+  });
+});
+
 describe('the download', () => {
   it('is not stored by a browser or proxy', async () => {
     const kid = await child('Cached');
@@ -447,11 +565,6 @@ describe('the download', () => {
       await parentLink(who, kid);
       const set = (isActive: boolean) => db.update(parentAthleteLinks).set({ isActive }).where(eq(parentAthleteLinks.parentUserId, who.id));
       return { who, kid, end: () => set(false), restore: () => set(true) };
-    }],
-    ['an org admin who lost the role', async () => {
-      const [who, kid] = [await fx.mkUser('exadmin', { [org]: 'org_admin' }), await child('Member')];
-      const set = (role: string) => db.update(userOrganizations).set({ role }).where(eq(userOrganizations.userId, who.id));
-      return { who, kid, end: () => set('coach'), restore: () => set('org_admin') };
     }],
     ['a site admin who lost the right', async () => {
       const [who, kid] = [await fx.mkUser('exsite', {}, { isSiteAdmin: true }), await child('Any')];

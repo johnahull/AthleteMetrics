@@ -61,6 +61,7 @@ import { AthleteSessionCard } from '@/components/sessions/AthleteSessionCard';
 import { useAuth } from '@/lib/auth';
 import { canUseParentPages } from '@/lib/types/user';
 import { apiRequest } from '@/lib/queryClient';
+import { errorMessage } from '@/lib/api-tokens-api';
 
 interface ChildProfile {
   id: string;
@@ -122,7 +123,6 @@ export default function ParentChildDetail() {
     }
   }, [user, setLocation]);
 
-  const [exportSuccess, setExportSuccess] = useState(false);
   const [deletionSuccess, setDeletionSuccess] = useState(false);
 
   // Data rights mutations
@@ -131,7 +131,6 @@ export default function ParentChildDetail() {
       const res = await apiRequest('POST', '/api/coppa/data-export/request', { athleteUserId: athleteId });
       return res.json();
     },
-    onSuccess: () => setExportSuccess(true),
   });
 
   const deletionMutation = useMutation({
@@ -455,11 +454,13 @@ export default function ParentChildDetail() {
             </CardHeader>
             <CardContent className="space-y-3">
               {/* Export */}
-              {exportSuccess ? (
+              {exportMutation.isSuccess ? (
                 <Alert>
                   <CheckCircle2 className="h-4 w-4" />
                   <AlertDescription>
-                    Export request submitted. You will receive an email with a download link when your child's data is ready.
+                    {exportMutation.data.sentToParent
+                      ? 'Export request submitted. You are an organization admin, so the download link was sent to the verified email address of another parent or guardian.'
+                      : "Export request submitted. You will receive an email with a download link when your child's data is ready."}
                   </AlertDescription>
                 </Alert>
               ) : (
@@ -474,7 +475,7 @@ export default function ParentChildDetail() {
                 </Button>
               )}
               {exportMutation.isError && (
-                <p className="text-sm text-destructive">Failed to request export. Please try again.</p>
+                <p className="text-sm text-destructive">{errorMessage(exportMutation.error, 'Failed to request export. Please try again.')}</p>
               )}
 
               {/* Deletion */}

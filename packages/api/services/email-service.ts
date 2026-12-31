@@ -1977,7 +1977,7 @@ export class EmailService {
               <p style="margin:0 0 16px;color:#1a202c;font-size:16px;">Dear Parent or Guardian,</p>
 
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                Your data export request for <strong>${athleteName}</strong> is ready to download.
+                The data export for <strong>${athleteName}</strong> is ready to download.
                 This file contains all personal information AthleteMetrics holds for this account,
                 including profile data, performance measurements, wellness responses, and event participation.
               </p>
@@ -1999,7 +1999,7 @@ export class EmailService {
               </table>
 
               <p style="margin:16px 0 0;color:#4a5568;font-size:14px;line-height:1.6;">
-                The export file is in JSON format. If you requested this export by mistake or have questions,
+                The export file is in JSON format. If you did not expect this export or have questions,
                 contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
               </p>
             </td>
@@ -2022,7 +2022,7 @@ export class EmailService {
 </html>`.trim();
 
       const text = `Data Export Ready for ${data.athleteName}\n\n` +
-        `Your data export is ready. Download it at: ${data.downloadUrl}\n\n` +
+        `The data export is ready. Download it at: ${data.downloadUrl}\n\n` +
         `This is a one-time download link. It expires on ${expiryStr}.\n\n` +
         `Questions? Contact privacy@athletemetrics.app`;
 

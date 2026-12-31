@@ -12,23 +12,25 @@
  * - Already-delivered tokens return 410 Gone (cannot re-download)
  * - The bundle covers every account of the athlete (accountCluster in athlete-identity-data.ts), and is refused when the joined accounts
  *   may be different people; checked at the request and again at the download
+ * - An org admin of the athlete can ask, but never gets the link: it goes to the verified address of a parent (verifiedParentAddresses)
  * - One parent does not get the address or contact details of the other (exportAddresses). Free text and the emergency contact are as written
  *
  * What is left out on purpose is listed in tests/integration/athlete-data-registry.test.ts.
  */
 
 import crypto from 'crypto';
-import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
 import {
   dataExportRequests,
   parentalConsents,
+  parentAthleteLinks,
   coppaAuditLog,
 } from '@shared/schema/tables/coppa';
 import { users, organizations } from '@shared/schema/tables/core';
-import { membershipRequests } from '@shared/schema/tables/membership';
+import { membershipRequests, userOrganizations } from '@shared/schema/tables/membership';
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations } from '@shared/schema/tables/events';
@@ -44,7 +46,7 @@ import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-s
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
 import { appUrl } from '../utils/url-utils';
-import { isOrgAdminOfMember } from '../helpers/org-access';
+import { firstVerifiedAddress } from './verified-address';
 import { linkedChildAmong } from '../permissions/parent-middleware';
 
 // ============================================================================
@@ -65,6 +67,8 @@ export interface RequestExportParams {
 export interface RequestExportResult {
   success: boolean;
   exportRequestId?: string;
+  /** An org admin asked, so the link went to a parent and not to them */
+  sentToParent?: boolean;
   error?: string;
   statusCode?: number;
 }
@@ -262,10 +266,47 @@ function getExportTokenExpiry(): Date {
 const activeUser = async (id: string) => (await db.select({ id: users.id, isSiteAdmin: users.isSiteAdmin }).from(users)
   .where(and(eq(users.id, id), eq(users.isActive, true), isNull(users.deletedAt))))[0];
 
-/** Site admin, parent with an active link, or org admin of an organization of the athlete, on any of the accounts */
-const mayExport = async (actor: { id: string; isSiteAdmin: boolean }, accountIds: string[]) => actor.isSiteAdmin
-  || (await linkedChildAmong(actor, accountIds)) !== undefined
-  || (await Promise.all(accountIds.map((accountId) => isOrgAdminOfMember(actor.id, accountId)))).includes(true);
+const normal = (email: string) => email.trim().toLowerCase();
+
+/** This account, or an account with this address, is an org admin of an organization of the athlete, whatever else it is */
+const isOrgAdminOf = async (accountIds: string[], { email, userId }: { email: string; userId?: string | null }) => (await db.select({ id: users.id })
+  .from(users).innerJoin(userOrganizations, eq(userOrganizations.userId, users.id))
+  .where(and(
+    eq(userOrganizations.role, 'org_admin'),
+    inArray(userOrganizations.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(inArray(userOrganizations.userId, accountIds))),
+    or(
+      userId ? eq(users.id, userId) : undefined,
+      sql`${normal(email)} IN (SELECT lower(trim(e)) FROM unnest(${users.emails} || ${users.oauthEmail}) e)`,
+    ),
+  )).limit(1)).length > 0;
+
+/**
+ * Where the link goes when an org admin asks: addresses of an active parent link or a confirmed consent that a parent has proven to
+ * control, the one on the profile first. Not the address of an org admin of the athlete, who can enter their own as the parent's.
+ * Known limit: a mailbox that an org admin controls without it being on their account cannot be told from a parent's.
+ */
+const verifiedParentAddresses = async (accountIds: string[]): Promise<string[]> => {
+  const links = await db.select({ email: parentAthleteLinks.parentEmail, userId: parentAthleteLinks.parentUserId, isActive: parentAthleteLinks.isActive })
+    .from(parentAthleteLinks).where(inArray(parentAthleteLinks.athleteUserId, accountIds)).orderBy(parentAthleteLinks.createdAt);
+  const consents = await db.select({ email: parentalConsents.parentEmail }).from(parentalConsents)
+    .where(and(inArray(parentalConsents.athleteUserId, accountIds), eq(parentalConsents.status, 'confirmed'))).orderBy(parentalConsents.createdAt);
+  const profiles = await db.select({ email: users.parentEmail }).from(users).where(inArray(users.id, accountIds));
+
+  const active = links.filter((link) => link.isActive).map((link) => normal(link.email));
+  const ended = links.map((link) => normal(link.email)).filter((email) => !active.includes(email));
+  const addresses = [...new Set([...active, ...consents.map((consent) => normal(consent.email)).filter((email) => !ended.includes(email))])];
+  const onProfile = (email: string) => profiles.some((profile) => profile.email !== null && normal(profile.email) === email);
+
+  const verified: string[] = [];
+  for (const email of [...addresses.filter(onProfile), ...addresses.filter((address) => !onProfile(address))]) {
+    const holders = links.filter((link) => normal(link.email) === email).map((link) => link.userId);
+    const ofOrgAdmin = await Promise.all([null, ...holders].map((userId) => isOrgAdminOf(accountIds, { email, userId })));
+    if (ofOrgAdmin.includes(true)) continue;
+    const proofs = await Promise.all(accountIds.map((parentOf) => firstVerifiedAddress([email], { parentOf, notByAthlete: true })));
+    if (proofs.some((proof) => proof !== undefined)) verified.push(email);
+  }
+  return verified;
+};
 
 // ============================================================================
 // Service
@@ -310,7 +351,7 @@ export class CoppaExportService extends BaseService {
    * Request a data export for a minor athlete.
    *
    * Called either by:
-   * - An authenticated org_admin or site_admin (actorUserId set)
+   * - An authenticated parent, org_admin or site_admin (actorUserId set). For an org admin the link goes to a parent.
    * - A parent using token-gated access (consentId + parentEmail verified by caller)
    *
    * Flow:
@@ -330,6 +371,17 @@ export class CoppaExportService extends BaseService {
       if (covered.error !== undefined) return { success: false, ...covered };
       const athlete = covered.accounts.find((account) => account.id === athleteUserId);
 
+      const accountIds = covered.accounts.map((account) => account.id);
+      const toParent = !siteAdmin && await isOrgAdminOf(accountIds, { email: requestedByEmail, userId: actorUserId });
+      const recipient = toParent ? (await verifiedParentAddresses(accountIds))[0] : requestedByEmail;
+      if (!recipient) {
+        return {
+          success: false,
+          error: 'An organization admin cannot receive this export, and no other parent or guardian of this athlete has a verified email address. Nothing was sent. Please contact support: a site admin can make the request.',
+          statusCode: 409,
+        };
+      }
+
       // Generate download token — raw for email, hash for DB
       const rawDownloadToken = this.generateRawToken();
       const tokenHash = this.hashToken(rawDownloadToken);
@@ -338,7 +390,7 @@ export class CoppaExportService extends BaseService {
       // Create export request record
       const [exportRequest] = await db.insert(dataExportRequests).values({
         athleteUserId,
-        requestedByEmail,
+        requestedByEmail: recipient,
         consentId: consentId ?? null,
         status: 'ready',
         downloadToken: tokenHash,
@@ -355,20 +407,20 @@ export class CoppaExportService extends BaseService {
         actorEmail: requestedByEmail,
         ip,
         userAgent,
-        details: { exportRequestId: exportRequest.id, ...(siteAdmin?.accountIds && { confirmedAccountIds: siteAdmin.accountIds }) },
+        details: { exportRequestId: exportRequest.id, toParent, ...(siteAdmin?.accountIds && { confirmedAccountIds: siteAdmin.accountIds }) },
       });
 
       // Send export ready notification email with raw download token
       const baseUrl = appUrl();
       const downloadUrl = `${baseUrl}/api/coppa/data-export/download/${rawDownloadToken}`;
 
-      await this.emailService.sendExportReadyNotification(requestedByEmail, {
+      await this.emailService.sendExportReadyNotification(recipient, {
         athleteName: !athlete || athlete.alreadyDeleted ? 'the athlete' : `${athlete.firstName} ${athlete.lastName}`.trim(),
         downloadUrl,
         expiresAt: downloadExpiresAt,
       });
 
-      return { success: true, exportRequestId: exportRequest.id };
+      return { success: true, exportRequestId: exportRequest.id, sentToParent: toParent };
     } catch (error) {
       console.error('[COPPA Export] requestExport failed:', error);
       return {
@@ -426,7 +478,8 @@ export class CoppaExportService extends BaseService {
         .where(and(eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_EXPORT_REQUESTED), sql`strpos(${coppaAuditLog.details}, ${`"exportRequestId":"${exportRequest.id}"`}) > 0`))
         .limit(1);
       const actor = asked?.actorUserId ? await activeUser(asked.actorUserId) : undefined;
-      const confirmedIds: string[] | undefined = actor?.isSiteAdmin ? JSON.parse(asked.details ?? '{}').confirmedAccountIds : undefined;
+      const details: { toParent?: boolean; confirmedAccountIds?: string[] } = JSON.parse(asked?.details ?? '{}');
+      const confirmedIds = actor?.isSiteAdmin ? details.confirmedAccountIds : undefined;
 
       // The athlete may have been deleted or merged since the request
       const covered = await this.accountsToExport(exportRequest.athleteUserId, confirmedIds);
@@ -434,7 +487,11 @@ export class CoppaExportService extends BaseService {
       const accountIds = covered.accounts.map((account) => account.id);
 
       // The right to the data can have ended since the request. A merge can have moved the parent link or the membership to another account.
-      if (asked?.actorUserId && !(actor && await mayExport(actor, accountIds))) {
+      const recipient = { email: exportRequest.requestedByEmail, userId: details.toParent ? undefined : asked?.actorUserId };
+      const mayDownload = details.toParent ? (await verifiedParentAddresses(accountIds)).includes(recipient.email)
+        : actor?.isSiteAdmin || (!(await isOrgAdminOf(accountIds, recipient))
+          && (!recipient.userId || (actor !== undefined && (await linkedChildAmong(actor, accountIds)) !== undefined)));
+      if (!mayDownload) {
         return { success: false, error: 'You no longer have access to the data of this athlete.', statusCode: 403 };
       }
 
@@ -462,7 +519,7 @@ export class CoppaExportService extends BaseService {
       let bundle: Awaited<ReturnType<typeof this.buildExportBundle>> | undefined;
       let buildError: Error | undefined;
       try {
-        bundle = await this.buildExportBundle(exportRequest.athleteUserId!, accountIds, { email: exportRequest.requestedByEmail, userId: asked?.actorUserId });
+        bundle = await this.buildExportBundle(exportRequest.athleteUserId!, accountIds, recipient);
       } catch (err) {
         buildError = err as Error;
         console.error('[COPPA Export] buildExportBundle failed after token claimed:', err);
