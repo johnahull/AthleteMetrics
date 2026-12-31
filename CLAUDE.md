@@ -559,14 +559,17 @@ and an athlete in another it says nothing about the row being written. Resolve t
 `getOrgRole(user, thatOrgId)`: `site_admin` for site admins, the member's role there, `undefined` (no rights) for a
 non-member or a personal row. For a create, `MeasurementService.resolveMeasurementOrganization()` gives the
 organization the row will really belong to, and `createMeasurement(..., { expectedOrganizationId })` re-checks it inside
-its transaction. Batch create and bulk delete are deliberately scoped to the primary organization, with the role and the
-scope taken from that same organization.
-Several teams of one organization give the row that organization, with no team. A staff-entered row that teams do not
-decide (no team, or teams of several organizations) still gets an organization: pass
-`authorizedOrganizationId` (batch, CSV and photo import do), used only when the athlete belongs to it now (not checked against the
-measurement date); for a site admin's
-entry, the athlete's only organization by the measurement date. The submitter's own rows get no such fallback. Older rows:
-`scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
+its transaction. Bulk delete is deliberately scoped to the primary organization, with the role and the scope taken from
+that same organization.
+
+**An organization must be selected to enter a result for someone else.** Single, run, batch, CSV and photo entry send
+`organizationId` (`requireWriterOrganization`, `measurement-create-auth.ts`): writer role there, the organization active,
+the athlete a member or on one of its teams, a picked team inside it. A request without it uses the writer's only writer
+organization (site admins must send it). A team is not required, and `createMeasurement` refuses a row for another person
+that has no organization. Entering your own result needs an athlete membership, or no membership at all, and it stays
+personal unless it names a team. The web screens share one choice (`useEntryOrganization`, `EntryOrganizationSelect`).
+Direct service callers pass `authorizedOrganizationId`, used only when the athlete belongs to it now (not checked against
+the measurement date). Older rows: `scripts/backfill-measurement-organization.ts` (dry run by default, `--apply` writes).
 `MeasurementService.createMeasurement` is the only writer of entered measurements (there is no storage writer). CSV and photo
 rows pass `imported: true` (what differs is documented on `MeasurementWriteOptions`) with `suppressSideEffects: true`.
 Tests: `tests/integration/import-stored-rows.test.ts`.

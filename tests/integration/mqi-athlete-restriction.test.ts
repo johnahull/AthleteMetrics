@@ -176,7 +176,7 @@ describe('Athletes cannot enter Movement Quality scores (R2)', () => {
       expect(Number(m.value)).toBe(1.52);
     });
 
-    // The batch route admits only coaches and admins (canUseBatchEndpoint), so the
+    // The batch route admits only coaches and admins of the organization, so the
     // service is called directly to prove R2 holds for every other role too.
     it.each([
       ['athlete', () => athlete],
@@ -189,7 +189,7 @@ describe('Athletes cannot enter Movement Quality scores (R2)', () => {
           { userId: athlete.id, metric: 'MQ_DECEL', value: 1, date: '2026-03-10' } as any,
         ],
         { id: who().id, role },
-        false
+        orgId
       );
       expect(result.created).toBe(0);
       expect(result.errors).toHaveLength(2);
@@ -362,9 +362,9 @@ describe('Athletes cannot enter Movement Quality scores (R2)', () => {
       const res = await request(app)
         .post('/api/measurements/batch')
         .set('Cookie', athleteCookie)
-        .send({ measurements: [{ userId: athlete.id, metric: 'MQ_JUMP', value: 2, date: '2026-03-10' }] });
+        .send({ organizationId: orgId, measurements: [{ userId: athlete.id, metric: 'MQ_JUMP', value: 2, date: '2026-03-10' }] });
       expect(res.status).toBe(403);
-      expect(res.body.message).toBe('Athletes cannot use batch measurement entry');
+      expect(res.body.message).toBe('Your role cannot create measurements in this organization');
       expect(await athleteRows()).toHaveLength(0);
     });
 

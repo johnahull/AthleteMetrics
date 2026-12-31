@@ -180,6 +180,8 @@ describe('Athlete management authorization', () => {
       { userId: athlete.id, date: '2026-01-15', metric: 'VERTICAL_JUMP', value: 24 },
       enterer.id,
       'coach',
+      undefined,
+      { authorizedOrganizationId: org.id },
     );
 
     await storage.deleteAthlete(enterer.id);

@@ -14,6 +14,8 @@ import { Save } from "lucide-react";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { DurationInput } from "@/components/duration-input";
 import { useAuth } from "@/lib/auth";
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
+import { EntryOrganizationSelect } from "@/components/EntryOrganizationSelect";
 import { isMovementQualityMetric } from "@shared/peer-comparison-exclusions";
 import { PairedInputFields } from "@/components/measurement/PairedInputFields";
 import { LastSetContextLine } from "@/components/measurement/LastSetContextLine";
@@ -43,10 +45,13 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
   const queryClient = useQueryClient();
 
   const { user } = useAuth();
+  const { organizationId, required } = useEntryOrganization(athleteId);
+  // Your own result stays personal, so it needs no organization
+  const needsOrganization = required && athleteId !== user?.id;
 
   // Get available metrics using centralized hook (filters by active+enabled).
   // Movement Quality scores are coach-entered: athletes are not offered them.
-  const { metrics: enabledMetrics } = useAvailableMetrics();
+  const { metrics: enabledMetrics } = useAvailableMetrics(organizationId);
   const availableMetrics = user?.role === "athlete"
     ? enabledMetrics.filter((m) => !isMovementQualityMetric(m.code))
     : enabledMetrics;
@@ -66,7 +71,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
 
   const createMeasurementMutation = useMutation({
     mutationFn: async (data: DynamicInsertMeasurement) => {
-      const response = await apiRequest("POST", "/api/measurements", data);
+      const response = await apiRequest("POST", "/api/measurements", { ...data, organizationId });
       return response.json();
     },
     onSuccess: () => {
@@ -121,6 +126,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          {needsOrganization && <EntryOrganizationSelect athleteId={athleteId} />}
           {/* Last-set context: shown when a metric is selected and the athlete
               has prior measurements for it. Click-to-copy seeds the form with
               the previous values, useful for matching/beating a prior set. */}
@@ -277,7 +283,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
           <div className="flex justify-end gap-x-3 pt-4">
             <Button 
               type="submit" 
-              disabled={createMeasurementMutation.isPending}
+              disabled={createMeasurementMutation.isPending || (needsOrganization && !organizationId)}
               data-testid="button-save-measurement"
             >
               <Save className="h-4 w-4 mr-2" />

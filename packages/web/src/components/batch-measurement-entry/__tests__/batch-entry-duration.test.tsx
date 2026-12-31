@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BatchEntryGrid } from '../batch-entry-grid';
 import { BatchEntryCard } from '../batch-entry-card';
 
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 vi.mock('@/hooks/use-available-metrics', () => ({
   useAvailableMetrics: () => ({
     metrics: [
