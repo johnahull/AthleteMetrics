@@ -69,12 +69,12 @@ import {
   getAuditRetentionDate,
   type CoppaAction,
 } from '@shared/coppa-utils';
-import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData } from './athlete-session-data';
 import {
-  AccountReviewError, PRIVACY_DELETED_PASSWORD, accountCluster, accountsForRequest, deleteAthleteIdentityData, globalAthleteIdsOf, joinProblem,
+  AccountReviewError, PRIVACY_DELETED_PASSWORD, accountCluster, accountsForRequest, deleteAthleteIdentityData, evalReportsOf, globalAthleteIdsOf,
+  individualReportsOf, joinProblem,
 } from './athlete-identity-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
@@ -392,14 +392,9 @@ export class CoppaDeletionService extends BaseService {
     }
 
     // STEP 4b-2: Delete EVERY individual report of the athlete, shared or not: its name holds the athlete's name, and it holds
-    // coach notes, result notes and AI insights. The athlete is named only in the config: athleteId, or in older rows the
-    // only entry of athleteIds (or only accounts of this athlete). Shares and public links cascade from reports.id.
+    // coach notes, result notes and AI insights.
     const deletedIndividualReports = await tx.delete(reports)
-      .where(and(
-        eq(reports.reportType, 'individual'),
-        sql`(${reports.config}->>'athleteId' IN ${accountIds} OR (${reports.config}->>'athleteId' IS NULL
-          AND ${reports.config}->'athleteIds' <@ ${JSON.stringify(accountIds)}::jsonb AND ${reports.config}->'athleteIds' <> '[]'::jsonb))`,
-      ))
+      .where(individualReportsOf(accountIds))
       .returning({ id: reports.id });
     if (deletedIndividualReports.length > 0) {
       deletedCategories.push(`individual_reports (${deletedIndividualReports.length})`);
@@ -412,10 +407,7 @@ export class CoppaDeletionService extends BaseService {
     // config.athleteId (no FK), so the user cascade never reaches them; report_shares and
     // report_snapshots cascade from reports.id. Like the other steps this is keyed on the user id, not the org.
     const deletedEvalReports = await tx.delete(reports)
-      .where(and(
-        eq(reports.reportType, EVAL_REPORT_TYPE),
-        sql`${reports.config}->>'athleteId' IN ${accountIds}`,
-      ))
+      .where(evalReportsOf(accountIds))
       .returning({ id: reports.id });
     if (deletedEvalReports.length > 0) {
       deletedCategories.push(`eval_reports (${deletedEvalReports.length})`);

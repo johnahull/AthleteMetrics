@@ -1,7 +1,7 @@
 /**
  * Which accounts belong to one athlete (accountCluster), and the data about an athlete outside the session tables that no other
  * step of the COPPA deletion covers: identity, invitations, sign-in tokens, sprint profiles and public team links. The session
- * tables are in athlete-session-data.ts.
+ * tables are in athlete-session-data.ts. storage.deleteAthlete uses the deletion part too.
  */
 
 import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
@@ -9,6 +9,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { db } from '../db';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
+import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import {
   accountLinkingTokens, apiTokens, auditLogs, coppaAuditLog, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements,
   parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles, userGlobalAthleteLinks, userOrganizations, users,
@@ -137,6 +138,18 @@ export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<
   const skip = new Set(ofSomebodyElse.map((row) => row.id));
   return ids.filter((id) => !skip.has(id));
 }
+
+/**
+ * The individual reports of the athlete. The athlete is named only in the config: athleteId, or in older rows the only entry
+ * of athleteIds (or only accounts of this athlete). Shares and public links cascade from reports.id.
+ */
+export const individualReportsOf = (athleteIds: string[]) => and(
+  eq(reports.reportType, 'individual'),
+  sql`(${reports.config}->>'athleteId' IN ${athleteIds} OR (${reports.config}->>'athleteId' IS NULL
+    AND ${reports.config}->'athleteIds' <@ ${JSON.stringify(athleteIds)}::jsonb AND ${reports.config}->'athleteIds' <> '[]'::jsonb))`,
+);
+
+export const evalReportsOf = (athleteIds: string[]) => and(eq(reports.reportType, EVAL_REPORT_TYPE), sql`${reports.config}->>'athleteId' IN ${athleteIds}`);
 
 const normal = (email: string) => email.trim().toLowerCase();
 

@@ -38,6 +38,7 @@ import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { deleteAthleteIdentityData, evalReportsOf, globalAthleteIdsOf, individualReportsOf } from "./services/athlete-identity-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate, RequestRecipient } from "@shared/wellness-compliance";
 import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
@@ -3585,8 +3586,13 @@ export class DatabaseStorage implements IStorage {
 
       await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
-      // Delete email verification tokens
-      await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
+      // Identity, invitations for the athlete, sign-in tokens, sprint profiles and public team links, as in a privacy deletion
+      await deleteAthleteIdentityData(tx, [id], await globalAthleteIdsOf(tx, [id]));
+
+      // These have no foreign key to users
+      await tx.delete(wellnessResponses).where(eq(wellnessResponses.userId, id));
+      await tx.delete(eventRegistrations).where(eq(eventRegistrations.userId, id));
+      await tx.delete(reports).where(or(individualReportsOf([id]), evalReportsOf([id])));
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
@@ -3621,9 +3627,6 @@ export class DatabaseStorage implements IStorage {
 
       // Delete invitations created BY this user
       await tx.delete(invitations).where(eq(invitations.invitedBy, id));
-
-      // Delete invitations FOR this user (as athlete/playerId)
-      await tx.delete(invitations).where(eq(invitations.playerId, id));
 
       // Preserve audit logs for compliance (set userId to null)
       // Schema has onDelete: 'set null' - audit trail must be immutable

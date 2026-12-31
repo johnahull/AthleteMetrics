@@ -1557,8 +1557,10 @@ export class ReportService extends BaseService {
       // A privacy deletion locks the athlete, deletes the snapshots that show them and clears the name. One that ran since the
       // team data was read must not get its data back. The reports about one athlete are deleted, so their insert fails.
       if (report.reportType === 'team' && athleteIds.length > 0) {
-        const athletes = await tx.select({ firstName: users.firstName }).from(users).where(inArray(users.id, athleteIds)).orderBy(users.id).for('share');
-        if (athletes.some((athlete) => athlete.firstName === '[Deleted]')) {
+        // storage.deleteAthlete removes the row. Results whose athlete was gone before have no name.
+        const namedIds = (snapshotData as TeamReportData).athleteRankings.filter((a) => a.userName !== 'Unknown').map((a) => a.userId);
+        const athletes = await tx.select({ id: users.id, firstName: users.firstName }).from(users).where(inArray(users.id, athleteIds)).orderBy(users.id).for('share');
+        if (athletes.some((athlete) => athlete.firstName === '[Deleted]') || namedIds.some((id) => !athletes.some((athlete) => athlete.id === id))) {
           throw new Error('The data of an athlete in this report was just deleted. Please create the link again.');
         }
       }
