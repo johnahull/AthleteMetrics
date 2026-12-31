@@ -123,6 +123,11 @@ describe('POST /api/measurements/hop-sets', () => {
     expect((await rowsFor(athlete.id)).map((r) => r.metric).sort()).toEqual(['RSI_105', 'RSI_105_HEIGHT']);
   });
 
+  it('refuses an RSI with no partner: that is a single measurement, not a set', async () => {
+    expect((await post(hopSet({ height: undefined, contactTime: undefined }))).status).toBe(400);
+    expect(await rowsFor(athlete.id)).toEqual([]);
+  });
+
   it('refuses the same set twice', async () => {
     const set = hopSet();
     expect((await post(set)).status).toBe(201);

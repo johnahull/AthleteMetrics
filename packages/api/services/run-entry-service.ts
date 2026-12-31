@@ -170,7 +170,10 @@ export class RunEntryService {
     return { runId: set.setId, measurements: created, ...(warnings.length ? { warnings } : {}) };
   }
 
-  /** One save per athlete at a time, so two quick submits cannot both pass the run id check */
+  /**
+   * One save per athlete at a time, so two quick submits cannot both pass the run id check. Runs and hop sets share
+   * the lock key: a run also relies on it to keep two runs from both adding the day's worked-out fly.
+   */
   private async claimRunId(tx: RunTransaction, athleteId: string, runId: string) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`run-entry:${athleteId}`}, 0))`);
     const [existing] = await tx

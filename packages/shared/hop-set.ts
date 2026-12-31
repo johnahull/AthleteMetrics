@@ -31,6 +31,8 @@ export const hopSetSchema = z.object({
   teamId: z.string().optional(),
   season: z.string().optional(),
   notes: z.string().max(1000, 'Notes cannot exceed 1000 characters').optional(),
+}).refine((s) => s.height !== undefined || s.contactTime !== undefined, {
+  message: 'A set needs a jump height or a contact time', path: ['height'],
 });
 
 export type HopSetInput = z.infer<typeof hopSetSchema>;
