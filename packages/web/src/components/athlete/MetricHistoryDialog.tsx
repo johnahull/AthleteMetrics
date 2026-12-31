@@ -271,7 +271,7 @@ export function MetricHistoryDialog({
                     {text(Number(r.value), metric, r.units ?? units)}
                     {r === prRow && <span role="img" aria-label="Personal record" className="ml-1 text-yellow-700">★</span>}
                     {isCalculatedRow(r) && <span className="ml-1 text-xs text-gray-500">Calculated</span>}
-                    <span className="block text-xs text-gray-500">{partnerTexts(r).join(' · ')}</span>
+                    {partnerTexts(r).length > 0 && <span className="block text-xs text-gray-500">{partnerTexts(r).join(' · ')}</span>}
                   </TableCell>
                   <TableCell>{r.eventNameSnapshot ?? '—'}</TableCell>
                   {showOrganization && <TableCell>{r.organizationName ?? '—'}</TableCell>}

@@ -128,6 +128,10 @@ describe('POST /api/measurements/hop-sets', () => {
     expect(await rowsFor(athlete.id)).toEqual([]);
   });
 
+  it('answers 400, not 500, for an athlete id that is not a UUID', async () => {
+    expect((await post(hopSet({ athleteId: 'not-a-uuid' }))).status).toBe(400);
+  });
+
   it('refuses the same set twice', async () => {
     const set = hopSet();
     expect((await post(set)).status).toBe(201);
