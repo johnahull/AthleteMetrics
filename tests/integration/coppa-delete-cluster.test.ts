@@ -9,12 +9,13 @@ process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import express, { type Express } from 'express';
 import { randomUUID } from 'crypto';
-import { and, eq, inArray, like } from 'drizzle-orm';
+import { readFileSync } from 'fs';
+import { and, eq, inArray, like, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   athleteNotes, auditLogs, coppaAuditLog, dataDeletionRequests, dataExportRequests, globalAthletes, invitations, measurements, membershipRequests, parentalConsents, parentAthleteLinks,
-  reports, reportSnapshots, userGlobalAthleteLinks, users, waiverSubmissions,
+  reports, reportSnapshots, userGlobalAthleteLinks, userOrganizations, users, waiverSubmissions,
 } from '@shared/schema';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { testFixtures, uid } from '../helpers/fixtures';
@@ -243,6 +244,106 @@ describe('a deletion covers every account of the athlete', () => {
     }
   });
 
+  describe('an account that was permanently deleted', () => {
+    const gone = async (person: any) => {
+      await storage.hardDeleteUser(person.id);
+      expect(await rowsLeft(person)).toBe(1);
+    };
+
+    it('is shown, must be named, and its data goes too', async () => {
+      const [source, target] = [await child('gone'), await child('survivor')];
+      await merged(source, target);
+      await measure(source.id);
+      await gone(source);
+      const requestId = await asked(target);
+      const request = await view(requestId);
+      expect(request.accounts.map((a: any) => [a.id, a.missing])).toEqual(idsOf(source, target).map((id) => [id, id === source.id]));
+      expect(request.accounts.find((a: any) => a.missing)).toMatchObject({ fullName: null, alreadyDeleted: false, rowCounts: { measurements: 1 } });
+      expect((await process_(requestId)).status).toBe(409);
+      expect((await process_(requestId, [target.id])).status).toBe(409);
+      expect(await rowsLeft(source)).toBe(1);
+
+      expect((await process_(requestId, idsOf(source, target))).status).toBe(200);
+      expect(await rowsLeft(source, target)).toBe(0);
+      expect((await ask(target)).status).toBe(404); // nothing is left to ask for
+    });
+
+    it('after the request: the site admin is told, and can still process it', async () => {
+      const athlete = await child('goneafter');
+      await measure(athlete.id);
+      const requestId = await asked(athlete);
+      const [entry] = await db.select().from(coppaAuditLog).where(and(eq(coppaAuditLog.athleteUserId, athlete.id), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_REQUESTED)));
+      expect(JSON.parse(entry.details!)).toMatchObject({ requestId, accountIds: [athlete.id] });
+      await gone(athlete);
+
+      const request = await view(requestId);
+      expect(request).toMatchObject({ athleteUserId: null, accounts: [{ id: athlete.id, missing: true, rowCounts: { measurements: 1 } }] });
+      const refused = await process_(requestId);
+      expect(refused.status).toBe(409);
+      expect(refused.body.message).toContain('permanently deleted');
+      expect((await process_(requestId, [athlete.id])).status).toBe(200);
+      expect(await rowsLeft(athlete)).toBe(0);
+      expect((await view(requestId)).status).toBe('completed');
+    });
+
+    it('without a record of who it was, the site admin is told that too', async () => {
+      const [request] = await db.insert(dataDeletionRequests).values({ requestedByEmail: 'x@example.com' }).returning();
+      expect(await view(request.id)).toMatchObject({ accounts: null, accountsError: expect.stringContaining('permanently deleted') });
+      expect((await process_(request.id)).status).toBe(409);
+      await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.id, request.id));
+    });
+  });
+
+  describe('an account that may be another person', () => {
+    const roles: [string, (person: any, kid: any) => Promise<unknown>, object][] = [
+      ['staff', (person) => db.insert(userOrganizations).values({ userId: person.id, organizationId: org, role: 'coach' }), { staffRoles: ['coach'] }],
+      ['a site admin', (person) => db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, person.id)), { isSiteAdmin: true }],
+      ['a parent', (person, kid) => db.insert(parentAthleteLinks).values({ parentEmail: person.emails[0], parentUserId: person.id, athleteUserId: kid.id }), { parentOf: 1 }],
+    ];
+    it.each(roles)('stops for %s, until the join is corrected', async (_name, make, shown) => {
+      const [athlete, other, kid] = [await child('athlete', { parentEmail: 'p@example.com' }), await fx.mkUser('other'), await child('kid')];
+      await db.update(users).set({ isActive: false }).where(eq(users.id, athlete.id));
+      await measure(athlete.id);
+      await measure(other.id);
+      await make(other, kid);
+      await oldAudit('membership_request_approved', JSON.stringify({ linkedAthleteId: athlete.id, requesterId: other.id }));
+      const requestId = await asked(athlete);
+
+      const request = await view(requestId);
+      expect(request.accounts.find((a: any) => a.id === other.id)).toMatchObject({ isSiteAdmin: false, staffRoles: [], parentOf: 0, ...shown });
+      expect(request.accounts.find((a: any) => a.id === athlete.id)).toMatchObject({ coppaStatus: 'consented', parentEmail: 'p@example.com', isSiteAdmin: false, staffRoles: [], parentOf: 0 });
+      const refused = await process_(requestId, idsOf(athlete, other));
+      expect(refused.status).toBe(409);
+      for (const message of [refused.body.message, request.accountsError]) {
+        expect(message).toContain(other.id);
+        expect(message).toContain('docs/DEPLOYMENT.md');
+      }
+      expect(await rowsLeft(athlete, other)).toBe(2);
+
+      // The statement that the guide gives for a wrong join
+      const [join] = await db.select().from(auditLogs).where(like(auditLogs.details, `%${other.id}%`));
+      const guide = readFileSync('docs/DEPLOYMENT.md', 'utf8').match(/UPDATE audit_logs[^;]+;/)![0];
+      await db.execute(sql.raw(guide.replace('<audit record id>', join.id).replace('<your user id>', siteAdmin.id)));
+      expect((await view(requestId)).accounts.map((a: any) => a.id)).toEqual([athlete.id]);
+      expect((await process_(requestId)).status).toBe(200);
+      expect([await rowsLeft(athlete), await rowsLeft(other)]).toEqual([0, 1]);
+      expect((await userRow(other)).fullName).toBe('Test other');
+    });
+
+    it('does not stop for one account with such a role', async () => {
+      const athlete = await child('youngcoach');
+      await db.update(userOrganizations).set({ role: 'coach' }).where(eq(userOrganizations.userId, athlete.id));
+      const requestId = await asked(athlete);
+      expect(await view(requestId)).not.toHaveProperty('accountsError');
+      expect((await process_(requestId)).status).toBe(200);
+    });
+  });
+
+  it('an account named twice is not a match', async () => {
+    const athlete = await child('twice');
+    expect((await process_(await asked(athlete), [athlete.id, athlete.id])).status).toBe(409);
+  });
+
   it('changes nothing when the accounts change while it waits for the locks', async () => {
     const [athlete, later] = [await child('waits'), await child('later')];
     await measure(athlete.id);
@@ -290,6 +391,7 @@ describe('which accounts belong together', () => {
     await oldAudit('membership_request_approved', JSON.stringify({ requesterId: stranger.id, reason: 'auto_approved_on_email_verification' }));
     await oldAudit('user_deleted', JSON.stringify({ userId: stranger.id, mergedTo: a.id }));
     await oldAudit('user_deleted', `deleted ${stranger.id}`);
+    await oldAudit('user_deleted', JSON.stringify({ userId: stranger.id, fullName: 'user_merged' }));
     await oldAudit('profile_merge', JSON.stringify({ sourceUserId: a.id, targetUserId: b.id, targetUserFullName: stranger.id }));
     expect(await cluster(stranger)).toEqual([stranger.id]);
   });

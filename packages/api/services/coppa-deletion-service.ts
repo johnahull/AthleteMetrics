@@ -74,13 +74,13 @@ import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData } from './athlete-session-data';
 import {
-  AccountReviewError, PRIVACY_DELETED_PASSWORD, accountCluster, accountsForRequest, deleteAthleteIdentityData, globalAthleteIdsOf,
+  AccountReviewError, PRIVACY_DELETED_PASSWORD, accountCluster, accountsForRequest, deleteAthleteIdentityData, globalAthleteIdsOf, joinProblem,
 } from './athlete-identity-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-const sameIds = (a: string[], b: string[]) => new Set(a).size === b.length && b.every((id) => a.includes(id));
+const sameIds = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === b.length && b.every((id) => a.includes(id));
 
 // ============================================================================
 // Types
@@ -187,6 +187,7 @@ export class CoppaDeletionService extends BaseService {
         details: {
           requestId: request.id,
           consentId: consentId ?? null,
+          accountIds: accounts.map((account) => account.id),
         },
       });
 
@@ -227,21 +228,42 @@ export class CoppaDeletionService extends BaseService {
   }
 
   /**
-   * The accounts that processing a request deletes, with the number of rows in the main tables, for the site admin to check
-   * that they are one person. It is not the full list of what is deleted.
+   * The athlete of a request. A permanently deleted account is no longer on the request, but still on its audit entry; data
+   * that names it can be left (accountCluster), so the request can still be processed.
    */
-  async getAccounts(athleteUserId: string) {
+  private async athleteOf(request: DeletionRequest): Promise<string> {
+    if (request.athleteUserId) return request.athleteUserId;
+    const [entry] = await db.select({ athleteUserId: coppaAuditLog.athleteUserId }).from(coppaAuditLog)
+      .where(and(eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_REQUESTED), sql`strpos(${coppaAuditLog.details}, ${`"requestId":"${request.id}"`}) > 0`))
+      .limit(1);
+    if (!entry?.athleteUserId) throw new AccountReviewError('The account was permanently deleted after this request, and no record says which one it was.');
+    return entry.athleteUserId;
+  }
+
+  /**
+   * The accounts that processing a request deletes, with the number of rows in the main tables, for the site admin to check
+   * that they are one person. It is not the full list of what is deleted. accountsError says why the request cannot be
+   * processed now; accounts is null when the accounts cannot be told.
+   */
+  async getAccounts(request: DeletionRequest) {
     const countBy = {
       measurements: measurements.userId, wellness_responses: wellnessResponses.userId, event_registrations: eventRegistrations.userId,
       sprint_fv_profiles: sprintFvProfiles.userId, goals: goals.userId, user_achievements: userAchievements.userId,
       athlete_notes: athleteNotes.athleteId, athlete_form_reviews: athleteFormReviews.athleteId, session_bookings: sessionBookings.athleteId,
       user_organizations: userOrganizations.userId, parent_athlete_links: parentAthleteLinks.athleteUserId, parental_consents: parentalConsents.athleteUserId,
     };
-    return Promise.all((await accountCluster(db, athleteUserId)).map(async ({ id, fullName, birthDate, isActive, deletedAt, alreadyDeleted }) => ({
-      id, fullName, birthDate, isActive, deletedAt, alreadyDeleted,
-      rowCounts: Object.fromEntries(await Promise.all(Object.entries(countBy).map(async ([name, column]) =>
-        [name, await db.$count(column.table, eq(column, id))] as const))),
-    })));
+    try {
+      const cluster = await accountCluster(db, await this.athleteOf(request));
+      const accounts = await Promise.all(cluster.map(async ({ firstName: _first, lastName: _last, ...account }) => ({
+        ...account,
+        rowCounts: Object.fromEntries(await Promise.all(Object.entries(countBy).map(async ([name, column]) =>
+          [name, await db.$count(column.table, eq(column, account.id))] as const))),
+      })));
+      return { accounts, accountsError: joinProblem(cluster) };
+    } catch (error) {
+      if (!(error instanceof AccountReviewError)) throw error;
+      return { accounts: null, accountsError: error.message };
+    }
   }
 
   /**
@@ -544,7 +566,8 @@ export class CoppaDeletionService extends BaseService {
    * Execute the cascade deletion for a pending request.
    *
    * This is irreversible. Only site_admin may call this. It covers every account of the athlete. When there are several,
-   * accountIds must name exactly those: the site admin has seen them (getAccounts), so a wrong merge is noticed.
+   * or one was permanently deleted, accountIds must name exactly those: the site admin has seen them (getAccounts), so a wrong
+   * merge is noticed. Joined accounts of which one is staff or a parent are refused (joinProblem).
    *
    * Steps:
    * 1. Lock the accounts and check that they are still the same
@@ -574,17 +597,20 @@ export class CoppaDeletionService extends BaseService {
       };
     }
 
-    const athleteUserId = request.athleteUserId;
-    if (!athleteUserId) {
-      return { success: false, error: 'Deletion request has no associated athlete (already deleted)', statusCode: 400 };
-    }
-
     try {
-      const expectedIds = (await accountCluster(db, athleteUserId)).map((account) => account.id);
-      if (accountIds ? !sameIds(accountIds, expectedIds) : expectedIds.length > 1) {
+      const athleteUserId = await this.athleteOf(request);
+      const checkedAccounts = async (executor: Pick<typeof db, 'select'>) => {
+        const accounts = await accountCluster(executor, athleteUserId);
+        const problem = joinProblem(accounts);
+        if (problem) throw new AccountReviewError(problem);
+        return accounts;
+      };
+      const expected = await checkedAccounts(db);
+      const expectedIds = expected.map((account) => account.id);
+      if (accountIds ? !sameIds(accountIds, expectedIds) : expected.length > 1 || expected[0].missing) {
         return {
           success: false,
-          error: 'This athlete has several accounts, or the accounts changed. Check the accounts of the request and send their ids as accountIds.',
+          error: 'This athlete has several accounts, one was permanently deleted (its data can still be there), or the accounts changed. Check the accounts of the request and send their ids as accountIds.',
           statusCode: 409,
         };
       }
@@ -594,7 +620,7 @@ export class CoppaDeletionService extends BaseService {
       const { deletedCategories, imageKeys, otherRequests } = await db.transaction(async (tx) => {
         await this.lockAccounts(tx, expectedIds);
         // A merge that finished while this waited is visible now
-        const lockedIds = (await accountCluster(tx, athleteUserId)).map((account) => account.id);
+        const lockedIds = (await checkedAccounts(tx)).map((account) => account.id);
         if (!sameIds(lockedIds, expectedIds)) throw new AccountReviewError('The accounts of this athlete changed. Check them again.');
 
         // STEP 0: Mark as 'processing' BEFORE cascade deletes anything.

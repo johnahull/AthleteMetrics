@@ -25,7 +25,6 @@ import { requireAuth, requireSiteAdmin } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { coppaDeletionService } from "../services/coppa-deletion-service";
 import { coppaService } from "../services/coppa-service";
-import { AccountReviewError } from "../services/athlete-identity-data";
 import { isOrgAdminOfMember } from "../helpers/org-access";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { verifyLiveSession } from '../auth/live-session';
@@ -65,7 +64,7 @@ const initiateRequestSchema = z.object({
 
 const processRequestSchema = z.object({
   notes: z.string().max(1000).optional(),
-  // Required when the athlete has several accounts: the ids that GET /:requestId returned
+  // Required when the athlete has several accounts, or a permanently deleted one: the ids that GET /:requestId returned
   accountIds: z.array(z.string().max(64)).max(100).optional(),
 });
 
@@ -176,7 +175,8 @@ export function registerCoppaDeletionRoutes(app: Express) {
   /**
    * GET /api/coppa/data-deletion/:requestId
    * Site admin only — view deletion request details, with the accounts that processing it will delete.
-   * accounts is null, with the reason in accountsError, when a person must look at the accounts first.
+   * accountsError says why a person must look at the accounts first; accounts can then be null. An account with missing: true
+   * was permanently deleted, but data that names its id can be left.
    */
   app.get(
     "/api/coppa/data-deletion/:requestId",
@@ -197,12 +197,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
           return res.status(404).json({ message: "Deletion request not found" });
         }
 
-        try {
-          res.json({ ...request, accounts: request.athleteUserId ? await coppaDeletionService.getAccounts(request.athleteUserId) : [] });
-        } catch (error) {
-          if (!(error instanceof AccountReviewError)) throw error;
-          res.json({ ...request, accounts: null, accountsError: error.message });
-        }
+        res.json({ ...request, ...await coppaDeletionService.getAccounts(request) });
       } catch (error) {
         console.error("[COPPA Deletion] GET /data-deletion/:requestId error:", error);
         res.status(500).json({ message: "Internal server error" });

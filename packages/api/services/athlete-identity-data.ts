@@ -8,9 +8,10 @@ import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, notExist
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { db } from '../db';
+import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import {
-  accountLinkingTokens, apiTokens, auditLogs, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements, parentLinkRequests,
-  passwordResetTokens, reports, reportSnapshots, sprintFvProfiles, userGlobalAthleteLinks, users,
+  accountLinkingTokens, apiTokens, auditLogs, coppaAuditLog, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements,
+  parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles, userGlobalAthleteLinks, userOrganizations, users,
 } from '@shared/schema';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -30,19 +31,20 @@ const JOINS = {
 
 /** A person must look at the accounts first. The message names them, so it is for site admins only. */
 export class AccountReviewError extends Error {}
+const GUIDE = 'See "Privacy deletion of an athlete with several accounts" in docs/DEPLOYMENT.md.';
 
 const readJoin = (row: { id: string; action: string; details: string | null }) => {
   try {
     return JOINS[row.action as keyof typeof JOINS].parse(JSON.parse(row.details ?? ''));
   } catch {
-    throw new AccountReviewError(`The audit record ${row.id} of a merge cannot be read.`);
+    throw new AccountReviewError(`The audit record ${row.id} of a merge cannot be read. ${GUIDE}`);
   }
 };
 
 /**
  * Every account of the athlete, in id order: a merge or a linked join request leaves the old account behind, with whatever it did not
  * move. The audit log is the only record of it, so code that joins two accounts must write one of JOINS in the same transaction.
- * An account that no longer exists is left out, but what it was joined to is found through it.
+ * An account that was permanently deleted is in the list as missing: not every table has a foreign key, so its data can still be there.
  */
 export async function accountCluster(executor: Pick<typeof db, 'select'>, athleteId: string) {
   const found = new Set([athleteId]);
@@ -51,7 +53,7 @@ export async function accountCluster(executor: Pick<typeof db, 'select'>, athlet
     const rows = await executor.select({ id: auditLogs.id, action: auditLogs.action, details: auditLogs.details }).from(auditLogs).where(and(
       inArray(auditLogs.action, Object.keys(JOINS)),
       or(eq(auditLogs.resourceId, accountId), sql`strpos(${auditLogs.details}, ${accountId}) > 0`),
-      or(ne(auditLogs.action, 'user_deleted'), sql`strpos(${auditLogs.details}, 'user_merged') > 0`), // the others are plain deletions
+      or(ne(auditLogs.action, 'user_deleted'), sql`strpos(${auditLogs.details}, '"operation":"user_merged"') > 0`), // the others are plain deletions
     ));
     for (const [from, to] of rows.map(readJoin)) {
       if (!from || !to || (from !== accountId && to !== accountId)) continue;
@@ -59,14 +61,32 @@ export async function accountCluster(executor: Pick<typeof db, 'select'>, athlet
       leftBehind.add(from);
     }
   }
-  const accounts = await executor.select({
+  const rows = await executor.select({
     id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate,
     isMinor: users.isMinor, isActive: users.isActive, deletedAt: users.deletedAt,
+    coppaStatus: users.coppaStatus, parentEmail: users.parentEmail, isSiteAdmin: users.isSiteAdmin,
+    staffRoles: sql<string[]>`ARRAY(SELECT DISTINCT uo.role FROM ${userOrganizations} uo WHERE uo.user_id = users.id AND uo.role <> 'athlete' ORDER BY 1)`,
+    parentOf: sql<number>`(SELECT count(*)::int FROM ${parentAthleteLinks} pl WHERE pl.parent_user_id = users.id AND pl.is_active)`,
     alreadyDeleted: sql<boolean>`${users.deletedAt} IS NOT NULL AND ${users.password} IS NOT DISTINCT FROM ${PRIVACY_DELETED_PASSWORD}`,
-  }).from(users).where(inArray(users.id, [...found])).orderBy(users.id);
-  const activeAgain = accounts.find((account) => leftBehind.has(account.id) && account.isActive && !account.deletedAt);
-  if (activeAgain) throw new AccountReviewError(`Account ${activeAgain.id} was merged into another account, but it is active again.`);
-  return accounts;
+  }).from(users).where(inArray(users.id, [...found]));
+  const activeAgain = rows.find((account) => leftBehind.has(account.id) && account.isActive && !account.deletedAt);
+  if (activeAgain) throw new AccountReviewError(`Account ${activeAgain.id} was merged into another account, but it is active again. ${GUIDE}`);
+  const missingIds = [...found].filter((accountId) => !rows.some((row) => row.id === accountId));
+  const cleared = missingIds.length === 0 ? [] : await executor.select({ id: coppaAuditLog.athleteUserId }).from(coppaAuditLog)
+    .where(and(inArray(coppaAuditLog.athleteUserId, missingIds), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_COMPLETED)));
+  const missing = missingIds.map((accountId) => ({
+    id: accountId, firstName: null, lastName: null, fullName: null, birthDate: null, isMinor: null, isActive: false, deletedAt: null,
+    coppaStatus: null, parentEmail: null, isSiteAdmin: false, staffRoles: [], parentOf: 0,
+    alreadyDeleted: cleared.some((entry) => entry.id === accountId), missing: true,
+  }));
+  return [...rows.map((row) => ({ ...row, missing: false })), ...missing].sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Why these joined accounts may not be one person, for site admins only. A join is made by hand, so it can be wrong. */
+export function joinProblem(accounts: Awaited<ReturnType<typeof accountCluster>>): string | undefined {
+  if (accounts.length < 2) return undefined;
+  const other = accounts.find((account) => account.isSiteAdmin || account.staffRoles.length > 0 || account.parentOf > 0);
+  return other && `Account ${other.id} is staff, a site admin or a parent, so it may not be the same person as the athlete. ${GUIDE}`;
 }
 
 /** The accounts that a new privacy request for this athlete covers, or why there can be none. The error is safe to show to the requester. */
@@ -75,7 +95,7 @@ export async function accountsForRequest(athleteId: string | null): Promise<
 > {
   try {
     const accounts = athleteId ? await accountCluster(db, athleteId) : [];
-    if (!accounts.some((account) => account.id === athleteId)) return { error: 'Athlete not found', statusCode: 404 };
+    if (!accounts.some((account) => account.id === athleteId && !account.missing)) return { error: 'Athlete not found', statusCode: 404 };
     if (accounts.every((account) => account.alreadyDeleted)) return { error: 'The data of this athlete has already been deleted.', statusCode: 404 };
     return { accounts };
   } catch (error) {

@@ -601,6 +601,36 @@ WHERE status = 'completed' AND processed_at > '<time of the backup>';
 After the restore, make a new request for each athlete and process it as a site admin. If the database cannot be read before the
 restore, use the completion emails that were sent since the backup.
 
+### Privacy deletion of an athlete with several accounts
+
+A profile merge, or a join request that was linked to an existing athlete, joins two accounts. A privacy deletion covers both.
+`GET /api/coppa/data-deletion/:requestId` shows the accounts, and `accountIds` in the process call must name all of them. An
+account with `missing: true` was permanently deleted, but data that names its id can be left; the deletion removes it.
+
+The deletion stops when a joined account is staff, a site admin or a parent, when an account that was merged away is active again,
+or when the record of the join cannot be read. First find the record of the join:
+
+```sql
+SELECT id, action, details, created_at FROM audit_logs
+WHERE action IN ('profile_merge', 'membership_request_approved', 'user_deleted') AND strpos(details, '<account id>') > 0;
+```
+
+- **It is one person** (for example an athlete who also coaches): remove the staff role, the site admin right or the parent link of
+  that account, or deactivate the account that was merged away. Then process the request.
+- **They are two people:** the join was wrong. First move back what the merge moved to the wrong account (compare with a backup),
+  because the deletion removes everything on the accounts that remain. Then take the record out of the joins. This keeps what it said:
+
+```sql
+UPDATE audit_logs SET action = 'user_updated',
+  details = json_build_object('wrongJoin', true, 'correctedBy', '<your user id>', 'originalAction', action, 'originalDetails', details)::text
+WHERE id = '<audit record id>';
+```
+
+- **The record cannot be read:** find out from a backup which accounts it joined and correct its `details`, or use the statement
+  above if it joined none.
+
+Then look at the request again and process it.
+
 ### Monitoring Checklist
 
 **Daily:**
