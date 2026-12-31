@@ -64,3 +64,13 @@ describe('HeadToHead charts', () => {
     expect(bea).toHaveTextContent('-0.20');
   });
 });
+
+describe('HeadToHead ghost race', () => {
+  it('shows finish gaps and says it is not a real race', () => {
+    render(<HeadToHead organizationId="o" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
+    expect(screen.getByText(/not a head-to-head race/)).toBeInTheDocument();
+    expect(screen.getAllByText('too close to call')).toHaveLength(2);
+    expect(screen.queryByText('fastest')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+  });
+});

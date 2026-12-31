@@ -16,6 +16,7 @@ const VIEWS: [string, string][] = [
   ['speed', 'Speed by segment'],
   ['gap', 'Gap chart'],
   ['scatter', 'Accel vs top speed'],
+  ['race', 'Ghost race'],
 ];
 
 export default function CompareRunsPage() {

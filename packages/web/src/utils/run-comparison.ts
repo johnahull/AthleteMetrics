@@ -218,3 +218,16 @@ export function quadrant(ten: number, fly: number, medianTen: number, medianFly:
   if (inside(ten, medianTen) || inside(fly, medianFly)) return null;
   return `${ten < medianTen ? 'Faster' : 'Slower'} start, ${fly < medianFly ? 'higher' : 'lower'} top speed`;
 }
+
+/**
+ * Where a run is in the ghost race: its gates from `start`, as seconds since `start` and percent of the way to its
+ * final gate. Between gates the position is an even-speed estimate.
+ */
+export function racePoints(run: SprintRun, start = 0): { time: number; percent: number }[] {
+  const zero = gateTime(run, start)!;
+  const gates = run.gates.filter(g => g.distance > start && g.distance <= run.finalDistance);
+  return [{ time: 0, percent: 0 }, ...gates.map(g => ({
+    time: Math.round((g.time - zero) * 1000) / 1000,
+    percent: ((g.distance - start) / (run.finalDistance - start)) * 100,
+  }))];
+}
