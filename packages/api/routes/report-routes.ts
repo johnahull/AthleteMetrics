@@ -43,7 +43,7 @@ import { coppaService } from "../services/coppa-service";
 import { parentalConsents, parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { COPPA_ACTIONS, isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
-import { formatMeasurement } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded } from "@shared/duration-format";
 import { resolveTierTint } from "@shared/tier-colors";
 import type { MetricExplanation } from "@shared/metric-explanations";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
@@ -4603,7 +4603,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
             const tierComp = comps?.find((c: any) => c.tierName);
             rowTierColors.push(tierComp?.tierColor || null);
 
-            const valueText = value !== null && value !== undefined ? (durationText(stat.metric, value) ?? `${value.toFixed(2)} ${stat.units || ''}`) : "N/A";
+            const valueText = value !== null && value !== undefined ? (durationText(stat.metric, value) ?? `${formatRecorded(value)} ${stat.units || ''}`) : "N/A";
             if (unranked) return [athlete.userName, valueText, benchmarkLabel || "-"];
             return [
               (idx + 1).toString(),

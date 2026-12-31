@@ -24,8 +24,8 @@ describe('merged small helpers', () => {
 });
 
 describe('formatRecordedValue', () => {
-  it('keeps the value as entered and adds the unit', () => {
-    expect(formatRecordedValue('28.50', 'in')).toBe('28.50 in');
+  it('trims stored zeros to the unit minimum and adds the unit', () => {
+    expect(formatRecordedValue('28.50', 'in')).toBe('28.5 in');
     expect(formatRecordedValue('99.1', '%')).toBe('99.1%');
     expect(formatRecordedValue('3', null)).toBe('3');
   });

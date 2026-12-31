@@ -5,7 +5,7 @@ import type { AvailableMetric } from "@/hooks/use-available-metrics";
 import { useAuth } from "@/lib/auth";
 import { athleteMeasurementOrgs, fetchAthleteMeasurements } from "@/lib/measurement-scope";
 import { toCalendarDate } from "@/utils/date-utils";
-import { formatMeasurement } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded } from "@shared/duration-format";
 
 interface LastSetContextLineProps {
   athleteId: string | undefined;
@@ -100,7 +100,7 @@ export function LastSetContextLine({ athleteId, metric }: LastSetContextLineProp
           <span className="font-medium tabular-nums">
             {metric.displayFormat === "duration"
               ? formatMeasurement(parseFloat(last.value), metric)
-              : `${parseFloat(last.value).toFixed(2)} ${last.units ?? metric.unit}`}
+              : `${formatRecorded(parseFloat(last.value))} ${last.units ?? metric.unit}`}
           </span>
         )}{" "}
         <span className="text-gray-400">on {formattedDate}</span>

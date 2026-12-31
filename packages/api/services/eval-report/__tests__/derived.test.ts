@@ -80,9 +80,9 @@ describe('recomputeDerived: EUR, COD deficit and the headline 5-0-5', () => {
       ['AGILITY_COD_DEFICIT_M_INTERP', 9], // stale stored total
     ]);
     const deficit = recomputeDerived(bests).get('AGILITY_COD_DEFICIT_M_INTERP')!;
-    // 2.80 - (1.80 + 0.0936 * (3.05 - 1.80)) = 0.883; the report prints seconds to 2 places
+    // 2.80 - (1.80 + 0.0936 * (3.05 - 1.80)) = 0.883
     expect(deficit).toBeCloseTo(0.883, 6);
-    expect(formatValue(deficit, 's')).toBe('0.88 s');
+    expect(formatValue(deficit, 's')).toBe('0.883 s');
   });
 
   it('drops the COD deficit when a leg, the 10 yd split or the 20 yd split is missing', () => {

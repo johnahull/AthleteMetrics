@@ -61,6 +61,24 @@ test('single entry is saved, then edited and deleted on the athlete profile', as
   expect(await stored(page, 0)).toEqual([]);
 });
 
+test('a third decimal is saved and shown', async ({ page }) => {
+  for (const [metric, value] of [['10-Yard Fly, 20 yd run-in', '0.183'], ['Vertical Jump', '28.125']]) {
+    await page.goto('/data-entry');
+    await page.getByTestId('athlete-select').click();
+    await page.getByTestId(`athlete-select-option-${world.athletes[2].id}`).click();
+    await page.getByTestId('metric-select').click();
+    await page.getByRole('option', { name: metric, exact: true }).click();
+    await page.getByTestId('measurement-value').fill(value);
+    await page.getByTestId('submit-measurement').click();
+    await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
+  }
+  expect((await stored(page, 2)).map((m) => Number(m.value)).sort()).toEqual([0.183, 28.125]);
+
+  await page.goto(`/athletes/${world.athletes[2].id}`);
+  await expect(page.getByText(/0\.183/).first()).toBeVisible();
+  await expect(page.getByText(/28\.125/).first()).toBeVisible();
+});
+
 test('batch grid adds, copies, deletes and saves rows', async ({ page }) => {
   await openBatch(page);
   await expect(page.getByTestId('batch-save-all')).toBeDisabled();

@@ -238,7 +238,7 @@ export function BatchEntryGrid({ fields, deleteRow }: BatchEntryGridProps) {
                     ) : (
                     <Input
                       type="number"
-                      step="0.01"
+                      step="0.001"
                       {...register(`measurements.${index}.value`, {
                         valueAsNumber: true,
                       })}
