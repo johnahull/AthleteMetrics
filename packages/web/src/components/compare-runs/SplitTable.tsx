@@ -1,6 +1,7 @@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toCalendarDate } from '@/utils/date-utils';
-import { allGates, gateTime, markColumn, segmentTime, sharedSegments, type CompareRun, type Mark, TOO_CLOSE_S } from '@/utils/run-comparison';
+import { allGates, gateTime, markColumn, segmentTime, sharedSegments, type CompareRun, type Mark, type Measure, TOO_CLOSE_S } from '@/utils/run-comparison';
+import { formatMph, segmentMph } from '@/utils/fly-runs';
 import type { SprintUnit } from '@/utils/sprint-runs';
 import { Swatch } from './series';
 
@@ -9,10 +10,10 @@ export interface Entry { id: string; name: string; index: number; run: CompareRu
 export const shortDate = (date: string) =>
   toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
-function TimeCell({ time, mark }: { time: number | undefined; mark: Mark }) {
+function TimeCell({ time, mark, format = t => t.toFixed(2) }: { time: number | undefined; mark: Mark; format?: (t: number) => string }) {
   return (
     <TableCell className={`whitespace-nowrap text-right tabular-nums ${mark ? 'bg-blue-50 font-semibold' : ''}`}>
-      {time === undefined ? <><span aria-hidden>—</span><span className="sr-only">no time</span></> : time.toFixed(2)}
+      {time === undefined ? <><span aria-hidden>—</span><span className="sr-only">no time</span></> : format(time)}
       {mark === 'fastest' && <><span aria-hidden> ★</span><span className="sr-only">, fastest</span></>}
       {mark === 'close' && <><span aria-hidden> ≈</span><span className="sr-only">, too close to call</span></>}
     </TableCell>
@@ -20,12 +21,13 @@ function TimeCell({ time, mark }: { time: number | undefined; mark: Mark }) {
 }
 
 /** Cumulative gate times, then the time between the gates every picked run has */
-export function SplitTable({ entries, unit }: { entries: Entry[]; unit: SprintUnit }) {
+export function SplitTable({ entries, unit, measure }: { entries: Entry[]; unit: SprintUnit; measure: Measure }) {
+  const speed = measure === 'speed';
   const suffix = unit === 'YD' ? 'yd' : 'm';
   const runs = entries.map(e => e.run);
   const gates = allGates(runs);
-  // The first segment repeats the first gate column
-  const segments = sharedSegments(runs).filter(s => s.from > 0);
+  // In seconds the first segment repeats the first gate column; in mph it does not
+  const segments = sharedSegments(runs).filter(s => speed || s.from > 0);
   // No star on a gate some runs lack: the missing time could be the fastest
   const gateMarks = gates.map(d => {
     const times = runs.map(r => gateTime(r, d));
@@ -36,14 +38,14 @@ export function SplitTable({ entries, unit }: { entries: Entry[]; unit: SprintUn
   return (
     <div>
       <p className="mb-2 text-sm text-muted-foreground">
-        {`★ fastest · ≈ within ${TOO_CLOSE_S.toFixed(2)} s of the best, too close to call · times in seconds`}
+        {`★ fastest · ≈ time within ${TOO_CLOSE_S.toFixed(2)} s of the best, too close to call · ${speed ? 'gates are elapsed seconds, segments are average mph' : 'times in seconds'}`}
       </p>
       <Table aria-label="Split times by athlete">
         <TableHeader>
           <TableRow>
             <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>
-            {gates.map(d => <TableHead key={d} scope="col" className="text-right">{`${d} ${suffix}`}</TableHead>)}
-            {segments.map(s => <TableHead key={s.to} scope="col" className="text-right">{`${s.from}–${s.to} ${suffix}`}</TableHead>)}
+            {gates.map(d => <TableHead key={d} scope="col" className="text-right">{`${d} ${suffix}${speed ? ' (s)' : ''}`}</TableHead>)}
+            {segments.map(s => <TableHead key={s.to} scope="col" className="text-right">{`${s.from}–${s.to} ${suffix}${speed ? ' (mph)' : ''}`}</TableHead>)}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -56,7 +58,10 @@ export function SplitTable({ entries, unit }: { entries: Entry[]; unit: SprintUn
                 </div>
               </TableHead>
               {gates.map((d, i) => <TimeCell key={d} time={gateTime(e.run, d)} mark={gateMarks[i][row]} />)}
-              {segments.map((s, i) => <TimeCell key={s.to} time={segmentTime(e.run, s)} mark={segmentMarks[i][row]} />)}
+              {segments.map((s, i) => (
+                <TimeCell key={s.to} time={segmentTime(e.run, s)} mark={segmentMarks[i][row]}
+                  format={speed ? t => formatMph(segmentMph(s.to - s.from, t, unit)!) : undefined} />
+              ))}
             </TableRow>
           ))}
         </TableBody>

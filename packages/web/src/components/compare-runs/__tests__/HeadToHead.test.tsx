@@ -6,7 +6,8 @@ import type { ComparisonRow } from '@shared/run-comparison';
 import { localDateString } from '@/utils/sprint-runs';
 import { HeadToHead } from '../HeadToHead';
 
-vi.mock('react-chartjs-2', () => ({ Line: () => null }));
+const chart = vi.hoisted(() => ({ props: null as any }));
+vi.mock('react-chartjs-2', () => ({ Line: (props: any) => { chart.props = props; return null; } }));
 const today = localDateString();
 const row = (metric: string, value: string, runId: string, source: ComparisonRow['source'] = 'device'): ComparisonRow => ({
   metric, value, date: today, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -33,7 +34,7 @@ const picked = [{ id: 'a', name: 'Ann' }, { id: 'b', name: 'Bea' }, { id: 'c', n
 
 describe('HeadToHead split table', () => {
   it('marks a clear winner, calls close finals too close, and names who has no run', () => {
-    render(<HeadToHead organizationId="o" view="splits" picked={picked} onPick={() => {}} />);
+    render(<HeadToHead organizationId="o" measure="time" view="splits" picked={picked} onPick={() => {}} />);
     const ann = within(screen.getByRole('row', { name: /Ann/ }));
     const cells = ann.getAllByRole('cell').map(c => c.textContent);
     expect(cells).toContain('1.70 ★, fastest');
@@ -43,7 +44,7 @@ describe('HeadToHead split table', () => {
   });
 
   it('asks for two athletes', () => {
-    render(<HeadToHead organizationId="o" view="splits" picked={picked.slice(0, 1)} onPick={() => {}} />);
+    render(<HeadToHead organizationId="o" measure="time" view="splits" picked={picked.slice(0, 1)} onPick={() => {}} />);
     expect(screen.getByText('Add at least two athletes to compare.')).toBeInTheDocument();
   });
 });
@@ -52,13 +53,13 @@ describe('HeadToHead charts', () => {
   const two = picked.slice(0, 2);
 
   it('shows segment speeds as a table too', () => {
-    render(<HeadToHead organizationId="o" view="speed" picked={two} onPick={() => {}} />);
+    render(<HeadToHead organizationId="o" measure="speed" view="speed" picked={two} onPick={() => {}} />);
     const bea = within(screen.getByRole('table', { name: 'Speed by segment, mph' })).getByRole('row', { name: /Bea/ });
     expect(bea).toHaveTextContent('10.8');
   });
 
   it('shows the gap to the fastest athlete', () => {
-    render(<HeadToHead organizationId="o" view="gap" picked={two} onPick={() => {}} />);
+    render(<HeadToHead organizationId="o" measure="time" view="gap" picked={two} onPick={() => {}} />);
     expect(screen.getByText(/Seconds against Ann/)).toBeInTheDocument();
     const bea = within(screen.getByRole('table', { name: 'Gap at each gate' })).getByRole('row', { name: /Bea/ });
     expect(bea).toHaveTextContent('-0.20');
@@ -67,10 +68,32 @@ describe('HeadToHead charts', () => {
 
 describe('HeadToHead ghost race', () => {
   it('shows finish gaps and says it is not a real race', () => {
-    render(<HeadToHead organizationId="o" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
+    render(<HeadToHead organizationId="o" measure="time" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
     expect(screen.getByText(/not a head-to-head race/)).toBeInTheDocument();
     expect(screen.getAllByText('too close to call')).toHaveLength(2);
     expect(screen.queryByText('fastest')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+  });
+});
+
+describe('HeadToHead seconds or mph', () => {
+  const two = picked.slice(0, 2);
+  const cellsOf = (name: RegExp) => within(screen.getByRole('row', { name })).getAllByRole('cell').map(c => c.textContent);
+
+  it('shows segment speeds from the start in mph, with the same marks as in seconds', () => {
+    const { rerender } = render(<HeadToHead organizationId="o" measure="time" view="splits" picked={two} onPick={() => {}} />);
+    expect(screen.queryByRole('columnheader', { name: '0–10 yd' })).not.toBeInTheDocument();
+    expect(cellsOf(/Bea/)).toEqual(['1.90', '5.03 ≈, too close to call', '3.13 ★, fastest']);
+    rerender(<HeadToHead organizationId="o" measure="speed" view="splits" picked={two} onPick={() => {}} />);
+    expect(screen.getByRole('columnheader', { name: '0–10 yd (mph)' })).toBeInTheDocument();
+    expect(cellsOf(/Bea/)).toEqual(['1.90', '5.03 ≈, too close to call', '10.8', '19.6 ★, fastest']);
+  });
+
+  it('puts the faster time at the top of the segment chart in seconds, not in mph', () => {
+    const { rerender } = render(<HeadToHead organizationId="o" measure="time" view="speed" picked={two} onPick={() => {}} />);
+    expect(chart.props.options.scales.y.reverse).toBe(true);
+    expect(screen.getByRole('table', { name: 'Time by segment, seconds' })).toBeInTheDocument();
+    rerender(<HeadToHead organizationId="o" measure="speed" view="speed" picked={two} onPick={() => {}} />);
+    expect(chart.props.options.scales.y.reverse).toBe(false);
   });
 });

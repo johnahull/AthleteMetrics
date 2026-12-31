@@ -152,7 +152,6 @@ export interface FlyBoardRow {
   average: number;
   /** (slowest − best) / best in percent; null under 3 reps */
   spread: number | null;
-  mph: number;
   typed: boolean;
 }
 
@@ -182,7 +181,6 @@ export function flyBoardRows(athletes: ComparisonAthlete[], unit: SprintUnit, ru
       best,
       average: times.reduce((sum, t) => sum + t, 0) / times.length,
       spread: times.length >= 3 ? ((Math.max(...times) - best) / best) * 100 : null,
-      mph: segmentMph(10, best, unit)!,
       typed: reps.some(r => r.typed),
     }];
   }).sort((a, b) => a.best - b.best);
@@ -198,6 +196,9 @@ export function gapAt(run: SprintRun, reference: SprintRun, gate: number, start 
   const [refGate, refStart, runGate, runStart] = times as number[];
   return Math.round((refGate - refStart - (runGate - runStart)) * 1000) / 1000;
 }
+
+/** How a result is shown; marks, sorting and medians always compare times */
+export type Measure = 'time' | 'speed';
 
 /** Too few athletes make a median say nothing */
 export const MEDIAN_MIN_ATHLETES = 10;

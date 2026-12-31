@@ -7,7 +7,9 @@ import { FlyBoard } from '@/components/compare-runs/FlyBoard';
 import { ScatterView } from '@/components/compare-runs/ScatterView';
 import { Choice } from '@/components/compare-runs/Choice';
 import type { Picked } from '@/components/compare-runs/AthletePicker';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuth } from '@/lib/auth';
+import type { Measure } from '@/utils/run-comparison';
 import { request } from '@/lib/request';
 
 const VIEWS: [string, string][] = [
@@ -23,6 +25,8 @@ export default function CompareRunsPage() {
   const { user, userOrganizations, organizationContext, isLoading, organizationsLoading } = useAuth();
   const [chosen, setChosen] = useState<string>();
   const [view, setView] = useState('splits');
+  // Seconds or mph: each view keeps its own default until the coach picks, then the pick holds on every tab
+  const [chosenMeasure, setMeasure] = useState<Measure>();
   // Picks belong to one organization
   const [picks, setPicks] = useState<Record<string, Picked[]>>({});
 
@@ -43,6 +47,7 @@ export default function CompareRunsPage() {
   if (everyOrgFailed) return <p role="alert" className="p-6 text-sm text-red-700">Could not load organizations.</p>;
   if (!organizationId) return <p className="p-6 text-sm text-muted-foreground">Compare runs is for coaches and organization admins.</p>;
 
+  const measure = chosenMeasure ?? (view === 'speed' || view === 'scatter' ? 'speed' : 'time');
   const picked = picks[organizationId] ?? [];
   const onPick = (next: Picked[]) => setPicks(p => ({ ...p, [organizationId]: next }));
 
@@ -59,11 +64,18 @@ export default function CompareRunsPage() {
           {VIEWS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
         </TabsList>
         <TabsContent value={view} forceMount>
-          {view === 'fly' && <FlyBoard key={organizationId} organizationId={organizationId} />}
-          {view === 'scatter' && <ScatterView key={organizationId} organizationId={organizationId} />}
+          {view !== 'gap' && view !== 'race' && (
+            <ToggleGroup type="single" size="sm" variant="outline" aria-label="Show results in" className="mb-3 justify-start"
+              value={measure} onValueChange={v => v && setMeasure(v as Measure)}>
+              <ToggleGroupItem value="time">Seconds</ToggleGroupItem>
+              <ToggleGroupItem value="speed">mph</ToggleGroupItem>
+            </ToggleGroup>
+          )}
+          {view === 'fly' && <FlyBoard key={organizationId} measure={measure} organizationId={organizationId} />}
+          {view === 'scatter' && <ScatterView key={organizationId} measure={measure} organizationId={organizationId} />}
           {/* Stays mounted behind the team tabs, so chosen runs and filters survive a visit there */}
           <div hidden={view === 'fly' || view === 'scatter'}>
-            <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
+            <HeadToHead key={organizationId} measure={measure} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
           </div>
         </TabsContent>
       </Tabs>

@@ -65,5 +65,9 @@ test.describe('Compare runs', () => {
     await expect(table.getByRole('row', { name: new RegExp(`Alpha Run${unique}`) })).toContainText('5.00');
     await expect(table.getByRole('row', { name: new RegExp(`Bravo Run${unique}`) })).toContainText('5.10');
     await shot(page, 'splits');
+
+    await page.getByRole('radio', { name: 'mph' }).click();
+    await expect(table.getByRole('columnheader', { name: '0–10 yd (mph)' })).toBeVisible();
+    await shot(page, 'splits-mph');
   });
 });

@@ -14,7 +14,8 @@ const fly = (value: string, runId: string) => ({
   calculationMetadata: { runId }, importBatchId: null, isVerified: true, organizationId: 'o', notes: null,
 });
 
-vi.mock('react-chartjs-2', () => ({ Scatter: () => null }));
+const chart = vi.hoisted(() => ({ props: null as any }));
+vi.mock('react-chartjs-2', () => ({ Scatter: (props: any) => { chart.props = props; return null; } }));
 vi.mock('@/lib/run-comparison-api', () => ({
   useTeamOptions: () => [['all', 'All athletes']],
   useFlyBoard: () => ({
@@ -29,17 +30,33 @@ vi.mock('@/lib/run-comparison-api', () => ({
 
 describe('FlyBoard', () => {
   it('shows reps fastest first, best, average and no spread under 3 reps', () => {
-    render(<FlyBoard organizationId="o" />);
+    render(<FlyBoard organizationId="o" measure="time" />);
     const row = within(screen.getByRole('row', { name: /Ann/ }));
-    expect(row.getAllByRole('cell').map(c => c.textContent)).toEqual(['1.051.10', '1.05', '1.08', '19.5', '—under 3 reps']);
+    expect(row.getAllByRole('cell').map(c => c.textContent)).toEqual(['1.051.10', '1.05', '1.08', '—under 3 reps']);
   });
 });
 
 describe('ScatterView', () => {
   it('shows no medians under 10 athletes and lists who is missing', () => {
-    render(<ScatterView organizationId="o" />);
+    render(<ScatterView organizationId="o" measure="speed" />);
     expect(screen.getByText(/to see group medians/)).toBeInTheDocument();
     expect(screen.queryByText('Against the group')).not.toBeInTheDocument();
     expect(screen.getByText('Not shown (whole team or organization, any sex and age): Zed (no fly).')).toBeInTheDocument();
+  });
+});
+
+describe('seconds or mph on the team views', () => {
+  it('converts reps, best and average on the fly board', () => {
+    render(<FlyBoard organizationId="o" measure="speed" />);
+    const row = within(screen.getByRole('row', { name: /Ann/ }));
+    expect(row.getAllByRole('cell').map(c => c.textContent)).toEqual(['19.518.6', '19.5', '19.0', '—under 3 reps']);
+  });
+
+  it('flips the scatter fly axis for times', () => {
+    const { rerender } = render(<ScatterView organizationId="o" measure="speed" />);
+    expect(chart.props.options.scales.y.reverse).toBe(false);
+    rerender(<ScatterView organizationId="o" measure="time" />);
+    expect(chart.props.options.scales.y.reverse).toBe(true);
+    expect(chart.props.data.datasets[0].data[0].y).toBe(1.1);
   });
 });

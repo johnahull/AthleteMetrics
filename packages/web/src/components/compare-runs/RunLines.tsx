@@ -4,13 +4,15 @@ import { SERIES, Swatch } from './series';
 import type { Entry } from './SplitTable';
 
 /** One line per athlete, with the same numbers in a table: a chart canvas cannot be read by a screen reader */
-export function RunLines({ label, columns, entries, values, format, axis }: {
+export function RunLines({ label, columns, entries, values, format, axis, reverse = false }: {
   label: string;
   columns: string[];
   entries: Entry[];
   values: (entry: Entry) => (number | undefined)[];
   format: (value: number) => string;
   axis: string;
+  /** Lower values at the top, for times */
+  reverse?: boolean;
 }) {
   const rows = entries.map(entry => ({ entry, values: values(entry) }));
   return (
@@ -34,7 +36,7 @@ export function RunLines({ label, columns, entries, values, format, axis }: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: { legend: { position: 'bottom' }, zoom: { zoom: { wheel: { enabled: false }, pinch: { enabled: false } } } },
-            scales: { y: { title: { display: true, text: axis }, ticks: { callback: v => format(Number(v)) } } },
+            scales: { y: { reverse, title: { display: true, text: axis }, ticks: { callback: v => format(Number(v)) } } },
           }}
         />
       </div>

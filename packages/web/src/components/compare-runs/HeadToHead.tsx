@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useHeadToHead } from '@/lib/run-comparison-api';
 import { localDateString } from '@/utils/sprint-runs';
 import type { SprintUnit } from '@/utils/sprint-runs';
-import { comparableRuns, compareWarnings, dashDistances, daysBefore, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
+import { comparableRuns, compareWarnings, type Measure, dashDistances, daysBefore, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
 import { Choice } from './Choice';
 import { AthletePicker, type Picked } from './AthletePicker';
 import { GhostRace } from './GhostRace';
@@ -13,8 +13,8 @@ import { SplitTable, shortDate, type Entry } from './SplitTable';
 
 export type HeadToHeadView = 'splits' | 'speed' | 'gap' | 'race';
 
-export function HeadToHead({ organizationId, view, picked, onPick }: {
-  organizationId: string; view: HeadToHeadView; picked: Picked[]; onPick: (next: Picked[]) => void;
+export function HeadToHead({ organizationId, view, measure, picked, onPick }: {
+  organizationId: string; view: HeadToHeadView; measure: Measure; picked: Picked[]; onPick: (next: Picked[]) => void;
 }) {
   const [unit, setUnit] = useState<SprintUnit>('YD');
   const [distance, setDistance] = useState<number>();
@@ -81,8 +81,8 @@ export function HeadToHead({ organizationId, view, picked, onPick }: {
               <ul aria-label="Comparison caveats" className="list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-8 pr-3 text-sm text-amber-900">
                 {compareWarnings(entries.map(e => e.run), genders).map(w => <li key={w}>{w}</li>)}
               </ul>
-              {view === 'splits' && <SplitTable entries={entries} unit={unit} />}
-              {view === 'speed' && <SpeedChart entries={entries} unit={unit} />}
+              {view === 'splits' && <SplitTable entries={entries} unit={unit} measure={measure} />}
+              {view === 'speed' && <SpeedChart entries={entries} unit={unit} measure={measure} />}
               {view === 'gap' && <GapChart entries={entries} unit={unit} />}
               {view === 'race' && <GhostRace entries={entries} unit={unit} />}
             </>

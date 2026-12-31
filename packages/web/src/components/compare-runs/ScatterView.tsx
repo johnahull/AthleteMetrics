@@ -4,7 +4,7 @@ import type { Plugin } from 'chart.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useScatter, useTeamOptions } from '@/lib/run-comparison-api';
 import { segmentMph } from '@/utils/fly-runs';
-import { AGE_BANDS, median, MEDIAN_MIN_ATHLETES, quadrant } from '@/utils/run-comparison';
+import { AGE_BANDS, median, MEDIAN_MIN_ATHLETES, quadrant, type Measure } from '@/utils/run-comparison';
 import { Choice } from './Choice';
 import { shortDate } from './SplitTable';
 
@@ -29,7 +29,10 @@ const initialsPlugin: Plugin<'scatter'> = {
 };
 
 /** 0–10 yd against 10 yd fly speed, one dot per athlete. Yards only: a 10 m fly has no known run-in. */
-export function ScatterView({ organizationId }: { organizationId: string }) {
+export function ScatterView({ organizationId, measure }: { organizationId: string; measure: Measure }) {
+  const speed = measure === 'speed';
+  /** The fly axis; the 0–10 axis is always seconds */
+  const flyValue = (seconds: number) => (speed ? mph(seconds) : seconds);
   const [team, setTeam] = useState('all');
   const [runIn, setRunIn] = useState(20);
   const [sex, setSex] = useState('all');
@@ -66,7 +69,7 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
             {'Start stance, distance behind the first gate and growth stage are not recorded. '}
             {'Some dash-derived flies imported before December 2026 may appear as real flies. '}
             {medians
-              ? `Dashed lines are the median of this group (0–10 ${medians.ten.toFixed(2)} s, ${mph(medians.fly).toFixed(1)} mph), not a standard.`
+              ? `Dashed lines are the median of this group (0–10 ${medians.ten.toFixed(2)} s, fly ${speed ? `${mph(medians.fly).toFixed(1)} mph` : `${medians.fly.toFixed(2)} s`}), not a standard.`
               : `Pick one sex and one age band with ${MEDIAN_MIN_ATHLETES} or more athletes to see group medians.`}
           </p>
           {points.length === 0 ? (
@@ -76,7 +79,7 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
               <div className="h-96" aria-hidden>
                 <Scatter
                   plugins={[initialsPlugin]}
-                  data={{ datasets: [{ data: points.map(p => ({ x: p.ten, y: mph(p.fly), name: p.name })), backgroundColor: '#1d4ed8', pointRadius: 11, pointHoverRadius: 12 }] }}
+                  data={{ datasets: [{ data: points.map(p => ({ x: p.ten, y: flyValue(p.fly), name: p.name })), backgroundColor: '#1d4ed8', pointRadius: 11, pointHoverRadius: 12 }] }}
                   options={{
                     animation: false,
                     responsive: true,
@@ -84,16 +87,16 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
                     plugins: {
                       legend: { display: false },
                       zoom: { zoom: { wheel: { enabled: false }, pinch: { enabled: false } } },
-                      tooltip: { callbacks: { label: c => `${(c.raw as { name: string }).name}: ${Number(c.parsed.x).toFixed(2)} s, ${Number(c.parsed.y).toFixed(1)} mph` } },
+                      tooltip: { callbacks: { label: c => `${(c.raw as { name: string }).name}: ${Number(c.parsed.x).toFixed(2)} s, ${speed ? `${Number(c.parsed.y).toFixed(1)} mph` : `fly ${Number(c.parsed.y).toFixed(2)} s`}` } },
                       annotation: { annotations: medians ? {
                         ten: { ...line, xMin: medians.ten, xMax: medians.ten },
-                        fly: { ...line, yMin: mph(medians.fly), yMax: mph(medians.fly) },
+                        fly: { ...line, yMin: flyValue(medians.fly), yMax: flyValue(medians.fly) },
                       } : {} },
                     },
                     // Reversed: a faster 0–10 is further right
                     scales: {
                       x: { type: 'linear', reverse: true, grace: '5%', title: { display: true, text: '0–10 yd time, s (faster →)' } },
-                      y: { grace: '5%', title: { display: true, text: 'Top speed, mph' } },
+                      y: { reverse: !speed, grace: '5%', title: { display: true, text: speed ? 'Top speed, mph' : '10 yd fly time, s (faster ↑)' } },
                     },
                   }}
                 />
