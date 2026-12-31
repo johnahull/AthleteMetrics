@@ -14,7 +14,7 @@ process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express, { type Express } from 'express';
 import { db } from '../../packages/api/db';
-import { measurements } from '@shared/schema';
+import { measurements, teams, userTeams } from '@shared/schema';
 import { testFixtures } from '../helpers/fixtures';
 import { registerRoutes } from '../../packages/api/routes';
 
@@ -128,5 +128,32 @@ describe('GET /api/organizations/:organizationId/run-comparison', () => {
     const [athlete] = (await get(u.coach, orgA, [many.id, u.two.id])).body.athletes.filter((a: any) => a.id === many.id);
     expect(athlete.rows).toHaveLength(1500);
     expect(athlete.cappedFrom).toBe(today);
+  });
+});
+
+describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
+  const fly = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/fly${query}`);
+
+  it('refuses athletes and coaches of another organization', async () => {
+    for (const who of [u.one, u.coachB, u.mixed, u.parent]) expect((await fly(who)).status).toBe(403);
+  });
+
+  it('shows one day of measured flies of current athletes', async () => {
+    const res = await fly(u.coach);
+    expect(res.status).toBe(200);
+    expect(res.body.date).toBe(today);
+    expect(res.body.athletes.map((a: any) => [a.id, a.rows.map((r: any) => r.value)])).toEqual([[u.one.id, ['1.020']]]);
+  });
+
+  it('lists only the days of the unit asked for', async () => {
+    expect((await fly(u.coach, '?unit=M')).body).toEqual({ dates: [], date: null, athletes: [] });
+    expect((await fly(u.coach, '?unit=furlong')).status).toBe(400);
+  });
+
+  it('keeps to a team, and a team of nobody shows nothing', async () => {
+    const [team] = await db.insert(teams).values({ name: `${PREFIX}team`, organizationId: orgA } as any).returning();
+    expect((await fly(u.coach, `?teamId=${team.id}`)).body).toEqual({ dates: [], date: null, athletes: [] });
+    await db.insert(userTeams).values({ userId: u.one.id, teamId: team.id } as any);
+    expect((await fly(u.coach, `?teamId=${team.id}`)).body.athletes.map((a: any) => a.id)).toEqual([u.one.id]);
   });
 });

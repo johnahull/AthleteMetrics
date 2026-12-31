@@ -6,8 +6,9 @@ import { and, desc, eq, gte, inArray, isNull, like, or, sql } from 'drizzle-orm'
 import { measurements, userOrganizations, users, type Measurement } from '@shared/schema';
 import { MetricType } from '@shared/schema/constants';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { type ComparisonRow, type HeadToHeadResponse } from '@shared/run-comparison';
+import { type ComparisonRow, type FlyBoardResponse, type HeadToHeadResponse } from '@shared/run-comparison';
 import { db } from '../db';
+import { countsForTeams } from '../utils/current-roster';
 import { toReportSprintRunRow } from './report-sprint-runs';
 
 /** Most rows of one athlete in one response; per athlete, so one athlete's history never pushes out another's */
@@ -67,7 +68,7 @@ const runRowsOf = (organizationId: string, since: string) => and(
 );
 
 /** Current athlete members: someone who left, was deleted or is only staff is not compared */
-async function currentAthletes(organizationId: string, ids: string[]) {
+async function currentAthletes(organizationId: string, ids?: string[]) {
   return db
     .select({ id: users.id, name: users.fullName, gender: users.gender })
     .from(userOrganizations)
@@ -76,7 +77,7 @@ async function currentAthletes(organizationId: string, ids: string[]) {
       eq(userOrganizations.organizationId, organizationId),
       eq(userOrganizations.role, 'athlete'),
       isNull(users.deletedAt),
-      inArray(users.id, ids),
+      ids ? inArray(users.id, ids) : undefined,
     ));
 }
 
@@ -104,4 +105,42 @@ export async function headToHead(organizationId: string, athleteIds: string[]): 
     }),
   );
   return { athletes };
+}
+
+/** A team's verified rows: its own, and team-less ones of its current players */
+const teamScope = (organizationId: string, teamId: string | undefined) =>
+  teamId ? countsForTeams(organizationId, [teamId]) : undefined;
+
+/** One day of flies for the whole organization or one team */
+export async function flyBoard(organizationId: string, unit: 'YD' | 'M', teamId?: string, date?: string): Promise<FlyBoardResponse> {
+  // Only the 10 yd / 10 m flies of this unit, so every listed day has something to show
+  const codes = unit === 'M' ? [MetricType.FLY10M_TIME] : Object.keys(FLY10_RUN_IN_YD);
+  const athletes = await currentAthletes(organizationId);
+  if (athletes.length === 0) return { dates: [], date: null, athletes: [] };
+  const flies = and(
+    eq(measurements.organizationId, organizationId),
+    eq(measurements.isVerified, true),
+    gte(measurements.date, oneYearAgo()),
+    inArray(measurements.userId, athletes.map((a) => a.id)),
+    isMeasuredFly,
+    inArray(measurements.metric, codes),
+    teamScope(organizationId, teamId),
+  );
+  const dates = (await db.selectDistinct({ date: measurements.date }).from(measurements).where(flies).orderBy(desc(measurements.date)))
+    .map((r) => r.date);
+  const day = date && dates.includes(date) ? date : dates[0] ?? null;
+  if (!day) return { dates, date: null, athletes: [] };
+
+  const rows = await db
+    .select({ userId: measurements.userId, ...rowColumns })
+    .from(measurements)
+    .where(and(flies, eq(measurements.date, day)))
+    .orderBy(measurements.id);
+  return {
+    dates,
+    date: day,
+    athletes: athletes
+      .map((a) => ({ ...a, rows: rows.filter((r) => r.userId === a.id).map(toComparisonRow) }))
+      .filter((a) => a.rows.length > 0),
+  };
 }

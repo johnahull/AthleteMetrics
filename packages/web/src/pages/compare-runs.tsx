@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { HeadToHead, type HeadToHeadView } from '@/components/compare-runs/HeadToHead';
+import { FlyBoard } from '@/components/compare-runs/FlyBoard';
 import { Choice } from '@/components/compare-runs/Choice';
 import type { Picked } from '@/components/compare-runs/AthletePicker';
 import { useAuth } from '@/lib/auth';
@@ -10,6 +11,7 @@ import { request } from '@/lib/request';
 
 const VIEWS: [string, string][] = [
   ['splits', 'Split table'],
+  ['fly', 'Fly session board'],
 ];
 
 export default function CompareRunsPage() {
@@ -52,7 +54,11 @@ export default function CompareRunsPage() {
           {VIEWS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
         </TabsList>
         <TabsContent value={view} forceMount>
-          <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
+          {view === 'fly' && <FlyBoard key={organizationId} organizationId={organizationId} />}
+          {/* Stays mounted behind the team tab, so chosen runs and filters survive a visit there */}
+          <div hidden={view === 'fly'}>
+            <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
+          </div>
         </TabsContent>
       </Tabs>
     </div>

@@ -31,6 +31,20 @@ export interface ComparisonAthlete {
   cappedFrom?: string;
 }
 
+export const flyBoardQuerySchema = z.object({
+  teamId: z.string().max(36).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  unit: z.enum(['YD', 'M']).default('YD'),
+});
+
+export interface FlyBoardResponse {
+  /** Days with a fly in the last 12 months, newest first */
+  dates: string[];
+  /** The day shown; null when there is none */
+  date: string | null;
+  athletes: ComparisonAthlete[];
+}
+
 export interface HeadToHeadResponse {
   athletes: ComparisonAthlete[];
 }
