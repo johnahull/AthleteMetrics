@@ -134,6 +134,18 @@ describe('GET /api/organizations/:organizationId/run-comparison', () => {
     expect(athlete.rows).toHaveLength(1500);
     expect(athlete.cappedFrom).toBe(today);
   });
+
+  it('keeps rows when one date alone is over the cap, without a half run', async () => {
+    const bulk = await fx.mkUser('bulk', { [orgA]: 'athlete' });
+    const rows = Array.from({ length: 2100 }, (_, i) => ({
+      userId: bulk.id, submittedBy: u.coach.id, organizationId: orgA, metric: 'DASH_40YD', value: '5.000', units: 's', date: today, age: 15,
+      isVerified: true, calculationMetadata: { runId: `run-${String(Math.floor(i / 3)).padStart(4, '0')}` },
+    }));
+    await db.insert(measurements).values(rows as any);
+    const athlete = (await get(u.coach, orgA, [bulk.id])).body.athletes[0];
+    expect(athlete.rows).toHaveLength(1998);
+    expect(athlete.cappedFrom).toBe(today);
+  });
 });
 
 describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
