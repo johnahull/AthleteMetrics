@@ -95,6 +95,7 @@ export async function mergeAthleteIdentityData(tx: Tx, sourceId: string, targetI
   const consents = await tx.update(parentalConsents).set({ athleteUserId: targetId }).where(eq(parentalConsents.athleteUserId, sourceId)).returning({ id: parentalConsents.id });
 
   // Same parent on both: the target's link stays, so one that was ended does not become active again
+  // (an unverified parent account keeps both: when it proves one address, it loses the link of the other, see markEmailVerified)
   const sameEmail = sql`lower(trim(s.parent_email)) = lower(trim(t.parent_email))`;
   await tx.execute(sql`
     UPDATE parent_athlete_links t SET parent_user_id = s.parent_user_id FROM parent_athlete_links s
@@ -103,7 +104,8 @@ export async function mergeAthleteIdentityData(tx: Tx, sourceId: string, targetI
   await tx.execute(sql`
     DELETE FROM parent_athlete_links s USING parent_athlete_links t
     WHERE s.athlete_user_id = ${sourceId} AND t.athlete_user_id = ${targetId}
-      AND (${sameEmail} OR (s.parent_user_id = t.parent_user_id AND NOT t.is_active))`);
+      AND (${sameEmail} OR (s.parent_user_id = t.parent_user_id AND (NOT t.is_active OR (s.is_active AND
+        EXISTS (SELECT 1 FROM users p WHERE p.id = s.parent_user_id AND p.is_email_verified)))))`);
   const parentLinks = await tx.update(parentAthleteLinks).set({ athleteUserId: targetId, ...(revoked && { isActive: false }) })
     .where(eq(parentAthleteLinks.athleteUserId, sourceId)).returning({ id: parentAthleteLinks.id });
   await tx.execute(sql`

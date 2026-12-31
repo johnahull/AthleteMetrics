@@ -329,6 +329,24 @@ describe('parent links', () => {
     expect(await linksOf(target)).toMatchObject([{ id: kept.id, isActive: true, parentUserId: parent.id }]);
   });
 
+  it('keeps one active link per verified parent account, also when the two links have different addresses', async () => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    const verified = await fx.mkUser('twolinks', {}, { ...UNKNOWN, isEmailVerified: true });
+    const kept = await link(target, { parentUserId: verified.id });
+    await link(source, { parentEmail: `pmc_other_${run}@example.com`, parentUserId: verified.id });
+    await merge(source, target);
+    expect(await linksOf(target)).toMatchObject([{ id: kept.id, isActive: true }]);
+  });
+
+  it('keeps both links of an unverified parent account, which may lose the one whose address it does not prove', async () => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    const unverified = await fx.mkUser('unproven', {}, { ...UNKNOWN, isEmailVerified: false });
+    await link(target, { parentUserId: unverified.id });
+    await link(source, { parentEmail: `pmc_other_${run}@example.com`, parentUserId: unverified.id });
+    await merge(source, target);
+    expect((await linksOf(target)).map((l) => l.isActive)).toEqual([true, true]);
+  });
+
   it('no link is active after a merge into a profile whose consent was withdrawn', async () => {
     const [source, target] = [await athlete('source'), await athlete('target', { ...CHILD, coppaStatus: 'consent_revoked' })];
     await link(source, { parentUserId: parent.id });
