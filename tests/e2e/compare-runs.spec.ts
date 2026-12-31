@@ -23,9 +23,11 @@ test.describe('Compare runs', () => {
     await loginAsDefaultUser(page);
     await setCsrfHeader(page);
     const api = page.request;
-    const organizations = await (await api.get(`${BASE_URL}/api/organizations`)).json();
-    const organizationId = organizations[0]?.id;
-    expect(organizationId, 'the test user needs an organization').toBeTruthy();
+    // Its own organization: the shared ones may be deactivated by other specs
+    const created = await api.post(`${BASE_URL}/api/organizations`, { data: { name: `Compare Org ${unique}` } });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const organization = await created.json();
+    const organizationId = organization.id;
     const team = await (await api.post(`${BASE_URL}/api/teams`, { data: { name: `Compare ${unique}`, organizationId } })).json();
 
     for (const [i, name] of ['Alpha', 'Bravo'].entries()) {
@@ -51,11 +53,9 @@ test.describe('Compare runs', () => {
 
     await page.goto(`${BASE_URL}/compare-runs`);
     await expect(page.getByRole('button', { name: 'Add athlete' })).toBeVisible();
-    const organizationSelect = page.getByRole('combobox', { name: 'Organization' });
-    if (await organizationSelect.isVisible()) {
-      await organizationSelect.click();
-      await page.getByRole('option', { name: organizations[0].name, exact: true }).click();
-    }
+    // Other organizations exist, so the picker shows
+    await page.getByRole('combobox', { name: 'Organization' }).click();
+    await page.getByRole('option', { name: organization.name, exact: true }).click();
     for (const name of ['Alpha', 'Bravo']) {
       await page.getByRole('button', { name: 'Add athlete' }).click();
       await page.getByPlaceholder('Search athletes').fill(`${name} Run${unique}`);
