@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-30
+
+### Changed
+- **Entering a result for someone else now needs a selected organization.** A team is optional. Entering your own result needs an athlete role. A batch saves the good rows and keeps the bad ones to fix (#1087).
+- Organization dashboards, analytics and benchmarks count only that organization's own results, and reports use verified results only, so some numbers will differ (#1038, #1075, #1077, #1015).
+- Athlete stats and benchmark status count only the caller's organizations (#1077).
+- Events without an organization are managed by site admins only (#994).
+
+### Added
+- Yes / No replies for each session (#1070).
+- Publish several metrics from one session as one grid (#1024).
+- Recipient list and correct completion on the wellness Requests tab (#1081).
+- Paired-input config and coaching note on site metrics and benchmarks (API) (#1063).
+
+### Fixed
+- Security and access: editing a result cannot move it to another athlete; members read only their own results; roles are checked in the right organization for reports, profile merges, device imports, search, events and invitations; deactivating an athlete ends their sessions; password reset is one transaction; reports about an athlete are shared only with that athlete; CSV exports cannot run as formulas (#1083, #1002, #1017, #1085, #1029, #1000, #1001, #1003-#1005, #1007, #1012, #995, #998, #999, #997, #993).
+- Organization on results: staff-entered results and results of athletes on several teams record their organization; team views count results without a team; device imports give a team (#1034, #1056, #1069).
+- Results and reports: lower-is-better ranking, one quartile and age calculation, outlier ranges, benchmark counts in PDFs, chart colors, shared report sections (#1021, #1037, #1026, #1064, #1020, #1053, #1025, #1032).
+- Wellness: the wellness switch is honored, request access repaired, team status scored against the answered templates (#1014, #1057).
+- Teams: membership history is kept and team filters follow the current roster (#1052, #992).
+- CSV column mapping and preview, invitation link copy, metric sport picker, tier group sport (#1082).
+- Photo import never writes a result to a guessed athlete (#1022).
+- Absolute email links and the master email switch; range benchmarks save; stale screens, password form and at-risk labels (#1018, #1013, #1019).
+- Dashboard follows the role in the current organization; the unused age field is gone from result editing (#1059, #1080).
+- Database: missing audit actions and baseline indexes; the migration runner no longer skips pending migrations (#1028, #1051, #1027).
+
+### Internal
+- Large test repair and cleanup, shared helpers, removal of dead code and scripts, and CI deploy fixes.
+
+### Upgrade notes
+- Migrations 0212, 0213 and 0214 run on deploy.
+- After the deploy, run `scripts/backfill-measurement-organization.ts` as a dry run and review it before `--apply`.
+
 ## [0.51.0] - 2026-12-29
 
 ### Added
