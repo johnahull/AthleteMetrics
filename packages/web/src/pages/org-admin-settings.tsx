@@ -47,6 +47,7 @@ import type { OrgAdminSettings as ApiOrgAdminSettings } from "@/lib/organization
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { InvitationModal } from "@/components/invitation-modal";
 import { apiRequest } from "@/lib/queryClient";
+import { COPY_INVITATION_LINK_LABEL, copyNewInvitationLink } from "@/lib/invitation-helpers";
 import { z } from "zod";
 
 type OrganizationUser = {
@@ -77,7 +78,6 @@ type PendingInvitation = {
   isUsed: boolean;
   expiresAt: string;
   createdAt: string;
-  token: string;
 };
 
 type OrganizationProfile = {
@@ -338,15 +338,9 @@ export default function OrgAdminSettings() {
     });
   };
 
-  // Copy invitation link to clipboard
-  const copyInviteLink = async (token: string) => {
-    const inviteLink = `${window.location.protocol}//${window.location.host}/accept-invitation?token=${token}`;
-    try {
-      await navigator.clipboard.writeText(inviteLink);
-      toast({ title: "Invitation link copied to clipboard" });
-    } catch {
-      toast({ title: "Failed to copy link", variant: "destructive" });
-    }
+  const copyInviteLink = async (invitation: PendingInvitation) => {
+    toast(await copyNewInvitationLink(invitation));
+    queryClient.invalidateQueries({ queryKey: [`/api/organizations/${organizationId}/profile`] }); // the expiry moved
   };
 
   // Open invite modal for specific role
@@ -1315,8 +1309,8 @@ export default function OrgAdminSettings() {
                             <Button
                               variant="ghost"
                               size="icon"
-                              onClick={() => copyInviteLink(invitation.token)}
-                              title="Copy invitation link"
+                              onClick={() => copyInviteLink(invitation)}
+                              title={COPY_INVITATION_LINK_LABEL}
                               data-testid={`copy-invite-${invitation.id}`}
                             >
                               <LinkIcon className="h-4 w-4" />

@@ -803,7 +803,8 @@ export function registerMeasurementRoutes(app: Express) {
       }
 
       // Validate request body using partial schema (for updates)
-      const updateSchema = insertMeasurementSchema.partial();
+      // userId is left out: an edit never moves a row to another athlete (the new one would be unchecked)
+      const updateSchema = insertMeasurementSchema.omit({ userId: true }).partial();
       const validatedData = updateSchema.parse(req.body);
 
       // Defense-in-depth: the service re-checks that the row is in the organization we authorized against

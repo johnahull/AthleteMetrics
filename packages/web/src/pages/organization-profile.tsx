@@ -25,7 +25,7 @@ import { mutations } from "@/lib/api";
 import { validateUsername } from "@shared/username-validation";
 import { passwordSchema } from "@shared/password-validation";
 import OrganizationMetricsCard from "@/components/organization-metrics-card";
-import { getInvitationStatusMessage } from "@/lib/invitation-helpers";
+import { COPY_INVITATION_LINK_LABEL, copyNewInvitationLink, getInvitationStatusMessage } from "@/lib/invitation-helpers";
 
 // Constants
 const EMAIL_SENT_NO_TIMESTAMP_FALLBACK = 'recently';
@@ -143,7 +143,6 @@ type OrganizationProfile = {
     email: string;
     role: string;
     invitedBy: string;
-    token: string;
     isUsed: string;
     expiresAt: string;
     createdAt: string;
@@ -653,22 +652,9 @@ export default function OrganizationProfile() {
     }
   };
 
-  // Function to copy invitation URL to clipboard
-  const copyInvitationUrl = async (token: string, email: string) => {
-    try {
-      const inviteUrl = `${window.location.origin}/accept-invitation?token=${encodeURIComponent(token)}`;
-      await navigator.clipboard.writeText(inviteUrl);
-      toast({
-        title: "Copied to clipboard",
-        description: `Invitation link for ${email} copied successfully`,
-      });
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: "Failed to copy invitation link",
-        variant: "destructive",
-      });
-    }
+  const copyInvitationUrl = async (invitation: { id: string; email: string }) => {
+    toast(await copyNewInvitationLink(invitation));
+    queryClient.invalidateQueries({ queryKey: [`/api/organizations/${id}/profile`] }); // the expiry moved
   };
 
   // Function to resend invitation using the proper resend endpoint
@@ -920,18 +906,15 @@ export default function OrganizationProfile() {
                                         <Button
                                           size="sm"
                                           variant="outline"
-                                          onClick={() => copyInvitationUrl(invitation.token, invitation.email)}
+                                          onClick={() => copyInvitationUrl(invitation)}
                                           className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                                          aria-label={COPY_INVITATION_LINK_LABEL}
                                           data-testid={`copy-invitation-${invitation.id}`}
                                         >
                                           <Copy className="h-3 w-3" />
                                         </Button>
                                       </TooltipTrigger>
-                                      <TooltipContent>
-                                        {invitation.emailSent
-                                          ? 'Copy invitation link (already sent via email)'
-                                          : 'Copy invitation link to share manually'}
-                                      </TooltipContent>
+                                      <TooltipContent>{COPY_INVITATION_LINK_LABEL}</TooltipContent>
                                     </Tooltip>
                                   </TooltipProvider>
                                 )}

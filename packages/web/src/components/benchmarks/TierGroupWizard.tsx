@@ -24,6 +24,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useCreateTierGroup } from "@/lib/benchmarks-api";
+import { useSports } from "@/lib/sports-api";
 import { OrganizationTypeMultiSelect } from "@/components/organization-type-multi-select";
 import { Trash2, Plus, ChevronLeft, ChevronRight, Layers } from "lucide-react";
 import type { InsertTierGroup, TierDefinition } from "@shared/schema";
@@ -94,6 +95,7 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
   const [gender, setGender] = useState<'Male' | 'Female' | 'Not Specified' | undefined>(undefined);
   const [ageMin, setAgeMin] = useState<number | undefined>(undefined);
   const [ageMax, setAgeMax] = useState<number | undefined>(undefined);
+  const [sport, setSport] = useState("");
   const [position, setPosition] = useState("");
   const [level, setLevel] = useState("");
   const [applicableOrgTypes, setApplicableOrgTypes] = useState<OrganizationType[] | undefined>(undefined);
@@ -123,6 +125,7 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
     setGender(undefined);
     setAgeMin(undefined);
     setAgeMax(undefined);
+    setSport("");
     setPosition("");
     setLevel("");
     setApplicableOrgTypes(undefined);
@@ -145,7 +148,8 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
         }
       });
     }
-    return true;
+    // A position belongs to a sport
+    return !position.trim() || !!sport;
   };
 
   const handleNext = () => {
@@ -219,7 +223,8 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
       gender,
       ageMin,
       ageMax,
-      position: position || undefined,
+      sport: sport || undefined,
+      position: position.trim() || undefined,
       level: level || undefined,
       applicableOrgTypes,
     };
@@ -291,12 +296,14 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
               gender={gender}
               ageMin={ageMin}
               ageMax={ageMax}
+              sport={sport}
               position={position}
               level={level}
               applicableOrgTypes={applicableOrgTypes}
               onGenderChange={setGender}
               onAgeMinChange={setAgeMin}
               onAgeMaxChange={setAgeMax}
+              onSportChange={setSport}
               onPositionChange={setPosition}
               onLevelChange={setLevel}
               onApplicableOrgTypesChange={setApplicableOrgTypes}
@@ -312,6 +319,7 @@ export function TierGroupWizard({ open, onClose }: TierGroupWizardProps) {
               gender={gender}
               ageMin={ageMin}
               ageMax={ageMax}
+              sport={sport}
               position={position}
               level={level}
               applicableOrgTypes={applicableOrgTypes}
@@ -665,12 +673,14 @@ interface StepFiltersProps {
   gender: 'Male' | 'Female' | 'Not Specified' | undefined;
   ageMin: number | undefined;
   ageMax: number | undefined;
+  sport: string;
   position: string;
   level: string;
   applicableOrgTypes: OrganizationType[] | undefined;
   onGenderChange: (value: 'Male' | 'Female' | 'Not Specified' | undefined) => void;
   onAgeMinChange: (value: number | undefined) => void;
   onAgeMaxChange: (value: number | undefined) => void;
+  onSportChange: (value: string) => void;
   onPositionChange: (value: string) => void;
   onLevelChange: (value: string) => void;
   onApplicableOrgTypesChange: (value: OrganizationType[] | undefined) => void;
@@ -680,16 +690,21 @@ function StepFilters({
   gender,
   ageMin,
   ageMax,
+  sport,
   position,
   level,
   applicableOrgTypes,
   onGenderChange,
   onAgeMinChange,
   onAgeMaxChange,
+  onSportChange,
   onPositionChange,
   onLevelChange,
   onApplicableOrgTypesChange,
 }: StepFiltersProps) {
+  const { data: sports = [] } = useSports();
+  const sportMissing = !!position.trim() && !sport;
+
   return (
     <div>
       <h3 className="text-lg font-semibold mb-4">Step 3: Filters (Optional)</h3>
@@ -743,6 +758,30 @@ function StepFilters({
           </div>
         </div>
 
+        {/* Sport */}
+        <div>
+          <Label htmlFor="sport-select">Sport{position.trim() ? " *" : ""}</Label>
+          <Select value={sport || "all"} onValueChange={(value) => onSportChange(value === "all" ? "" : value)}>
+            <SelectTrigger
+              id="sport-select"
+              className="mt-1"
+              aria-invalid={sportMissing}
+              aria-describedby={sportMissing ? "sport-error" : undefined}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Sports</SelectItem>
+              {sports.map((s) => (
+                <SelectItem key={s.code} value={s.code}>{s.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {sportMissing && (
+            <p id="sport-error" role="alert" className="text-xs text-amber-600 mt-1">Select the sport of this position</p>
+          )}
+        </div>
+
         {/* Position */}
         <div>
           <Label htmlFor="position">Position</Label>
@@ -793,6 +832,7 @@ interface StepReviewProps {
   gender: 'Male' | 'Female' | 'Not Specified' | undefined;
   ageMin: number | undefined;
   ageMax: number | undefined;
+  sport: string;
   position: string;
   level: string;
   applicableOrgTypes: OrganizationType[] | undefined;
@@ -808,11 +848,13 @@ function StepReview({
   gender,
   ageMin,
   ageMax,
+  sport,
   position,
   level,
   applicableOrgTypes,
   metrics,
 }: StepReviewProps) {
+  const { data: sports = [] } = useSports();
   const selectedMetric = metrics.find((m) => m.code === metricCode);
   const getComparisonOperatorLabel = () => {
     switch (comparisonOperator) {
@@ -889,7 +931,7 @@ function StepReview({
         </Card>
 
         {/* Filters */}
-        {(gender || ageMin || ageMax || position || level || applicableOrgTypes?.length) && (
+        {(gender || ageMin || ageMax || sport || position || level || applicableOrgTypes?.length) && (
           <Card>
             <CardContent className="pt-6">
               <h4 className="font-semibold mb-3">Filters Applied</h4>
@@ -908,6 +950,12 @@ function StepReview({
                       {ageMin && ageMax ? ' - ' : ''}
                       {ageMax ? `${ageMax}` : ''}
                     </span>
+                  </div>
+                )}
+                {sport && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <span className="text-muted-foreground">Sport:</span>
+                    <span className="font-medium">{sports.find((s) => s.code === sport)?.name || sport}</span>
                   </div>
                 )}
                 {position && (

@@ -85,9 +85,8 @@ test('a site admin creates a metric, edits, disables and deletes it', async ({ p
   await expect(row).toHaveCount(0);
 });
 
-// App bug: react-popover nests newer focus-scope/dismissable-layer than react-dialog, so the list opens but
-// its options cannot be clicked. Align the @radix-ui versions, then enable.
-test.fixme('a sport can be picked in the metric dialog', async ({ page }) => {
+// Needs one version of focus-scope and dismissable-layer: with two, the open list ignores clicks inside a dialog
+test('a sport can be picked in the metric dialog', async ({ page }) => {
   await loginAsDefaultUser(page);
   await page.goto('/metrics');
   await page.getByTestId('add-metric-button').click();

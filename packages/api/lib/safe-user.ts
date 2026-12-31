@@ -78,7 +78,7 @@ export function visibilityForRole(role: string | undefined, isSiteAdmin: boolean
 }
 
 /**
- * Who may see (and copy the link of) an invitation: site admins and the organization's admins
+ * Who may see (and get a new link for) an invitation: site admins and the organization's admins
  * for every invitation, coaches for athlete invitations only, nobody else.
  */
 export function canManageInvitation(
@@ -90,13 +90,20 @@ export function canManageInvitation(
   return roleInOrganization === "coach" && invitationRole === "athlete";
 }
 
-/** The invitations a viewer may see in one organization; others get an empty list. */
-export function invitationsVisibleTo<T extends Pick<Invitation, "role">>(
+/** The stored token is a hash that opens nothing; no response needs it. */
+export function withoutToken<T extends Pick<Invitation, "token">>({ token: _token, ...invitation }: T): Omit<T, "token"> {
+  return invitation;
+}
+
+/** The invitations a viewer may see in one organization, without their tokens; others get an empty list. */
+export function invitationsVisibleTo<T extends Pick<Invitation, "role" | "token">>(
   invitations: T[],
   roleInOrganization: string | undefined,
   isSiteAdmin: boolean,
-): T[] {
-  return invitations.filter((inv) => canManageInvitation(roleInOrganization, isSiteAdmin, inv.role));
+): Omit<T, "token">[] {
+  return invitations
+    .filter((inv) => canManageInvitation(roleInOrganization, isSiteAdmin, inv.role))
+    .map(withoutToken);
 }
 
 /**

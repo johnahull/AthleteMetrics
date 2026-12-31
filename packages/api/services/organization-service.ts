@@ -351,7 +351,7 @@ export class OrganizationService extends BaseService {
       }
 
       // The caller's role in THIS organization decides how much of each member they see and which
-      // invitations (and their bearer tokens) they get. Membership of any role passes the access check above.
+      // invitations they get. Membership of any role passes the access check above.
       const memberships = await this.storage.getUserOrganizations(requestingUserId);
       const roleInOrg = memberships.find(m => m.organizationId === organizationId)?.role;
       const visibility = visibilityForRole(roleInOrg, isSiteAdmin);

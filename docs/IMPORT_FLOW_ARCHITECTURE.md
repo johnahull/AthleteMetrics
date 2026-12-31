@@ -124,7 +124,7 @@ POST /api/import/:type?preview=true
 Request:
   - file: CSV file (multipart/form-data)
   - type: 'athletes' | 'measurements'
-  - columnMappings: Record<string, string>
+  - options: JSON; `columnMappings` in it maps CSV column to field ('' or absent = not imported, each field once)
   - preview: 'true'
 
 Response:
@@ -151,7 +151,7 @@ POST /api/import/:type
 Request:
   - file: CSV file (multipart/form-data)
   - type: 'athletes' | 'measurements'
-  - columnMappings: Record<string, string>
+  - options: JSON; `columnMappings` in it maps CSV column to field ('' or absent = not imported, each field once)
   - confirmData: true
 
 Response:
