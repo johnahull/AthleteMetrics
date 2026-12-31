@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { racePoints } from '@/utils/run-comparison';
+import { markColumn, racePoints } from '@/utils/run-comparison';
 import type { SprintUnit } from '@/utils/sprint-runs';
 import { useLateStart } from './GapChart';
 import { SERIES } from './series';
@@ -19,6 +19,8 @@ export function GhostRace({ entries, unit }: { entries: Entry[]; unit: SprintUni
   const lanes = entries.map(e => ({ entry: e, points: racePoints(e.run, start) }));
   const finish = (l: (typeof lanes)[number]) => l.points[l.points.length - 1].time;
   const winner = Math.min(...lanes.map(finish));
+  // Same band as the tables: near finishes have no winner
+  const marks = markColumn(lanes.map(finish), entries[0].run.finalDistance - start);
   // A new set of runs or start gate is a new animation
   const race = `${plays}-${start}-${entries.map(e => e.run.id).join()}`.replace(/[^a-zA-Z0-9-]/g, '');
 
@@ -59,7 +61,7 @@ export function GhostRace({ entries, unit }: { entries: Entry[]; unit: SprintUni
             </div>
             <span className="w-28 shrink-0 text-right text-sm tabular-nums">
               {`${finish(l).toFixed(2)} s`}
-              <span className="block text-xs text-muted-foreground">{finish(l) === winner ? 'fastest' : `+${(finish(l) - winner).toFixed(2)} s`}</span>
+              <span className="block text-xs text-muted-foreground">{marks[i] === 'fastest' ? 'fastest' : marks[i] === 'close' ? 'too close to call' : `+${(finish(l) - winner).toFixed(2)} s`}</span>
             </span>
           </li>
         ))}

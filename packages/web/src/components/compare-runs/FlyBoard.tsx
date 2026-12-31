@@ -15,7 +15,7 @@ export function FlyBoard({ organizationId }: { organizationId: string }) {
   const [unit, setUnit] = useState<SprintUnit>('YD');
   const [runIn, setRunIn] = useState<number | null>();
   const teams = useTeamOptions(organizationId);
-  const { data, isLoading, isError } = useFlyBoard(organizationId, team === 'all' ? undefined : team, date);
+  const { data, isLoading, isError, error } = useFlyBoard(organizationId, unit, team === 'all' ? undefined : team, date);
 
   const athletes = data?.athletes ?? [];
   const runIns = flyRunIns(athletes, unit);
@@ -29,13 +29,13 @@ export function FlyBoard({ organizationId }: { organizationId: string }) {
       <div className="flex flex-wrap items-center gap-4">
         <Choice label="Team" value={team} onChange={v => { setTeam(v); setDate(undefined); }} options={teams} />
         {data?.date && <Choice label="Date" value={data.date} onChange={setDate} options={data.dates.map(d => [d, shortDate(d)])} />}
-        <Choice label="Units" value={unit} onChange={v => setUnit(v as SprintUnit)} options={[['YD', 'Yards'], ['M', 'Meters']]} />
+        <Choice label="Units" value={unit} onChange={v => { setUnit(v as SprintUnit); setDate(undefined); }} options={[['YD', 'Yards'], ['M', 'Meters']]} />
         {runIns.length > 1 && (
           <Choice label="Run-in" value={String(shownRunIn)} onChange={v => setRunIn(Number(v))} options={runIns.map(r => [String(r), `${r} yd`])} />
         )}
       </div>
       {isError ? (
-        <p role="alert" className="text-sm text-destructive">Could not load runs.</p>
+        <p role="alert" className="text-sm text-destructive">{`Could not load runs. ${error?.message ?? ''}`}</p>
       ) : isLoading ? (
         <p className="text-sm text-muted-foreground">Loading...</p>
       ) : rows.length === 0 ? (
@@ -45,7 +45,7 @@ export function FlyBoard({ organizationId }: { organizationId: string }) {
           <p className="text-sm text-muted-foreground">
             {`10 ${suffix} fly${shownRunIn ? `, ${shownRunIn} yd run-in` : ''}. ★ fastest · ≈ within ${TOO_CLOSE_S.toFixed(2)} s, too close to call. `}
             {'Spread is slowest against best rep (3 or more reps). Reps without a time of day are listed fastest first. '}
-            {'Some dash-derived flies imported before December 2026 may appear as real flies.'}
+            {'Some dash-derived flies imported before December 2026 may appear as real flies. Growth stage is not recorded.'}
           </p>
           <Table aria-label="Fly session board">
             <TableHeader>
@@ -63,7 +63,9 @@ export function FlyBoard({ organizationId }: { organizationId: string }) {
                     {r.typed && <div className="text-xs font-normal text-muted-foreground">includes typed in</div>}
                   </TableHead>
                   <TableCell className="tabular-nums">
-                    {r.reps.map((t, n) => `${r.ordered ? `${n + 1}: ` : ''}${t.toFixed(2)}`).join(' · ')}
+                    <div className="flex flex-wrap gap-x-3">
+                      {r.reps.map((t, n) => <span key={n} className="whitespace-nowrap">{`${r.ordered ? `${n + 1}: ` : ''}${t.toFixed(2)}`}</span>)}
+                    </div>
                   </TableCell>
                   <TableCell className={`${number} ${marks[i] ? 'bg-blue-50 font-semibold' : ''}`}>
                     {r.best.toFixed(2)}

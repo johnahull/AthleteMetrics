@@ -26,7 +26,11 @@ export function SplitTable({ entries, unit }: { entries: Entry[]; unit: SprintUn
   const gates = allGates(runs);
   // The first segment repeats the first gate column
   const segments = sharedSegments(runs).filter(s => s.from > 0);
-  const gateMarks = gates.map(d => markColumn(runs.map(r => gateTime(r, d)), d));
+  // No star on a gate some runs lack: the missing time could be the fastest
+  const gateMarks = gates.map(d => {
+    const times = runs.map(r => gateTime(r, d));
+    return markColumn(times, times.includes(undefined) ? 0 : d);
+  });
   const segmentMarks = segments.map(s => markColumn(runs.map(r => segmentTime(r, s)), s.to - s.from));
 
   return (

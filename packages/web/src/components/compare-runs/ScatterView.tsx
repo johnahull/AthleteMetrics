@@ -35,7 +35,7 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
   const [sex, setSex] = useState('all');
   const [band, setBand] = useState('all');
   const teams = useTeamOptions(organizationId);
-  const { data, isLoading, isError } = useScatter(organizationId, team === 'all' ? undefined : team, runIn);
+  const { data, isLoading, isError, error } = useScatter(organizationId, team === 'all' ? undefined : team, runIn);
 
   const points = (data?.points ?? []).filter(p =>
     (sex === 'all' || p.gender === sex) &&
@@ -56,13 +56,15 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
           options={[['all', 'All ages'], ...Object.keys(AGE_BANDS).map(b => [b, b] as [string, string])]} />
       </div>
       {isError ? (
-        <p role="alert" className="text-sm text-destructive">Could not load runs.</p>
+        <p role="alert" className="text-sm text-destructive">{`Could not load runs. ${error?.message ?? ''}`}</p>
       ) : isLoading ? (
         <p className="text-sm text-muted-foreground">Loading...</p>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            {'Yards only. Fastest 0–10 and fly tested within 30 days, last 12 months. Start stance is not recorded. '}
+            {'Yards only: a 10 m fly has no known run-in. Fastest 0–10 and fly tested within 30 days, last 12 months. '}
+            {'Start stance, distance behind the first gate and growth stage are not recorded. '}
+            {'Some dash-derived flies imported before December 2026 may appear as real flies. '}
             {medians
               ? 'Dashed lines are the median of this group, not a standard.'
               : `Pick one sex and one age band with ${MEDIAN_MIN_ATHLETES} or more athletes to see group medians.`}
@@ -128,7 +130,7 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
             </>
           )}
           {!!data?.missing.length && (
-            <p className="text-sm">{`Not shown: ${data.missing.map(m => `${m.name} (${m.reason})`).join(', ')}.`}</p>
+            <p className="text-sm">{`Not shown (whole team or organization, any sex and age): ${data.missing.map(m => `${m.name} (${m.reason})`).join(', ')}.`}</p>
           )}
         </>
       )}

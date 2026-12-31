@@ -14,11 +14,11 @@ export function useHeadToHead(organizationId: string | undefined, athleteIds: st
   });
 }
 
-export function useFlyBoard(organizationId: string, teamId: string | undefined, date: string | undefined) {
-  const query = new URLSearchParams({ ...(teamId ? { teamId } : {}), ...(date ? { date } : {}) }).toString();
+export function useFlyBoard(organizationId: string, unit: 'YD' | 'M', teamId: string | undefined, date: string | undefined) {
+  const query = new URLSearchParams({ unit, ...(teamId ? { teamId } : {}), ...(date ? { date } : {}) }).toString();
   return useQuery({
     queryKey: ['run-comparison', organizationId, 'fly', query],
-    queryFn: () => request<FlyBoardResponse>(`${base(organizationId)}/fly${query ? `?${query}` : ''}`),
+    queryFn: () => request<FlyBoardResponse>(`${base(organizationId)}/fly?${query}`),
   });
 }
 

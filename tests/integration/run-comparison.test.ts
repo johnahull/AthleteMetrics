@@ -145,6 +145,11 @@ describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
     expect(res.body.athletes.map((a: any) => [a.id, a.rows.map((r: any) => r.value)])).toEqual([[u.one.id, ['1.020']]]);
   });
 
+  it('lists only the days of the unit asked for', async () => {
+    expect((await fly(u.coach, '?unit=M')).body).toEqual({ dates: [], date: null, athletes: [] });
+    expect((await fly(u.coach, '?unit=furlong')).status).toBe(400);
+  });
+
   it('keeps to a team, and a team of nobody shows nothing', async () => {
     const [team] = await db.insert(teams).values({ name: `${PREFIX}team`, organizationId: orgA } as any).returning();
     expect((await fly(u.coach, `?teamId=${team.id}`)).body).toEqual({ dates: [], date: null, athletes: [] });

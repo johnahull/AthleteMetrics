@@ -39,7 +39,8 @@ export function AthletePicker({ organizationId, picked, onChange }: { organizati
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-72 p-0" align="start">
-          <Command>
+          {/* The value carries the id to stay unique; match on the name only */}
+          <Command filter={(value, search) => (value.split('|')[0].toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
             <CommandInput placeholder="Search athletes" />
             <CommandList>
               <CommandEmpty>{isError ? 'Could not load athletes.' : 'No athlete found.'}</CommandEmpty>
@@ -47,7 +48,7 @@ export function AthletePicker({ organizationId, picked, onChange }: { organizati
                 const name = a.name ?? a.fullName ?? a.id;
                 const chosen = picked.some(p => p.id === a.id);
                 return (
-                  <CommandItem key={a.id} value={`${name} ${a.id}`} onSelect={() => {
+                  <CommandItem key={a.id} value={`${name}|${a.id}`} onSelect={() => {
                     if (chosen) remove(a.id);
                     else if (!full) onChange([...picked, { id: a.id, name }]);
                     setOpen(false);

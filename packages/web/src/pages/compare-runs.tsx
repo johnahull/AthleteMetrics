@@ -27,7 +27,7 @@ export default function CompareRunsPage() {
   const [picks, setPicks] = useState<Record<string, Picked[]>>({});
 
   const siteAdmin = !!user?.isSiteAdmin;
-  const { data: everyOrg } = useQuery({
+  const { data: everyOrg, isLoading: everyOrgLoading } = useQuery({
     queryKey: ['/api/organizations'],
     queryFn: () => request<Array<{ id: string; name: string }>>('/api/organizations'),
     enabled: siteAdmin,
@@ -39,7 +39,7 @@ export default function CompareRunsPage() {
       .map(o => ({ id: o.organizationId, name: o.organizationName }));
   const organizationId = orgs.find(o => o.id === chosen)?.id ?? orgs.find(o => o.id === organizationContext)?.id ?? orgs[0]?.id;
 
-  if (isLoading || organizationsLoading) return <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
+  if (isLoading || organizationsLoading || everyOrgLoading) return <p className="p-6 text-sm text-muted-foreground">Loading...</p>;
   if (!organizationId) return <p className="p-6 text-sm text-muted-foreground">Compare runs is for coaches and organization admins.</p>;
 
   const picked = picks[organizationId] ?? [];
@@ -58,13 +58,12 @@ export default function CompareRunsPage() {
           {VIEWS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
         </TabsList>
         <TabsContent value={view} forceMount>
-          {view === 'fly' ? (
-            <FlyBoard key={organizationId} organizationId={organizationId} />
-          ) : view === 'scatter' ? (
-            <ScatterView key={organizationId} organizationId={organizationId} />
-          ) : (
+          {view === 'fly' && <FlyBoard key={organizationId} organizationId={organizationId} />}
+          {view === 'scatter' && <ScatterView key={organizationId} organizationId={organizationId} />}
+          {/* Stays mounted behind the team tabs, so chosen runs and filters survive a visit there */}
+          <div hidden={view === 'fly' || view === 'scatter'}>
             <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
-          )}
+          </div>
         </TabsContent>
       </Tabs>
     </div>

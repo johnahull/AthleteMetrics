@@ -12,7 +12,9 @@ import { flyBoard, headToHead, scatter } from '../services/run-comparison-servic
 
 const limiter = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
-  limit: RATE_LIMITS.ANALYTICS,
+  // Every pick is a request, so more room than the report limit, counted per signed-in user (runs after requireAuth)
+  limit: RATE_LIMITS.ANALYTICS * 4,
+  keyGenerator: (req) => req.session.user!.id,
   message: { message: 'Too many requests, please try again later.' },
   standardHeaders: 'draft-7',
   legacyHeaders: false,
@@ -26,7 +28,7 @@ async function requireOrgCoach(req: Request, res: Response): Promise<boolean> {
 }
 
 export function registerRunComparisonRoutes(app: Express) {
-  app.get('/api/organizations/:organizationId/run-comparison', limiter, requireAuth, async (req, res) => {
+  app.get('/api/organizations/:organizationId/run-comparison', requireAuth, limiter, async (req, res) => {
     try {
       if (!(await requireOrgCoach(req, res))) return;
       const query = headToHeadQuerySchema.safeParse(req.query);
@@ -38,19 +40,19 @@ export function registerRunComparisonRoutes(app: Express) {
     }
   });
 
-  app.get('/api/organizations/:organizationId/run-comparison/fly', limiter, requireAuth, async (req, res) => {
+  app.get('/api/organizations/:organizationId/run-comparison/fly', requireAuth, limiter, async (req, res) => {
     try {
       if (!(await requireOrgCoach(req, res))) return;
       const query = flyBoardQuerySchema.safeParse(req.query);
-      if (!query.success) return res.status(400).json({ message: 'Invalid team or date' });
-      res.json(await flyBoard(req.params.organizationId, query.data.teamId, query.data.date));
+      if (!query.success) return res.status(400).json({ message: 'Invalid team, date or unit' });
+      res.json(await flyBoard(req.params.organizationId, query.data.unit, query.data.teamId, query.data.date));
     } catch (error) {
       console.error('Run comparison error:', error);
       res.status(500).json({ message: 'Failed to load runs' });
     }
   });
 
-  app.get('/api/organizations/:organizationId/run-comparison/scatter', limiter, requireAuth, async (req, res) => {
+  app.get('/api/organizations/:organizationId/run-comparison/scatter', requireAuth, limiter, async (req, res) => {
     try {
       if (!(await requireOrgCoach(req, res))) return;
       const query = scatterQuerySchema.safeParse(req.query);

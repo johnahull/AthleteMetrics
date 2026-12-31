@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { racePoints, median, quadrant, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
+import { dashDistances, racePoints, median, quadrant, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
 
 const row = (metric: string, value: string, date: string, runId: string | null, extra: Partial<ComparisonRow> = {}): ComparisonRow => ({
   metric, value, date, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -123,5 +123,23 @@ describe('racePoints', () => {
     const [a] = comparableRuns(athlete('a', run('a', '2026-12-01', { 10: '1.8', 20: '3.0', 40: '5.0' })), 'YD');
     expect(racePoints(a).map(p => [p.time, p.percent])).toEqual([[0, 0], [1.8, 25], [3, 50], [5, 100]]);
     expect(racePoints(a, 10).map(p => p.time)).toEqual([0, 1.2, 3.2]);
+  });
+});
+
+describe('run source without a run id', () => {
+  it('comes from the run\'s own batch, not from a device run of the same day', () => {
+    const rows = [
+      row('DASH_40YD', '5.000', '2026-12-01', null, { importBatchId: 'typed', source: 'manual' }),
+      row('DASH_40YD', '5.100', '2026-12-01', null, { importBatchId: 'timed' }),
+    ];
+    expect(comparableRuns(athlete('a', rows), 'YD').map(r => [r.gates[0].time, r.source]).sort()).toEqual([[5, 'manual'], [5.1, 'device']]);
+  });
+});
+
+describe('dashDistances', () => {
+  it('puts the distance most athletes ran recently before the one run most often', () => {
+    const a = comparableRuns(athlete('a', [...run('a1', '2026-12-01', { 40: '5.0' }), ...run('a2', '2026-12-02', { 40: '5.0' }), row('DASH_30YD', '4.0', '2026-12-03', null, { calculationMetadata: { runId: 'a3' } })]), 'YD');
+    const b = comparableRuns(athlete('b', [row('DASH_30YD', '4.1', '2026-12-01', null, { calculationMetadata: { runId: 'b1' } })]), 'YD');
+    expect(dashDistances([...a, ...b], '2026-10-01')).toEqual([30, 40]);
   });
 });

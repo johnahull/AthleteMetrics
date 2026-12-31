@@ -112,7 +112,9 @@ const teamScope = (organizationId: string, teamId: string | undefined) =>
   teamId ? countsForTeams(organizationId, [teamId]) : undefined;
 
 /** One day of flies for the whole organization or one team */
-export async function flyBoard(organizationId: string, teamId?: string, date?: string): Promise<FlyBoardResponse> {
+export async function flyBoard(organizationId: string, unit: 'YD' | 'M', teamId?: string, date?: string): Promise<FlyBoardResponse> {
+  // Only the 10 yd / 10 m flies of this unit, so every listed day has something to show
+  const codes = unit === 'M' ? [MetricType.FLY10M_TIME] : Object.keys(FLY10_RUN_IN_YD);
   const athletes = await currentAthletes(organizationId);
   if (athletes.length === 0) return { dates: [], date: null, athletes: [] };
   const flies = and(
@@ -121,6 +123,7 @@ export async function flyBoard(organizationId: string, teamId?: string, date?: s
     gte(measurements.date, oneYearAgo()),
     inArray(measurements.userId, athletes.map((a) => a.id)),
     isMeasuredFly,
+    inArray(measurements.metric, codes),
     teamScope(organizationId, teamId),
   );
   const dates = (await db.selectDistinct({ date: measurements.date }).from(measurements).where(flies).orderBy(desc(measurements.date)))
@@ -144,17 +147,25 @@ export async function flyBoard(organizationId: string, teamId?: string, date?: s
 
 type Timed = { time: number; date: string; age: number; device: boolean };
 
-/** An athlete's timed rows; typed-in ones only when no device recorded this test */
-const timedRows = (rows: (StoredRow & { userId: string })[], userId: string, metric: string): Timed[] => {
-  const all = rows
+const timedRows = (rows: (StoredRow & { userId: string })[], userId: string, metric: string): Timed[] =>
+  rows
     .filter((r) => r.userId === userId && r.metric === metric)
     .map((r) => ({ time: Number(r.value), date: r.date, age: r.age, device: toComparisonRow(r).source === 'device' }))
     .filter((r) => r.time > 0);
-  const device = all.filter((r) => r.device);
-  return device.length ? device : all;
-};
 
 const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+
+/** The fastest pair (both times summed) tested close enough together */
+function bestPair(tens: Timed[], flies: Timed[]) {
+  let best: { ten: Timed; fly: Timed } | null = null;
+  for (const ten of tens) {
+    for (const fly of flies) {
+      if (daysApart(ten.date, fly.date) > SCATTER_MAX_DAYS_APART) continue;
+      if (!best || ten.time + fly.time < best.ten.time + best.fly.time) best = { ten, fly };
+    }
+  }
+  return best;
+}
 
 /**
  * 0–10 yd against a 10 yd fly, one point per athlete: the fastest pair (both times summed) tested close enough
@@ -192,13 +203,8 @@ export async function scatter(organizationId: string, runIn: number, teamId?: st
     if (onTeam && !onTeam.has(athlete.id)) continue;
     const tens = timedRows(rows, athlete.id, 'DASH_10YD');
     const flies = timedRows(rows, athlete.id, flyMetric);
-    let best: { ten: Timed; fly: Timed } | null = null;
-    for (const ten of tens) {
-      for (const fly of flies) {
-        if (daysApart(ten.date, fly.date) > SCATTER_MAX_DAYS_APART) continue;
-        if (!best || ten.time + fly.time < best.ten.time + best.fly.time) best = { ten, fly };
-      }
-    }
+    // Typed-in times only when no two timed ones are close enough together
+    const best = bestPair(tens.filter((r) => r.device), flies.filter((r) => r.device)) ?? bestPair(tens, flies);
     if (!best) {
       const reason = !tens.length && !flies.length ? 'no 0–10 or fly' : !tens.length ? 'no 0–10' : !flies.length ? 'no fly' : 'tests more than 30 days apart';
       missing.push({ name: athlete.name, reason });

@@ -28,7 +28,10 @@ export function comparableRuns(athlete: ComparisonAthlete, unit: SprintUnit): Co
     .filter(run => run.hasFinal && !run.pooled)
     .map(run => {
       const own = athlete.rows.filter(r =>
-        run.runId ? r.calculationMetadata?.runId === run.runId : r.date === run.date && r.metric.startsWith('DASH_'));
+        run.runId
+          ? r.calculationMetadata?.runId === run.runId
+          : r.date === run.date && r.metric.startsWith('DASH_') && !r.calculationMetadata?.runId
+            && (!run.key.startsWith('batch|') || run.key.startsWith(`batch|${r.importBatchId}|`)));
       return {
         ...run,
         id: `${athlete.id}|${run.key}`,
@@ -43,11 +46,16 @@ export const finalTime = (run: SprintRun) => run.gates.find(g => g.distance === 
 export const gateTime = (run: SprintRun, distance: number) =>
   distance === 0 ? 0 : run.gates.find(g => g.distance === distance)?.time;
 
-/** Final distances anyone has a comparable run at, the most run first */
-export function dashDistances(runs: CompareRun[]): number[] {
+/** Final distances anyone has a comparable run at: first the one most athletes ran since `since`, then the most run */
+export function dashDistances(runs: CompareRun[], since = ''): number[] {
   const count = new Map<number, number>();
-  for (const run of runs) count.set(run.finalDistance, (count.get(run.finalDistance) ?? 0) + 1);
-  return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a - b);
+  const athletes = new Map<number, Set<string>>();
+  for (const run of runs) {
+    count.set(run.finalDistance, (count.get(run.finalDistance) ?? 0) + 1);
+    if (run.date >= since) athletes.set(run.finalDistance, (athletes.get(run.finalDistance) ?? new Set()).add(run.athleteId));
+  }
+  const ran = (d: number) => athletes.get(d)?.size ?? 0;
+  return [...count.keys()].sort((a, b) => ran(b) - ran(a) || count.get(b)! - count.get(a)! || a - b);
 }
 
 const fastest = (runs: CompareRun[]) => runs.reduce((a, b) => (finalTime(b) < finalTime(a) ? b : a));

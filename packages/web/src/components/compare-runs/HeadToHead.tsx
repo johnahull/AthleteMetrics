@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useHeadToHead } from '@/lib/run-comparison-api';
 import { localDateString } from '@/utils/sprint-runs';
 import type { SprintUnit } from '@/utils/sprint-runs';
-import { comparableRuns, compareWarnings, dashDistances, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
+import { comparableRuns, compareWarnings, dashDistances, daysBefore, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
 import { Choice } from './Choice';
 import { AthletePicker, type Picked } from './AthletePicker';
 import { GhostRace } from './GhostRace';
@@ -20,13 +20,13 @@ export function HeadToHead({ organizationId, view, picked, onPick }: {
   const [distance, setDistance] = useState<number>();
   const [range, setRange] = useState<RangeDays>(90);
   const [chosen, setChosen] = useState<Record<string, string>>({});
-  const { data, isLoading, isError } = useHeadToHead(organizationId, picked.map(p => p.id));
+  const { data, isLoading, isError, error } = useHeadToHead(organizationId, picked.map(p => p.id));
 
   const byAthlete = useMemo(
     () => (data?.athletes ?? []).map(athlete => ({ athlete, runs: comparableRuns(athlete, unit) })),
     [data, unit],
   );
-  const distances = useMemo(() => dashDistances(byAthlete.flatMap(a => a.runs)), [byAthlete]);
+  const distances = useMemo(() => dashDistances(byAthlete.flatMap(a => a.runs), daysBefore(localDateString(), range)), [byAthlete, range]);
   const shownDistance = distance !== undefined && distances.includes(distance) ? distance : distances[0];
   const atDistance = byAthlete.map(a => ({ ...a, runs: a.runs.filter(r => r.finalDistance === shownDistance) }));
   const defaults = defaultRuns(atDistance.map(a => a.runs), localDateString(), range);
@@ -59,7 +59,7 @@ export function HeadToHead({ organizationId, view, picked, onPick }: {
       {picked.length < 2 ? (
         <p className="text-sm text-muted-foreground">Add at least two athletes to compare.</p>
       ) : isError ? (
-        <p role="alert" className="text-sm text-destructive">Could not load runs.</p>
+        <p role="alert" className="text-sm text-destructive">{`Could not load runs. ${error?.message ?? ''}`}</p>
       ) : isLoading ? (
         <p className="text-sm text-muted-foreground">Loading...</p>
       ) : (

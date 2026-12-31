@@ -38,7 +38,7 @@ export function GapChart({ entries, unit }: { entries: Entry[]; unit: SprintUnit
         {control}
       </div>
       <p className="text-sm text-muted-foreground">
-        {`Seconds against ${reference.name} at each gate. Above zero (+) is ahead, below (−) is behind.`}
+        {`Seconds against ${reference.name} at each gate. Above zero (+) is ahead, below (−) is behind. Within 0.05 s is too close to call.`}
       </p>
       <RunLines
         label="Gap at each gate"

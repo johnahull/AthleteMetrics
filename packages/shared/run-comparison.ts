@@ -34,6 +34,7 @@ export interface ComparisonAthlete {
 export const flyBoardQuerySchema = z.object({
   teamId: z.string().max(36).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  unit: z.enum(['YD', 'M']).default('YD'),
 });
 
 /** The two run-ins long enough for a top speed (TOP_SPEED_FLY_CODES) */
