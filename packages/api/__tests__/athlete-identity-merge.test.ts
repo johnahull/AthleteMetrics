@@ -64,6 +64,17 @@ describe('childStatusConflicts', () => {
     expect(childStatusConflicts(profile({ birthDate: '1990-01-01' }), profile({ birthYear: 1990, ...evidence }))).toEqual([]); // the year decides
   });
 
+  it('blocks a merge that would make the target a child under 13 without a consent process', () => {
+    const noConsent = profile({ birthDate: `${year - 10}-01-01`, birthYear: year - 10 });
+    expect(childStatusConflicts(noConsent, profile())).toHaveLength(1);
+    expect(childStatusConflicts(profile({ birthYear: year - 10 }), profile())).toHaveLength(1);
+    expect(childStatusConflicts(noConsent, profile({ birthYear: year - 13 }))).toHaveLength(0); // 12 or 13: takes no date of another year
+    expect(childStatusConflicts(noConsent, noConsent)).toEqual([]); // was already
+    expect(childStatusConflicts(profile(), noConsent)).toEqual([]); // the other direction
+    expect(childStatusConflicts(noConsent, profile({ coppaStatus: 'consented' }))).toEqual([]);
+    expect(childStatusConflicts(profile({ birthDate: `${year - 15}-01-01` }), profile())).toEqual([]);
+  });
+
   it('blocks a child under 13 and a teenager, also when only the birth year is known', () => {
     const teen = profile({ birthDate: `${year - 15}-01-01` });
     expect(childStatusConflicts(child, teen)).toHaveLength(1);

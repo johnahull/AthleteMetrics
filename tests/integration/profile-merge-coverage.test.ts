@@ -217,9 +217,11 @@ describe('child status', () => {
     const pending = await athlete('pending', { ...CHILD, coppaStatus: 'pending_consent' });
     const child = await athlete('child');
     const adult = await athlete('adult', {});
+    const noConsent = await athlete('noconsent', { birthDate: CHILD.birthDate, birthYear: CHILD.birthYear });
+    const unknown = await athlete('unknown', UNKNOWN);
     const undated = await athlete('undated', { ...UNKNOWN, isMinor: true });
     const teen = await athlete('teen', { birthDate: `${CHILD.birthYear - 5}-01-01`, birthYear: CHILD.birthYear - 5 });
-    for (const [source, target] of [[pending, child], [child, adult], [adult, child], [adult, undated], [child, teen]]) {
+    for (const [source, target] of [[pending, child], [child, adult], [adult, child], [adult, undated], [child, teen], [noConsent, unknown]]) {
       expect(await merge(source, target, '/preview')).toMatchObject({ canMerge: false, conflicts: [{ type: 'child_status', resolution: 'blocked' }] });
       const res = await fx.send(siteAdmin, 'post', `/api/organizations/${orgA}/merge-profiles`, { sourceUserId: source.id, targetUserId: target.id });
       expect(res.status).toBe(400);
