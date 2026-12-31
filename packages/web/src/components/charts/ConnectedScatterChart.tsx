@@ -332,7 +332,7 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
           label: (context) => {
             const point = context.raw as any;
             const isAverage = context.dataset.label === 'Group Average';
-            const show = (v?: number | null) => (v == null || isAverage ? v?.toFixed(2) : formatRecorded(v));
+            const show = (v?: number | null) => (v == null ? '–' : isAverage ? v.toFixed(2) : formatRecorded(v));
 
             // Format x value with dual display for FLY10_TIME
             let xDisplay = `${show(point.x)}${scatterData?.xUnit}`;
