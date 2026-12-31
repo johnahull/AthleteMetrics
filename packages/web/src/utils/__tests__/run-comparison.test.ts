@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
+import { median, quadrant, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
 
 const row = (metric: string, value: string, date: string, runId: string | null, extra: Partial<ComparisonRow> = {}): ComparisonRow => ({
   metric, value, date, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -106,5 +106,14 @@ describe('gapAt', () => {
     expect(gapAt(a, ref, 40)).toBeCloseTo(-0.1);
     expect(gapAt(a, ref, 40, 10)).toBeCloseTo(-0.2);
     expect(gapAt(a, ref, 20)).toBeUndefined();
+  });
+});
+
+describe('scatter medians', () => {
+  it('takes the middle and makes no call inside the timing error', () => {
+    expect(median([1, 3, 2])).toBe(2);
+    expect(median([1, 2])).toBe(1.5);
+    expect(quadrant(1.7, 1.2, 1.8, 1.1)).toBe('Faster start, lower top speed');
+    expect(quadrant(1.77, 1.2, 1.8, 1.1)).toBeNull();
   });
 });

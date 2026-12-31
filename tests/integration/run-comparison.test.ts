@@ -152,3 +152,26 @@ describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
     expect((await fly(u.coach, `?teamId=${team.id}`)).body.athletes.map((a: any) => a.id)).toEqual([u.one.id]);
   });
 });
+
+describe('GET /api/organizations/:organizationId/run-comparison/scatter', () => {
+  const scatter = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/scatter${query}`);
+
+  it('refuses athletes and coaches of another organization', async () => {
+    for (const who of [u.one, u.coachB, u.mixed, u.parent]) expect((await scatter(who)).status).toBe(403);
+  });
+
+  it('pairs a 0–10 with a fly within 30 days and says who has neither', async () => {
+    const late = await fx.mkUser('late', { [orgA]: 'athlete' });
+    const old = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+    await addRow(late, orgA, 'DASH_10YD', '1.700', { date: old });
+    await addRow(late, orgA, 'FLY10_TIME', '1.000');
+    const res = await scatter(u.coach);
+    expect(res.status).toBe(200);
+    // u.one: a timed 0–10 and an agent-entered fly, today
+    expect(res.body.points).toEqual([expect.objectContaining({ id: u.one.id, ten: 1.78, fly: 1.02, typed: true })]);
+    expect(res.body.missing).toContainEqual({ name: late.fullName, reason: 'tests more than 30 days apart' });
+    expect(res.body.missing).toContainEqual({ name: u.two.fullName, reason: 'no 0–10 or fly' });
+    expect(res.body.missing.map((m: any) => m.name)).not.toContain(u.departed.fullName);
+    expect((await scatter(u.coach, '?runIn=10')).status).toBe(400);
+  });
+});

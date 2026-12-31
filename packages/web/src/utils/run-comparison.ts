@@ -190,3 +190,23 @@ export function gapAt(run: SprintRun, reference: SprintRun, gate: number, start 
   const [refGate, refStart, runGate, runStart] = times as number[];
   return Math.round((refGate - refStart - (runGate - runStart)) * 1000) / 1000;
 }
+
+/** Too few athletes make a median say nothing */
+export const MEDIAN_MIN_ATHLETES = 10;
+
+export function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+export const AGE_BANDS: Record<string, [number, number]> = {
+  '12-13': [12, 13], '14-15': [14, 15], '16-17': [16, 17], '18+': [18, 200], 'under 12': [0, 11],
+};
+
+/** Which side of both medians; null inside the timing error of either */
+export function quadrant(ten: number, fly: number, medianTen: number, medianFly: number): string | null {
+  const inside = (a: number, b: number) => Math.round(Math.abs(a - b) * 1000) <= TOO_CLOSE_S * 1000;
+  if (inside(ten, medianTen) || inside(fly, medianFly)) return null;
+  return `${ten < medianTen ? 'Faster' : 'Slower'} start, ${fly < medianFly ? 'higher' : 'lower'} top speed`;
+}

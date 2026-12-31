@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { HeadToHead, type HeadToHeadView } from '@/components/compare-runs/HeadToHead';
 import { FlyBoard } from '@/components/compare-runs/FlyBoard';
+import { ScatterView } from '@/components/compare-runs/ScatterView';
 import { Choice } from '@/components/compare-runs/Choice';
 import type { Picked } from '@/components/compare-runs/AthletePicker';
 import { useAuth } from '@/lib/auth';
@@ -14,6 +15,7 @@ const VIEWS: [string, string][] = [
   ['fly', 'Fly session board'],
   ['speed', 'Speed by segment'],
   ['gap', 'Gap chart'],
+  ['scatter', 'Accel vs top speed'],
 ];
 
 export default function CompareRunsPage() {
@@ -57,6 +59,8 @@ export default function CompareRunsPage() {
         <TabsContent value={view} forceMount>
           {view === 'fly' ? (
             <FlyBoard key={organizationId} organizationId={organizationId} />
+          ) : view === 'scatter' ? (
+            <ScatterView key={organizationId} organizationId={organizationId} />
           ) : (
             <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
           )}

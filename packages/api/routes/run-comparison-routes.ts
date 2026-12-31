@@ -4,11 +4,11 @@
  */
 import type { Express, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { flyBoardQuerySchema, headToHeadQuerySchema } from '@shared/run-comparison';
+import { flyBoardQuerySchema, headToHeadQuerySchema, scatterQuerySchema } from '@shared/run-comparison';
 import { requireAuth } from '../middleware';
 import { hasOrgRole } from '../permissions/measurement-helpers';
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from '../constants/rate-limits';
-import { flyBoard, headToHead } from '../services/run-comparison-service';
+import { flyBoard, headToHead, scatter } from '../services/run-comparison-service';
 
 const limiter = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
@@ -44,6 +44,18 @@ export function registerRunComparisonRoutes(app: Express) {
       const query = flyBoardQuerySchema.safeParse(req.query);
       if (!query.success) return res.status(400).json({ message: 'Invalid team or date' });
       res.json(await flyBoard(req.params.organizationId, query.data.teamId, query.data.date));
+    } catch (error) {
+      console.error('Run comparison error:', error);
+      res.status(500).json({ message: 'Failed to load runs' });
+    }
+  });
+
+  app.get('/api/organizations/:organizationId/run-comparison/scatter', limiter, requireAuth, async (req, res) => {
+    try {
+      if (!(await requireOrgCoach(req, res))) return;
+      const query = scatterQuerySchema.safeParse(req.query);
+      if (!query.success) return res.status(400).json({ message: 'Invalid team or run-in' });
+      res.json(await scatter(req.params.organizationId, query.data.runIn, query.data.teamId));
     } catch (error) {
       console.error('Run comparison error:', error);
       res.status(500).json({ message: 'Failed to load runs' });
