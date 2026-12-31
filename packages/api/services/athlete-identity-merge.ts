@@ -14,19 +14,26 @@ import {
   sessionStandingSpots, sprintFvProfiles, teams, userAchievements, userTeams, waiverRecords, waiverSubmissions, wellnessRequests, wellnessResponses, wellnessSchedules,
 } from '@shared/schema';
 import type { User } from '@shared/schema';
-import { birthYearProvesAge, isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
+import { birthYearProvesAge, COPPA_AGE_THRESHOLD, isUnderAgeOrUnknownDob, MINOR_AGE_THRESHOLD } from '@shared/coppa-utils';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-const ADULT_AGE = 18;
 const UNRESOLVED_CONSENT = ['pending_consent', 'needs_parent_email', 'consent_revoked'];
 
-/** From the birth date, or without one from what the birth year proves. Undefined when neither decides. */
-function ageGroup({ birthDate, birthYear }: User): 'adult' | 'minor' | undefined {
-  if (birthDate && !isUnderAgeOrUnknownDob(birthDate, 0)) return isUnderAgeOrUnknownDob(birthDate, ADULT_AGE) ? 'minor' : 'adult';
-  if (birthYearProvesAge(birthYear, ADULT_AGE)) return 'adult';
-  return birthYear && new Date().getFullYear() - birthYear < ADULT_AGE ? 'minor' : undefined;
+/**
+ * From the birth date, or without one from what the birth year proves. With neither, evidence of a minor on file says under 18
+ * (as in isOwnBirthDateLocked), but not under 13. Undefined when nothing decides.
+ */
+function isUnder(age: number, { birthDate, birthYear, isMinor, coppaStatus, parentEmail }: User): boolean | undefined {
+  if (birthDate && !isUnderAgeOrUnknownDob(birthDate, 0)) return isUnderAgeOrUnknownDob(birthDate, age);
+  if (birthYear == null) {
+    const minorOnRecord = isMinor || coppaStatus !== 'not_applicable' || !!parentEmail?.trim();
+    return age >= MINOR_AGE_THRESHOLD && minorOnRecord ? true : undefined;
+  }
+  if (birthYearProvesAge(birthYear, age)) return false;
+  // Not under `age` for certain in the year of that birthday, so undefined then
+  return new Date().getFullYear() - birthYear < age ? true : undefined;
 }
 
 /** Why these two profiles must not be merged: the merge would hide an unanswered or withdrawn consent, or a child's age */
@@ -35,9 +42,12 @@ export function childStatusConflicts(source: User, target: User): string[] {
   if (UNRESOLVED_CONSENT.includes(source.coppaStatus) && source.coppaStatus !== target.coppaStatus) {
     conflicts.push('The source profile waits for parental consent, or the consent was withdrawn. Resolve this before merging.');
   }
-  const ages = [ageGroup(source), ageGroup(target)];
-  if (ages.includes('adult') && ages.includes('minor')) {
-    conflicts.push('One profile has the birth date of an adult and the other the birth date of a minor. Correct the wrong one before merging.');
+  const differs = [COPPA_AGE_THRESHOLD, MINOR_AGE_THRESHOLD].some((age) => {
+    const under = [isUnder(age, source), isUnder(age, target)];
+    return under.includes(true) && under.includes(false);
+  });
+  if (differs) {
+    conflicts.push('The profiles are in different age groups (under 13, 13 to 17, adult). Correct or enter the birth date before merging.');
   }
   return conflicts;
 }
@@ -122,6 +132,7 @@ export async function mergeAthleteIdentityData(tx: Tx, sourceId: string, targetI
     .where(sql`${listed} @> jsonb_build_array(${sourceId}::text)`);
 
   // The frozen copy of a team report keeps its names and results. Only the id changes, by which a privacy deletion finds it.
+  // Replacing in the text is safe: an id is a full UUID, so it is never part of another value.
   await tx.update(reportSnapshots)
     .set({ snapshotData: sql`replace(${reportSnapshots.snapshotData}::text, ${sourceId}, ${targetId})::jsonb` })
     .where(and(
@@ -146,8 +157,10 @@ interface Place {
 const rowsIn = (from: PgTable | SQL, organization: AnyPgColumn, where: SQL) => sql`SELECT ${organization}::text AS organization_id FROM ${from} WHERE ${where}`;
 const of = (person: AnyPgColumn, organization: AnyPgColumn, label?: string): Place =>
   ({ label, rows: (userId) => rowsIn(person.table as PgTable, organization, sql`${person} = ${userId}`) });
+/** Older reports name their athletes in config.athleteIds */
+const listsAthlete = (userId: string) => sql`${reports.config}->'athleteIds' @> jsonb_build_array(${userId}::text)`;
 const reportsOf = (type: string, label: string): Place =>
-  ({ label, rows: (userId) => rowsIn(reports, reports.organizationId, sql`${reports.reportType} = ${type} AND ${reports.config}->>'athleteId' = ${userId}`) });
+  ({ label, rows: (userId) => rowsIn(reports, reports.organizationId, sql`${reports.reportType} = ${type} AND (${reports.config}->>'athleteId' = ${userId} OR ${listsAthlete(userId)})`) });
 const ofEvent = (table: typeof eventRegistrations | typeof eventInvitations): Place =>
   ({ rows: (userId) => rowsIn(sql`${table} JOIN ${events} ON ${events.id} = ${table.eventId}`, events.organizationId, sql`${table.userId} = ${userId}`) });
 const targetedBy = (table: typeof wellnessRequests | typeof wellnessSchedules): Place =>
@@ -165,6 +178,12 @@ const MOVED: Place[] = [
   targetedBy(wellnessSchedules),
   reportsOf('individual', 'Individual reports'),
   reportsOf(EVAL_REPORT_TYPE, 'Evaluation reports'),
+  { rows: (userId) => rowsIn(reports, reports.organizationId, listsAthlete(userId)) },
+  {
+    label: 'Public team report copies',
+    rows: (userId) => rowsIn(sql`${reportSnapshots} JOIN ${reports} ON ${reports.id} = ${reportSnapshots.reportId}`, reports.organizationId,
+      sql`${reports.reportType} = 'team' AND strpos(${reportSnapshots.snapshotData}::text, ${userId}) > 0`),
+  },
   of(reportShares.athleteId, reportShares.organizationId, 'Shared reports'),
   of(athleteNotes.athleteId, athleteNotes.organizationId, 'Coaching notes'),
   of(athleteFormReviews.athleteId, athleteFormReviews.organizationId, 'Form reviews'),

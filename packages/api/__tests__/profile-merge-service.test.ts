@@ -52,6 +52,7 @@ vi.mock('../db', () => ({
       };
 
       const tx: any = {
+        selectDistinctOn: vi.fn().mockImplementation(() => createChainableMock([])),
         select: vi.fn().mockImplementation(() => {
           selectCallCount++;
           // The first call locks the consents, the second locks and re-reads both users

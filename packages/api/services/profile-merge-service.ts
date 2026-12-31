@@ -44,6 +44,7 @@ import {
   userGlobalAthleteLinks,
   pushSubscriptions,
   notificationPreferences,
+  parentalConsents,
   membershipRequests,
   accountLinkingTokens,
   auditLogs,
@@ -58,7 +59,7 @@ import type { Transaction } from "./session-changes";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
 import { verifiedAfterEmailChange } from "./verified-address";
-import { restrictPublicLinks } from "./coppa-service";
+import { newestConsentRefusesAi, restrictPublicLinks } from "./coppa-service";
 
 /**
  * Result of a merge preview operation
@@ -344,6 +345,7 @@ export class ProfileMergeService extends BaseService {
       }
       const merged = { ...targetUser, ...childStatus };
       const consentRevoked = merged.coppaStatus === 'consent_revoked';
+      const aiRefused = await newestConsentRefusesAi(tx, [sourceUserId, targetUserId]);
 
       const summary = {
         measurementsTransferred: 0,
@@ -671,7 +673,8 @@ export class ProfileMergeService extends BaseService {
         .from(userOrganizations)
         .where(eq(userOrganizations.userId, sourceUserId));
 
-      // The lock does not stop a new membership, so another organization or a staff role may have arrived since the check above
+      // The lock does not stop a new membership, so another organization or a staff role may have arrived since the check above.
+      // Known limit: the organizations of the moved rows are not read again (they have moved), so a row added elsewhere since that check is not seen
       await this.validateMergeAuthority(actorId, [sourceUser, targetUser], [], tx);
 
       // Batch query for target's org memberships
@@ -699,6 +702,11 @@ export class ProfileMergeService extends BaseService {
       // 13. Consents, parent links, privacy requests, waivers, invitations, sprint profiles and identity in EVERY organization. After
       // step 10, which needs the proof in the verification tokens
       Object.assign(summary, await mergeAthleteIdentityData(tx, sourceUserId, targetUserId, consentRevoked));
+      // A withdrawal keeps the date of the consent it changed, so a newer grant from the other profile would undo it
+      if (aiRefused) {
+        await tx.update(parentalConsents).set({ aiConsentGranted: false })
+          .where(and(eq(parentalConsents.athleteUserId, targetUserId), eq(parentalConsents.status, 'confirmed')));
+      }
 
       // 14. Transfer membership requests (handle duplicates)
       const targetRequests = await tx.select({ organizationId: membershipRequests.organizationId })
@@ -758,6 +766,7 @@ export class ProfileMergeService extends BaseService {
           organizationId: orgId,
           summary,
           childStatusTaken: Object.keys(childStatus),
+          aiRefused,
           sourceUserFullName: sourceUser.fullName,
           targetUserFullName: targetUser.fullName,
         }),

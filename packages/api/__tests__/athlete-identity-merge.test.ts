@@ -52,7 +52,24 @@ describe('childStatusConflicts', () => {
     expect(childStatusConflicts(child, adult)).toHaveLength(1);
     expect(childStatusConflicts(adult, profile({ birthYear: year - 10 }))).toHaveLength(1);
     expect(childStatusConflicts(profile({ birthYear: 1990 }), child)).toHaveLength(1);
-    expect(childStatusConflicts(profile({ birthYear: year - 18 }), child)).toEqual([]); // 17 or 18
+    expect(childStatusConflicts(profile({ birthYear: year - 18 }), profile({ birthDate: `${year - 15}-01-01` }))).toEqual([]); // 17 or 18
     expect(childStatusConflicts(child, profile())).toEqual([]);
+  });
+
+  it.each([{ isMinor: true }, { coppaStatus: 'consented' }, { parentEmail: 'parent@example.com' }] as Partial<User>[])('blocks an adult and an undated profile with %o', (evidence) => {
+    const adult = profile({ birthDate: '1990-01-01', birthYear: 1990 });
+    expect(childStatusConflicts(adult, profile(evidence))).toHaveLength(1);
+    expect(childStatusConflicts(profile(evidence), adult)).toHaveLength(1);
+    expect(childStatusConflicts(child, profile(evidence))).toEqual([]);
+    expect(childStatusConflicts(profile({ birthDate: '1990-01-01' }), profile({ birthYear: 1990, ...evidence }))).toEqual([]); // the year decides
+  });
+
+  it('blocks a child under 13 and a teenager, also when only the birth year is known', () => {
+    const teen = profile({ birthDate: `${year - 15}-01-01` });
+    expect(childStatusConflicts(child, teen)).toHaveLength(1);
+    expect(childStatusConflicts(teen, child)).toHaveLength(1);
+    expect(childStatusConflicts(child, profile({ birthYear: year - 15 }))).toHaveLength(1);
+    expect(childStatusConflicts(child, profile({ birthYear: year - 13 }))).toEqual([]); // 12 or 13
+    expect(childStatusConflicts(teen, profile({ birthYear: year - 16 }))).toEqual([]);
   });
 });

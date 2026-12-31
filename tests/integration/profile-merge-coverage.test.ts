@@ -136,7 +136,7 @@ describe('what a merge moves', () => {
     const preview = await merge(source, target, '/preview');
     expect(preview.source).toMatchObject({ measurementCount: 3, achievementCount: 1 });
     expect(Object.fromEntries(preview.otherData.map((d: any) => [d.label, [d.source, d.target]]))).toEqual({
-      'Evaluation reports': [1, 0], 'Sprint profiles': [1, 0], 'Waiver submissions': [1, 0],
+      'Individual reports': [1, 0], 'Evaluation reports': [1, 0], 'Public team report copies': [1, 0], 'Sprint profiles': [1, 0], 'Waiver submissions': [1, 0],
       'Parent links': [1, 0], 'Parent link requests': [1, 0], 'Parental consent records': [1, 0],
     });
     const { summary } = await merge(source, target);
@@ -150,6 +150,19 @@ describe('what a merge moves', () => {
     expect(after.staffInvitation).toBe(source.id);
     expect(after.snapshot).toEqual({ athleteRankings: [{ userId: target.id, userName: source.fullName }], best: { athleteId: target.id } });
     expect(await reload(siblingRows)).toEqual(siblingBefore);
+  });
+
+  it.each(['old individual report', 'public team report copy'])('an org admin cannot change the %s of an organization they do not administer', async (kind) => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    const admin = await fx.mkUser('admin', { [orgA]: 'org_admin' });
+    const old = kind === 'old individual report';
+    const report = await add(reports, { organizationId: orgB, name: 'pmc', reportType: old ? 'individual' : 'team', config: old ? { athleteIds: [source.id] } : {} });
+    if (!old) await add(reportSnapshots, { reportId: report.id, publicToken: uid(), expiresAt: later, snapshotData: { athleteRankings: [{ userId: source.id }] } });
+    for (const path of ['/preview', '']) {
+      const res = await fx.send(admin, 'post', `/api/organizations/${orgA}/merge-profiles${path}`, { sourceUserId: source.id, targetUserId: target.id });
+      expect(res.status).toBe(403);
+    }
+    expect((await userRow(source)).deletedAt).toBeNull();
   });
 
   it('keeps one achievement per organization', async () => {
@@ -201,7 +214,9 @@ describe('child status', () => {
     const pending = await athlete('pending', { ...CHILD, coppaStatus: 'pending_consent' });
     const child = await athlete('child');
     const adult = await athlete('adult', {});
-    for (const [source, target] of [[pending, child], [child, adult], [adult, child]]) {
+    const undated = await athlete('undated', { ...UNKNOWN, isMinor: true });
+    const teen = await athlete('teen', { birthDate: `${CHILD.birthYear - 5}-01-01`, birthYear: CHILD.birthYear - 5 });
+    for (const [source, target] of [[pending, child], [child, adult], [adult, child], [adult, undated], [child, teen]]) {
       expect(await merge(source, target, '/preview')).toMatchObject({ canMerge: false, conflicts: [{ type: 'child_status', resolution: 'blocked' }] });
       const res = await fx.send(siteAdmin, 'post', `/api/organizations/${orgA}/merge-profiles`, { sourceUserId: source.id, targetUserId: target.id });
       expect(res.status).toBe(400);
@@ -216,6 +231,25 @@ describe('child status', () => {
     expect(await coppaService.canAccessAI(target.id)).toBe(true);
     await merge(source, target);
     expect(await coppaService.canAccessAI(target.id)).toBe(false);
+  });
+
+  it.each(['source', 'target'])('a newer grant on the other profile does not undo the AI withdrawal on the %s', async (side) => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    const [withdrawn, other] = side === 'source' ? [source, target] : [target, source];
+    await consent(other, { aiConsentGranted: true, confirmedAt: new Date('2026-02-01') });
+    await consent(withdrawn, { aiConsentGranted: true, confirmedAt: new Date('2026-01-01') });
+    await coppaService.revokeConsent(withdrawn.id, true, siteAdmin.id);
+    await merge(source, target);
+    expect(await coppaService.canAccessAI(target.id)).toBe(false);
+  });
+
+  it('an older refusal that the same profile replaced by a grant does not count', async () => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    await consent(source, { aiConsentGranted: false, confirmedAt: new Date('2026-01-01') });
+    await consent(source, { aiConsentGranted: true, confirmedAt: new Date('2026-02-01') });
+    await consent(target, { aiConsentGranted: true, confirmedAt: new Date('2026-01-15') });
+    await merge(source, target);
+    expect(await coppaService.canAccessAI(target.id)).toBe(true);
   });
 
   it('an unanswered consent link of the source stops working', async () => {
