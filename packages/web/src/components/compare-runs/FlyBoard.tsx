@@ -26,7 +26,7 @@ export function FlyBoard({ organizationId, measure }: { organizationId: string; 
   const marks = markColumn(rows.map(r => r.best), 10);
   const suffix = unit === 'YD' ? 'yd' : 'm';
   // An average in mph is the speed of the average time
-  const show = (seconds: number) => (speed ? formatMph(segmentMph(10, seconds, unit)!) : seconds.toFixed(2));
+  const show = (seconds: number) => (speed ? formatMph(segmentMph(10, seconds, unit)) : seconds.toFixed(2));
 
   return (
     <div className="space-y-4">

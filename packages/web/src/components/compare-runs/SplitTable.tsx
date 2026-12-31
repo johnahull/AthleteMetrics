@@ -60,7 +60,7 @@ export function SplitTable({ entries, unit, measure }: { entries: Entry[]; unit:
               {gates.map((d, i) => <TimeCell key={d} time={gateTime(e.run, d)} mark={gateMarks[i][row]} />)}
               {segments.map((s, i) => (
                 <TimeCell key={s.to} time={segmentTime(e.run, s)} mark={segmentMarks[i][row]}
-                  format={speed ? t => formatMph(segmentMph(s.to - s.from, t, unit)!) : undefined} />
+                  format={speed ? t => formatMph(segmentMph(s.to - s.from, t, unit)) : undefined} />
               ))}
             </TableRow>
           ))}
