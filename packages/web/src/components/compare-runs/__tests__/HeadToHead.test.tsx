@@ -77,10 +77,10 @@ describe('HeadToHead ghost race', () => {
   });
 
   it('offers Play again, not Replay, for a new set of runs', () => {
-    const { rerender } = render(<HeadToHead organizationId="o" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
+    const { rerender } = render(<HeadToHead organizationId="o" measure="time" view="race" picked={picked.slice(0, 2)} onPick={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     expect(screen.getByRole('button', { name: 'Replay' })).toBeInTheDocument();
-    rerender(<HeadToHead organizationId="o" view="race" picked={[picked[1], picked[0]]} onPick={() => {}} />);
+    rerender(<HeadToHead organizationId="o" measure="time" view="race" picked={[picked[1], picked[0]]} onPick={() => {}} />);
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
   });
 });
