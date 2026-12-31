@@ -176,6 +176,13 @@ describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
 });
 
 describe('GET /api/organizations/:organizationId/run-comparison/scatter', () => {
+  it('keeps only the picked team', async () => {
+    const [team] = await db.insert(teams).values({ name: `${fx.PREFIX ?? 'rc'}-scatter-${Date.now()}`, organizationId: orgA } as any).returning();
+    const res = await fx.send(u.coach, 'get', `/api/organizations/${orgA}/run-comparison/scatter?teamId=${team.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body.points).toEqual([]);
+  });
+
   const scatter = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/scatter${query}`);
 
   it('refuses athletes and coaches of another organization', async () => {
