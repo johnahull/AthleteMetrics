@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -15,6 +15,8 @@ import { useEventRegistrations } from '@/lib/events-api';
 import { EVENT_DATA_ENTRY_REGISTRATION_STATUSES } from '@shared/schema';
 import { gateDistances, runEntrySchema, splitMetricCode, RUN_DRILL_CODES, RUN_DRILL_LABELS } from '@shared/run-entry';
 import { checkOutlier } from '@shared/outlier-ranges';
+import { useEntryOrganization, athletesKey } from "@/hooks/use-entry-organization";
+import { EntryOrganizationSelect } from "@/components/EntryOrganizationSelect";
 
 export interface RunEntryFormProps {
   /** Save to this event; athletes are the event's registrations */
@@ -27,6 +29,8 @@ export interface RunEntryFormProps {
   selfEntry?: boolean;
   /** Called after a run is saved */
   onSaved?: () => void;
+  /** false where the page already has the organization picker */
+  showOrganization?: boolean;
   /** Shows a Cancel button */
   onCancel?: () => void;
 }
@@ -42,11 +46,12 @@ interface FormValues {
 
 /** The run form: one sprint (dash with gate splits, or a 10 yd / 10 m fly) typed in by hand. Used inline and in the dialog. */
 export function RunEntryForm({
-  eventId, athleteId, defaultDate, selfEntry, onSaved, onCancel,
+  eventId, athleteId, defaultDate, selfEntry, onSaved, onCancel, showOrganization = true,
 }: RunEntryFormProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { user, organizationContext } = useAuth();
+  const { user } = useAuth();
+  const { organizationId, required } = useEntryOrganization(athleteId);
   // Kept across retries so the server can refuse a second copy; replaced once the run is saved
   const [runId, setRunId] = useState(() => crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
@@ -64,9 +69,11 @@ export function RunEntryForm({
   const gates = gateDistances(values.drillMetric);
 
   const { data: registrations } = useEventRegistrations(athleteId ? undefined : eventId);
+  // An event run belongs to the event's organization; your own run stays personal
+  const needsOrganization = required && !eventId && !selfEntry && athleteId !== user?.id;
   const { data: allAthletes } = useQuery<any[]>({
-    queryKey: ['/api/athletes'],
-    enabled: !athleteId && !eventId,
+    queryKey: athletesKey(organizationId),
+    enabled: !athleteId && !eventId && (!needsOrganization || !!organizationId),
   });
   const eligible: readonly string[] = EVENT_DATA_ENTRY_REGISTRATION_STATUSES;
   const athletes = eventId
@@ -75,12 +82,23 @@ export function RunEntryForm({
         .map((r) => ({ id: r.userId, fullName: r.userFullNameSnapshot }))
     : (allAthletes ?? []).map((a) => ({ ...a, fullName: a.fullName || 'Unknown' }));
 
+  // Another organization has other athletes and teams
+  const previousOrganization = useRef(organizationId);
+  useEffect(() => {
+    if (previousOrganization.current && previousOrganization.current !== organizationId) {
+      if (!athleteId) setValue('athleteId', '');
+      setValue('teamId', '');
+    }
+    previousOrganization.current = organizationId;
+  }, [organizationId]);
+
   // Only asked when the athlete is on several teams: the server does not pick one
   const { data: activeTeams } = useQuery<Array<{ teamId: string; teamName: string; organizationId: string }>>({
     queryKey: [`/api/athletes/${values.athleteId}/active-teams?date=${values.date}`],
     enabled: !eventId && !!values.athleteId && !!values.date,
   });
-  const needsTeam = !eventId && (activeTeams?.length ?? 0) > 1;
+  const teams = (activeTeams ?? []).filter((t) => !needsOrganization || !organizationId || t.organizationId === organizationId);
+  const needsTeam = !eventId && teams.length > 1;
 
   const save = useMutation({
     mutationFn: async (body: object) => {
@@ -134,11 +152,12 @@ export function RunEntryForm({
       teamId: needsTeam && values.teamId ? values.teamId : undefined,
     });
     if (!parsed.success) return setError(parsed.error.issues[0].message);
-    save.mutate({ ...parsed.data, organizationId: organizationContext ?? undefined });
+    save.mutate({ ...parsed.data, organizationId });
   });
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
+      {showOrganization && needsOrganization && <EntryOrganizationSelect athleteId={athleteId} />}
       {!athleteId && (
         <div className="space-y-1">
           <Label>Athlete</Label>
@@ -177,11 +196,11 @@ export function RunEntryForm({
 
       {needsTeam && (
         <div className="space-y-1">
-          <Label htmlFor="run-team">{teamIsOptional(activeTeams!, !!selfEntry || values.athleteId === user?.id) ? 'Team (optional)' : 'Team'}</Label>
+          <Label htmlFor="run-team">{teamIsOptional(teams, !!selfEntry || values.athleteId === user?.id) ? 'Team (optional)' : 'Team'}</Label>
           <Select value={values.teamId} onValueChange={(v) => setValue('teamId', v)}>
             <SelectTrigger id="run-team"><SelectValue placeholder="Choose a team" /></SelectTrigger>
             <SelectContent>
-              {activeTeams!.map((t) => (
+              {teams.map((t) => (
                 <SelectItem key={t.teamId} value={t.teamId}>{t.teamName}</SelectItem>
               ))}
             </SelectContent>
@@ -226,7 +245,7 @@ export function RunEntryForm({
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         {onCancel && <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>}
-        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save run'}</Button>
+        <Button type="submit" disabled={save.isPending || (needsOrganization && !organizationId)}>{save.isPending ? 'Saving…' : 'Save run'}</Button>
       </div>
     </form>
   );

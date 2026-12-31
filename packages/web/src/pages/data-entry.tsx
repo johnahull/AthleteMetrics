@@ -24,6 +24,8 @@ import { BatchWizard, BatchWizardConfig } from '@/components/batch-measurement-e
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useBatchMeasurementForm } from '@/components/batch-measurement-entry/use-batch-measurement-form';
 import { useAuth } from '@/lib/auth';
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
+import { EntryOrganizationSelect } from "@/components/EntryOrganizationSelect";
 import { useToast } from '@/hooks/use-toast';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { RESPONSIVE_BREAKPOINTS } from '@shared/constants';
@@ -54,7 +56,8 @@ export default function DataEntry() {
     queryKey: ["/api/auth/me/organizations"],
     enabled: !!user?.id,
   });
-  const organizationId = userOrganizations?.[0]?.organizationId;
+  const { organizationId, required: needsOrganization } = useEntryOrganization();
+  const missingOrganization = needsOrganization && !organizationId;
 
   // Derive tab from URL query parameter
   const getTabFromUrl = (search: string) => {
@@ -172,6 +175,12 @@ export default function DataEntry() {
         </div>
 
         {/* Tabs for Single, Batch, and Import/Export Entry */}
+        {/* One choice for every tab: single, run, batch and the imports */}
+        <div className="mb-4 max-w-sm">
+          {/* Batch rows hold this organization's athletes */}
+          <EntryOrganizationSelect lockedReason={fields.length > 0 && organizationId ? "Clear the batch rows to change the organization." : undefined} />
+        </div>
+
         <Tabs value={activeTab} onValueChange={handleTabChange} className="mb-6">
           {/* Scrolls sideways on a phone, where five labels do not fit */}
           <TabsList className={`flex w-full max-w-2xl justify-start overflow-x-auto sm:grid ${canDeviceImport ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
@@ -189,7 +198,7 @@ export default function DataEntry() {
             <Card className="bg-white mb-6">
               <CardContent className="p-6">
                 <h3 className="text-lg font-semibold text-gray-900 mb-6">Add New Measurement</h3>
-                <MeasurementForm />
+                <MeasurementForm showOrganization={false} />
               </CardContent>
             </Card>
           </TabsContent>
@@ -203,7 +212,7 @@ export default function DataEntry() {
                   Enter the final time and any gate splits. Fly times and top speed are worked out for you.
                 </p>
                 <div className="max-w-md">
-                  <RunEntryForm />
+                  <RunEntryForm showOrganization={false} />
                 </div>
               </CardContent>
             </Card>
@@ -226,6 +235,7 @@ export default function DataEntry() {
                       type="button"
                       onClick={() => setWizardOpen(true)}
                       data-testid="batch-quick-setup"
+                      disabled={missingOrganization}
                       variant="default"
                       size="sm"
                       className="bg-primary"
@@ -238,6 +248,7 @@ export default function DataEntry() {
                       type="button"
                       onClick={addRow}
                       data-testid="batch-add-row"
+                      disabled={missingOrganization}
                       variant="outline"
                       size="sm"
                     >
@@ -274,7 +285,7 @@ export default function DataEntry() {
                         type="button"
                         onClick={handleSaveAll}
                         data-testid="batch-save-all"
-                        disabled={saving || fields.length === 0}
+                        disabled={saving || fields.length === 0 || missingOrganization}
                         size="sm"
                       >
                         <Save className="h-4 w-4 mr-2" />
@@ -400,7 +411,7 @@ export default function DataEntry() {
                   <CardHeader>
                     <CardTitle>No Organization</CardTitle>
                     <CardDescription>
-                      You need to be a member of an organization to import device data.
+                      Select an organization above to import device data.
                     </CardDescription>
                   </CardHeader>
                 </Card>

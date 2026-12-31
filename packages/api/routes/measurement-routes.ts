@@ -9,7 +9,9 @@ import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionE
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
 import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
-import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
+import {
+  authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied, requireWriterOrganization,
+} from "../services/measurement-create-auth";
 import { insertMeasurementSchema, teams, userTeams, siteMetrics, type Measurement } from "@shared/schema";
 import {
   computePairedInputMeasurement,
@@ -193,8 +195,14 @@ async function roleForExistingRow(
 }
 
 /** The organization the writer has selected; not part of the row's schema, and verified before use */
-const workingOrganization = (body: unknown) =>
-  z.string().uuid().safeParse((body as { organizationId?: unknown } | null)?.organizationId).data;
+const selectedOrganization = (body: unknown): string | undefined => {
+  const value = (body as { organizationId?: unknown } | null)?.organizationId;
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = z.string().uuid().safeParse(value);
+  // A garbled value must not fall back to the writer's only organization
+  if (!parsed.success) throw new MeasurementCreateDenied(400, 'organizationId is not valid');
+  return parsed.data;
+};
 
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
@@ -593,7 +601,7 @@ export function registerMeasurementRoutes(app: Express) {
 
       // SECURITY (issues #514, #515): the role in the organization the row will belong to decides, not session.user.role
       const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(
-        user, memberships, validatedData, workingOrganization(req.body)
+        user, memberships, validatedData, { organizationId: selectedOrganization(req.body) }
       );
 
       const measurement = await measurementService.createMeasurement(
@@ -643,7 +651,7 @@ export function registerMeasurementRoutes(app: Express) {
         userId: run.athleteId,
         date: run.date,
         teamId: run.teamId,
-      }, workingOrganization(req.body));
+      }, { organizationId: selectedOrganization(req.body) });
       const result = await runEntryService.createRun(run, {
         submittedBy: user.id,
         submitterRole: writerRole,
@@ -683,12 +691,6 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can use batch endpoint
-      const batchPermission = canUseBatchEndpoint(user);
-      if (!batchPermission.allowed) {
-        return res.status(403).json({ message: batchPermission.reason });
-      }
-
       // Validate batch request structure
       // Backend limit: 100 measurements per API request (DoS protection)
       // Frontend wizard limit: 500 total grid rows (UX/browser performance limit)
@@ -700,12 +702,10 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBatch = batchSchema.parse(req.body);
       const measurements = validatedBatch.measurements;
 
-      // Call batch service method with cross-org permission check
+      const { organizationId, writerRole } = await requireWriterOrganization(user, selectedOrganization(req.body));
+
       const result = await measurementService.createMeasurementsBatch(
-        measurements,
-        user,
-        canQueryCrossOrganization(user),
-        workingOrganization(req.body)
+        measurements, { id: user.id, role: writerRole }, organizationId
       );
 
       // Return appropriate HTTP status code
@@ -728,6 +728,9 @@ export function registerMeasurementRoutes(app: Express) {
           : `${result.created} measurements created successfully, ${result.failed} failed`
       });
     } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error("Batch create measurements error:", error);
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid batch data", errors: error.issues });

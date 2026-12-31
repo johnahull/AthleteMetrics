@@ -38,6 +38,8 @@ const SAFE_ERROR_PATTERNS = [
   'No importable rows found',
   'The selected session date is not in this file',
   'This import has no session date',
+  'Only athletes can enter results for themselves',
+  'does not belong to organization',
 ];
 
 function isSafeError(message: string): boolean {
@@ -50,6 +52,7 @@ function handleRouteError(res: Response, error: any, defaultStatus = 500): Respo
     const status = message.includes('not found') ? 404
       : message.includes('Import session has expired') ? 410
       : message.includes('Cannot import to a frozen event') ? 409
+      : message.includes('Only athletes can enter') ? 403
       : 400;
     return res.status(status).json({ message });
   }

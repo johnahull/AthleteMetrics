@@ -26,6 +26,7 @@ import { templateGeneratorService } from "../services/template-generator-service
 import { metricService } from "../services/metric-service";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { importValidationService, type ValidationContext } from "../services/import-validation-service";
+import { MeasurementCreateDenied, requireWriterOrganization } from "../services/measurement-create-auth";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { and, eq, inArray } from "drizzle-orm";
@@ -310,15 +311,13 @@ export function registerImportExportRoutes(app: Express) {
         return res.status(403).json({ message: photoOrgAccessError });
       }
 
-      // Athlete lookup and creation are scoped to one organization: the validated
-      // client-supplied one, else the caller's first membership (same default as CSV import).
-      let photoOrganizationId: string | undefined = options.organizationId;
-      if (!photoOrganizationId) {
-        const photoUserOrgs = await storage.getUserOrganizations(currentUser.id);
-        photoOrganizationId = photoUserOrgs[0]?.organizationId;
-      }
-      if (!photoOrganizationId) {
-        return res.status(400).json({ message: "An organization is required to import measurements from a photo" });
+      // Athlete lookup, creation and every row are scoped to the selected organization
+      let photoOrganizationId: string;
+      try {
+        ({ organizationId: photoOrganizationId } = await requireWriterOrganization(currentUser, options.organizationId));
+      } catch (error) {
+        if (error instanceof MeasurementCreateDenied) return res.status(error.status).json({ message: error.message });
+        throw error;
       }
 
       // SECURITY (issue #514): the caller's role in the organization being imported into decides, not the
@@ -1190,47 +1189,27 @@ export function registerImportExportRoutes(app: Express) {
         const validationContext = await importValidationService.loadValidationContext();
 
         // PERFORMANCE: Load teams once before the loop to avoid N+1 queries.
-        // Tenant isolation: a non-site-admin may only match teams within their
-        // own organizations, so a team name cannot resolve to another tenant's
-        // team (which would attribute measurements to the wrong organization).
         const measurementImportUser = req.session.user;
         if (!measurementImportUser?.id) {
           return res.status(401).json({ message: "User not authenticated" });
         }
-        let allTeamsForMeasurements = await storage.getTeams();
-        if (!measurementImportUser.isSiteAdmin) {
-          const callerOrgIds = new Set(
-            (await storage.getUserOrganizations(measurementImportUser.id)).map((o) => o.organizationId)
-          );
-          allTeamsForMeasurements = allTeamsForMeasurements.filter(
-            (t) => t.organization?.id && callerOrgIds.has(t.organization.id)
-          );
+        // Every row goes to the selected organization; the caller's role there decides (#514)
+        let importOrganization: { organizationId: string; writerRole: string };
+        try {
+          importOrganization = await requireWriterOrganization(measurementImportUser, options.organizationId);
+        } catch (error) {
+          if (error instanceof MeasurementCreateDenied) return res.status(error.status).json({ message: error.message });
+          throw error;
         }
+        const { organizationId, writerRole: rowRole } = importOrganization;
+        // Only that organization's teams: the same team name elsewhere must not move a row there
+        const allTeamsForMeasurements = (await storage.getTeams()).filter((t) => t.organization?.id === organizationId);
 
         // Looked up once per import instead of once per row (issue #527): the site_metrics rows of every distinct
-        // metric in the file (one query), and the caller's primary organization (the
-        // fallback for a row whose team name matches none of their teams).
+        // metric in the file (one query).
         const importMetricConfigs = await storage.getMetricWriteConfigs([
           ...new Set(csvData.map((r: any) => r?.metric).filter((m: unknown): m is string => typeof m === 'string' && m !== '')),
         ]);
-        let primaryOrganizationLookup: Promise<string | undefined> | undefined;
-        const primaryOrganizationId = () =>
-          (primaryOrganizationLookup ??= storage
-            .getUserOrganizations(measurementImportUser.id)
-            .then((orgs) => orgs[0]?.organizationId)
-            .catch((error) => {
-              // Do not cache a failure: the next row retries, as it did before the lookup was memoized
-              primaryOrganizationLookup = undefined;
-              throw error;
-            }));
-
-        // The caller's role in each organization a row can belong to, looked up once per organization (#514)
-        const importRoleCache = new Map<string, string | undefined>();
-        const importRoleFor = async (orgId: string | undefined) => {
-          const key = orgId ?? '';
-          if (!importRoleCache.has(key)) importRoleCache.set(key, await getOrgRole(measurementImportUser, orgId));
-          return importRoleCache.get(key);
-        };
 
         // Athletes auto-created earlier in THIS import (create_athletes), so later rows for the same
         // name reuse them instead of creating a duplicate per row.
@@ -1264,29 +1243,12 @@ export function registerImportExportRoutes(app: Express) {
               warnings.push(`Row ${rowNum}: ${metricValidation.warning}`);
             }
 
-            // Get organization context and teamId for measurement
-            let organizationId: string | undefined;
-            let teamId: string | undefined;
-            const currentUser = req.session.user!;
-            if (teamName) {
-              // Try to find the team to get organization context and teamId (reuse loaded teams)
-              const team = allTeamsForMeasurements.find(t => t.name?.toLowerCase().trim() === teamName.toLowerCase().trim());
-              organizationId = team?.organization?.id;
-              teamId = team?.id; // Store teamId for measurement
-            }
-            if (!organizationId) {
-              // Fallback to current user's primary organization (looked up once per import)
-              organizationId = await primaryOrganizationId();
-            }
+            // A team of the selected organization with this name, if there is one
+            const teamId: string | undefined = teamName
+              ? allTeamsForMeasurements.find(t => t.name?.toLowerCase().trim() === teamName.toLowerCase().trim())?.id
+              : undefined;
 
-            // SECURITY (issue #514): the role in THIS row's organization decides, not the session role. Only a
-            // coach / org_admin there (or a site admin) may import; Movement Quality scores are checked with the
-            // same role, before any athlete matching or creation.
-            const rowRole = await importRoleFor(organizationId);
-            if (!isMeasurementWriterRole(rowRole)) {
-              errors.push({ row: rowNum, error: "Your role in this organization cannot import measurement data" });
-              continue;
-            }
+            // Movement Quality scores are checked with the role there, before any athlete matching or creation
             assertCanEnterMetric(rowRole, metric);
 
             // Careful Import: hold ambiguous matches back instead of writing to a guessed athlete
@@ -1306,7 +1268,7 @@ export function registerImportExportRoutes(app: Express) {
             if (matchResult.type === 'none') {
               // No suitable match found
               if (measurementMode === 'create_athletes') {
-                const athleteKey = `${organizationId ?? ''}:${firstName.toLowerCase().trim()}:${lastName.toLowerCase().trim()}`;
+                const athleteKey = `${organizationId}:${firstName.toLowerCase().trim()}:${lastName.toLowerCase().trim()}`;
                 const alreadyCreated = autoCreatedAthletes.get(athleteKey);
 
                 if (alreadyCreated) {

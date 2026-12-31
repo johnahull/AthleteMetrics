@@ -110,7 +110,9 @@ describe('MeasurementService - Derived Metric Integration', () => {
           value: 1.45,
         },
         testSubmitterId,
-        'coach'
+        'coach',
+        undefined,
+        { authorizedOrganizationId: testOrgId }
       );
 
       // Get the mock instance

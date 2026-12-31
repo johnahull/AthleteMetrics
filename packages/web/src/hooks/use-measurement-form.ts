@@ -48,7 +48,7 @@ interface MeasurementFormActions {
  * constraints, callers may need to use type assertions when passing forms with
  * extended/variant types.
  */
-export function useMeasurementForm(form: UseFormReturn<InsertMeasurement>) {
+export function useMeasurementForm(form: UseFormReturn<InsertMeasurement>, organizationId?: string) {
   // Consolidated state
   const [state, setState] = useState<MeasurementFormState>({
     selectedAthlete: null,
@@ -103,7 +103,8 @@ export function useMeasurementForm(form: UseFormReturn<InsertMeasurement>) {
 
       if (response.ok) {
         const teams: unknown = await response.json();
-        const safeTeams: ActiveTeam[] = Array.isArray(teams) ? teams as ActiveTeam[] : [];
+        const safeTeams: ActiveTeam[] = (Array.isArray(teams) ? teams as Array<ActiveTeam & { organizationId?: string }> : [])
+          .filter(team => !organizationId || !team.organizationId || team.organizationId === organizationId);
         
         setState(prev => ({
           ...prev,
@@ -141,7 +142,7 @@ export function useMeasurementForm(form: UseFormReturn<InsertMeasurement>) {
     } finally {
       setState(prev => ({ ...prev, isLoadingTeams: false }));
     }
-  }, [form, resetTeamState]);
+  }, [form, resetTeamState, organizationId]);
 
   // Cleanup function
   const cleanup = useCallback(() => {
