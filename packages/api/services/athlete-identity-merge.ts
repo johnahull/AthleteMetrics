@@ -49,6 +49,11 @@ export function childStatusConflicts(source: User, target: User): string[] {
   if (differs) {
     conflicts.push('The profiles are in different age groups (under 13, 13 to 17, adult). Correct or enter the birth date before merging.');
   }
+  // The birth date alone starts no consent process, so the target would be a child under 13 whom no parent was asked about
+  const merged = { ...target, ...childStatusFrom(source, target) };
+  if (merged.coppaStatus === 'not_applicable' && isUnder(COPPA_AGE_THRESHOLD, merged) && !isUnder(COPPA_AGE_THRESHOLD, target)) {
+    conflicts.push('The merge would give the target profile a birth date under 13 without parental consent. Get parental consent first, or merge in the other direction.');
+  }
   return conflicts;
 }
 
