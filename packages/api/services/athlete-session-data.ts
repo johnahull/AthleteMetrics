@@ -26,14 +26,15 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * - it has the athlete's first name AND birth date (siblings share the address, twins the birth date too),
  * - it went to an organization of the athlete.
  * So call this before the memberships, parent links or verification records of the athlete are deleted.
+ * With several accounts of one athlete, each condition may hold on another account: a merge moves only some of these records.
  */
-const requestsOf = (athleteId: string) => or(
-  eq(evaluationRequests.athleteId, athleteId),
+const requestsOf = (athleteIds: string[]) => or(
+  inArray(evaluationRequests.athleteId, athleteIds),
   and(
     isNull(evaluationRequests.athleteId),
-    inArray(evaluationRequests.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(eq(userOrganizations.userId, athleteId))),
-    provenByFamilyOf(athleteId, evaluationRequests.contactEmail),
-    sql`EXISTS (SELECT 1 FROM users a WHERE a.id = ${athleteId}
+    inArray(evaluationRequests.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(inArray(userOrganizations.userId, athleteIds))),
+    provenByFamilyOf(athleteIds, evaluationRequests.contactEmail),
+    sql`EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds}
       AND lower(trim(a.first_name)) = lower(trim(${evaluationRequests.athleteFirstName})) AND a.birth_date = ${evaluationRequests.birthDate})`,
   ),
 );
@@ -42,11 +43,11 @@ const requestsOf = (athleteId: string) => or(
  * The refund notes of the family, in every organization: they hold only the address, which must be proven like above. For
  * a data request only; a coach who deletes an athlete keeps the note about a sibling.
  */
-const refundChecksOf = (athleteId: string) => provenByFamilyOf(athleteId, evaluationRefundChecks.contactEmail);
+const refundChecksOf = (athleteIds: string[]) => provenByFamilyOf(athleteIds, evaluationRefundChecks.contactEmail);
 
 /** Also before deleting the user row: the foreign key reaches only requests that name the athlete */
-export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
-  tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
+export const deleteEvaluationRequests = (tx: Tx, athleteIds: string[]) =>
+  tx.delete(evaluationRequests).where(requestsOf(athleteIds)).returning({ id: evaluationRequests.id });
 
 /**
  * Requirement V5, provisional: a deletion request deletes everything, attendance and waiver records included. Whether
@@ -55,19 +56,19 @@ export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
  * deleteEvaluationRequests).
  * Returns the deleted categories for the audit log.
  */
-export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promise<string[]> {
+export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[]): Promise<string[]> {
   const categories: string[] = [];
   for (const table of [
     sessionEmailOutbox, sessionHistory, sessionBookings, sessionStandingSpots, programEnrollments,
     sessionAthleteSettings, athleteSafetyInfo, waiverRecords,
   ]) {
-    const deleted = await tx.delete(table).where(eq(table.athleteId, athleteId)).returning({ id: table.id });
+    const deleted = await tx.delete(table).where(inArray(table.athleteId, athleteIds)).returning({ id: table.id });
     if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
   }
   // Before the requests: a confirmed one proves the address
-  const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteId)).returning({ id: evaluationRefundChecks.id });
+  const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteIds)).returning({ id: evaluationRefundChecks.id });
   if (refunds.length > 0) categories.push(`${getTableName(evaluationRefundChecks)} (${refunds.length})`);
-  const requests = await deleteEvaluationRequests(tx, athleteId);
+  const requests = await deleteEvaluationRequests(tx, athleteIds);
   if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);
   return categories;
 }
@@ -172,12 +173,12 @@ export async function exportAthleteSessionData(athleteId: string) {
   })
     .from(evaluationRequests)
     .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
-    .where(requestsOf(athleteId));
+    .where(requestsOf([athleteId]));
 
   return {
     bookings,
     evaluationRequests: requests,
-    evaluationRefundChecks: await db.select().from(evaluationRefundChecks).where(refundChecksOf(athleteId)),
+    evaluationRefundChecks: await db.select().from(evaluationRefundChecks).where(refundChecksOf([athleteId])),
     enrollments,
     weeklyTimes,
     history: await db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athleteId)),

@@ -700,7 +700,7 @@ describe('cancelled and removed (E1, E4)', () => {
     const session = await mkSession();
     for (const athlete of [deleted, erased]) await add(session, athlete);
     await storage.deleteUser(deleted.id);
-    await db.transaction((tx) => deleteAthleteSessionData(tx, erased.id));
+    await db.transaction((tx) => deleteAthleteSessionData(tx, [erased.id]));
     expect(await queued()).toEqual([]);
     // Queued by a change that was in progress during the deletion
     await db.insert(sessionEmailOutbox).values({
@@ -1846,7 +1846,7 @@ describe('a message from the coach (E10)', () => {
     const { emails } = await exportAthleteSessionData(athlete.id);
     expect(emails.filter((e) => e.kind === 'message').map((e) => e.message)).toEqual([TEXT, TEXT]);
     expect(emails.filter((e) => e.kind !== 'message').every((e) => e.message === null)).toBe(true);
-    await db.transaction((tx) => deleteAthleteSessionData(tx, athlete.id));
+    await db.transaction((tx) => deleteAthleteSessionData(tx, [athlete.id]));
     expect(await queued()).toEqual([]);
   });
 });
@@ -2120,7 +2120,7 @@ describe('cancel link (F3)', () => {
   it('the link goes with its booking when the athlete is erased', async () => {
     const athlete = await mkAthlete('gone');
     const token = await tokenFor(await mkSession(), athlete);
-    await db.transaction((tx) => deleteAthleteSessionData(tx, athlete.id));
+    await db.transaction((tx) => deleteAthleteSessionData(tx, [athlete.id]));
     expect(await db.select().from(sessionCancelTokens).where(eq(sessionCancelTokens.tokenHash, crypto.createHash('sha256').update(token).digest('hex')))).toEqual([]);
   });
 });

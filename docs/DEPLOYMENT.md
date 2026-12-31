@@ -590,6 +590,17 @@ railway run --service athletemetrics-production pg_dump $DATABASE_URL > backup-$
 railway run --service athletemetrics-production psql $DATABASE_URL < backup-20251009.sql
 ```
 
+**After any restore, run the privacy deletions again.** A restore brings back the data of athletes whose privacy deletion was
+completed after the backup was made. Before you restore, save the athlete ids and dates of the completed requests:
+
+```sql
+SELECT id, athlete_user_id, requested_by_email, processed_at FROM data_deletion_requests
+WHERE status = 'completed' AND processed_at > '<time of the backup>';
+```
+
+After the restore, make a new request for each athlete and process it as a site admin. If the database cannot be read before the
+restore, use the completion emails that were sent since the backup.
+
 ### Monitoring Checklist
 
 **Daily:**

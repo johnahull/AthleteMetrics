@@ -214,7 +214,7 @@ export interface IStorage {
   getMembershipRequest(id: string): Promise<MembershipRequest | undefined>;
   getMembershipRequestsByOrganization(organizationId: string, filters?: { status?: string }): Promise<(MembershipRequest & { user: User })[]>;
   getMembershipRequestsByUser(userId: string): Promise<(MembershipRequest & { organization: Organization })[]>;
-  approveMembershipRequest(id: string, processedBy: string): Promise<MembershipRequest>;
+  approveMembershipRequest(id: string, processedBy: string, linkToAthleteId?: string, context?: { ipAddress?: string; userAgent?: string }): Promise<MembershipRequest>;
   getPendingMembershipRequestsForOrganizations(orgIds: string[] | null): Promise<PendingMembershipRequest[]>;
   approvePendingAutoJoinRequests(userId: string): Promise<number>;
   rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest>;
@@ -791,7 +791,7 @@ export class DatabaseStorage implements IStorage {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
 
       // They hold an injury answer. First, while the records that prove the address exist.
-      await deleteEvaluationRequests(tx, id);
+      await deleteEvaluationRequests(tx, [id]);
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
@@ -896,7 +896,7 @@ export class DatabaseStorage implements IStorage {
 
       const { sessions } = await import('@shared/schema');
 
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
+      await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
@@ -2428,11 +2428,14 @@ export class DatabaseStorage implements IStorage {
    *
    * This is consistent with how invitation acceptance works - the account with
    * login credentials becomes the surviving account.
+   *
+   * The audit entry is part of the approval: it is the only record of which account was linked, and accountCluster reads it.
    */
   async approveMembershipRequest(
     id: string,
     processedBy: string,
-    linkToAthleteId?: string
+    linkToAthleteId?: string,
+    context?: { ipAddress?: string; userAgent?: string }
   ): Promise<MembershipRequest> {
     const request = await this.getMembershipRequest(id);
     if (!request) {
@@ -2493,6 +2496,19 @@ export class DatabaseStorage implements IStorage {
       // commits or rolls back as one (a failure part-way no longer leaves moved data behind a pending request).
       await this.addUserToOrganization(request.userId, request.organizationId, 'athlete', tx);
 
+      await tx.insert(auditLogs).values({
+        userId: processedBy,
+        action: 'membership_request_approved',
+        resourceType: 'membership_request',
+        resourceId: id,
+        details: JSON.stringify({
+          requesterId: request.userId,
+          organizationId: request.organizationId,
+          linkedAthleteId: linkToAthleteId || null,
+        }),
+        ...context,
+      });
+
       return updated;
     });
   }
@@ -2513,7 +2529,12 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     executor: any = db
   ): Promise<void> {
-    await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
+    const locked = await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
+    // Deleted, or linked to another requester, while this waited
+    const existing = locked.find((user) => user.id === existingAthleteId);
+    if (!existing?.isActive || existing.deletedAt) {
+      throw new Error('This request can no longer be approved');
+    }
 
     // 1. Transfer measurements from existing athlete to requester
     await executor.update(measurements)
@@ -3562,7 +3583,7 @@ export class DatabaseStorage implements IStorage {
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
 
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
+      await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
       // Delete email verification tokens
       await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));

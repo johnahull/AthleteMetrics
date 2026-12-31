@@ -1,42 +1,117 @@
 /**
- * Data about an athlete outside the session tables that no other step of the COPPA deletion covers: identity, invitations,
- * sign-in tokens, sprint profiles and public team links. The session tables are in athlete-session-data.ts.
+ * Which accounts belong to one athlete (accountCluster), and the data about an athlete outside the session tables that no other
+ * step of the COPPA deletion covers: identity, invitations, sign-in tokens, sprint profiles and public team links. The session
+ * tables are in athlete-session-data.ts.
  */
 
-import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { z } from 'zod';
 import { db } from '../db';
 import {
-  accountLinkingTokens, apiTokens, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements, parentLinkRequests,
+  accountLinkingTokens, apiTokens, auditLogs, emailVerificationTokens, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, invitations, measurements, parentLinkRequests,
   passwordResetTokens, reports, reportSnapshots, sprintFvProfiles, userGlobalAthleteLinks, users,
 } from '@shared/schema';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** The password of an account that a privacy deletion emptied: no hash, so no login. It tells such an account from one that staff deleted. */
+export const PRIVACY_DELETED_PASSWORD = '$2b$10$DELETED_COPPA_ACCOUNT_NO_LOGIN_POSSIBLE';
+
+/** The audit records of two accounts becoming one, read as [account left behind, surviving account] */
+const id = z.string().min(1);
+const JOINS = {
+  profile_merge: z.object({ sourceUserId: id, targetUserId: id }).transform((d) => [d.sourceUserId, d.targetUserId]),
+  // Most approvals link no athlete
+  membership_request_approved: z.object({ requesterId: id, linkedAthleteId: id.nullish() }).transform((d) => [d.linkedAthleteId, d.requesterId]),
+  // scripts/merge-duplicate-users.ts
+  user_deleted: z.object({ operation: z.literal('user_merged'), mergedFrom: id, mergedTo: id }).transform((d) => [d.mergedFrom, d.mergedTo]),
+};
+
+/** A person must look at the accounts first. The message names them, so it is for site admins only. */
+export class AccountReviewError extends Error {}
+
+const readJoin = (row: { id: string; action: string; details: string | null }) => {
+  try {
+    return JOINS[row.action as keyof typeof JOINS].parse(JSON.parse(row.details ?? ''));
+  } catch {
+    throw new AccountReviewError(`The audit record ${row.id} of a merge cannot be read.`);
+  }
+};
+
 /**
- * The global athletes that may describe this athlete: linked, made for them, or named on their results (a profile merge drops
- * the link of the merged profile, not its global athlete). Call it before the results and the link are deleted.
- * Not one of somebody else: made for another account, which is linked to it, while the athlete's own link was never confirmed
+ * Every account of the athlete, in id order: a merge or a linked join request leaves the old account behind, with whatever it did not
+ * move. The audit log is the only record of it, so code that joins two accounts must write one of JOINS in the same transaction.
+ * An account that no longer exists is left out, but what it was joined to is found through it.
+ */
+export async function accountCluster(executor: Pick<typeof db, 'select'>, athleteId: string) {
+  const found = new Set([athleteId]);
+  const leftBehind = new Set<string>();
+  for (const accountId of found) { // also visits what is added on the way
+    const rows = await executor.select({ id: auditLogs.id, action: auditLogs.action, details: auditLogs.details }).from(auditLogs).where(and(
+      inArray(auditLogs.action, Object.keys(JOINS)),
+      or(eq(auditLogs.resourceId, accountId), sql`strpos(${auditLogs.details}, ${accountId}) > 0`),
+      or(ne(auditLogs.action, 'user_deleted'), sql`strpos(${auditLogs.details}, 'user_merged') > 0`), // the others are plain deletions
+    ));
+    for (const [from, to] of rows.map(readJoin)) {
+      if (!from || !to || (from !== accountId && to !== accountId)) continue;
+      found.add(from).add(to);
+      leftBehind.add(from);
+    }
+  }
+  const accounts = await executor.select({
+    id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate,
+    isMinor: users.isMinor, isActive: users.isActive, deletedAt: users.deletedAt,
+    alreadyDeleted: sql<boolean>`${users.deletedAt} IS NOT NULL AND ${users.password} IS NOT DISTINCT FROM ${PRIVACY_DELETED_PASSWORD}`,
+  }).from(users).where(inArray(users.id, [...found])).orderBy(users.id);
+  const activeAgain = accounts.find((account) => leftBehind.has(account.id) && account.isActive && !account.deletedAt);
+  if (activeAgain) throw new AccountReviewError(`Account ${activeAgain.id} was merged into another account, but it is active again.`);
+  return accounts;
+}
+
+/** The accounts that a new privacy request for this athlete covers, or why there can be none. The error is safe to show to the requester. */
+export async function accountsForRequest(athleteId: string | null): Promise<
+  { accounts: Awaited<ReturnType<typeof accountCluster>>; error?: undefined } | { error: string; statusCode: number }
+> {
+  try {
+    const accounts = athleteId ? await accountCluster(db, athleteId) : [];
+    if (!accounts.some((account) => account.id === athleteId)) return { error: 'Athlete not found', statusCode: 404 };
+    if (accounts.every((account) => account.alreadyDeleted)) return { error: 'The data of this athlete has already been deleted.', statusCode: 404 };
+    return { accounts };
+  } catch (error) {
+    if (!(error instanceof AccountReviewError)) throw error;
+    console.error(`[COPPA] Request for athlete ${athleteId} needs a review:`, error.message);
+    return { error: 'This account needs a review before the request can be made. Please contact support.', statusCode: 409 };
+  }
+}
+
+/**
+ * The global athletes that may describe this athlete, on any of the athlete's accounts: linked, made for them, or named on
+ * their results (a profile merge drops the link of the merged profile, not its global athlete). Call it before the results and the link are deleted.
+ * Not one of somebody else: made for another person's account, which is linked to it, while no own link was ever confirmed
  * (a sibling with the same address gets such a link). It must not carry the athlete's name: an earlier deletion can have rebuilt
  * it from the athlete, and created_by does not say so. Locks the global athletes, so a deletion at the same time has finished.
  */
-export async function globalAthleteIdsOf(tx: Tx, athleteId: string): Promise<string[]> {
-  const linked = await tx.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks).where(eq(userGlobalAthleteLinks.userId, athleteId));
-  const made = await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(eq(globalAthletes.createdBy, athleteId));
+export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<string[]> {
+  const linked = await tx.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks).where(inArray(userGlobalAthleteLinks.userId, athleteIds));
+  const made = await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(inArray(globalAthletes.createdBy, athleteIds));
   const onResults = await tx.selectDistinct({ id: sql<string>`${measurements.globalAthleteId}` }).from(measurements)
-    .where(and(eq(measurements.userId, athleteId), isNotNull(measurements.globalAthleteId)));
+    .where(and(inArray(measurements.userId, athleteIds), isNotNull(measurements.globalAthleteId)));
   const ids = [...new Set([...linked, ...made, ...onResults].map((row) => row.id))];
   if (ids.length === 0) return [];
   await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(inArray(globalAthletes.id, ids)).orderBy(globalAthletes.id).for('update');
   const otherLink = alias(userGlobalAthleteLinks, 'other_link');
+  const neverConfirmed = (link: typeof userGlobalAthleteLinks | typeof otherLink) => and(inArray(link.linkStatus, ['pending', 'rejected']), isNull(link.confirmedAt));
   const ofSomebodyElse = await tx.select({ id: globalAthletes.id }).from(userGlobalAthleteLinks)
     .innerJoin(globalAthletes, eq(globalAthletes.id, userGlobalAthleteLinks.globalAthleteId))
     .where(and(
-      eq(userGlobalAthleteLinks.userId, athleteId), inArray(userGlobalAthleteLinks.linkStatus, ['pending', 'rejected']), isNull(userGlobalAthleteLinks.confirmedAt),
-      sql`${globalAthletes.createdBy} IS DISTINCT FROM ${athleteId}`,
-      sql`${globalAthletes.canonicalFullName} IS DISTINCT FROM (SELECT a.full_name FROM users a WHERE a.id = ${athleteId})`,
+      inArray(userGlobalAthleteLinks.userId, athleteIds), neverConfirmed(userGlobalAthleteLinks),
+      notExists(tx.select({ id: otherLink.id }).from(otherLink)
+        .where(and(eq(otherLink.globalAthleteId, globalAthletes.id), inArray(otherLink.userId, athleteIds), sql`NOT (${neverConfirmed(otherLink)})`))),
+      or(isNull(globalAthletes.createdBy), notInArray(globalAthletes.createdBy, athleteIds)),
+      sql`NOT EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds} AND a.full_name = ${globalAthletes.canonicalFullName})`,
       exists(tx.select({ id: otherLink.id }).from(otherLink).innerJoin(users, eq(users.id, otherLink.userId)).where(and(
-        eq(otherLink.globalAthleteId, globalAthletes.id), ne(otherLink.userId, athleteId), eq(otherLink.linkStatus, 'confirmed'), isNull(users.deletedAt),
+        eq(otherLink.globalAthleteId, globalAthletes.id), notInArray(otherLink.userId, athleteIds), eq(otherLink.linkStatus, 'confirmed'), isNull(users.deletedAt),
       ))),
     ));
   const skip = new Set(ofSomebodyElse.map((row) => row.id));
@@ -50,14 +125,14 @@ const normal = (email: string) => email.trim().toLowerCase();
  * account from now on and keeps only the addresses that account has or proved by a claim. A claim does not say who made it, the audit
  * log does: a claim that the athlete also made, or that nobody linked made, goes.
  */
-async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Promise<number> {
+async function clearGlobalAthletes(tx: Tx, athleteIds: string[], ids: string[]): Promise<number> {
   const rows = await tx.select().from(globalAthletes).where(inArray(globalAthletes.id, ids)).orderBy(globalAthletes.id).for('update');
   for (const row of rows) {
     const others = await tx.select({ id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate, emails: users.emails })
       .from(userGlobalAthleteLinks)
       .innerJoin(users, eq(users.id, userGlobalAthleteLinks.userId))
       .where(and(
-        eq(userGlobalAthleteLinks.globalAthleteId, row.id), ne(users.id, athleteId), isNull(users.deletedAt),
+        eq(userGlobalAthleteLinks.globalAthleteId, row.id), notInArray(users.id, athleteIds), isNull(users.deletedAt),
         inArray(userGlobalAthleteLinks.linkStatus, ['confirmed', 'pending']),
       ))
       .orderBy(sql`${userGlobalAthleteLinks.linkStatus} <> 'confirmed'`, userGlobalAthleteLinks.proposedAt, users.id);
@@ -65,9 +140,9 @@ async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Pr
       .from(globalAthleteAuditLog)
       .where(and(
         eq(globalAthleteAuditLog.globalAthleteId, row.id), eq(globalAthleteAuditLog.action, 'claim_initiated'),
-        inArray(globalAthleteAuditLog.actorId, [athleteId, ...others.map((other) => other.id)]),
+        inArray(globalAthleteAuditLog.actorId, [...athleteIds, ...others.map((other) => other.id)]),
       ));
-    const byAthlete = new Set(claimed.filter((c) => c.by === athleteId).map((c) => normal(c.email)));
+    const byAthlete = new Set(claimed.filter((c) => c.by !== null && athleteIds.includes(c.by)).map((c) => normal(c.email)));
     const byOthers = new Set(claimed.map((c) => normal(c.email)).filter((email) => !byAthlete.has(email)));
     const claims = await tx.select({ id: globalAthleteClaims.id, email: globalAthleteClaims.claimedEmail, status: globalAthleteClaims.status })
       .from(globalAthleteClaims).where(eq(globalAthleteClaims.globalAthleteId, row.id));
@@ -94,28 +169,28 @@ async function clearGlobalAthletes(tx: Tx, athleteId: string, ids: string[]): Pr
  * Call it after deleteAthleteSessionData: the verification tokens prove which evaluation requests are the athlete's.
  * Returns the deleted categories for the audit log.
  */
-export async function deleteAthleteIdentityData(tx: Tx, athleteId: string, globalAthleteIds: string[]): Promise<string[]> {
+export async function deleteAthleteIdentityData(tx: Tx, athleteIds: string[], globalAthleteIds: string[]): Promise<string[]> {
   const categories: string[] = [];
   const record = (name: string, count: number) => { if (count > 0) categories.push(`${name} (${count})`); };
 
   for (const table of [sprintFvProfiles, emailVerificationTokens, accountLinkingTokens, passwordResetTokens, apiTokens]) {
-    record(getTableName(table), (await tx.delete(table).where(eq(table.userId, athleteId)).returning({ id: table.id })).length);
+    record(getTableName(table), (await tx.delete(table).where(inArray(table.userId, athleteIds)).returning({ id: table.id })).length);
   }
-  record('parent_link_requests', (await tx.delete(parentLinkRequests).where(eq(parentLinkRequests.athleteUserId, athleteId)).returning({ id: parentLinkRequests.id })).length);
+  record('parent_link_requests', (await tx.delete(parentLinkRequests).where(inArray(parentLinkRequests.athleteUserId, athleteIds)).returning({ id: parentLinkRequests.id })).length);
 
   // Only invitations for the athlete: not one they sent, and not one they accepted as staff
   record('invitations', (await tx.delete(invitations).where(or(
-    eq(invitations.playerId, athleteId),
-    and(eq(invitations.acceptedBy, athleteId), eq(invitations.role, 'athlete')),
+    inArray(invitations.playerId, athleteIds),
+    and(inArray(invitations.acceptedBy, athleteIds), eq(invitations.role, 'athlete')),
   )).returning({ id: invitations.id })).length);
 
-  if (globalAthleteIds.length > 0) record('global_athlete_identities_cleared', await clearGlobalAthletes(tx, athleteId, globalAthleteIds));
+  if (globalAthleteIds.length > 0) record('global_athlete_identities_cleared', await clearGlobalAthletes(tx, athleteIds, globalAthleteIds));
 
   // A public link serves a frozen copy, which is never edited. The report itself is computed from live data and stays.
   // The id anywhere in the copy counts, on purpose: it is in the rankings and in the best result of a metric, and the shape can change.
   record('team_report_public_links', (await tx.delete(reportSnapshots).where(and(
     inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
-    sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`,
+    or(...athleteIds.map((athleteId) => sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`)),
   )).returning({ id: reportSnapshots.id })).length);
 
   return categories;

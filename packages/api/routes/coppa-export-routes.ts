@@ -15,7 +15,6 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware';
 import { coppaExportService } from '../services/coppa-export-service';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
-import { storage } from '../storage';
 import { isOrgAdminOfMember } from '../helpers/org-access';
 import { linkedChildAmong } from '../permissions/parent-middleware';
 import { verifyLiveSession } from '../auth/live-session';
@@ -111,12 +110,6 @@ export function registerCoppaExportRoutes(app: Express) {
           }
         }
 
-        // Verify athlete exists (service also checks, but gives cleaner 404 here)
-        const athlete = await storage.getUser(athleteUserId);
-        if (!athlete) {
-          return res.status(404).json({ message: 'Athlete not found' });
-        }
-
         const result = await coppaExportService.requestExport({
           athleteUserId,
           requestedByEmail,
@@ -126,7 +119,7 @@ export function registerCoppaExportRoutes(app: Express) {
         });
 
         if (!result.success) {
-          return res.status(500).json({ message: result.error || 'Failed to create export request' });
+          return res.status(result.statusCode ?? 500).json({ message: result.error || 'Failed to create export request' });
         }
 
         return res.json({ success: true, exportRequestId: result.exportRequestId });
@@ -159,7 +152,7 @@ export function registerCoppaExportRoutes(app: Express) {
       });
 
       if (!result.success) {
-        return res.status(500).json({ message: result.error || 'Failed to create export request' });
+        return res.status(result.statusCode ?? 500).json({ message: result.error || 'Failed to create export request' });
       }
 
       return res.json({ success: true, exportRequestId: result.exportRequestId });

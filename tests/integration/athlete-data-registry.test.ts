@@ -10,7 +10,7 @@
  * column that an export with a fixed column list leaves out. Those need a reader.
  *
  * This test only classifies. It does not run the four paths, so an entry must say what the code really does:
- *   YES          the path covers the whole place
+ *   YES          the path covers the whole place; for the deletion, on every account of the athlete (accountCluster)
  *   gap('C3')    not covered, or only in part; the named PR closes it, replaces the entry and adds a test of the behavior
  *   no('why')    left out on purpose
  */
@@ -29,7 +29,7 @@ type Paths = [deletion: Answer, dataExport: Answer, merge: Answer, athleteDelete
 
 const YES = 'yes';
 /** `pr` is a PR of the child privacy plan, or 'none yet' */
-const gap = (pr: 'C2b' | 'C3' | 'C4' | 'C7' | 'none yet') => ({ gap: pr });
+const gap = (pr: 'C3' | 'C4' | 'C7' | 'none yet') => ({ gap: pr });
 const no = (why: string) => ({ no: why });
 
 const SECRET = no('credentials are never exported');
@@ -52,8 +52,8 @@ const ABOUT: Record<string, Paths> = {
   'event_registrations.user_id': [YES, gap('C3'), YES, gap('C7')],
   'global_athlete_claims.global_athlete_id': [YES, gap('C3'), gap('C4'), gap('C7')],
   'goals.user_id': [YES, gap('C3'), YES, YES],
-  // Athlete invitations only; for staff it says who accepted. A merge does not move it, so a deletion misses those of a profile merged before (C2b)
-  'invitations.accepted_by': [gap('C2b'), gap('C3'), gap('C4'), gap('C7')],
+  // Athlete invitations only; for staff it says who accepted
+  'invitations.accepted_by': [YES, gap('C3'), gap('C4'), gap('C7')],
   'invitations.player_id': [YES, gap('C3'), YES, YES],
   'measurements.global_athlete_id': [YES, INTERNAL_ID, gap('C4'), YES],
   'measurements.user_id': [YES, gap('C3'), gap('C4'), YES],
@@ -173,8 +173,7 @@ const BY_HAND: Record<string, Paths> = {
   'import_batches.parsed_preview': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'notification_history.data (athlete ids in the digest of a coach)': [gap('none yet'), INTERNAL_ID, gap('none yet'), gap('none yet')],
-  // A merge does not change the id in a snapshot, so a deletion misses those that show a profile merged before (C2b)
-  'report_snapshots.snapshot_data (team)': [gap('C2b'), no('holds the results of other athletes'), gap('C4'), gap('C7')],
+  'report_snapshots.snapshot_data (team)': [YES, no('holds the results of other athletes'), gap('C4'), gap('C7')],
   'reports.config (eval)': [YES, YES, gap('C4'), gap('C7')],
   // Older rows name the athlete only in config.athleteIds[0], which only the deletion reads
   'reports.config (individual)': [YES, gap('C3'), gap('C4'), gap('C7')],
