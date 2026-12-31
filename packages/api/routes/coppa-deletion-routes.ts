@@ -29,6 +29,7 @@ import { storage } from "../storage";
 import { isOrgAdminOfMember } from "../helpers/org-access";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { verifyLiveSession } from '../auth/live-session';
+import { isUnderAgeOrUnknownDob, MINOR_AGE_THRESHOLD } from "@shared/coppa-utils";
 
 // ============================================================================
 // Rate limiters
@@ -141,7 +142,12 @@ export function registerCoppaDeletionRoutes(app: Express) {
         if (!targetAthlete) {
           return res.status(404).json({ message: "Athlete not found" });
         }
-        if (!targetAthlete.isMinor) {
+        // Athletes created by staff never get isMinor, so the birth date decides too, or a birth year that proves under 18
+        const { birthDate, birthYear } = targetAthlete;
+        const minorByBirth = birthDate
+          ? isUnderAgeOrUnknownDob(birthDate, MINOR_AGE_THRESHOLD)
+          : birthYear != null && new Date().getFullYear() - birthYear < MINOR_AGE_THRESHOLD;
+        if (!targetAthlete.isMinor && !minorByBirth) {
           return res.status(400).json({ message: "COPPA data deletion requests can only be submitted for minor athletes" });
         }
 
