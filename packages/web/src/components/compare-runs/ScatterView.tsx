@@ -8,7 +8,7 @@ import { AGE_BANDS, median, MEDIAN_MIN_ATHLETES, quadrant } from '@/utils/run-co
 import { Choice } from './Choice';
 import { shortDate } from './SplitTable';
 
-const initials = (name: string) => name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 const mph = (seconds: number) => segmentMph(10, seconds, 'YD')!;
 
 const initialsPlugin: Plugin<'scatter'> = {
