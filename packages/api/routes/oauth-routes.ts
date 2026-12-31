@@ -7,10 +7,13 @@ import passport from 'passport';
 import rateLimit from 'express-rate-limit';
 import { OAuthService } from '../services/oauth-service';
 import { AuthService } from '../services/auth-service';
+import { coppaService } from '../services/coppa-service';
+import { generateParentEmailToken } from '../services/coppa-email-token-store';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
 import { isOAuthEnabled } from '../auth/passport-config';
 import { issueOAuthState, requireOAuthState } from '../auth/oauth-state';
 import { storage } from '../storage';
+import { COPPA_ACTIONS, COPPA_LOGIN_BLOCKED_STATUSES } from '@shared/coppa-utils';
 
 const oauthService = new OAuthService();
 const authService = new AuthService();
@@ -86,6 +89,21 @@ function finishOAuthSignIn(provider: 'google' | 'apple', returnTo: string | unde
       // An account an admin deactivated gets no session
       if (user.isActive === false) {
         return res.redirect(signInPage('error=account_deactivated', returnTo));
+      }
+
+      // Same rule as the password login: no session without the parental consent the account needs
+      if ((COPPA_LOGIN_BLOCKED_STATUSES as readonly string[]).includes(user.coppaStatus)) {
+        coppaService.writeCoppaAudit({
+          action: user.coppaStatus === 'consent_revoked' ? COPPA_ACTIONS.LOGIN_BLOCKED_REVOKED : COPPA_ACTIONS.LOGIN_BLOCKED_PENDING,
+          athleteUserId: user.id,
+          ip: req.ip,
+          userAgent: req.get('User-Agent'),
+        }).catch((auditErr) => {
+          console.error('[COPPA] Failed to write login block audit log:', auditErr);
+        });
+        return res.redirect(user.coppaStatus === 'needs_parent_email'
+          ? `/coppa/collect-parent-email?token=${encodeURIComponent(generateParentEmailToken(user.id))}`
+          : signInPage(`error=coppa_${user.coppaStatus}`, returnTo));
       }
 
       // Determine user role and context

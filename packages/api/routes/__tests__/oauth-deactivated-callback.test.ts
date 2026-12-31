@@ -1,6 +1,6 @@
 /**
- * The Google and Apple callbacks must not log in a deactivated account: redirect to
- * /login?error=account_deactivated without creating a session.
+ * The Google and Apple callbacks must not log in a deactivated account (redirect to /login?error=account_deactivated)
+ * or an account that waits for parental consent, as the password login does. No session is created.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
@@ -9,6 +9,7 @@ import request from 'supertest';
 
 const mocks = vi.hoisted(() => ({
   getUserById: vi.fn(),
+  writeCoppaAudit: vi.fn(),
   oauthResult: { success: true, userId: 'user-1' } as any,
 }));
 
@@ -37,11 +38,13 @@ vi.mock('../../services/auth-service', () => ({
   }; }),
 }));
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock('../../services/coppa-service', () => ({ coppaService: { writeCoppaAudit: mocks.writeCoppaAudit } }));
 
+import { consumeParentEmailToken } from '../../services/coppa-email-token-store';
 import { registerOAuthRoutes } from '../oauth-routes';
 
-const user = (isActive: boolean) => ({
-  id: 'user-1', username: 'u1', firstName: 'U', lastName: 'One', emails: ['u1@example.com'], isSiteAdmin: false, isActive,
+const user = (isActive: boolean, coppaStatus = 'not_applicable') => ({
+  id: 'user-1', username: 'u1', firstName: 'U', lastName: 'One', emails: ['u1@example.com'], isSiteAdmin: false, isActive, coppaStatus,
 });
 
 let store: session.MemoryStore;
@@ -62,6 +65,7 @@ const callbacks = [
 describe('OAuth callbacks and deactivated accounts', () => {
   beforeEach(() => {
     mocks.getUserById.mockReset();
+    mocks.writeCoppaAudit.mockReset().mockResolvedValue(undefined);
   });
 
   for (const [name, call] of callbacks) {
@@ -71,6 +75,32 @@ describe('OAuth callbacks and deactivated accounts', () => {
       expect(res.status).toBe(302);
       expect(res.headers.location).toBe('/login?error=account_deactivated');
       expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it.each([
+      ['pending_consent', 'coppa_login_blocked_pending'],
+      ['consent_revoked', 'coppa_login_blocked_revoked'],
+    ])(`${name}: a %s user goes back to the login page with no session, and it is audited`, async (status, action) => {
+      mocks.getUserById.mockResolvedValue(user(true, status));
+      const res = await call(makeApp());
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toBe(`/login?error=coppa_${status}`);
+      expect(res.headers['set-cookie']).toBeUndefined();
+      expect(mocks.writeCoppaAudit).toHaveBeenCalledWith(expect.objectContaining({ action, athleteUserId: 'user-1' }));
+    });
+
+    it(`${name}: a needs_parent_email user goes to the page that asks for it, with no session`, async () => {
+      mocks.getUserById.mockResolvedValue(user(true, 'needs_parent_email'));
+      const res = await call(makeApp());
+      const [path, token] = res.headers.location.split('?token=');
+      expect(path).toBe('/coppa/collect-parent-email');
+      expect(consumeParentEmailToken(token)).toBe('user-1');
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it.each(['consented', 'not_applicable'])(`${name}: a %s user is logged in`, async (status) => {
+      mocks.getUserById.mockResolvedValue(user(true, status));
+      expect((await call(makeApp())).headers.location).toBe('/my-dashboard');
     });
 
     it(`${name}: an active user is logged in, with authenticatedAt in the stored session`, async () => {
