@@ -46,7 +46,6 @@ import {
   pushSubscriptions,
   notificationPreferences,
   parentalConsents,
-  parentAthleteLinks,
   membershipRequests,
   accountLinkingTokens,
   auditLogs,
@@ -1088,9 +1087,7 @@ export class ProfileMergeService extends BaseService {
     }
 
     // A parent's account is another person: a merge would mix their data and access with the athlete's
-    const [asParent] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
-      .where(and(inArray(parentAthleteLinks.parentUserId, [sourceUserId, targetUserId]), eq(parentAthleteLinks.isActive, true)));
-    if (asParent) {
+    if ((await Promise.all([sourceUserId, targetUserId].map(id => this.storage.isParentAccount(id)))).includes(true)) {
       conflicts.push({
         type: "parent_account",
         description: "One of the profiles is the account of a parent or guardian, so it is not the same person as the athlete.",

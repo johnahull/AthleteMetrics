@@ -313,6 +313,13 @@ describe('parent links', () => {
     await merge(source, target);
   });
 
+  it('an unverified athlete who shares the address of a waiting parent link can still be merged', async () => {
+    const shared = { ...CHILD, emails: [CHILD.parentEmail], isEmailVerified: false };
+    const [source, target, sibling] = [await athlete('source', shared), await athlete('target', shared), await athlete('sibling')];
+    await link(sibling);
+    await merge(source, target);
+  });
+
   it('the link of the target stays, and an ended one does not become active again', async () => {
     const [source, target] = [await athlete('source'), await athlete('target')];
     const ended = await link(target, { isActive: false });
@@ -433,6 +440,17 @@ describe.skipIf(!allowsUnlinkedAccounts)('a join request linked to an existing a
       expect(await requestStatus(id)).toBe('pending');
       await db.delete(parentAthleteLinks).where(eq(parentAthleteLinks.id, asParent.id));
     }
+  });
+
+  it('is refused when the requester is a parent who did not verify their address yet', async () => {
+    const child = await athlete('child');
+    const email = `pmc_waiting_${uid()}@example.com`;
+    const existing = await unlinked('existing');
+    const requester = await fx.mkUser('requester', {}, { ...UNKNOWN, emails: [email.toUpperCase()], isEmailVerified: false });
+    await link(child, { parentEmail: email });
+    const id = await ask(requester);
+    await expect(storage.approveMembershipRequest(id, siteAdmin.id, existing.id)).rejects.toThrow('parent or guardian');
+    expect(await requestStatus(id)).toBe('pending');
   });
 
   it('records what moved in the entry of the approval', async () => {
