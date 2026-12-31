@@ -179,3 +179,14 @@ export function flyBoardRows(athletes: ComparisonAthlete[], unit: SprintUnit, ru
     }];
   }).sort((a, b) => a.best - b.best);
 }
+
+/**
+ * Seconds ahead (positive) or behind (negative) the reference at each gate both ran. From a later `start` gate the
+ * first part of both runs is left out.
+ */
+export function gapAt(run: SprintRun, reference: SprintRun, gate: number, start = 0): number | undefined {
+  const times = [gateTime(reference, gate), gateTime(reference, start), gateTime(run, gate), gateTime(run, start)];
+  if (times.some(t => t === undefined)) return undefined;
+  const [refGate, refStart, runGate, runStart] = times as number[];
+  return Math.round((refGate - refStart - (runGate - runStart)) * 1000) / 1000;
+}

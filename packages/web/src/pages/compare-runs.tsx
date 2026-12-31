@@ -2,12 +2,19 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { HeadToHead } from '@/components/compare-runs/HeadToHead';
+import { HeadToHead, type HeadToHeadView } from '@/components/compare-runs/HeadToHead';
 import { FlyBoard } from '@/components/compare-runs/FlyBoard';
 import { Choice } from '@/components/compare-runs/Choice';
 import type { Picked } from '@/components/compare-runs/AthletePicker';
 import { useAuth } from '@/lib/auth';
 import { request } from '@/lib/request';
+
+const VIEWS: [string, string][] = [
+  ['splits', 'Split table'],
+  ['fly', 'Fly session board'],
+  ['speed', 'Speed by segment'],
+  ['gap', 'Gap chart'],
+];
 
 export default function CompareRunsPage() {
   const { user, userOrganizations, organizationContext, isLoading, organizationsLoading } = useAuth();
@@ -45,14 +52,14 @@ export default function CompareRunsPage() {
       </div>
       <Tabs value={view} onValueChange={setView}>
         <TabsList className="h-auto flex-wrap justify-start">
-          <TabsTrigger value="splits">Split table</TabsTrigger>
-          <TabsTrigger value="fly">Fly session board</TabsTrigger>
+          {VIEWS.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
         </TabsList>
-        <TabsContent value="splits">
-          <HeadToHead key={organizationId} organizationId={organizationId} view="splits" picked={picked} onPick={onPick} />
-        </TabsContent>
-        <TabsContent value="fly">
-          <FlyBoard key={organizationId} organizationId={organizationId} />
+        <TabsContent value={view} forceMount>
+          {view === 'fly' ? (
+            <FlyBoard key={organizationId} organizationId={organizationId} />
+          ) : (
+            <HeadToHead key={organizationId} organizationId={organizationId} view={view as HeadToHeadView} picked={picked} onPick={onPick} />
+          )}
         </TabsContent>
       </Tabs>
     </div>
