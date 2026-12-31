@@ -230,6 +230,27 @@ describe('benchmark database errors', () => {
   });
 });
 
+describe('tier group for a position', () => {
+  const tierGroup = (extra: object) => post('/api/site-benchmarks/tier-group', {
+    metricCode: METRIC,
+    name: `Position ${suffix}`,
+    comparisonOperator: 'lte',
+    tiers: [{ tierName: 'A', tierOrder: 1, benchmarkValue: 1 }, { tierName: 'B', tierOrder: 2, benchmarkValue: 2 }],
+    ...extra,
+  });
+
+  it.each([{}, { sport: ' ' }])('answers 400 without a sport (%o)', async (sport) => {
+    const res = await tierGroup({ position: 'Forward', ...sport });
+    expect(res.status).toBe(400);
+  });
+
+  it('saves the sport and position on every tier', async () => {
+    const res = await tierGroup({ position: 'Forward', sport: 'SOCCER' });
+    expect(res.status).toBe(201);
+    expect(res.body.benchmarks.map((b: any) => [b.sport, b.position])).toEqual([['SOCCER', 'Forward'], ['SOCCER', 'Forward']]);
+  });
+});
+
 describe('invitation errors', () => {
   it('falls back to 7 days when INVITATION_EXPIRY_DAYS is not a number', async () => {
     vi.stubEnv('INVITATION_EXPIRY_DAYS', 'abc');

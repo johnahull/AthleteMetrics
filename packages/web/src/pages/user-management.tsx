@@ -12,6 +12,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { passwordSchema } from "@shared/password-validation";
 import { apiRequest, STALE_TIME } from "@/lib/queryClient";
+import { COPY_INVITATION_LINK_LABEL, copyNewInvitationLink } from "@/lib/invitation-helpers";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { UserPlus, Trash2, Link as LinkIcon, User, CheckCircle, XCircle, Clock, UserCheck, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
@@ -53,7 +54,6 @@ type Organization = {
     isUsed: boolean;
     expiresAt: string;
     createdAt: string;
-    token: string;
   }[];
 };
 
@@ -506,26 +506,10 @@ export default function UserManagement() {
     });
   };
 
-  const copyExistingInviteLink = async (invitation: any) => {
-    try {
-      // Get the invitation details to build the link
-      const inviteLink = `${window.location.protocol}//${window.location.host}/accept-invitation?token=${invitation.token}`;
-
-      await navigator.clipboard.writeText(inviteLink);
-      toast({
-        title: "Invitation link copied!",
-        description: `Link for ${invitation.email || 'user'} copied to clipboard.`,
-      });
-    } catch (error: any) {
-      toast({
-        title: "Error copying invite link",
-        description: error.message,
-        variant: "destructive"
-      });
-    }
+  const copyExistingInviteLink = async (invitation: { id: string; email: string }) => {
+    toast(await copyNewInvitationLink(invitation));
+    queryClient.invalidateQueries({ queryKey: ["/api/organizations-with-users"] }); // the expiry moved
   };
-
-
 
   return (
     <div className="container mx-auto p-6 space-y-6">
@@ -1177,6 +1161,8 @@ export default function UserManagement() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => copyExistingInviteLink(invitation)}
+                                title={COPY_INVITATION_LINK_LABEL}
+                                aria-label={COPY_INVITATION_LINK_LABEL}
                                 data-testid={`invitation-copy-link-${invitation.id}`}
                               >
                                 <LinkIcon className="h-4 w-4" />

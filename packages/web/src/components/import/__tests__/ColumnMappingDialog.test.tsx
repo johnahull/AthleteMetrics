@@ -46,6 +46,24 @@ describe('ColumnMappingDialog', () => {
       expect(screen.getByText(/Match your CSV columns/i)).toBeInTheDocument();
     });
 
+    it('keeps a suggested position', () => {
+      render(
+        <ColumnMappingDialog
+          open={true}
+          onOpenChange={mockOnOpenChange}
+          parseResult={{
+            headers: ['Pos'],
+            rows: [{ Pos: 'Forward' }],
+            suggestedMappings: [{ csvColumn: 'Pos', systemField: 'position', isRequired: false, autoDetected: true }],
+          }}
+          importType="athletes"
+          onConfirm={mockOnConfirm}
+        />
+      );
+
+      expect(screen.getByRole('combobox')).toHaveTextContent('Position');
+    });
+
     it('should not render when closed', () => {
       render(
         <ColumnMappingDialog

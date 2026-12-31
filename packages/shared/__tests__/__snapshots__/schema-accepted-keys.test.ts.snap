@@ -59,7 +59,7 @@ insertSiteSettingsSchema.pushDefaultOrgSettings|1.* <any>
 insertSiteSettingsSchema.pushDefaultOrgSettings|2[] <any>
 insertSiteSportSchema [strip] code,color,description,displayOrder,icon,isActive,name
 insertTeamSchema [strip] level,name,notes,organizationId,season,sport
-insertTierGroupSchema [strip] ageMax,ageMin,applicableOrgTypes,comparisonOperator,description,gender,level,metricCode,name,position,tiers
+insertTierGroupSchema [strip] ageMax,ageMin,applicableOrgTypes,comparisonOperator,description,gender,level,metricCode,name,position,sport,tiers
 insertTierGroupSchema.tiers[] [strip] benchmarkValue,maxValue,minValue,tierColor,tierName,tierOrder
 insertUserOrganizationSchema [strip] organizationId,role,userId
 insertUserSchema [strip] accountLinkedAt,appleId,backupCodes,birthDate,coppaConsentConfirmedAt,coppaStatus,deletedAt,emails,firstName,gender,googleId,graduationYear,hasCompletedOnboarding,height,isActive,isEmailVerified,isMinor,isSiteAdmin,lastAuthMethod,lastLoginAt,lastName,legalAcceptedAt,legalAcceptedVersion,lockedUntil,loginAttempts,mfaEnabled,mfaSecret,oauthEmail,oauthEmailVerified,oauthProvider,parentConsentId,parentEmail,password,passwordChangedAt,peerComparisonConsentedAt,phoneNumbers,positions,requiresPasswordChange,role,school,showPeerComparisons,sports,teamIds,username,weight

@@ -7,12 +7,25 @@ import { connect } from './helpers/organization';
  * Only one test saves, because the API allows 10 benchmark creations per 15 minutes.
  */
 
-const groupName = `Wizard tiers ${Date.now().toString(36)}`;
+const tag = Date.now().toString(36);
+const groupName = `Wizard tiers ${tag}`;
+const sport = { code: `WIZ_${tag.toUpperCase()}`, name: `Wizard sport ${tag}` };
+
+test.beforeAll(async () => {
+  const sql = connect();
+  try {
+    // No sports are seeded in CI
+    await sql`INSERT INTO site_sports (code, name) VALUES (${sport.code}, ${sport.name}) ON CONFLICT DO NOTHING`;
+  } finally {
+    await sql.end();
+  }
+});
 
 test.afterAll(async () => {
   const sql = connect();
   try {
     await sql`DELETE FROM site_benchmarks WHERE name LIKE ${`${groupName}%`}`;
+    await sql`DELETE FROM site_sports WHERE code = ${sport.code}`;
   } finally {
     await sql.end();
   }
@@ -67,17 +80,24 @@ test('a range tier group with filters is reviewed and created', async ({ page })
   await page.locator('#age-min').fill('18');
   await page.locator('#age-max').fill('22');
   await page.locator('#level').fill('College');
+
+  // A position needs its sport
+  await page.locator('#position').fill('Forward');
+  await expect(dialog(page).getByText('Select the sport of this position')).toBeVisible();
+  await expect(button(page, /^Next/)).toBeDisabled();
+  await page.locator('#sport-select').click();
+  await page.getByRole('option', { name: sport.name }).click();
   await next(page);
 
   await atStep(page, 4);
-  for (const text of [groupName, 'Filters Applied', 'Elite', 'Good', 'Average', 'College']) {
+  for (const text of [groupName, 'Filters Applied', 'Elite', 'Good', 'Average', 'College', sport.name, 'Forward']) {
     await expect(dialog(page).getByText(text).first()).toBeVisible();
   }
   const response = page.waitForResponse((r) => r.url().endsWith('/api/site-benchmarks/tier-group') && r.request().method() === 'POST');
   await button(page, 'Create Tier Group').click();
   const { benchmarks } = await (await response).json();
   expect(benchmarks).toHaveLength(3);
-  expect(benchmarks[0]).toMatchObject({ metricCode: 'FLY10_TIME', tierName: 'Elite', gender: 'Male', ageMin: 18, ageMax: 22 });
+  expect(benchmarks[0]).toMatchObject({ metricCode: 'FLY10_TIME', tierName: 'Elite', gender: 'Male', ageMin: 18, ageMax: 22, sport: sport.code, position: 'Forward' });
   await expect(page.getByText('Created 3 benchmarks in tier group.').first()).toBeVisible();
   await expect(dialog(page)).toBeHidden();
 });

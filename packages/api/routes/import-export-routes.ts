@@ -9,6 +9,7 @@ import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY1
 import type { Express, Request, Response } from "express";
 import multer from "multer";
 import rateLimit from "express-rate-limit";
+import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -35,6 +36,12 @@ import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-
 import { db } from "../db";
 import { isUuid } from "../lib/validation-utils";
 import { placeContactData } from "@shared/contact-data";
+
+/** CSV column to field. Two columns for one field would silently drop one of them. */
+const columnMappingsSchema = z.record(z.string(), z.string()).refine((mappings) => {
+  const fields = Object.values(mappings).filter(Boolean);
+  return new Set(fields).size === fields.length;
+}).optional();
 
 /**
  * Remove an athlete that a CSV row auto-created (create_athletes) when the same row then failed, so a failed
@@ -611,26 +618,27 @@ export function registerImportExportRoutes(app: Express) {
 
       const suggestedMappings: any[] = [];
 
-      // Simple auto-detection based on column name similarity
-      headers.forEach(csvColumn => {
-        const normalized = csvColumn.toLowerCase().replace(/[\s_-]/g, '');
-
-        for (const systemField of systemFields) {
-          const normalizedSystem = systemField.toLowerCase().replace(/[\s_-]/g, '');
-
-          if (normalized === normalizedSystem ||
-              normalized.includes(normalizedSystem) ||
-              normalizedSystem.includes(normalized)) {
+      // Simple auto-detection based on column name similarity. Exact names first: each field is suggested once.
+      const normalize = (name: string) => name.toLowerCase().replace(/[\s_-]/g, '');
+      const isExact = (column: string, field: string) => normalize(column) === normalize(field);
+      const isSimilar = (column: string, field: string) =>
+        normalize(column) !== '' &&
+        (normalize(column).includes(normalize(field)) || normalize(field).includes(normalize(column)));
+      for (const matches of [isExact, isSimilar]) {
+        for (const csvColumn of headers) {
+          if (suggestedMappings.some(m => m.csvColumn === csvColumn)) continue;
+          const systemField = systemFields.find(field =>
+            matches(csvColumn, field) && !suggestedMappings.some(m => m.systemField === field));
+          if (systemField) {
             suggestedMappings.push({
               csvColumn,
               systemField,
               isRequired: ['firstName', 'lastName', 'date', 'metric', 'value'].includes(systemField),
               autoDetected: true
             });
-            break;
           }
         }
-      });
+      }
 
       res.json({
         headers,
@@ -693,6 +701,13 @@ export function registerImportExportRoutes(app: Express) {
         return res.status(400).json({ message: `Import mode '${options.measurementMode}' is no longer supported: the manual review queue was removed. Use 'match_only' or 'create_athletes'.` });
       }
 
+      // CSV column -> field, chosen in the mapping dialog; '' is "Don't import"
+      const parsedMappings = columnMappingsSchema.safeParse(options.columnMappings);
+      if (!parsedMappings.success) {
+        return res.status(400).json({ message: "Invalid column mapping: map each field to one column" });
+      }
+      const columnMappings = parsedMappings.data && new Map(Object.entries(parsedMappings.data));
+
       // Tenant isolation: reject a client-supplied organizationId the caller
       // does not belong to before any org-scoped read/preview or write.
       const importOrgAccessError = await checkImportOrgAccess(req.session.user, options.organizationId);
@@ -744,12 +759,19 @@ export function registerImportExportRoutes(app: Express) {
 
       const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
 
+      const repeated = headers.find((header, index) => columnMappings?.get(header) && headers.indexOf(header) !== index);
+      if (repeated) {
+        return res.status(400).json({ message: `The file has more than one column named "${repeated}". Rename one of them.` });
+      }
+
       for (let i = 1; i < lines.length; i++) {
         const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''));
         const row: any = {};
         headers.forEach((header, index) => {
+          const field = columnMappings ? columnMappings.get(header) : header;
+          if (!field) return;
           // Apply sanitization to prevent CSV formula injection
-          row[header] = sanitizeCSVValue(values[index] || '');
+          row[field] = sanitizeCSVValue(values[index] || '');
         });
         csvData.push(row);
         totalRows++;
@@ -1098,7 +1120,8 @@ export function registerImportExportRoutes(app: Express) {
                       birthDate: birthDateLocked ? undefined : athleteData.birthDate,
                       birthYear: birthDateLocked ? undefined : athleteData.birthYear,
                       graduationYear: athleteData.graduationYear,
-                      sports: athleteData.sports,
+                      // As the other fields: a row without a valid sport keeps the sports on file
+                      sports: athleteData.sports.length > 0 ? athleteData.sports : undefined,
                       height: athleteData.height,
                       weight: athleteData.weight,
                       school: athleteData.school,

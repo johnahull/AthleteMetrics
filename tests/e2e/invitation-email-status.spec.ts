@@ -26,7 +26,7 @@ test.afterAll(async () => {
   await world.remove();
 });
 
-async function invite(page: Page, email: string): Promise<{ id: string; emailSent: boolean }> {
+async function invite(page: Page, email: string): Promise<{ id: string; emailSent: boolean; inviteLink: string }> {
   await world.signIn(page, 'org_admin');
   await page.goto(`/organizations/${world.org.id}`);
   await page.getByTestId('button-manage-users').click();
@@ -89,17 +89,22 @@ test.describe('Invitation email status', () => {
     await expect(page.getByText('Coach (Expired)')).toHaveCount(0);
   });
 
-  // App bug: the profile returns invitations.token, which is the stored hash, so the copied link is refused
-  test.fixme('the copied invitation link opens the invitation', async ({ page, context }) => {
+  test('copying gives a new link that opens the invitation, and the earlier link stops working', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const invitation = await invite(page, `copy_${world.tag}@example.com`);
     await page.goto(`/organizations/${world.org.id}`);
-    await page.getByTestId(`copy-invitation-${invitation.id}`).click();
+    const copy = page.getByTestId(`copy-invitation-${invitation.id}`);
+    await copy.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Earlier links, also emailed ones, stop working');
+    await copy.click();
     await expect(page.getByText('Copied to clipboard', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Earlier links no longer work/).first()).toBeVisible();
     const link = await page.evaluate(() => navigator.clipboard.readText());
 
     await context.clearCookies();
     await page.goto(link);
     await expect(page.getByText(`copy_${world.tag}@example.com`)).toBeVisible();
+    const earlier = await page.request.get(`/api/invitations/${new URL(invitation.inviteLink).searchParams.get('token')}`);
+    expect(earlier.status()).toBe(404);
   });
 });
