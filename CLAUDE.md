@@ -715,6 +715,11 @@ A status chip (Ahead / Near average / Behind) and one status sentence on each re
 
 **Key files:** `packages/api/services/result-note.ts`, `result-note-ai.ts`, `packages/shared/result-note-copy.ts`, `result-notes.ts`, `eval-report-config.ts` (`resultNotesOverride`), `migrations/0190_add_report_result_notes.sql` (number provisional), web `components/reports/ResultNote.tsx`, `ResultNoteEditor.tsx`, `ResultNoteDraftButton.tsx`, `components/events/EvalReportDialog.tsx`. Tests: `tests/integration/result-notes.test.ts`, `result-notes-generate.test.ts`, `eval-report-routes.test.ts`.
 
+### Compare Runs (AM-FEAT-040)
+Sprint and fly runs of several athletes side by side. Spec: `bta-business/specs/AM-FEAT-040_compare-runs.md`.
+
+**Rule: coach / org admin of the organization in the path, or a site admin (`hasOrgRole`, never `session.user.role`); athletes and parents never see another athlete's runs. Rows are that organization's verified runs of its current athletes, without notes or file names.** Endpoints: `packages/api/routes/run-comparison-routes.ts`; tests: `tests/integration/run-comparison.test.ts`.
+
 ### MCP server (AM-FEAT-036)
 `POST /mcp` (MCP Streamable HTTP, stateless) lets a coach's AI agent read data and push measurements, authenticated by personal API tokens (`Authorization: Bearer am_pat_...`, table `api_tokens`, only the SHA-256 hash stored). Off unless `MCP_ENABLED=true` (404 otherwise, read per request). Guide: `docs/MCP_SERVER.md`; spec `bta-business/specs/AM-FEAT-036_mcp-server.md`.
 

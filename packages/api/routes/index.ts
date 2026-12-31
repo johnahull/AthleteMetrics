@@ -44,6 +44,7 @@ import { registerEventMeasurementsRoutes } from "./event-measurements-routes";
 import { registerEventResultsRoutes } from "./event-results-routes";
 import { registerEventReportRoutes } from "./event-report-routes";
 import { registerAthleteNoteRoutes } from "./athlete-note-routes";
+import { registerRunComparisonRoutes } from "./run-comparison-routes";
 import { registerApiTokenRoutes } from "./api-token-routes";
 import { registerSessionSettingsRoutes } from "./session-settings-routes";
 import { registerTrainingSessionRoutes } from "./training-session-routes";
@@ -242,6 +243,8 @@ export function registerAllRoutes(app: Express, { uploadLimiter }: { uploadLimit
 
   // Athlete coaching notes (AM-FEAT-025)
   registerAthleteNoteRoutes(app);
+  // Compare runs across athletes (AM-FEAT-040)
+  registerRunComparisonRoutes(app);
   registerApiTokenRoutes(app);
   registerMcpRoutes(app);
   registerAthleteFormReviewRoutes(app, { uploadLimiter });
