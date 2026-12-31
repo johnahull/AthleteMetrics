@@ -515,7 +515,7 @@ export class CoppaDeletionService extends BaseService {
     const waiverCount = await tx.$count(waiverSubmissions, inArray(waiverSubmissions.athleteUserId, accountIds));
     const retained = [
       ...(consentCount > 0 ? [`Parental consent records, with the email address of the parent; none is active any more (${consentCount})`] : []),
-      `Any signed waivers, with the names, birth date and contact details on them (linked to the account: ${waiverCount})`,
+      `Any signed waivers, with the names, birth date and contact details on them${waiverCount > 0 ? ` (${waiverCount} linked to the account)` : ''}`,
       'Privacy requests and their log, with the email address of the person who asked',
       'Logs of account activity and security, which can hold names and email addresses',
       'The emptied account, without a name, birth date or contact details',
