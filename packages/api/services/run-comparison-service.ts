@@ -5,7 +5,7 @@
 import { and, desc, eq, gte, inArray, isNull, like, or, sql } from 'drizzle-orm';
 import { measurements, teams, userOrganizations, users, userTeams, type Measurement } from '@shared/schema';
 import { MetricType } from '@shared/schema/constants';
-import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
+import { FLY10_CODE_BY_RUN_IN_YD, FLY10_RUN_IN_YD, type FlyRunInYd } from '@shared/fly-run-in';
 import { SCATTER_MAX_DAYS_APART, type ComparisonRow, type FlyBoardResponse, type HeadToHeadResponse, type ScatterPoint, type ScatterResponse } from '@shared/run-comparison';
 import { db } from '../db';
 import { countsForTeams } from '../utils/current-roster';
@@ -172,7 +172,7 @@ function bestPair(tens: Timed[], flies: Timed[]) {
  * together. Reduced here so a team-year is never cut off by a row cap.
  */
 export async function scatter(organizationId: string, runIn: number, teamId?: string): Promise<ScatterResponse> {
-  const flyMetric = Object.keys(FLY10_RUN_IN_YD).find((code) => FLY10_RUN_IN_YD[code] === runIn)!;
+  const flyMetric = FLY10_CODE_BY_RUN_IN_YD[runIn as FlyRunInYd];
   const athletes = await currentAthletes(organizationId);
   if (athletes.length === 0) return { points: [], missing: [] };
   const inScope = and(
