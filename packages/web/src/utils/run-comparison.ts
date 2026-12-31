@@ -1,0 +1,123 @@
+/** Compare runs across athletes (AM-FEAT-040): pure logic. Head-to-head views take 2 to 6 athletes. */
+import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
+import { groupSprintRuns, type SprintRun, type SprintUnit } from './sprint-runs';
+
+/** Head of performance's judgement: gate times closer than this are not a real difference */
+export const TOO_CLOSE_S = 0.05;
+/** Over a distance this short the timing error is as large as the differences: no winner */
+const NO_WINNER_UP_TO = 5;
+
+export type RangeDays = 90 | 365;
+
+export interface CompareRun extends SprintRun {
+  /** Unique across athletes: run keys from older imports carry no athlete */
+  id: string;
+  athleteId: string;
+  source: ComparisonRow['source'];
+  age: number;
+}
+
+/**
+ * One athlete's comparable runs, newest first: a stored Final Time and not pooled. Grouped one athlete at a time,
+ * so two athletes of one import batch never merge.
+ */
+export function comparableRuns(athlete: ComparisonAthlete, unit: SprintUnit): CompareRun[] {
+  return groupSprintRuns(athlete.rows, unit)
+    .filter(run => run.hasFinal && !run.pooled)
+    .map(run => {
+      const own = athlete.rows.filter(r =>
+        run.runId ? r.calculationMetadata?.runId === run.runId : r.date === run.date && r.metric.startsWith('DASH_'));
+      return {
+        ...run,
+        id: `${athlete.id}|${run.key}`,
+        athleteId: athlete.id,
+        source: own.some(r => r.source === 'device') ? 'device' : own[0]?.source ?? 'manual',
+        age: own[0]?.age ?? 0,
+      };
+    });
+}
+
+export const finalTime = (run: SprintRun) => run.gates.find(g => g.distance === run.finalDistance)!.time;
+export const gateTime = (run: SprintRun, distance: number) =>
+  distance === 0 ? 0 : run.gates.find(g => g.distance === distance)?.time;
+
+/** Final distances anyone has a comparable run at, the most run first */
+export function dashDistances(runs: CompareRun[]): number[] {
+  const count = new Map<number, number>();
+  for (const run of runs) count.set(run.finalDistance, (count.get(run.finalDistance) ?? 0) + 1);
+  return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a - b);
+}
+
+const fastest = (runs: CompareRun[]) => runs.reduce((a, b) => (finalTime(b) < finalTime(a) ? b : a));
+
+export function daysBefore(today: string, days: number): string {
+  const date = new Date(`${today}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - days);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * The run compared for each athlete when the coach picks none: the best one on the latest date every athlete ran,
+ * else each one's best inside the range. A typed-in run is never chosen over a timed one.
+ */
+export function defaultRuns(runsByAthlete: CompareRun[][], today: string, range: RangeDays): Map<string, CompareRun> {
+  const since = daysBefore(today, range);
+  const eligible = runsByAthlete
+    .map(runs => {
+      const inRange = runs.filter(r => r.date >= since);
+      const timed = inRange.filter(r => r.source === 'device');
+      return timed.length ? timed : inRange;
+    })
+    .filter(runs => runs.length > 0);
+  const shared = eligible.length
+    ? [...new Set(eligible[0].map(r => r.date))].filter(d => eligible.every(runs => runs.some(r => r.date === d))).sort().pop()
+    : undefined;
+  return new Map(eligible.map(runs => {
+    const run = fastest(shared ? runs.filter(r => r.date === shared) : runs);
+    return [run.athleteId, run];
+  }));
+}
+
+export type Mark = 'fastest' | 'close' | null;
+
+/** Marks for one column of times (lower is better). `distance` is the length the times cover. */
+export function markColumn(times: (number | undefined)[], distance: number): Mark[] {
+  const present = times.filter((t): t is number => t !== undefined);
+  if (present.length < 2 || distance <= NO_WINNER_UP_TO) return times.map(() => null);
+  const best = Math.min(...present);
+  const near = (t: number | undefined) => t !== undefined && Math.round((t - best) * 1000) <= TOO_CLOSE_S * 1000;
+  const tied = times.filter(near).length > 1;
+  return times.map(t => (near(t) ? (tied ? 'close' : 'fastest') : null));
+}
+
+export const allGates = (runs: SprintRun[]) =>
+  [...new Set(runs.flatMap(r => r.gates.map(g => g.distance)))].sort((a, b) => a - b);
+
+export const sharedGates = (runs: SprintRun[]) =>
+  allGates(runs).filter(d => runs.every(r => gateTime(r, d) !== undefined));
+
+export interface Segment { from: number; to: number }
+
+/** Segments between gates every run has, the first from the start: only those compare like with like */
+export function sharedSegments(runs: SprintRun[]): Segment[] {
+  const gates = [0, ...sharedGates(runs)];
+  return gates.slice(1).map((to, i) => ({ from: gates[i], to }));
+}
+
+export function segmentTime(run: SprintRun, { from, to }: Segment): number | undefined {
+  const a = gateTime(run, from);
+  const b = gateTime(run, to);
+  return a === undefined || b === undefined || b <= a ? undefined : Math.round((b - a) * 1000) / 1000;
+}
+
+/** Warnings about reading the picked runs side by side */
+export function compareWarnings(runs: CompareRun[], genders: (string | null)[]): string[] {
+  const warnings = ['Start stance and distance behind the first gate are not recorded, so dash times may not match across athletes.'];
+  if (new Set(runs.map(r => r.date)).size > 1) warnings.push('These runs are from different sessions.');
+  if (runs.some(r => r.source !== 'device')) warnings.push('Some runs were not timed by a connected device.');
+  const ages = runs.map(r => r.age);
+  if (ages.length > 1 && Math.max(...ages) - Math.min(...ages) > 2) warnings.push('These athletes are more than 2 years apart in age.');
+  if (new Set(genders.filter(g => g === 'Male' || g === 'Female')).size > 1) warnings.push('These runs include both sexes.');
+  warnings.push('Growth stage is not recorded.');
+  return warnings;
+}

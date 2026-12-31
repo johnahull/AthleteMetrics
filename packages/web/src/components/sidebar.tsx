@@ -28,7 +28,7 @@ import {
   Calendar,
   CalendarClock,
   Ruler,
-  Zap,
+  Zap, Timer,
   Bot,
 } from "lucide-react";
 import { NavigationMenu } from "./navigation-menu";
@@ -64,6 +64,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
       { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
       { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
       { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+      { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
       { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
       { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
 
@@ -80,6 +81,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+    { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
     { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
     { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
     { name: "Pending AI Entries", href: "/pending-ai-entries", icon: Bot, tourId: "pending-ai-entries" },
@@ -98,6 +100,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+    { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
     { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
     { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
     { name: "Pending AI Entries", href: "/pending-ai-entries", icon: Bot, tourId: "pending-ai-entries" },
