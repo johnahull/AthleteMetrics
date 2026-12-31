@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { median, quadrant, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
+import { racePoints, median, quadrant, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
 
 const row = (metric: string, value: string, date: string, runId: string | null, extra: Partial<ComparisonRow> = {}): ComparisonRow => ({
   metric, value, date, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -115,5 +115,13 @@ describe('scatter medians', () => {
     expect(median([1, 2])).toBe(1.5);
     expect(quadrant(1.7, 1.2, 1.8, 1.1)).toBe('Faster start, lower top speed');
     expect(quadrant(1.77, 1.2, 1.8, 1.1)).toBeNull();
+  });
+});
+
+describe('racePoints', () => {
+  it('places gates by distance, from the chosen start', () => {
+    const [a] = comparableRuns(athlete('a', run('a', '2026-12-01', { 10: '1.8', 20: '3.0', 40: '5.0' })), 'YD');
+    expect(racePoints(a).map(p => [p.time, p.percent])).toEqual([[0, 0], [1.8, 25], [3, 50], [5, 100]]);
+    expect(racePoints(a, 10).map(p => p.time)).toEqual([0, 1.2, 3.2]);
   });
 });
