@@ -12,7 +12,7 @@ import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { parseColorToRgba } from '@/lib/color-utils';
 import { durationAxis } from './utils/durationAxis';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 
 // Helper function to get the best performance value based on metric type
 function getBestPerformanceValue(
@@ -245,7 +245,7 @@ export function BarChart({
               ? formatMeasurement(value, barData.durationConfig)
               : barData?.primaryMetric && isFly10Metric(barData.primaryMetric)
                 ? formatFly10Dual(value, 'time-first')
-                : `${value.toFixed(2)}${barData?.unit}`;
+                : `${formatRecorded(value)}${barData?.unit}`;
 
             return `${barData?.datasets[0].label}: ${formattedValue}`;
           },
@@ -320,6 +320,7 @@ export function BarChart({
 
   const show = (value: number) =>
     barData?.durationConfig ? formatMeasurement(value, barData.durationConfig) : `${value.toFixed(2)}${barData?.unit}`;
+  const showRecorded = (value: number) => (barData?.durationConfig ? show(value) : `${formatRecorded(value)}${barData?.unit}`);
 
   if (!barData) {
     return (
@@ -345,7 +346,7 @@ export function BarChart({
         <div>
           <div className="font-medium">Best Performance</div>
           <div className="text-lg font-bold text-green-600">
-            {show(getBestPerformanceValue(barData.primaryMetric, barData.datasets[0].data, getMetricConfig))}
+            {showRecorded(getBestPerformanceValue(barData.primaryMetric, barData.datasets[0].data, getMetricConfig))}
           </div>
           <div className="text-xs text-muted-foreground">
             {getBestPerformingAthlete(barData.primaryMetric, barData.athletes, barData.datasets[0].data, getMetricConfig)?.athleteName}

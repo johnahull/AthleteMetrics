@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDuration, formatDuration, formatMeasurement, parseImportValue, formatDurationExact, durationTickStep } from '../duration-format';
+import { parseDuration, formatDuration, formatMeasurement, parseImportValue, formatDurationExact, durationTickStep, formatRecorded } from '../duration-format';
 
 describe('parseDuration', () => {
   it.each([
@@ -112,5 +112,29 @@ describe('durationTickStep', () => {
   it('honours a custom tick limit and handles an empty range', () => {
     expect(durationTickStep(60, 3)).toBe(30);
     expect(durationTickStep(0)).toBe(5);
+  });
+});
+
+describe('formatRecorded', () => {
+  it('shows a third decimal only when the value has one', () => {
+    expect(formatRecorded(0.183)).toBe('0.183');
+    expect(formatRecorded(1.25)).toBe('1.25');
+    expect(formatRecorded(1.2)).toBe('1.20');
+    expect(formatRecorded(2)).toBe('2.00');
+  });
+
+  it('honours a smaller or larger minimum', () => {
+    expect(formatRecorded(28.5, 1)).toBe('28.5');
+    expect(formatRecorded(28.125, 1)).toBe('28.125');
+    expect(formatRecorded(28, 0)).toBe('28');
+    expect(formatRecorded(1.2, 3)).toBe('1.200');
+  });
+
+  it('rounds to the 3 stored decimals, without float noise', () => {
+    expect(formatRecorded(1.005)).toBe('1.005');
+    expect(formatRecorded(0.9996)).toBe('1.00');
+    expect(formatRecorded(1.2 - 1.197)).toBe('0.003');
+    expect(formatRecorded(-0.0004)).toBe('0.00');
+    expect(formatRecorded(-0.125)).toBe('-0.125');
   });
 });

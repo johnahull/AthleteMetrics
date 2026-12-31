@@ -240,9 +240,11 @@ export function GoalCreationWizard({
     const lowerIsBetter = isLowerBetterMetric(selectedMetric, metricTypes?.[selectedMetric]);
     const improvement = currentPerformance.best * (percent / 100);
 
-    return lowerIsBetter
+    const target = lowerIsBetter
       ? currentPerformance.best - improvement
       : currentPerformance.best + improvement;
+    // Computed, not recorded: same precision as the suggested goals
+    return Number(target.toFixed(lowerIsBetter ? 2 : 1));
   }, [selectedGoalType, targetValue, currentPerformance, selectedMetric, metricTypes]);
 
   // Check if form is valid

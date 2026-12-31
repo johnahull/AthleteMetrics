@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { RefreshCw, Download, Maximize2, Settings, BarChart3, Info } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { ChartType, AnalyticsResponse } from '@shared/analytics-types';
+import { formatRecorded } from '@shared/duration-format';
 
 interface AnalyticsToolbarProps {
   // Chart Configuration
@@ -260,7 +261,7 @@ export function AnalyticsToolbar({
                   <div className="flex justify-between">
                     <span className="text-xs">Range:</span>
                     <span className="font-mono text-xs">
-                      {stats.min.toFixed(2)} - {stats.max.toFixed(2)}
+                      {formatRecorded(stats.min)} - {formatRecorded(stats.max)}
                     </span>
                   </div>
                 )}

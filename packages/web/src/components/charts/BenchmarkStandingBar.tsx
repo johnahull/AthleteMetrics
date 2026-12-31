@@ -1,5 +1,5 @@
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import {
   benchmarkStandingPct,
   benchmarkStandingPctForValue,
@@ -47,10 +47,12 @@ export function BenchmarkStandingBar({ label, metricCode, comparison, unit, form
   const durationFormat = format?.displayFormat === 'duration' ? format : undefined;
   // m:ss values carry no unit
   const unitSuffix = unit && !durationFormat ? ` ${unit}` : '';
-  const showValue = (v: number) => (durationFormat ? formatMeasurement(v, durationFormat) : Math.round(v * 100) / 100);
+  const showValue = (v: number) => (durationFormat ? formatMeasurement(v, durationFormat) : formatRecorded(v, 0));
   const hasAthleteValues = !!athleteValues && athleteValues.length > 0;
+  // A team average is not a recorded result: at most two decimals
+  const showPrimary = (v: number) => (hasAthleteValues && !durationFormat ? Math.round(v * 100) / 100 : showValue(v));
   const primaryLabel = hasAthleteValues ? 'Team Average' : 'You';
-  const athleteVal = showValue(comparison.athleteValue);
+  const athleteVal = showPrimary(comparison.athleteValue);
   const benchVal = showValue(comparison.benchmarkValue);
   const bestInRangeSuffix = rangeLabel ? ` (best within ${rangeLabel})` : '';
 
@@ -122,7 +124,7 @@ export function BenchmarkStandingBar({ label, metricCode, comparison, unit, form
           </Tooltip>
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
-          {primaryLabel}: {athleteVal}{unitSuffix} · {comparison.benchmarkName}: {benchVal}{unitSuffix} · {benchmarkStandingCaption(comparison, unit, format)}
+          {primaryLabel}: {athleteVal}{unitSuffix} · {comparison.benchmarkName}: {benchVal}{unitSuffix} · {benchmarkStandingCaption(comparison, unit, format, hasAthleteValues)}
         </div>
         {hasAthleteValues && (
           <div className="mt-0.5 text-[10px] text-muted-foreground">

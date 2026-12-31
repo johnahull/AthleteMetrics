@@ -12,7 +12,7 @@
  */
 
 import { useMemo } from 'react';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import { Star, Diamond, CheckCircle, ArrowRight, Circle } from 'lucide-react';
 import type { DistributionData } from '@/hooks/usePeerComparison';
 
@@ -45,6 +45,7 @@ export function DistributionBoxPlot({
   // m:ss for a duration metric, otherwise the number at the given precision
   const show = (v: number, decimals: number) =>
     format?.displayFormat === 'duration' ? formatMeasurement(v, format) : v.toFixed(decimals);
+  const yourValue = format?.displayFormat === 'duration' ? formatMeasurement(athleteValue, format) : formatRecorded(athleteValue);
   const { p10, p25, p50, p75, p90, mean, sampleSize } = distribution;
 
   // Calculate actual statistical percentile rank for accessibility
@@ -150,7 +151,7 @@ export function DistributionBoxPlot({
       className="relative w-full"
       style={{ height }}
       role="img"
-      aria-label={`Box plot showing percentile ranges for ${metricName}. Your value is ${show(athleteValue, 2)} at the ${actualPercentile}th percentile. The distribution ranges from ${show(p10, 1)} (10th percentile) to ${show(p90, 1)} (90th percentile) with a median of ${show(p50, 1)}.`}
+      aria-label={`Box plot showing percentile ranges for ${metricName}. Your value is ${yourValue} at the ${actualPercentile}th percentile. The distribution ranges from ${show(p10, 1)} (10th percentile) to ${show(p90, 1)} (90th percentile) with a median of ${show(p50, 1)}.`}
     >
       {/* Container with padding for labels */}
       <div className="absolute inset-0 px-4 py-2">
@@ -205,7 +206,7 @@ export function DistributionBoxPlot({
           <div
             className={`absolute w-4 h-4 rounded-full border-2 shadow-md z-10 flex items-center justify-center ${getAthleteColor()}`}
             style={{ left: `${athletePos}%`, transform: 'translateX(-50%)' }}
-            title={`Your value: ${show(athleteValue, 2)}`}
+            title={`Your value: ${yourValue}`}
           >
             {getAthleteIcon()}
           </div>

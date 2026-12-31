@@ -19,7 +19,7 @@ import type {
 } from '@shared/analytics-types';
 import { percentileRank } from '@shared/analytics-utils';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { AthleteSelector } from './components/AthleteSelector';
 import { useAthleteSelection } from '@/hooks/useAthleteSelection';
@@ -334,7 +334,8 @@ export function RadarChart({
             const athleteId = (context.dataset as { athleteId?: string }).athleteId;
             let actualValue = 0;
 
-            if (context.dataset.label === 'Group Average') {
+            const isAverage = context.dataset.label === 'Group Average';
+            if (isAverage) {
               actualValue = radarData?.groupAverages[metricIndex] || 0;
             } else {
               const athlete = radarData?.data.find(a => a.athleteId === athleteId);
@@ -349,8 +350,8 @@ export function RadarChart({
             const formattedValue = metricConfig?.displayFormat === 'duration'
               ? formatMeasurement(actualValue, metricConfig)
               : isFly10Metric(metric)
-                ? formatFly10Dual(actualValue, 'time-first')
-                : `${actualValue.toFixed(2)}${unit}`;
+                ? formatFly10Dual(actualValue, 'time-first', isAverage)
+                : `${isAverage ? actualValue.toFixed(2) : formatRecorded(actualValue)}${unit}`;
 
             return [
               `${label}: ${formattedValue}`,
@@ -516,7 +517,7 @@ export function RadarChart({
                     <div className="text-lg font-bold">
                       {metricConfig?.displayFormat === 'duration' && value != null
                         ? formatMeasurement(value, metricConfig)
-                        : <>{value?.toFixed(2)}{unit}</>}
+                        : <>{value == null ? null : formatRecorded(value)}{unit}</>}
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {percentile?.toFixed(0)}th percentile

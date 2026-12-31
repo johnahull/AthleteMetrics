@@ -456,7 +456,7 @@ export function BenchmarkForm({ scope, organizationId = "", open, onClose, bench
                             <Input
                               {...field}
                               type="number"
-                              step="0.01"
+                              step="0.001"
                               placeholder="4.20"
                               value={field.value ?? ''}
                               onChange={(e) => field.onChange(e.target.value ? parseFloat(e.target.value) : undefined)}
@@ -477,7 +477,7 @@ export function BenchmarkForm({ scope, organizationId = "", open, onClose, bench
                             <Input
                               {...field}
                               type="number"
-                              step="0.01"
+                              step="0.001"
                               placeholder="4.50"
                               value={field.value ?? ''}
                               onChange={(e) => field.onChange(e.target.value ? parseFloat(e.target.value) : undefined)}
