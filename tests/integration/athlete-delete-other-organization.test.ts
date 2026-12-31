@@ -16,6 +16,7 @@ import { and, eq, getTableName, sql } from 'drizzle-orm';
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
 import { db } from '../../packages/api/db';
+import { storage } from '../../packages/api/storage';
 import { registerRoutes } from '../../packages/api/routes';
 import { WITHOUT_ORGANIZATION } from '../../packages/api/services/athlete-delete-check';
 import {
@@ -127,6 +128,34 @@ describe('deleting an athlete with records in another organization', () => {
     await db.insert(athleteNotes).values({ athleteId: someone.id, authorId: athlete.id, organizationId: other, body: 'Good start', observedOn: '2026-05-01' } as any);
 
     expect((await remove(coach, athlete.id)).status).toBe(200);
+  });
+
+  it('is refused for a coach when staff entered a result without an organization or team', async () => {
+    const athlete = await mkUser('unplaced', { [mine]: 'athlete' });
+    await db.insert(measurements).values({ userId: athlete.id, submittedBy: siteAdmin.id, date: '2026-05-01', metric: 'VERTICAL_JUMP', value: '20', units: 'in', age: 16 } as any);
+
+    const single = await remove(coach, athlete.id);
+    expect(single.status).toBe(403);
+    expect(single.body.message).toMatch(NEEDS_SITE_ADMIN);
+    const bulk = await send(coach, 'post', '/api/athletes/bulk-delete', { athleteIds: [athlete.id] });
+    expect(bulk.body).toMatchObject({ deleted: 0, failed: 1 });
+    expect(await exists(athlete.id)).toBe(true);
+    expect((await remove(siteAdmin, athlete.id)).status).toBe(200);
+  });
+
+  it('does not show an internal error to the caller', async () => {
+    const athlete = await mkUser('broken', { [mine]: 'athlete' });
+    const failing = vi.spyOn(storage, 'deleteAthlete').mockRejectedValue(new Error('Failed query: secret'));
+    const single = await remove(coach, athlete.id);
+    failing.mockRestore();
+    expect(single.status).toBe(500);
+    expect(single.body).toEqual({ message: 'Failed to delete athlete' });
+
+    const broken = vi.spyOn(Promise, 'allSettled').mockRejectedValue(new Error('Failed query: secret'));
+    const bulk = await send(coach, 'post', '/api/athletes/bulk-delete', { athleteIds: [athlete.id] });
+    broken.mockRestore();
+    expect(bulk.status).toBe(500);
+    expect(bulk.body).toEqual({ message: 'Failed to bulk delete athletes' });
   });
 
   it.each(['single', 'bulk'])('checks the authority again under the lock (%s)', async (route) => {

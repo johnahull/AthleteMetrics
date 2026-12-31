@@ -627,8 +627,7 @@ export function registerAthleteRoutes(app: Express) {
       if (error instanceof AthleteDeleteRefused) return res.status(403).json({ message: error.message });
       console.error("[DELETE ATHLETE] Error:", error);
       console.error("[DELETE ATHLETE] Error stack:", error instanceof Error ? error.stack : 'No stack trace');
-      const message = error instanceof Error ? error.message : "Failed to delete athlete";
-      res.status(500).json({ message, error: String(error) });
+      res.status(500).json({ message: "Failed to delete athlete" });
     }
   });
 
@@ -720,12 +719,11 @@ export function registerAthleteRoutes(app: Express) {
       res.json({
         deleted: deletedCount,
         failed: failedCount,
-        message: `${deletedCount} athlete(s) deleted successfully${failedCount > 0 ? `, ${failedCount} failed` : ''}${needSiteAdmin > 0 ? `. Only a site admin can delete ${needSiteAdmin} of them: they have records in an organization you do not manage` : ''}`
+        message: `${deletedCount} athlete(s) deleted successfully${failedCount > 0 ? `, ${failedCount} failed` : ''}${needSiteAdmin > 0 ? `. Only a site admin can delete ${needSiteAdmin} of them: they have records that are not in an organization you manage` : ''}`
       });
     } catch (error) {
       console.error("[BULK DELETE] Error:", error);
-      const message = error instanceof Error ? error.message : "Failed to bulk delete athletes";
-      res.status(500).json({ message });
+      res.status(500).json({ message: "Failed to bulk delete athletes" });
     }
   });
 
