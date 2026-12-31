@@ -3,10 +3,10 @@
  * the route checks the caller's role in that organization.
  */
 import { and, desc, eq, gte, inArray, isNull, like, or, sql } from 'drizzle-orm';
-import { measurements, userOrganizations, users, type Measurement } from '@shared/schema';
+import { measurements, teams, userOrganizations, users, userTeams, type Measurement } from '@shared/schema';
 import { MetricType } from '@shared/schema/constants';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
-import { type ComparisonRow, type FlyBoardResponse, type HeadToHeadResponse } from '@shared/run-comparison';
+import { SCATTER_MAX_DAYS_APART, type ComparisonRow, type FlyBoardResponse, type HeadToHeadResponse, type ScatterPoint, type ScatterResponse } from '@shared/run-comparison';
 import { db } from '../db';
 import { countsForTeams } from '../utils/current-roster';
 import { toReportSprintRunRow } from './report-sprint-runs';
@@ -143,4 +143,78 @@ export async function flyBoard(organizationId: string, unit: 'YD' | 'M', teamId?
       .map((a) => ({ ...a, rows: rows.filter((r) => r.userId === a.id).map(toComparisonRow) }))
       .filter((a) => a.rows.length > 0),
   };
+}
+
+type Timed = { time: number; date: string; age: number; device: boolean };
+
+const timedRows = (rows: (StoredRow & { userId: string })[], userId: string, metric: string): Timed[] =>
+  rows
+    .filter((r) => r.userId === userId && r.metric === metric)
+    .map((r) => ({ time: Number(r.value), date: r.date, age: r.age, device: toComparisonRow(r).source === 'device' }))
+    .filter((r) => r.time > 0);
+
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+
+/** The fastest pair (both times summed) tested close enough together */
+function bestPair(tens: Timed[], flies: Timed[]) {
+  let best: { ten: Timed; fly: Timed } | null = null;
+  for (const ten of tens) {
+    for (const fly of flies) {
+      if (daysApart(ten.date, fly.date) > SCATTER_MAX_DAYS_APART) continue;
+      if (!best || ten.time + fly.time < best.ten.time + best.fly.time) best = { ten, fly };
+    }
+  }
+  return best;
+}
+
+/**
+ * 0–10 yd against a 10 yd fly, one point per athlete: the fastest pair (both times summed) tested close enough
+ * together. Reduced here so a team-year is never cut off by a row cap.
+ */
+export async function scatter(organizationId: string, runIn: number, teamId?: string): Promise<ScatterResponse> {
+  const flyMetric = Object.keys(FLY10_RUN_IN_YD).find((code) => FLY10_RUN_IN_YD[code] === runIn)!;
+  const athletes = await currentAthletes(organizationId);
+  if (athletes.length === 0) return { points: [], missing: [] };
+  const inScope = and(
+    eq(measurements.organizationId, organizationId),
+    inArray(measurements.userId, athletes.map((a) => a.id)),
+    teamScope(organizationId, teamId),
+  );
+  const rows = await db
+    .select({ userId: measurements.userId, ...rowColumns })
+    .from(measurements)
+    .where(and(
+      inScope,
+      eq(measurements.isVerified, true),
+      gte(measurements.date, oneYearAgo()),
+      or(eq(measurements.metric, 'DASH_10YD'), and(eq(measurements.metric, flyMetric), isMeasuredFly)),
+    ));
+  // A team view names only the team's athletes: those on it now, or with a result recorded for it
+  const onTeam = teamId
+    ? new Set((await db.select({ userId: userTeams.userId }).from(userTeams)
+      .innerJoin(teams, eq(userTeams.teamId, teams.id))
+      .where(and(eq(userTeams.teamId, teamId), eq(teams.organizationId, organizationId), eq(userTeams.isActive, true))))
+      .map((r) => r.userId).concat(rows.map((r) => r.userId)))
+    : null;
+
+  const points: ScatterPoint[] = [];
+  const missing: ScatterResponse['missing'] = [];
+  for (const athlete of athletes) {
+    if (onTeam && !onTeam.has(athlete.id)) continue;
+    const tens = timedRows(rows, athlete.id, 'DASH_10YD');
+    const flies = timedRows(rows, athlete.id, flyMetric);
+    // Typed-in times only when no two timed ones are close enough together
+    const best = bestPair(tens.filter((r) => r.device), flies.filter((r) => r.device)) ?? bestPair(tens, flies);
+    if (!best) {
+      const reason = !tens.length && !flies.length ? 'no 0–10 or fly' : !tens.length ? 'no 0–10' : !flies.length ? 'no fly' : 'tests more than 30 days apart';
+      missing.push({ name: athlete.name, reason });
+      continue;
+    }
+    points.push({
+      id: athlete.id, name: athlete.name, gender: athlete.gender, age: best.ten.age,
+      ten: best.ten.time, tenDate: best.ten.date, fly: best.fly.time, flyDate: best.fly.date,
+      typed: !best.ten.device || !best.fly.device,
+    });
+  }
+  return { points, missing };
 }
