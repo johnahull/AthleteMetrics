@@ -8,7 +8,10 @@
  * Key design decisions:
  * - One READ COMMITTED transaction that locks both users and their memberships first and then checks everything again. Not
  *   SERIALIZABLE: its snapshot is taken before the lock is granted, so it misses what a writer it waited for committed
- * - Site admins only when either profile holds a staff role in any organization, because all memberships move
+ * - The data of EVERY organization moves, so an org admin must be org admin of all of them; otherwise, and when either
+ *   profile holds a staff role anywhere, only a site admin may merge
+ * - The target takes over the child status it lacks (minor, birth date, parent, consent); a merge that would hide an
+ *   unresolved consent or a child's age is blocked (athlete-identity-merge.ts)
  * - Historical references (submittedBy, verifiedBy, createdBy) are NOT modified
  * - Source user is soft-deleted after merge (preserving audit trail)
  * - Sessions are invalidated to force re-authentication
@@ -18,7 +21,7 @@
 import { recalculateMeasurementAges } from '../lib/measurement-age';
 import { BaseService } from "./base-service";
 import { db } from "../db";
-import { eq, and, ne, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
+import { eq, and, sql, inArray, isNull, isNotNull, desc } from "drizzle-orm";
 import { mergeTeamMemberships } from "../lib/team-membership";
 import { z } from "zod";
 import {
@@ -41,9 +44,7 @@ import {
   userGlobalAthleteLinks,
   pushSubscriptions,
   notificationPreferences,
-  invitations,
   membershipRequests,
-  emailVerificationTokens,
   accountLinkingTokens,
   auditLogs,
 } from "@shared/schema";
@@ -52,6 +53,7 @@ import { EVAL_REPORT_TYPE } from "@shared/eval-report-config";
 import { activeGlobalAthleteLink } from "./global-athlete-service";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./media-storage";
 import { mergeAthleteSessionData } from "./athlete-session-data";
+import { childStatusConflicts, childStatusFrom, lockConsents, mergeAthleteIdentityData, rowsToMove } from "./athlete-identity-merge";
 import type { Transaction } from "./session-changes";
 import { lockUsersAndMemberships } from "./session-booking-service";
 import { deleteUserSessions } from "../lib/session-helpers";
@@ -90,6 +92,8 @@ export interface MergePreview {
     globalAthleteId?: string;
     oauthProviders: string[];
   };
+  /** What else moves, in every organization, for the kinds either profile has */
+  otherData: { label: string; source: number; target: number }[];
   conflicts: MergeConflict[];
   warnings: string[];
   canMerge: boolean;
@@ -100,7 +104,7 @@ export interface MergePreview {
  * Represents a conflict that may occur during merge
  */
 export interface MergeConflict {
-  type: "measurement_same_date" | "team_membership_overlap" | "oauth_same_provider" | "global_athlete_different";
+  type: "measurement_same_date" | "team_membership_overlap" | "oauth_same_provider" | "global_athlete_different" | "child_status";
   description: string;
   sourceData?: any;
   targetData?: any;
@@ -126,6 +130,10 @@ export interface MergeResult {
     athleteNotesTransferred?: number;
     formReviewsTransferred?: number;
     sessionBookingsTransferred?: number;
+    sprintProfilesTransferred?: number;
+    parentLinksTransferred?: number;
+    parentalConsentsTransferred?: number;
+    waiverSubmissionsTransferred?: number;
     emailsMerged: number;
     sessionsInvalidated: number;
   };
@@ -187,16 +195,20 @@ export class ProfileMergeService extends BaseService {
 
     // Verify both are athletes in the organization
     await this.validateUsersAreOrgAthletes(orgId, sourceUserId, targetUserId);
-    await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser]);
+    const [sourceRows, targetRows] = await Promise.all([rowsToMove(db, sourceUserId), rowsToMove(db, targetUserId)]);
+    await this.validateMergeAuthority(actorId, [sourceUser, targetUser], sourceRows.organizationIds);
 
     // Gather data counts for both profiles
     const [sourceData, targetData] = await Promise.all([
-      this.gatherProfileData(sourceUserId, orgId),
-      this.gatherProfileData(targetUserId, orgId),
+      this.gatherProfileData(sourceUserId),
+      this.gatherProfileData(targetUserId),
     ]);
+    const otherData = [...sourceRows.counts]
+      .map(([label, source]) => ({ label, source, target: targetRows.counts.get(label) ?? 0 }))
+      .filter(({ source, target }) => source + target > 0);
 
     // Detect conflicts
-    const conflicts = await this.detectConflicts(sourceUserId, targetUserId, orgId, sourceUser, targetUser);
+    const conflicts = await this.detectConflicts(sourceUserId, targetUserId, sourceUser, targetUser);
 
     // Determine if merge can proceed
     const blockingConflicts = conflicts.filter(c => c.resolution === "blocked");
@@ -213,6 +225,10 @@ export class ProfileMergeService extends BaseService {
     if (sourceData.hasGlobalAthleteLink && targetData.hasGlobalAthleteLink &&
         sourceData.globalAthleteId === targetData.globalAthleteId) {
       warnings.push("Both profiles are linked to the same Global Athlete - link will be consolidated");
+    }
+
+    if (Object.keys(childStatusFrom(sourceUser, targetUser)).length > 0) {
+      warnings.push(`${targetUser.fullName} takes over the missing birth date, parent email or parental consent of the source profile`);
     }
 
     // Check for indicators that these might be different people
@@ -234,6 +250,7 @@ export class ProfileMergeService extends BaseService {
         ...targetData,
         oauthProviders: this.getOAuthProviders(targetUser),
       },
+      otherData,
       conflicts,
       warnings,
       canMerge,
@@ -280,7 +297,7 @@ export class ProfileMergeService extends BaseService {
 
     // If dry run, return preview data
     if (options.dryRun) {
-      const sourceData = await this.gatherProfileData(sourceUserId, orgId);
+      const sourceData = await this.gatherProfileData(sourceUserId);
       return {
         success: true,
         mergeId,
@@ -302,6 +319,7 @@ export class ProfileMergeService extends BaseService {
 
     let formReviewImageKeysToDelete: string[] = []; // kinograms of dropped (clashing) form reviews, deleted after the commit
     const result = await db.transaction(async (tx) => {
+      await lockConsents(tx, [sourceUserId, targetUserId]);
       // Wait for other merges, deletions and session bookings of either profile, then work from the rows as they are now
       const locked = await lockUsersAndMemberships(tx, [sourceUserId, targetUserId]);
       const sourceUser = locked.find(u => u.id === sourceUserId);
@@ -319,6 +337,14 @@ export class ProfileMergeService extends BaseService {
       await this.validateMergeAuthorization(orgId, actorId);
       await this.validateMergeable(orgId, sourceUser, targetUser, actorId, tx);
 
+      // 0. Child status, first: ages, bookings and public links below follow it
+      const childStatus = childStatusFrom(sourceUser, targetUser);
+      if (Object.keys(childStatus).length > 0) {
+        await tx.update(users).set(childStatus).where(eq(users.id, targetUserId));
+      }
+      const merged = { ...targetUser, ...childStatus };
+      const consentRevoked = merged.coppaStatus === 'consent_revoked';
+
       const summary = {
         measurementsTransferred: 0,
         teamMembershipsTransferred: 0,
@@ -331,17 +357,18 @@ export class ProfileMergeService extends BaseService {
         athleteNotesTransferred: 0,
         formReviewsTransferred: 0,
         sessionBookingsTransferred: 0,
+        sprintProfilesTransferred: 0,
+        parentLinksTransferred: 0,
+        parentalConsentsTransferred: 0,
+        waiverSubmissionsTransferred: 0,
         emailsMerged: 0,
         sessionsInvalidated: 0,
       };
 
-      // 1. Transfer measurements (update userId, keep submittedBy/verifiedBy unchanged)
+      // 1. Transfer measurements of every organization, and of none (update userId, keep submittedBy/verifiedBy unchanged)
       const measurementsResult = await tx.update(measurements)
         .set({ userId: targetUserId })
-        .where(and(
-          eq(measurements.userId, sourceUserId),
-          eq(measurements.organizationId, orgId)
-        ))
+        .where(eq(measurements.userId, sourceUserId))
         .returning({ id: measurements.id });
       summary.measurementsTransferred = measurementsResult.length;
       await recalculateMeasurementAges(tx, eq(measurements.userId, targetUserId), { keepWhenUnknown: true });
@@ -370,24 +397,19 @@ export class ProfileMergeService extends BaseService {
         }
       }
 
-      // 4. Transfer achievements (skip duplicates)
-      const targetAchievementsList = await tx.select({ achievementId: userAchievements.achievementId })
+      // 4. Transfer achievements (skip duplicates: one per organization, like the unique constraint)
+      const achievementKey = (a: { organizationId: string; achievementId: string }) => `${a.organizationId}|${a.achievementId}`;
+      const targetAchievementsList = await tx.select({ organizationId: userAchievements.organizationId, achievementId: userAchievements.achievementId })
         .from(userAchievements)
-        .where(and(
-          eq(userAchievements.userId, targetUserId),
-          eq(userAchievements.organizationId, orgId)
-        ));
-      const targetAchievementIds = new Set(targetAchievementsList.map(a => a.achievementId));
+        .where(eq(userAchievements.userId, targetUserId));
+      const targetAchievementKeys = new Set(targetAchievementsList.map(achievementKey));
 
       const sourceAchievementsList = await tx.select()
         .from(userAchievements)
-        .where(and(
-          eq(userAchievements.userId, sourceUserId),
-          eq(userAchievements.organizationId, orgId)
-        ));
+        .where(eq(userAchievements.userId, sourceUserId));
 
       for (const achievement of sourceAchievementsList) {
-        if (targetAchievementIds.has(achievement.achievementId)) {
+        if (targetAchievementKeys.has(achievementKey(achievement))) {
           await tx.delete(userAchievements).where(eq(userAchievements.id, achievement.id));
         } else {
           await tx.update(userAchievements)
@@ -506,13 +528,12 @@ export class ProfileMergeService extends BaseService {
         }
       }
 
-      // 8b. Re-point this org's eval reports (AM-FEAT-019): they name the athlete only in config.athleteId,
+      // 8b. Re-point the eval reports of EVERY organization (AM-FEAT-019): they name the athlete only in config.athleteId,
       // which COPPA deletion and export key on. The frozen config.model is a historical snapshot and stays as saved.
       const evalReportsResult = await tx.update(reports)
         .set({ config: sql`jsonb_set(${reports.config}, '{athleteId}', to_jsonb(${targetUserId}::text))` })
         .where(and(
           eq(reports.reportType, EVAL_REPORT_TYPE),
-          eq(reports.organizationId, orgId),
           sql`${reports.config}->>'athleteId' = ${sourceUserId}`,
         ))
         .returning({ id: reports.id });
@@ -530,7 +551,7 @@ export class ProfileMergeService extends BaseService {
         .returning({ id: reports.id });
       summary.individualReportsTransferred = individualReportsResult.length;
       // Links that moved to a flagged or revoked athlete follow that athlete's rule: sign-in only
-      if (targetUser.isMinor || targetUser.coppaStatus === 'consent_revoked') await restrictPublicLinks(tx, targetUserId);
+      if (merged.isMinor || consentRevoked) await restrictPublicLinks(tx, targetUserId);
 
       // 8d. Re-point the source athlete's coaching notes in EVERY organization (AM-FEAT-025), like step 8c:
       // COPPA deletion and export key on athlete_id, so notes must follow the surviving athlete wherever they live.
@@ -650,8 +671,8 @@ export class ProfileMergeService extends BaseService {
         .from(userOrganizations)
         .where(eq(userOrganizations.userId, sourceUserId));
 
-      // The lock does not stop a new membership, so a staff role may have arrived since the check above
-      await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser], tx);
+      // The lock does not stop a new membership, so another organization or a staff role may have arrived since the check above
+      await this.validateMergeAuthority(actorId, [sourceUser, targetUser], [], tx);
 
       // Batch query for target's org memberships
       const otherOrgIds = otherOrgMemberships.map(m => m.organizationId);
@@ -675,10 +696,9 @@ export class ProfileMergeService extends BaseService {
         }
       }
 
-      // 13. Update invitation references pointing to source
-      await tx.update(invitations)
-        .set({ playerId: targetUserId })
-        .where(eq(invitations.playerId, sourceUserId));
+      // 13. Consents, parent links, privacy requests, waivers, invitations, sprint profiles and identity in EVERY organization. After
+      // step 10, which needs the proof in the verification tokens
+      Object.assign(summary, await mergeAthleteIdentityData(tx, sourceUserId, targetUserId, consentRevoked));
 
       // 14. Transfer membership requests (handle duplicates)
       const targetRequests = await tx.select({ organizationId: membershipRequests.organizationId })
@@ -710,9 +730,7 @@ export class ProfileMergeService extends BaseService {
       // 16. Invalidate source user sessions
       summary.sessionsInvalidated = await deleteUserSessions(sourceUserId, tx);
 
-      // 17. Delete email verification and account linking tokens
-      await tx.delete(emailVerificationTokens)
-        .where(eq(emailVerificationTokens.userId, sourceUserId));
+      // 17. Delete account linking tokens (the other sign-in tokens: step 13)
       await tx.delete(accountLinkingTokens)
         .where(eq(accountLinkingTokens.userId, sourceUserId));
 
@@ -739,6 +757,7 @@ export class ProfileMergeService extends BaseService {
           targetUserId,
           organizationId: orgId,
           summary,
+          childStatusTaken: Object.keys(childStatus),
           sourceUserFullName: sourceUser.fullName,
           targetUserFullName: targetUser.fullName,
         }),
@@ -772,9 +791,10 @@ export class ProfileMergeService extends BaseService {
     executor: Transaction | typeof db = db
   ): Promise<void> {
     await this.validateUsersAreOrgAthletes(orgId, sourceUser.id, targetUser.id);
-    await this.validateStaffMergeAuthority(actorId, [sourceUser, targetUser], executor);
+    const { organizationIds } = await rowsToMove(executor, sourceUser.id);
+    await this.validateMergeAuthority(actorId, [sourceUser, targetUser], organizationIds, executor);
 
-    const conflicts = await this.detectConflicts(sourceUser.id, targetUser.id, orgId, sourceUser, targetUser);
+    const conflicts = await this.detectConflicts(sourceUser.id, targetUser.id, sourceUser, targetUser);
     const blockingConflicts = conflicts.filter(c => c.resolution === "blocked");
     if (blockingConflicts.length > 0) {
       throw new Error(`Cannot merge: ${blockingConflicts.map(c => c.description).join("; ")}`);
@@ -833,34 +853,36 @@ export class ProfileMergeService extends BaseService {
   }
 
   /**
-   * A merge moves the memberships of every organization, so only a site admin may merge a profile that is staff anywhere.
+   * A merge moves the memberships and the data of every organization, so an org admin must be org admin of all of them: those
+   * of both profiles' memberships and of the rows that move. Only a site admin may merge a profile that is staff anywhere.
    * The message does not say which profile or organization: the actor may have no access to it.
    */
-  private async validateStaffMergeAuthority(
+  private async validateMergeAuthority(
     actorId: string,
     profiles: User[],
+    rowOrganizationIds: string[],
     executor: Transaction | typeof db = db
   ): Promise<void> {
     if (await this.isSiteAdmin(actorId)) {
       return;
     }
 
-    const staffMemberships = await executor.select({ id: userOrganizations.id })
+    const memberships = await executor.select({ userId: userOrganizations.userId, organizationId: userOrganizations.organizationId, role: userOrganizations.role })
       .from(userOrganizations)
-      .where(and(
-        inArray(userOrganizations.userId, profiles.map(p => p.id)),
-        ne(userOrganizations.role, "athlete")
-      ));
+      .where(inArray(userOrganizations.userId, [actorId, ...profiles.map(p => p.id)]));
+    const administered = new Set(memberships.filter(m => m.userId === actorId && m.role === "org_admin").map(m => m.organizationId));
+    const ofProfiles = memberships.filter(m => m.userId !== actorId);
 
-    if (staffMemberships.length > 0 || profiles.some(p => p.isSiteAdmin)) {
+    if (ofProfiles.some(m => m.role !== "athlete") || profiles.some(p => p.isSiteAdmin || p.id === actorId)
+      || [...ofProfiles.map(m => m.organizationId), ...rowOrganizationIds].some(id => !administered.has(id))) {
       throw new Error("Unauthorized: Only a site administrator can merge these profiles");
     }
   }
 
   /**
-   * Gather profile data counts for preview
+   * Gather profile data counts for preview, in every organization like the merge
    */
-  private async gatherProfileData(userId: string, orgId: string): Promise<{
+  private async gatherProfileData(userId: string): Promise<{
     measurementCount: number;
     teamMembershipCount: number;
     goalCount: number;
@@ -881,10 +903,7 @@ export class ProfileMergeService extends BaseService {
     ] = await Promise.all([
       db.select({ count: sql<number>`count(*)::int` })
         .from(measurements)
-        .where(and(
-          eq(measurements.userId, userId),
-          eq(measurements.organizationId, orgId)
-        )),
+        .where(eq(measurements.userId, userId)),
 
       db.select({ count: sql<number>`count(*)::int` })
         .from(userTeams)
@@ -896,10 +915,7 @@ export class ProfileMergeService extends BaseService {
 
       db.select({ count: sql<number>`count(*)::int` })
         .from(userAchievements)
-        .where(and(
-          eq(userAchievements.userId, userId),
-          eq(userAchievements.organizationId, orgId)
-        )),
+        .where(eq(userAchievements.userId, userId)),
 
       db.select({ count: sql<number>`count(*)::int` })
         .from(wellnessResponses)
@@ -934,11 +950,11 @@ export class ProfileMergeService extends BaseService {
   private async detectConflicts(
     sourceUserId: string,
     targetUserId: string,
-    orgId: string,
     sourceUser: User,
     targetUser: User
   ): Promise<MergeConflict[]> {
-    const conflicts: MergeConflict[] = [];
+    const conflicts: MergeConflict[] = childStatusConflicts(sourceUser, targetUser)
+      .map(description => ({ type: "child_status", description, resolution: "blocked" }));
 
     // Check for Global Athlete conflicts (blocking if different GAs); only active links conflict, the merge keeps the active one
     const [sourceLinkResult, targetLinkResult] = await Promise.all([
@@ -994,10 +1010,7 @@ export class ProfileMergeService extends BaseService {
       date: measurements.date,
     })
       .from(measurements)
-      .where(and(
-        eq(measurements.userId, sourceUserId),
-        eq(measurements.organizationId, orgId)
-      ));
+      .where(eq(measurements.userId, sourceUserId));
 
     // Get target measurements
     const targetMeasurements = await db.select({
@@ -1005,10 +1018,7 @@ export class ProfileMergeService extends BaseService {
       date: measurements.date,
     })
       .from(measurements)
-      .where(and(
-        eq(measurements.userId, targetUserId),
-        eq(measurements.organizationId, orgId)
-      ));
+      .where(eq(measurements.userId, targetUserId));
 
     // Find conflicts by comparing in-memory
     const targetMeasurementSet = new Set(

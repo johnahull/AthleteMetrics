@@ -40,6 +40,7 @@ interface MergePreview {
     wellnessResponseCount: number;
     eventRegistrationCount: number;
   };
+  otherData: { label: string; source: number; target: number }[];
   warnings: string[];
   canMerge: boolean;
 }
@@ -68,7 +69,9 @@ export function ProfileMergeConfirm({
   const [confirmText, setConfirmText] = useState("");
   const isConfirmValid = confirmText.toUpperCase() === MERGE_CONFIRMATION_TEXT;
 
+  const otherDataTransferred = preview.otherData.filter(({ source }) => source > 0);
   const totalDataTransferred =
+    otherDataTransferred.length +
     preview.source.measurementCount +
     preview.source.teamMembershipCount +
     preview.source.goalCount +
@@ -157,6 +160,12 @@ export function ProfileMergeConfirm({
                   Event Registrations
                 </li>
               )}
+              {otherDataTransferred.map(({ label, source }) => (
+                <li key={label} className="flex items-center gap-2">
+                  <Badge variant="secondary">{source}</Badge>
+                  {label}
+                </li>
+              ))}
               {preview.source.emails.length > 0 && (
                 <li className="flex items-center gap-2">
                   <Badge variant="secondary">{preview.source.emails.length}</Badge>

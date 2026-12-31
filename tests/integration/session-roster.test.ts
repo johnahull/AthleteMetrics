@@ -850,7 +850,7 @@ describe('two accounts of one athlete become one', () => {
     // The order of removeUserFromOrganization: the membership first, then the bookings
     await db.transaction(async (tx) => {
       await tx.delete(userOrganizations).where(and(eq(userOrganizations.userId, source.id), eq(userOrganizations.organizationId, left)));
-      joining = kind === 'merge' ? merge(source, target)
+      joining = kind === 'merge' ? merge(source, target, u.siteadmin)
         : db.transaction((link) => (storage as any).linkAthleteAccounts(target.id, source.id, orgB, link));
       joining.catch(() => undefined);
       await settle();
@@ -915,7 +915,7 @@ describe('two accounts of one athlete become one', () => {
     const [source, target] = [await mkAthlete('movesrc'), await mkAthlete('movedst')];
     await join(source.id, orgA, 'athlete');
     const future = await bookIn(await mkOrgASession(), source);
-    await merge(source, target);
+    await merge(source, target, u.siteadmin);
     expect(await booking(future.id)).toMatchObject({ athleteId: target.id, status: 'active' });
   });
 });
