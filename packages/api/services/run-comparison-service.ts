@@ -95,7 +95,13 @@ export async function headToHead(organizationId: string, athleteIds: string[]): 
         .limit(COMPARE_ROWS_PER_ATHLETE + 1);
       // Over the cap: drop the oldest date reached whole, so no run is shown with gates missing
       const cut = rows.length > COMPARE_ROWS_PER_ATHLETE ? rows[rows.length - 1].date : null;
-      const kept = cut ? rows.filter((r) => r.date !== cut) : rows;
+      let kept = cut ? rows.filter((r) => r.date !== cut) : rows;
+      // One date alone is over the cap: drop the cut run instead, so the athlete still has runs
+      if (cut && !kept.length) {
+        const runOf = (r: StoredRow) => (r.calculationMetadata as { runId?: string } | null)?.runId;
+        const cutRun = runOf(rows[rows.length - 1]);
+        kept = rows.slice(0, COMPARE_ROWS_PER_ATHLETE).filter((r) => !cutRun || runOf(r) !== cutRun);
+      }
       return {
         ...byId.get(id)!,
         rows: kept.map(toComparisonRow),
