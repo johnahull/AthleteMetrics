@@ -18,10 +18,11 @@ import { formatMeasurement } from '@shared/duration-format';
 import { formatFlyInDistance } from '@shared/fly-run-in';
 import { formatMetricValue } from '@/lib/metrics';
 import { isLowerBetter } from '@/constants/metrics';
+import { HOP_SET_LABELS } from '@shared/hop-set';
 import { dayOf, filterBestPerDate, GROWTH_NOTE, SNAPSHOT_NOTE } from '@/utils/athlete-dashboard-utils';
 import { toCalendarDate } from '@/utils/date-utils';
 import {
-  athleteNote, changeLine, chartRange, fullDay, isCalculatedRow, otherMetricsThatDay, sortAttempts,
+  athleteNote, changeLine, chartRange, fullDay, hopPartners, isCalculatedRow, otherMetricsThatDay, sortAttempts,
   type HistoryRow,
 } from '@/utils/metric-history';
 
@@ -62,6 +63,11 @@ export function MetricHistoryDialog({
   const units = configuredUnits || measurements.find((r) => r.units)?.units || '';
 
   const text = (value: number, code = metric, unit = units) => formatMetricValue(value, unit, formats[code]);
+
+  // " · height 15.4 in · contact 0.220 s" for a result entered as a 10/5 set
+  const partnerText = (row: HistoryRow) => hopPartners(row, allMeasurements)
+    .map((p) => ` · ${HOP_SET_LABELS[p.metric!]} ${text(Number(p.value), p.metric, p.units ?? getUnit(p.metric!))}`)
+    .join('');
 
   // One point per test day, oldest first
   const days = useMemo(
@@ -214,6 +220,7 @@ export function MetricHistoryDialog({
                       {text(Number(r.value), metric, r.units ?? units)}
                       {typeof inputs?.load === 'number' && typeof inputs.reps === 'number' && ` · ${inputs.reps} reps @ ${inputs.load}`}
                       {runIn !== '-' && ` · ${runIn} run-in`}
+                      {partnerText(r)}
                       {isCalculatedRow(r) && ' · Calculated'}
                     </li>
                   );
@@ -265,6 +272,7 @@ export function MetricHistoryDialog({
                     {text(Number(r.value), metric, r.units ?? units)}
                     {r === prRow && <span role="img" aria-label="Personal record" className="ml-1 text-yellow-700">★</span>}
                     {isCalculatedRow(r) && <span className="ml-1 text-xs text-gray-500">Calculated</span>}
+                    <span className="block text-xs text-gray-500">{partnerText(r).slice(3)}</span>
                   </TableCell>
                   <TableCell>{r.eventNameSnapshot ?? '—'}</TableCell>
                   {showOrganization && <TableCell>{r.organizationName ?? '—'}</TableCell>}

@@ -10,6 +10,7 @@
     "./schema": "./schema.ts",
     "./age": "./age.ts",
     "./run-entry": "./run-entry.ts",
+    "./hop-set": "./hop-set.ts",
     "./outlier-ranges": "./outlier-ranges.ts",
     "./analytics-types": "./analytics-types.ts",
     "./analytics-utils": "./analytics-utils.ts",

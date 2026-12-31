@@ -10,6 +10,7 @@ import { measurements, siteMetrics, type Measurement } from '@shared/schema';
 import { DIRECT_IMPORT_SPLIT_FORMULA } from '@shared/device-import-formulas';
 import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
 import { splitMetricCode, type RunEntryInput } from '@shared/run-entry';
+import { HOP_GCT_CODE, HOP_HEIGHT_CODE, HOP_RSI_CODE, type HopSetInput } from '@shared/hop-set';
 import { MeasurementValueValidationError, validateMeasurementValue } from '@shared/measurement-value-validation';
 import { db as defaultDb } from '../db';
 import {
@@ -25,7 +26,7 @@ export type RunTransaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 export class DuplicateRunError extends Error {
   constructor() {
-    super('This run is already saved');
+    super('This entry is already saved');
     this.name = 'DuplicateRunError';
   }
 }
@@ -83,18 +84,8 @@ export class RunEntryService {
     ];
 
     const created: Measurement[] = await this.database.transaction(async (tx) => {
-      // One run save per athlete at a time: two quick submits cannot both pass the run id check, and two runs
-      // cannot both add the day's worked-out fly
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`run-entry:${run.athleteId}`}, 0))`);
-      const [existing] = await tx
-        .select({ id: measurements.id })
-        .from(measurements)
-        .where(and(
-          eq(measurements.userId, run.athleteId),
-          sql`${measurements.calculationMetadata}->>'runId' = ${run.runId}`,
-        ))
-        .limit(1);
-      if (existing) throw new DuplicateRunError();
+      // Also keeps two runs from both adding the day's worked-out fly
+      await this.claimRunId(tx, run.athleteId, run.runId);
 
       const derived = this.deriveFlies(entered);
       const configs = await this.metricConfigs(tx, [...entered, ...derived].map((r) => r.metric));
@@ -127,6 +118,67 @@ export class RunEntryService {
       await this.measurementService.runRunSideEffects(created, ctx.submittedBy);
     }
     return { runId: run.runId, measurements: created, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** One 10/5 repeat hop attempt: the rows share one runId so the three can be shown together */
+  async createHopSet(set: HopSetInput, ctx: RunWriteContext): Promise<RunResult> {
+    const entered = [
+      { metric: HOP_RSI_CODE, value: set.rsi, field: 'rsi', notes: set.notes },
+      { metric: HOP_HEIGHT_CODE, value: set.height, field: 'height' },
+      { metric: HOP_GCT_CODE, value: set.contactTime, field: 'contactTime' },
+    ].flatMap((r) => (r.value === undefined ? [] : [{ ...r, value: r.value }]));
+
+    const created: Measurement[] = await this.database.transaction(async (tx) => {
+      await this.claimRunId(tx, set.athleteId, set.setId);
+      const configs = await this.metricConfigs(tx, entered.map((r) => r.metric));
+      const saved: Measurement[] = [];
+      for (const row of entered) {
+        if (!configs.has(row.metric)) {
+          throw new MeasurementValueValidationError(`${row.metric} is not a configured metric`, row.field);
+        }
+        saved.push(await this.measurementService.createMeasurement(
+          {
+            userId: set.athleteId,
+            metric: row.metric,
+            value: row.value,
+            date: set.date,
+            teamId: set.teamId,
+            season: set.season,
+            notes: row.notes,
+          },
+          ctx.submittedBy,
+          ctx.submitterRole,
+          undefined,
+          {
+            tx,
+            expectedOrganizationId: ctx.expectedOrganizationId,
+            authorizedOrganizationId: ctx.authorizedOrganizationId,
+            calculationMetadata: {
+              formula: 'manual_hop',
+              runId: set.setId,
+              sourceValues: {},
+              calculatedAt: new Date().toISOString(),
+            },
+          }
+        ));
+      }
+      return saved;
+    });
+
+    const warnings = await this.recalculate(created, ctx);
+    await this.measurementService.runRunSideEffects(created, ctx.submittedBy);
+    return { runId: set.setId, measurements: created, ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** One save per athlete at a time, so two quick submits cannot both pass the run id check */
+  private async claimRunId(tx: RunTransaction, athleteId: string, runId: string) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`run-entry:${athleteId}`}, 0))`);
+    const [existing] = await tx
+      .select({ id: measurements.id })
+      .from(measurements)
+      .where(and(eq(measurements.userId, athleteId), sql`${measurements.calculationMetadata}->>'runId' = ${runId}`))
+      .limit(1);
+    if (existing) throw new DuplicateRunError();
   }
 
   private insertRow(tx: RunTransaction, run: RunEntryInput, row: RunRow, ctx: RunWriteContext) {
