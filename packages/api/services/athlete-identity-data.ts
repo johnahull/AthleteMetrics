@@ -67,7 +67,7 @@ export async function accountCluster(executor: Pick<typeof db, 'select'>, athlet
     }
   }
   const rows = await executor.select({
-    id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate,
+    id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate, birthYear: users.birthYear,
     isMinor: users.isMinor, isActive: users.isActive, deletedAt: users.deletedAt,
     coppaStatus: users.coppaStatus, parentEmail: users.parentEmail, isSiteAdmin: users.isSiteAdmin,
     staffRoles: sql<string[]>`ARRAY(SELECT DISTINCT uo.role FROM ${userOrganizations} uo WHERE uo.user_id = users.id AND uo.role <> 'athlete' ORDER BY 1)`,
@@ -80,7 +80,7 @@ export async function accountCluster(executor: Pick<typeof db, 'select'>, athlet
   const cleared = missingIds.length === 0 ? [] : await executor.select({ id: coppaAuditLog.athleteUserId }).from(coppaAuditLog)
     .where(and(inArray(coppaAuditLog.athleteUserId, missingIds), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_COMPLETED)));
   const missing = missingIds.map((accountId) => ({
-    id: accountId, firstName: null, lastName: null, fullName: null, birthDate: null, isMinor: null, isActive: false, deletedAt: null,
+    id: accountId, firstName: null, lastName: null, fullName: null, birthDate: null, birthYear: null, isMinor: null, isActive: false, deletedAt: null,
     coppaStatus: null, parentEmail: null, isSiteAdmin: false, staffRoles: [], parentOf: 0,
     alreadyDeleted: cleared.some((entry) => entry.id === accountId), missing: true,
   }));
@@ -101,15 +101,23 @@ const sameName = (a: string, b: string) => normal(a) === normal(b);
 
 /**
  * Why a site admin must look at the joined accounts before they are exported: a wrong join would show one family the child of
- * another. The birth dates of two accounts differ, neither the birth date nor the first name says that they are one person (nothing
- * does for an account that was permanently deleted), or both name parents, by address or by account id, and none in common.
+ * another. Two accounts must have the same birth date and first or last name; when a birth date is missing, the same first and last
+ * name, and no other birth year. An account that was permanently deleted has nothing to compare. If both name parents, by address or
+ * by account id, they must have one in common.
+ * Known limit: twins with the same last name and parents look like one person.
  */
 export async function exportDoubt(allAccounts: Awaited<ReturnType<typeof accountCluster>>): Promise<string | undefined> {
   const accounts = allAccounts.filter((account) => !account.alreadyDeleted); // nothing is left of those to compare
   if (accounts.length < 2) return undefined;
-  const isOnePerson = (a: typeof accounts[number], b: typeof accounts[number]) => (a.birthDate && b.birthDate
-    ? a.birthDate === b.birthDate : !!a.firstName && !!b.firstName && sameName(a.firstName, b.firstName));
-  if (accounts.some((a, i) => accounts.slice(i + 1).some((b) => !isOnePerson(a, b)))) return 'have different birth dates, or neither a birth date nor a first name in common';
+  const yearOf = (account: typeof accounts[number]) => (account.birthDate ? Number(account.birthDate.slice(0, 4)) : account.birthYear);
+  const isOnePerson = (a: typeof accounts[number], b: typeof accounts[number]) => {
+    const sameFirst = !!a.firstName && !!b.firstName && sameName(a.firstName, b.firstName);
+    const sameLast = !!a.lastName && !!b.lastName && sameName(a.lastName, b.lastName);
+    if (a.birthDate && b.birthDate) return a.birthDate === b.birthDate && (sameFirst || sameLast);
+    const [yearA, yearB] = [yearOf(a), yearOf(b)];
+    return sameFirst && sameLast && (yearA === null || yearB === null || yearA === yearB);
+  };
+  if (accounts.some((a, i) => accounts.slice(i + 1).some((b) => !isOnePerson(a, b)))) return 'have different birth dates, or names that do not match';
   const links = await db.select({ athleteId: parentAthleteLinks.athleteUserId, email: parentAthleteLinks.parentEmail, userId: parentAthleteLinks.parentUserId })
     .from(parentAthleteLinks).where(and(inArray(parentAthleteLinks.athleteUserId, accounts.map((account) => account.id)), eq(parentAthleteLinks.isActive, true)));
   const parents = accounts.map((account) => [account.parentEmail, ...links.filter((link) => link.athleteId === account.id).flatMap((link) => [link.email, link.userId])]

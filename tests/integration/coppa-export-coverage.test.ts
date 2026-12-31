@@ -307,7 +307,10 @@ describe('an athlete with several accounts', () => {
 
   it.each([
     ['different birth dates', {}, { birthDate: '2013-01-01' }],
-    ['no birth date and another first name', { firstName: 'Ann' }, { birthDate: null, firstName: 'Beth' }],
+    ['the same birth date and another first and last name', { firstName: 'Ann' }, { firstName: 'Beth' }],
+    ['no birth date and another first name', { firstName: 'Ann', lastName: 'Lee' }, { birthDate: null, birthYear: null, firstName: 'Beth', lastName: 'Lee' }],
+    ['no birth date and another last name', { lastName: 'Lee' }, { birthDate: null, birthYear: null, lastName: 'Ray' }],
+    ['no birth date and another birth year', { lastName: 'Lee', birthYear: null }, { birthDate: null, birthYear: 2013, lastName: 'Lee' }],
   ])('with %s needs a site admin who names the accounts, also with the same parent', async (_name, one, two) => {
     const [source, target] = [await child('One', one), await child('Two', two)];
     await parentLink(mom, source);
@@ -321,8 +324,10 @@ describe('an athlete with several accounts', () => {
   });
 
   it.each([
-    ['the same birth date', { firstName: 'Ann' }, { firstName: 'Annie' }],
-    ['the same first name and one birth date', { firstName: 'Ann' }, { birthDate: null, firstName: ' ANN' }],
+    ['the same birth date and last name', { firstName: 'Ann', lastName: 'Lee' }, { firstName: 'Annie', lastName: 'Lee' }],
+    ['the same birth date and first name', { lastName: 'Lee' }, { lastName: 'Ray' }],
+    ['the same name, one birth date and no birth year', { firstName: 'Ann', lastName: 'Lee' }, { birthDate: null, birthYear: null, firstName: ' ANN', lastName: 'lee' }],
+    ['the same name, one birth date and its year', { firstName: 'Ann', lastName: 'Lee' }, { birthDate: null, firstName: 'Ann', lastName: 'Lee' }],
   ])('with %s is one person', async (_name, one, two) => {
     const [source, target] = [await child('One', one), await child('Two', two)];
     await parentLink(mom, source);
