@@ -1,5 +1,7 @@
 /** Compare runs across athletes (AM-FEAT-040): pure logic. Head-to-head views take 2 to 6 athletes. */
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
+import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
+import { segmentMph } from './fly-runs';
 import { groupSprintRuns, type SprintRun, type SprintUnit } from './sprint-runs';
 
 /** Head of performance's judgement: gate times closer than this are not a real difference */
@@ -120,4 +122,60 @@ export function compareWarnings(runs: CompareRun[], genders: (string | null)[]):
   if (new Set(genders.filter(g => g === 'Male' || g === 'Female')).size > 1) warnings.push('These runs include both sexes.');
   warnings.push('Growth stage is not recorded.');
   return warnings;
+}
+
+/** Run-ins (yd) with a 10 yd fly among the rows. A 10 m fly has no modelled run-in: null. */
+export function flyRunIns(athletes: ComparisonAthlete[], unit: SprintUnit): (number | null)[] {
+  const metrics = new Set(athletes.flatMap(a => a.rows.map(r => r.metric)));
+  if (unit === 'M') return metrics.has('FLY10M_TIME') ? [null] : [];
+  return Object.entries(FLY10_RUN_IN_YD).filter(([code]) => metrics.has(code)).map(([, runIn]) => runIn).sort((a, b) => b - a);
+}
+
+const flyCode = (runIn: number | null) =>
+  runIn === null ? 'FLY10M_TIME' : Object.keys(FLY10_RUN_IN_YD).find(code => FLY10_RUN_IN_YD[code] === runIn)!;
+
+export interface FlyBoardRow {
+  id: string;
+  name: string;
+  /** In run order when every rep has a time of day (`ordered`), else fastest first */
+  reps: number[];
+  ordered: boolean;
+  best: number;
+  average: number;
+  /** (slowest − best) / best in percent; null under 3 reps */
+  spread: number | null;
+  mph: number;
+  typed: boolean;
+}
+
+/** One day's 10 yd (or m) flies at one run-in, fastest athlete first. Every source counts; a repeated run id once. */
+export function flyBoardRows(athletes: ComparisonAthlete[], unit: SprintUnit, runIn: number | null): FlyBoardRow[] {
+  const code = flyCode(runIn);
+  return athletes.flatMap(athlete => {
+    const byRep = new Map<string, { time: number; runAt: string | null; typed: boolean }>();
+    athlete.rows.forEach((row, i) => {
+      const time = parseFloat(row.value);
+      if (row.metric !== code || !(time > 0)) return;
+      const key = row.calculationMetadata?.runId ?? `row|${i}`;
+      const seen = byRep.get(key);
+      if (!seen || time < seen.time) byRep.set(key, { time, runAt: row.runAt, typed: row.source !== 'device' });
+    });
+    const reps = [...byRep.values()];
+    if (reps.length === 0) return [];
+    const ordered = reps.length > 1 && reps.every(r => r.runAt);
+    reps.sort((a, b) => (ordered ? a.runAt!.localeCompare(b.runAt!) : a.time - b.time));
+    const times = reps.map(r => r.time);
+    const best = Math.min(...times);
+    return [{
+      id: athlete.id,
+      name: athlete.name,
+      reps: times,
+      ordered,
+      best,
+      average: times.reduce((sum, t) => sum + t, 0) / times.length,
+      spread: times.length >= 3 ? ((Math.max(...times) - best) / best) * 100 : null,
+      mph: segmentMph(10, best, unit)!,
+      typed: reps.some(r => r.typed),
+    }];
+  }).sort((a, b) => a.best - b.best);
 }

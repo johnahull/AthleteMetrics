@@ -1,27 +1,14 @@
 /** The views that compare picked athletes' dash runs: they share the athletes, unit, distance and the run of each */
 import { useMemo, useState } from 'react';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useHeadToHead } from '@/lib/run-comparison-api';
 import { localDateString } from '@/utils/sprint-runs';
 import type { SprintUnit } from '@/utils/sprint-runs';
 import { comparableRuns, compareWarnings, dashDistances, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
+import { Choice } from './Choice';
 import { AthletePicker, type Picked } from './AthletePicker';
 import { SplitTable, shortDate, type Entry } from './SplitTable';
 
 export type HeadToHeadView = 'splits';
-
-export function Choice({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][] }) {
-  return (
-    <div className="flex items-center gap-2">
-      <Label className="text-sm text-muted-foreground">{label}</Label>
-      <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label} className="w-auto min-w-[7rem]"><SelectValue /></SelectTrigger>
-        <SelectContent>{options.map(([v, text]) => <SelectItem key={v} value={v}>{text}</SelectItem>)}</SelectContent>
-      </Select>
-    </div>
-  );
-}
 
 export function HeadToHead({ organizationId, view, picked, onPick }: {
   organizationId: string; view: HeadToHeadView; picked: Picked[]; onPick: (next: Picked[]) => void;

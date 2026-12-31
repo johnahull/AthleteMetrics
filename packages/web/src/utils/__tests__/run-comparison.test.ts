@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
+import { flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
 
 const row = (metric: string, value: string, date: string, runId: string | null, extra: Partial<ComparisonRow> = {}): ComparisonRow => ({
   metric, value, date, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -71,5 +71,29 @@ describe('compareWarnings', () => {
     const [b] = comparableRuns(athlete('b', run('b', '2026-11-01', { 40: '5.2' }, { age: 19 })), 'YD');
     const text = compareWarnings([a, b], ['Female', 'Male']).join(' ');
     expect(text).toMatch(/Start stance.*different sessions.*2 years.*both sexes/);
+  });
+});
+
+describe('flyBoardRows', () => {
+  const fly = (value: string, runId: string | null, extra: Partial<ComparisonRow> = {}) => row('FLY10_TIME', value, '2026-12-01', runId, extra);
+
+  it('groups typed flies of one day, keeps run-ins apart and needs 3 reps for a spread', () => {
+    const a = athlete('a', [
+      fly('1.000', null, { source: 'manual' }), fly('1.050', null, { source: 'manual' }),
+      row('FLY10_TIME_RI10', '1.200', '2026-12-01', null),
+    ]);
+    const [only] = flyBoardRows([a], 'YD', 20);
+    expect(only).toMatchObject({ reps: [1, 1.05], spread: null, ordered: false, typed: true });
+    expect(flyRunIns([a], 'YD')).toEqual([20, 10]);
+    expect(flyRunIns([a], 'M')).toEqual([]);
+  });
+
+  it('orders reps by time of day when every rep has one, and ranks athletes by best', () => {
+    const a = athlete('a', [fly('1.100', 'r1', { runAt: '2026-12-01T10:00:00' }), fly('1.000', 'r2', { runAt: '2026-12-01T10:05:00' }), fly('1.050', 'r3', { runAt: '2026-12-01T10:02:00' })]);
+    const b = athlete('b', [fly('0.990', 'r4')]);
+    const rows = flyBoardRows([a, b], 'YD', 20);
+    expect(rows.map(r => r.id)).toEqual(['b', 'a']);
+    expect(rows[1]).toMatchObject({ reps: [1.1, 1.05, 1.0], ordered: true });
+    expect(rows[1].spread).toBeCloseTo(10);
   });
 });
