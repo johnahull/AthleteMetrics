@@ -46,6 +46,8 @@ const exportDownloadLimiter = rateLimit({
 const authExportRequestSchema = z.object({
   athleteUserId: z.string().min(1, 'athleteUserId is required'),
   requestedByEmail: z.string().email('requestedByEmail must be a valid email'),
+  // Site admins only: the accounts of the athlete, after a 409 that named them
+  accountIds: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -64,7 +66,7 @@ export function registerCoppaExportRoutes(app: Express) {
    * Two access modes:
    *
    * 1. Authenticated (site_admin or org_admin):
-   *    Body: { athleteUserId, requestedByEmail }
+   *    Body: { athleteUserId, requestedByEmail, accountIds? }
    *
    * 2. Token-gated (parent, unauthenticated):
    *    Body: { consentId, parentEmail }
@@ -87,7 +89,7 @@ export function registerCoppaExportRoutes(app: Express) {
           });
         }
 
-        const { athleteUserId } = bodyResult.data;
+        const { athleteUserId, accountIds } = bodyResult.data;
         // Authenticated actors cannot redirect the download-ready notification
         // (a one-time link to the athlete's full data export) to an arbitrary
         // address — always use the session's own email, ignoring the body.
@@ -116,6 +118,7 @@ export function registerCoppaExportRoutes(app: Express) {
           ip: req.ip,
           userAgent: req.get('User-Agent'),
           actorUserId: actor.id,
+          siteAdmin: actor.isSiteAdmin ? { accountIds } : undefined,
         });
 
         if (!result.success) {

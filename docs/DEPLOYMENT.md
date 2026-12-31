@@ -637,6 +637,12 @@ COMMIT;
 Before you process the request, get it again with `GET /api/coppa/data-deletion/:requestId`. It must show no `accountsError`, and after
 a wrong join only the accounts of the right athlete. If another account is still there, a record that joins it is left.
 
+**Export.** A data export also covers all accounts, and stops for the same reasons. It also stops when the joined accounts name different
+parents and none in common. The parent then gets a message to contact support. Make the request as a site admin
+(`POST /api/coppa/data-export/request` with `athleteUserId` and `requestedByEmail`): the answer names the accounts. If they are one
+person, send the same request with these ids as `accountIds`. The download link goes to your own address. The file has none of the
+parents' addresses, because it is made for you. If they are two people, correct the join as above.
+
 ### Monitoring Checklist
 
 **Daily:**

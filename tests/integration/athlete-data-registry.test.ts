@@ -10,8 +10,9 @@
  * column that an export with a fixed column list leaves out. Those need a reader.
  *
  * This test only classifies. It does not run the four paths, so an entry must say what the code really does:
- *   YES          the path covers the whole place; for the deletion, on every account of the athlete (accountCluster)
- *   gap('C3')    not covered, or only in part; the named PR closes it, replaces the entry and adds a test of the behavior
+ *   YES          the path covers the whole place; for the deletion and the export, on every account of the athlete (accountCluster).
+ *                An export never has tokens, hashes, IP addresses, file links or the address of another parent
+ *   gap('C4')    not covered, or only in part; the named PR closes it, replaces the entry and adds a test of the behavior
  *   no('why')    left out on purpose
  */
 
@@ -29,7 +30,7 @@ type Paths = [deletion: Answer, dataExport: Answer, merge: Answer, athleteDelete
 
 const YES = 'yes';
 /** `pr` is a PR of the child privacy plan, or 'none yet' */
-const gap = (pr: 'C3' | 'C4' | 'C7' | 'none yet') => ({ gap: pr });
+const gap = (pr: 'C4' | 'C7' | 'none yet') => ({ gap: pr });
 const no = (why: string) => ({ no: why });
 
 const SECRET = no('credentials are never exported');
@@ -42,42 +43,44 @@ const AUDIT = no('audit record, kept as written');
 const ABOUT: Record<string, Paths> = {
   'account_linking_tokens.user_id': [YES, SECRET, YES, YES],
   'api_tokens.user_id': [YES, SECRET, gap('C4'), YES],
-  'athlete_form_reviews.athlete_id': [YES, gap('C3'), YES, YES],
+  'athlete_form_reviews.athlete_id': [YES, YES, YES, YES],
   'athlete_notes.athlete_id': [YES, YES, YES, YES],
-  'athlete_profiles.user_id': [YES, gap('C3'), YES, YES],
+  'athlete_profiles.user_id': [YES, YES, YES, YES],
   'athlete_safety_info.athlete_id': [YES, YES, YES, YES],
   'email_verification_tokens.user_id': [YES, SECRET, YES, YES],
   'evaluation_requests.athlete_id': [YES, YES, YES, YES],
-  'event_invitations.user_id': [YES, gap('C3'), YES, YES],
-  'event_registrations.user_id': [YES, gap('C3'), YES, gap('C7')],
-  'global_athlete_claims.global_athlete_id': [YES, gap('C3'), gap('C4'), gap('C7')],
-  'goals.user_id': [YES, gap('C3'), YES, YES],
+  'event_invitations.user_id': [YES, YES, YES, YES],
+  'event_registrations.user_id': [YES, YES, YES, gap('C7')],
+  // Export: only claims that the athlete made
+  'global_athlete_claims.global_athlete_id': [YES, YES, gap('C4'), gap('C7')],
+  'goals.user_id': [YES, YES, YES, YES],
   // Athlete invitations only; for staff it says who accepted
-  'invitations.accepted_by': [YES, gap('C3'), gap('C4'), gap('C7')],
-  'invitations.player_id': [YES, gap('C3'), YES, YES],
+  'invitations.accepted_by': [YES, YES, gap('C4'), gap('C7')],
+  'invitations.player_id': [YES, YES, YES, YES],
   'measurements.global_athlete_id': [YES, INTERNAL_ID, gap('C4'), YES],
-  'measurements.user_id': [YES, gap('C3'), gap('C4'), YES],
+  'measurements.user_id': [YES, YES, gap('C4'), YES],
   'membership_requests.user_id': [YES, YES, YES, YES],
   'notification_history.user_id': [YES, SETTINGS, gap('C4'), YES],
   'notification_preferences.user_id': [YES, SETTINGS, YES, YES],
-  'parent_athlete_links.athlete_user_id': [YES, gap('C3'), gap('C4'), YES],
-  'parent_link_requests.athlete_user_id': [YES, gap('C3'), gap('C4'), YES],
+  'parent_athlete_links.athlete_user_id': [YES, YES, gap('C4'), YES],
+  'parent_link_requests.athlete_user_id': [YES, YES, gap('C4'), YES],
   'password_reset_tokens.user_id': [YES, SECRET, gap('C4'), YES],
   'program_enrollments.athlete_id': [YES, YES, YES, YES],
   'push_subscriptions.user_id': [YES, SETTINGS, YES, YES],
-  'report_shares.athlete_id': [YES, gap('C3'), YES, YES],
+  // Export: not a share of a report about another athlete
+  'report_shares.athlete_id': [YES, YES, YES, YES],
   'session.user_id': [YES, SECRET, YES, YES], // signed out in all paths
   'session_athlete_settings.athlete_id': [YES, YES, YES, YES],
   'session_bookings.athlete_id': [YES, YES, YES, YES],
   'session_email_outbox.athlete_id': [YES, no('kind, dates and the message of a coach; not the recipient or cancel link'), YES, YES],
   'session_history.athlete_id': [YES, YES, YES, YES],
   'session_standing_spots.athlete_id': [YES, YES, YES, YES],
-  'sprint_fv_profiles.user_id': [YES, gap('C3'), gap('C4'), gap('C7')],
-  'user_achievements.user_id': [YES, gap('C3'), gap('C4'), YES],
+  'sprint_fv_profiles.user_id': [YES, YES, gap('C4'), gap('C7')],
+  'user_achievements.user_id': [YES, YES, gap('C4'), YES],
   'user_global_athlete_links.global_athlete_id': [YES, INTERNAL_ID, YES, YES],
   'user_global_athlete_links.user_id': [YES, INTERNAL_ID, YES, YES],
-  'user_organizations.user_id': [YES, gap('C3'), YES, YES],
-  'user_teams.user_id': [YES, gap('C3'), YES, YES],
+  'user_organizations.user_id': [YES, YES, YES, YES],
+  'user_teams.user_id': [YES, YES, YES, YES],
   'waiver_records.athlete_id': [YES, YES, YES, YES],
   'wellness_responses.user_id': [YES, no('dates and team only, not the answers'), YES, gap('C7')],
 };
@@ -89,9 +92,9 @@ const RETAINED: Record<string, Paths> = {
   'data_deletion_requests.athlete_user_id': [AUDIT, AUDIT, gap('C4'), AUDIT],
   'data_export_requests.athlete_user_id': [AUDIT, AUDIT, gap('C4'), AUDIT],
   'global_athlete_audit_log.global_athlete_id': [AUDIT, AUDIT, AUDIT, AUDIT],
-  'parental_consents.athlete_user_id': [no('revoked, kept as proof'), gap('C3'), gap('C4'), no('deleted by the foreign key')],
+  'parental_consents.athlete_user_id': [no('revoked, kept as proof'), YES, gap('C4'), no('deleted by the foreign key')],
   'security_events.user_id': [AUDIT, AUDIT, AUDIT, AUDIT],
-  'waiver_submissions.athlete_user_id': [WAIVER, gap('C3'), gap('C4'), WAIVER],
+  'waiver_submissions.athlete_user_id': [WAIVER, YES, gap('C4'), WAIVER],
 };
 
 /** Columns that say who did something, or who else is involved. The row is not about them. */
@@ -169,42 +172,43 @@ const BY_HAND: Record<string, Paths> = {
   'evaluation_requests.contact_email (no account yet)': [YES, YES, gap('C4'), YES],
   'evaluation_requests.known_matches': [INTERNAL_ID, INTERNAL_ID, no('a hint for the coach, checked again on use'), INTERNAL_ID],
   'event_invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
-  'global_athletes.id': [YES, gap('C3'), gap('C4'), gap('C7')],
+  // Export: not one that is shared with another account and has another name
+  'global_athletes.id': [YES, YES, gap('C4'), gap('C7')],
   'import_batches.parsed_preview': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'notification_history.data (athlete ids in the digest of a coach)': [gap('none yet'), INTERNAL_ID, gap('none yet'), gap('none yet')],
   'report_snapshots.snapshot_data (team)': [YES, no('holds the results of other athletes'), gap('C4'), gap('C7')],
   'reports.config (eval)': [YES, YES, gap('C4'), gap('C7')],
-  // Older rows name the athlete only in config.athleteIds[0], which only the deletion reads
-  'reports.config (individual)': [YES, gap('C3'), gap('C4'), gap('C7')],
-  'reports.config (individual, older rows about several athletes)': [no('holds the id only; counted in the audit entry'), gap('C3'), gap('C4'), gap('C7')],
+  // Older rows name the athlete only in config.athleteIds[0], which only the deletion and the export read
+  'reports.config (individual)': [YES, YES, gap('C4'), gap('C7')],
+  'reports.config (individual, older rows about several athletes)': [no('holds the id only; counted in the audit entry'), no('id and date only: the name and notes can be about the others'), gap('C4'), gap('C7')],
   'session_cancel_tokens.booking_id': [YES, SECRET, YES, YES],
-  'users.id': [YES, gap('C3'), gap('C4'), YES],
-  'waiver_submissions.athlete_email (not matched to an account)': [WAIVER, gap('C3'), no('names no account'), WAIVER],
+  'users.id': [YES, YES, gap('C4'), YES],
+  'waiver_submissions.athlete_email (not matched to an account)': [WAIVER, YES, no('names no account'), WAIVER],
   'wellness_requests.target_athlete_ids': [INTERNAL_ID, INTERNAL_ID, YES, INTERNAL_ID],
   'wellness_schedules.target_athlete_ids': [INTERNAL_ID, INTERNAL_ID, YES, INTERNAL_ID],
 };
 
 /** The `users` row stays after a privacy deletion, so its columns count one by one: [deletion, export]. */
 const USER_PERSONAL: Record<string, [deletion: Answer, dataExport: Answer]> = {
-  username: [YES, gap('C3')],
+  username: [YES, YES],
   emails: [YES, YES],
   first_name: [YES, YES],
   last_name: [YES, YES],
   full_name: [YES, YES],
   birth_date: [YES, YES],
-  birth_year: [YES, gap('C3')],
-  graduation_year: [YES, gap('C3')],
-  school: [YES, gap('C3')],
-  phone_numbers: [YES, gap('C3')],
+  birth_year: [YES, YES],
+  graduation_year: [YES, YES],
+  school: [YES, YES],
+  phone_numbers: [YES, YES],
   sports: [YES, YES],
-  positions: [YES, gap('C3')],
-  height: [YES, gap('C3')],
-  weight: [YES, gap('C3')],
-  gender: [YES, gap('C3')],
+  positions: [YES, YES],
+  height: [YES, YES],
+  weight: [YES, YES],
+  gender: [YES, YES],
   google_id: [YES, INTERNAL_ID],
   apple_id: [YES, INTERNAL_ID],
-  oauth_email: [YES, gap('C3')],
+  oauth_email: [YES, YES],
   parent_email: [YES, YES],
   is_minor: [no('kept with the consent status'), YES],
   coppa_status: [no('says that consent was withdrawn'), YES],

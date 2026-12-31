@@ -10,7 +10,11 @@
  * - Download token is one-time use: status transitions pending→processing→ready→delivered
  * - Expired tokens (downloadExpiresAt < now) return 410 Gone
  * - Already-delivered tokens return 410 Gone (cannot re-download)
- * - Export bundle collects profile + measurements + wellness + events + report metadata
+ * - The bundle covers every account of the athlete (accountCluster in athlete-identity-data.ts), and is refused when the joined accounts
+ *   may be different people; checked at the request and again at the download
+ * - One parent does not get the address or contact details of the other (exportAddresses). Free text and the emergency contact are as written
+ *
+ * What is left out on purpose is listed in tests/integration/athlete-data-registry.test.ts.
  */
 
 import crypto from 'crypto';
@@ -31,8 +35,11 @@ import { eventRegistrations } from '@shared/schema/tables/events';
 import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
-import { shareIsForItsAthlete } from './report-share-scope';
-import { accountsForRequest } from './athlete-identity-data';
+import { configuredAthlete } from './report-share-scope';
+import {
+  GUIDE, accountsForRequest, exportAddresses, exportAthleteIdentityData, haveDifferentParents, individualReportsOf, joinProblem, sameIds,
+  type AthleteIdentityExport, type ExportAddresses, type ExportRequester,
+} from './athlete-identity-data';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
@@ -49,6 +56,8 @@ export interface RequestExportParams {
   ip?: string;
   userAgent?: string;
   actorUserId?: string;
+  /** Set only for a site admin, who may see and confirm the accounts of the athlete */
+  siteAdmin?: { accountIds?: string[] };
 }
 
 export interface RequestExportResult {
@@ -66,32 +75,60 @@ export interface DownloadExportResult {
   statusCode?: number;
 }
 
-export interface ExportBundle {
+const exportAccount = (account: typeof users.$inferSelect, { show, showUsername }: ExportAddresses) => ({
+  id: account.id,
+  username: showUsername(account.username),
+  firstName: account.firstName,
+  lastName: account.lastName,
+  fullName: account.fullName,
+  emails: account.emails.map(show),
+  oauthEmail: show(account.oauthEmail),
+  birthDate: account.birthDate,
+  birthYear: account.birthYear,
+  graduationYear: account.graduationYear,
+  school: account.school,
+  phoneNumbers: account.phoneNumbers,
+  sports: account.sports,
+  positions: account.positions,
+  height: account.height,
+  weight: account.weight,
+  gender: account.gender,
+  coppaStatus: account.coppaStatus,
+  isMinor: account.isMinor,
+  parentEmail: show(account.parentEmail),
+  createdAt: account.createdAt,
+});
+
+// mediaUrl is never exported (see the column)
+const measurementColumns = {
+  id: measurements.id,
+  organizationId: measurements.organizationId,
+  metric: measurements.metric,
+  value: measurements.value,
+  units: measurements.units,
+  date: measurements.date,
+  age: measurements.age,
+  flyInDistance: measurements.flyInDistance,
+  auxiliaryValue: measurements.auxiliaryValue,
+  notes: measurements.notes,
+  season: measurements.season,
+  teamNameSnapshot: measurements.teamNameSnapshot,
+  eventNameSnapshot: measurements.eventNameSnapshot,
+  eventDateSnapshot: measurements.eventDateSnapshot,
+  isVerified: measurements.isVerified,
+  isCalculated: measurements.isCalculated,
+  calculationMetadata: measurements.calculationMetadata,
+  importSource: measurements.importSource,
+  createdAt: measurements.createdAt,
+};
+
+export interface ExportBundle extends AthleteIdentityExport {
   exportedAt: string;
-  athlete: {
-    id: string;
-    firstName: string | null;
-    lastName: string | null;
-    fullName: string | null;
-    emails: string[] | null;
-    birthDate: string | null;
-    sports: string[] | null;
-    coppaStatus: string | null;
-    isMinor: boolean | null;
-    parentEmail: string | null;
-    createdAt: Date | null;
-  };
-  measurements: Array<{
-    id: string;
-    metric: string;
-    value: string;
-    units: string;
-    date: string;
-    age: number;
-    teamNameSnapshot: string | null;
-    isVerified: boolean;
-    createdAt: Date;
-  }>;
+  /** The account that the request was made for */
+  athlete: ReturnType<typeof exportAccount>;
+  /** Accounts that were joined with it. The rows below are of all of them. */
+  otherAccounts: ReturnType<typeof exportAccount>[];
+  measurements: Pick<typeof measurements.$inferSelect, keyof typeof measurementColumns>[];
   wellnessResponses: Array<{
     id: string;
     date: string;
@@ -104,6 +141,29 @@ export interface ExportBundle {
     status: string;
     requestedAt: Date;
     userFullNameSnapshot: string;
+    organizationNameSnapshot: string | null;
+    registrationNumber: number | null;
+    discoveryMethod: string | null;
+    approvedAt: Date | null;
+    declinedAt: Date | null;
+    declineReason: string | null;
+    checkedInAt: Date | null;
+    completedAt: Date | null;
+    athleteNotes: string | null;
+    adminNotes: string | null;
+  }>;
+  /** Reports shared with the athlete */
+  reportShares: Array<{
+    id: string;
+    reportId: string;
+    organizationId: string;
+    /** null for an older report about several athletes: it can name the others */
+    reportName: string | null;
+    reportType: string;
+    message: string | null;
+    viewedAt: Date | null;
+    dismissedAt: Date | null;
+    createdAt: Date;
   }>;
   reportSnapshots: Array<{
     id: string;
@@ -162,6 +222,10 @@ export interface ExportBundle {
     summary: string | null;
     mediaReleaseConfirmed: boolean;
     reviewedOn: string;
+    source: string;
+    sessionDate: string | null;
+    runId: string | null;
+    includeOnReports: boolean;
     createdAt: Date;
     updatedAt: Date;
   }>;
@@ -216,6 +280,22 @@ export class CoppaExportService extends BaseService {
   }
 
   /**
+   * Every account of the athlete, or why there can be no export. Joined accounts that may be different people are never exported;
+   * with different parents (haveDifferentParents) only after a site admin has named the accounts. A site admin is told which
+   * accounts it is about, anybody else is not.
+   */
+  private async accountsToExport(athleteUserId: string | null, confirmedIds?: string[], isSiteAdmin = false) {
+    const covered = await accountsForRequest(athleteUserId);
+    if (covered.error !== undefined) return covered;
+    const ids = covered.accounts.map((account) => account.id);
+    const problem = joinProblem(covered.accounts) ?? (!(confirmedIds && sameIds(confirmedIds, ids)) && await haveDifferentParents(covered.accounts)
+      ? `The accounts ${ids.join(', ')} of this athlete name different parents. If they are one person, send these ids as accountIds. ${GUIDE}` : undefined);
+    if (!problem) return covered;
+    console.error(`[COPPA Export] Export for athlete ${athleteUserId} needs a review:`, problem);
+    return { error: isSiteAdmin ? problem : 'This account needs a review before the data can be exported. Please contact support.', statusCode: 409 };
+  }
+
+  /**
    * Request a data export for a minor athlete.
    *
    * Called either by:
@@ -231,11 +311,11 @@ export class CoppaExportService extends BaseService {
    * 6. Write audit log
    */
   async requestExport(params: RequestExportParams): Promise<RequestExportResult> {
-    const { athleteUserId, requestedByEmail, consentId, ip, userAgent, actorUserId } = params;
+    const { athleteUserId, requestedByEmail, consentId, ip, userAgent, actorUserId, siteAdmin } = params;
 
     try {
       // Also an account that staff deleted: its data is still there
-      const covered = await accountsForRequest(athleteUserId);
+      const covered = await this.accountsToExport(athleteUserId, siteAdmin?.accountIds, siteAdmin !== undefined);
       if (covered.error !== undefined) return { success: false, ...covered };
       const athlete = covered.accounts.find((account) => account.id === athleteUserId);
 
@@ -264,7 +344,7 @@ export class CoppaExportService extends BaseService {
         actorEmail: requestedByEmail,
         ip,
         userAgent,
-        details: { exportRequestId: exportRequest.id },
+        details: { exportRequestId: exportRequest.id, ...(siteAdmin?.accountIds && { confirmedAccountIds: siteAdmin.accountIds }) },
       });
 
       // Send export ready notification email with raw download token
@@ -330,9 +410,16 @@ export class CoppaExportService extends BaseService {
         return { success: false, error: 'Export is not ready for download.', statusCode: 400 };
       }
 
-      // The athlete may have been deleted since the request
-      const covered = await accountsForRequest(exportRequest.athleteUserId);
+      // Who asked, and which accounts a site admin confirmed
+      const [asked] = await db.select({ actorUserId: coppaAuditLog.actorUserId, details: coppaAuditLog.details }).from(coppaAuditLog)
+        .where(and(eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_EXPORT_REQUESTED), sql`strpos(${coppaAuditLog.details}, ${`"exportRequestId":"${exportRequest.id}"`}) > 0`))
+        .limit(1);
+      const confirmedIds: string[] | undefined = JSON.parse(asked?.details ?? '{}').confirmedAccountIds;
+
+      // The athlete may have been deleted or merged since the request
+      const covered = await this.accountsToExport(exportRequest.athleteUserId, confirmedIds);
       if (covered.error !== undefined) return { success: false, ...covered };
+      const accountIds = covered.accounts.map((account) => account.id);
 
       // Atomically claim the token BEFORE building the bundle.
       // This prevents a race where two concurrent requests both build
@@ -358,7 +445,7 @@ export class CoppaExportService extends BaseService {
       let bundle: Awaited<ReturnType<typeof this.buildExportBundle>> | undefined;
       let buildError: Error | undefined;
       try {
-        bundle = await this.buildExportBundle(exportRequest.athleteUserId!);
+        bundle = await this.buildExportBundle(exportRequest.athleteUserId!, accountIds, { email: exportRequest.requestedByEmail, userId: asked?.actorUserId });
       } catch (err) {
         buildError = err as Error;
         console.error('[COPPA Export] buildExportBundle failed after token claimed:', err);
@@ -371,6 +458,7 @@ export class CoppaExportService extends BaseService {
           actorEmail: exportRequest.requestedByEmail,
           details: {
             exportRequestId: exportRequest.id,
+            accountIds,
             ...(buildError ? { error: buildError.message, buildFailed: true } : {}),
           },
         }).catch((auditErr: unknown) => {
@@ -394,38 +482,18 @@ export class CoppaExportService extends BaseService {
   }
 
   /**
-   * Build the complete data export bundle for an athlete.
-   *
-   * Collects:
-   * - Profile: name, email, DOB, sports, teams
-   * - All measurements with dates and metric types
-   * - Wellness responses (metadata only, not raw answers for privacy)
-   * - Event participations
-   * - Report snapshots (metadata, not full PDF/data blobs)
-   * - Eval reports (full config including the frozen model)
-   * - Session and program data (AM-FEAT-038)
-   * - Requests to join an organization
+   * Build the complete data export bundle for an athlete: the rows of all accountIds, with the addresses of anybody but the requester
+   * and the athlete withheld. Wellness responses are metadata only, not raw answers for privacy; report snapshots too.
    */
-  private async buildExportBundle(athleteUserId: string): Promise<ExportBundle> {
-    const [athlete] = await db.select().from(users).where(eq(users.id, athleteUserId)); // also one that staff deleted
+  private async buildExportBundle(athleteUserId: string, accountIds: string[] = [athleteUserId], requester?: ExportRequester): Promise<ExportBundle> {
+    const accounts = await db.select().from(users).where(inArray(users.id, accountIds)); // also one that staff deleted
+    const athlete = accounts.find((account) => account.id === athleteUserId);
     if (!athlete) {
       throw new Error(`Athlete not found: ${athleteUserId}`);
     }
+    const addresses = await exportAddresses(accountIds, requester);
 
-    // Collect measurements
-    const athleteMeasurements = await db.select({
-      id: measurements.id,
-      metric: measurements.metric,
-      value: measurements.value,
-      units: measurements.units,
-      date: measurements.date,
-      age: measurements.age,
-      teamNameSnapshot: measurements.teamNameSnapshot,
-      isVerified: measurements.isVerified,
-      createdAt: measurements.createdAt,
-    })
-      .from(measurements)
-      .where(eq(measurements.userId, athleteUserId));
+    const athleteMeasurements = await db.select(measurementColumns).from(measurements).where(inArray(measurements.userId, accountIds));
 
     // Collect wellness responses (metadata only — not raw answer data)
     const athleteWellness = await db.select({
@@ -435,7 +503,7 @@ export class CoppaExportService extends BaseService {
       teamNameSnapshot: wellnessResponses.teamNameSnapshot,
     })
       .from(wellnessResponses)
-      .where(eq(wellnessResponses.userId, athleteUserId));
+      .where(inArray(wellnessResponses.userId, accountIds));
 
     // Collect event participations
     const athleteEvents = await db.select({
@@ -444,41 +512,53 @@ export class CoppaExportService extends BaseService {
       status: eventRegistrations.status,
       requestedAt: eventRegistrations.requestedAt,
       userFullNameSnapshot: eventRegistrations.userFullNameSnapshot,
+      organizationNameSnapshot: eventRegistrations.organizationNameSnapshot,
+      registrationNumber: eventRegistrations.registrationNumber,
+      discoveryMethod: eventRegistrations.discoveryMethod,
+      approvedAt: eventRegistrations.approvedAt,
+      declinedAt: eventRegistrations.declinedAt,
+      declineReason: eventRegistrations.declineReason,
+      checkedInAt: eventRegistrations.checkedInAt,
+      completedAt: eventRegistrations.completedAt,
+      athleteNotes: eventRegistrations.athleteNotes,
+      adminNotes: eventRegistrations.adminNotes,
     })
       .from(eventRegistrations)
-      .where(eq(eventRegistrations.userId, athleteUserId));
+      .where(inArray(eventRegistrations.userId, accountIds));
 
-    // Collect report snapshots for reports explicitly shared with this athlete.
-    let athleteReportSnapshots: Array<{
-      id: string;
-      reportId: string;
-      createdAt: Date;
-      expiresAt: Date;
-      containsMinorData: boolean;
-      publicAccessRestricted: boolean;
-    }> = [];
-
-    // Only include snapshots for reports explicitly shared with this athlete.
-    // The previous approach used the athlete's org membership as a proxy, which
-    // returned snapshots for ALL minors in the org — disclosing other children's
-    // report metadata to an unauthorized parent (a COPPA violation).
-    const sharedReportIds = await db.select({ reportId: reportShares.reportId })
+    // Only reports explicitly shared with this athlete, never those of the athlete's organization: that would disclose
+    // other children's reports. A share of a report about another athlete is left out too: its name can hold that name.
+    const shares = (await db.select({
+      id: reportShares.id,
+      reportId: reportShares.reportId,
+      organizationId: reportShares.organizationId,
+      reportName: reports.name,
+      reportType: reports.reportType,
+      config: reports.config,
+      message: reportShares.message,
+      viewedAt: reportShares.viewedAt,
+      dismissedAt: reportShares.dismissedAt,
+      createdAt: reportShares.createdAt,
+    })
       .from(reportShares)
       .innerJoin(reports, eq(reportShares.reportId, reports.id))
-      .where(and(eq(reportShares.athleteId, athleteUserId), shareIsForItsAthlete));
+      .where(inArray(reportShares.athleteId, accountIds)))
+      .filter(({ reportType, config }) => reportType === 'team' || accountIds.includes(configuredAthlete(config) ?? athleteUserId))
+      .map(({ config, ...share }) => {
+        const severalAthletes = ((config as { athleteIds?: string[] } | null)?.athleteIds?.length ?? 0) > 1;
+        return { ...share, reportName: share.reportType !== 'team' && severalAthletes ? null : share.reportName };
+      });
 
-    if (sharedReportIds.length > 0) {
-      athleteReportSnapshots = await db.select({
-        id: reportSnapshots.id,
-        reportId: reportSnapshots.reportId,
-        createdAt: reportSnapshots.createdAt,
-        expiresAt: reportSnapshots.expiresAt,
-        containsMinorData: reportSnapshots.containsMinorData,
-        publicAccessRestricted: reportSnapshots.publicAccessRestricted,
-      })
-        .from(reportSnapshots)
-        .where(inArray(reportSnapshots.reportId, sharedReportIds.map(r => r.reportId)));
-    }
+    const athleteReportSnapshots = shares.length === 0 ? [] : await db.select({
+      id: reportSnapshots.id,
+      reportId: reportSnapshots.reportId,
+      createdAt: reportSnapshots.createdAt,
+      expiresAt: reportSnapshots.expiresAt,
+      containsMinorData: reportSnapshots.containsMinorData,
+      publicAccessRestricted: reportSnapshots.publicAccessRestricted,
+    })
+      .from(reportSnapshots)
+      .where(inArray(reportSnapshots.reportId, shares.map((share) => share.reportId)));
 
     // Eval reports name the athlete only in config.athleteId. Selected by that id alone (like every other
     // section here, not by organization), so another athlete's eval is never included.
@@ -492,7 +572,7 @@ export class CoppaExportService extends BaseService {
       .from(reports)
       .where(and(
         eq(reports.reportType, EVAL_REPORT_TYPE),
-        sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+        sql`${reports.config}->>'athleteId' IN ${accountIds}`,
       ));
 
     const athleteCoachNotes = await db.select({
@@ -504,8 +584,7 @@ export class CoppaExportService extends BaseService {
     })
       .from(reports)
       .where(and(
-        eq(reports.reportType, 'individual'),
-        sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+        individualReportsOf(accountIds),
         sql`(${reports.coachNotes} IS NOT NULL OR ${reports.resultNotes} IS NOT NULL)`,
       ));
 
@@ -522,7 +601,7 @@ export class CoppaExportService extends BaseService {
       updatedAt: athleteNotes.updatedAt,
     })
       .from(athleteNotes)
-      .where(eq(athleteNotes.athleteId, athleteUserId));
+      .where(inArray(athleteNotes.athleteId, accountIds));
 
     const formReviewRows = await db.select({
       id: athleteFormReviews.id,
@@ -538,11 +617,15 @@ export class CoppaExportService extends BaseService {
       summary: athleteFormReviews.summary,
       mediaReleaseConfirmed: athleteFormReviews.mediaReleaseConfirmed,
       reviewedOn: athleteFormReviews.reviewedOn,
+      source: athleteFormReviews.source,
+      sessionDate: athleteFormReviews.sessionDate,
+      runId: athleteFormReviews.runId,
+      includeOnReports: athleteFormReviews.includeOnReports,
       createdAt: athleteFormReviews.createdAt,
       updatedAt: athleteFormReviews.updatedAt,
     })
       .from(athleteFormReviews)
-      .where(eq(athleteFormReviews.athleteId, athleteUserId));
+      .where(inArray(athleteFormReviews.athleteId, accountIds));
 
     const membershipRequestRows = await db.select({
       id: membershipRequests.id,
@@ -557,32 +640,36 @@ export class CoppaExportService extends BaseService {
     })
       .from(membershipRequests)
       .innerJoin(organizations, eq(membershipRequests.organizationId, organizations.id))
-      .where(eq(membershipRequests.userId, athleteUserId));
+      .where(inArray(membershipRequests.userId, accountIds));
+
+    const sessionData = await exportAthleteSessionData(accountIds);
+    const { show, showWith } = addresses;
 
     return {
+      ...await exportAthleteIdentityData(accountIds, addresses, requester),
       exportedAt: new Date().toISOString(),
-      athlete: {
-        id: athlete.id,
-        firstName: athlete.firstName ?? null,
-        lastName: athlete.lastName ?? null,
-        fullName: athlete.fullName ?? null,
-        emails: athlete.emails ?? null,
-        birthDate: athlete.birthDate ?? null,
-        sports: athlete.sports ?? null,
-        coppaStatus: athlete.coppaStatus ?? null,
-        isMinor: athlete.isMinor ?? null,
-        parentEmail: athlete.parentEmail ?? null,
-        createdAt: athlete.createdAt ?? null,
-      },
+      athlete: exportAccount(athlete, addresses),
+      otherAccounts: accounts.filter((account) => account !== athlete).map((account) => exportAccount(account, addresses)),
       measurements: athleteMeasurements,
       wellnessResponses: athleteWellness,
       eventParticipations: athleteEvents,
+      reportShares: shares,
       reportSnapshots: athleteReportSnapshots,
       evalReports: athleteEvalReports,
       coachNotes: athleteCoachNotes,
       athleteNotes: athleteNoteRows,
       formReviews: formReviewRows.map((r) => ({ ...r, imageFile: r.hasImage ? `form-review-${r.id}.jpg` : null })),
-      sessionData: await exportAthleteSessionData(athleteUserId),
+      sessionData: {
+        ...sessionData,
+        evaluationRequests: sessionData.evaluationRequests.map((row) => ({
+          ...row,
+          parentFirstName: showWith(row.contactEmail, row.parentFirstName),
+          parentLastName: showWith(row.contactEmail, row.parentLastName),
+          contactEmail: show(row.contactEmail),
+          contactPhone: showWith(row.contactEmail, row.contactPhone),
+        })),
+        evaluationRefundChecks: sessionData.evaluationRefundChecks.map((row) => ({ ...row, contactEmail: show(row.contactEmail) })),
+      },
       membershipRequests: membershipRequestRows,
     };
   }
