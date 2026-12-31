@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import { db } from "../db";
 import { storage } from "../storage";
 import { organizations, users, membershipRequests, userOrganizations, userTeams, teams, measurements } from "@shared/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, inArray, sql } from "drizzle-orm";
 
 const constraintRows: any = await db.execute(sql`SELECT 1 FROM pg_constraint WHERE conname = 'users_must_have_auth_method'`);
 const hasAuthMethodConstraint = (constraintRows.rows ?? constraintRows).length > 0;
@@ -460,6 +460,8 @@ describe("Membership Request Storage", () => {
         organizationId: testOrgId,
         role: "athlete",
       });
+      // Linking needs the authority to merge the two accounts
+      await db.insert(userOrganizations).values({ userId: testAdminId, organizationId: testOrgId, role: "org_admin" });
 
       // Create a test team
       const [team] = await db.insert(teams).values({
@@ -559,7 +561,7 @@ describe("Membership Request Storage", () => {
       // 3. Team (references organization)
       await db.delete(teams).where(eq(teams.id, testTeamId)).catch(() => {});
       // 4. User organizations for existing athlete
-      await db.delete(userOrganizations).where(eq(userOrganizations.userId, existingAthleteId)).catch(() => {});
+      await db.delete(userOrganizations).where(inArray(userOrganizations.userId, [existingAthleteId, testAdminId])).catch(() => {});
       // 5. Existing athlete user record
       await db.delete(users).where(eq(users.id, existingAthleteId)).catch(() => {});
     });
