@@ -422,6 +422,7 @@ export class ProfileMergeService extends BaseService {
    * transaction of the approval; the caller deletes the returned images after the commit. The requester keeps only their own emails.
    */
   async linkProfiles(tx: Transaction, orgId: string, existingAthleteId: string, requesterId: string, actorId: string): Promise<string[]> {
+    // The approval holds these locks already (it needs them before its other locks); this reads the rows as they are now
     const locked = await this.lockProfiles(tx, [existingAthleteId, requesterId]);
     const existing = locked.find(u => u.id === existingAthleteId);
     const requester = locked.find(u => u.id === requesterId);
