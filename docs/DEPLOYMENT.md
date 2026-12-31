@@ -647,8 +647,9 @@ parents' addresses, because it is made for you. If they are two people, correct 
 
 An organization admin of the athlete can also make the request, but never gets the link, also when they are a parent of the athlete.
 It goes to a parent with a verified address: an active parent link or a confirmed consent, and proof that the parent controls the
-mailbox. The address on the athlete's profile comes first. If there is none, the request is refused (409) and nothing is sent. Then
-check who the parent is, and make the request as a site admin.
+mailbox. The address on the athlete's profile comes first. Every other verified parent gets a notice
+without the link. If there is no verified parent, the request is refused (409) and nothing is sent. Then check who the parent is, and
+make the request as a site admin.
 
 ### Monitoring Checklist
 

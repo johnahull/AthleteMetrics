@@ -12,7 +12,8 @@
  * - Already-delivered tokens return 410 Gone (cannot re-download)
  * - The bundle covers every account of the athlete (accountCluster in athlete-identity-data.ts), and is refused when the joined accounts
  *   may be different people; checked at the request and again at the download
- * - An org admin of the athlete can ask, but never gets the link: it goes to the verified address of a parent (verifiedParentAddresses)
+ * - An org admin of the athlete can ask, but never gets the link: it goes to the verified address of a parent (verifiedParentAddresses),
+ *   and the other verified parents get a notice without it
  * - One parent does not get the address or contact details of the other (exportAddresses). Free text and the emergency contact are as written
  *
  * What is left out on purpose is listed in tests/integration/athlete-data-registry.test.ts.
@@ -373,7 +374,7 @@ export class CoppaExportService extends BaseService {
 
       const accountIds = covered.accounts.map((account) => account.id);
       const toParent = !siteAdmin && await isOrgAdminOf(accountIds, { email: requestedByEmail, userId: actorUserId });
-      const recipient = toParent ? (await verifiedParentAddresses(accountIds))[0] : requestedByEmail;
+      const [recipient, ...otherParents] = toParent ? await verifiedParentAddresses(accountIds) : [requestedByEmail];
       if (!recipient) {
         return {
           success: false,
@@ -414,11 +415,9 @@ export class CoppaExportService extends BaseService {
       const baseUrl = appUrl();
       const downloadUrl = `${baseUrl}/api/coppa/data-export/download/${rawDownloadToken}`;
 
-      await this.emailService.sendExportReadyNotification(recipient, {
-        athleteName: !athlete || athlete.alreadyDeleted ? 'the athlete' : `${athlete.firstName} ${athlete.lastName}`.trim(),
-        downloadUrl,
-        expiresAt: downloadExpiresAt,
-      });
+      const athleteName = !athlete || athlete.alreadyDeleted ? 'the athlete' : `${athlete.firstName} ${athlete.lastName}`.trim();
+      await this.emailService.sendExportReadyNotification(recipient, { athleteName, downloadUrl, expiresAt: downloadExpiresAt });
+      await Promise.all(otherParents.map((email) => this.emailService.sendExportNoticeToOtherParent(email, { athleteName })));
 
       return { success: true, exportRequestId: exportRequest.id, sentToParent: toParent };
     } catch (error) {

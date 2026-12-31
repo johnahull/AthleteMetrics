@@ -22,7 +22,7 @@ import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { testFixtures, uid } from '../helpers/fixtures';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
-const mails = vi.hoisted(() => ({ sendExportReadyNotification: vi.fn().mockResolvedValue(true) }));
+const mails = vi.hoisted(() => ({ sendExportReadyNotification: vi.fn().mockResolvedValue(true), sendExportNoticeToOtherParent: vi.fn().mockResolvedValue(true) }));
 vi.mock('../../packages/api/services/email-service', () => ({ emailService: mails, EmailService: vi.fn().mockImplementation(function () { return mails; }) }));
 
 import { registerRoutes } from '../../packages/api/routes';
@@ -131,7 +131,7 @@ beforeAll(async () => {
   [{ id: event }] = await db.insert(events).values({ organizationId: org, name: 'Spring test', startDate: new Date(), endDate: new Date(), createdBy: coach.id } as any).returning();
   [{ id: achievement }] = await db.insert(achievementDefinitions).values({ code: `expcov_${uid()}`, name: 'First test', category: 'milestone' as any }).returning();
 });
-beforeEach(() => { mails.sendExportReadyNotification.mockClear().mockResolvedValue(true); });
+beforeEach(() => { for (const mail of Object.values(mails)) mail.mockClear().mockResolvedValue(true); });
 afterAll(async () => {
   for (const id of fx.userIds) await db.delete(auditLogs).where(like(auditLogs.details, `%${id}%`));
   await db.delete(coppaAuditLog).where(inArray(coppaAuditLog.athleteUserId, fx.userIds));
@@ -473,6 +473,18 @@ describe('an org admin who asks', () => {
     const bundle = (await download()).body;
     expect(bundle.athlete.parentEmail).toBe(mom.emails[0]);
     expect(JSON.stringify(bundle)).not.toContain(dad.emails[0]);
+  });
+
+  it('every other verified parent gets a notice without the link; nobody does when a parent or a site admin asks', async () => {
+    const [kid, gran] = [await child('Both', { parentEmail: mom.emails[0] }), await fx.mkUser('gran')];
+    for (const parent of [dad, mom, gran, admin]) await parentLink(parent, kid);
+    for (const parent of [dad, mom, admin]) await consent(kid, parent.emails[0]); // gran's address is not verified
+    for (const who of [mom, siteAdmin]) expect((await askExport(kid, who)).status).toBe(200);
+    expect(mails.sendExportNoticeToOtherParent).not.toHaveBeenCalled();
+
+    expect((await askExport(kid, admin)).status).toBe(200);
+    expect(sentTo().at(-1)).toBe(mom.emails[0]);
+    expect(mails.sendExportNoticeToOtherParent.mock.calls).toEqual([[dad.emails[0], { athleteName: 'Test Both' }]]);
   });
 
   it('is told when no parent address is verified, and a site admin can still ask', async () => {
