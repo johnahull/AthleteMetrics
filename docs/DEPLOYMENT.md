@@ -617,19 +617,25 @@ WHERE action IN ('profile_merge', 'membership_request_approved', 'user_deleted')
 
 - **It is one person** (for example an athlete who also coaches): remove the staff role, the site admin right or the parent link of
   that account, or deactivate the account that was merged away. Then process the request.
-- **They are two people:** the join was wrong. First move back what the merge moved to the wrong account (compare with a backup),
-  because the deletion removes everything on the accounts that remain. Then take the record out of the joins. This keeps what it said:
+- **They are two people:** the join was wrong. Take a backup of the database first. Move back what the merge moved to the wrong account
+  (compare with an older backup), because the deletion removes everything on the accounts that remain. Then take **every** record
+  that joins the two accounts out of the joins: run the query above for both account ids, and the statement below once for each
+  record. It keeps what the record said. It must report `UPDATE 1`; if it does not, enter `ROLLBACK;` in place of `COMMIT;`.
 
 ```sql
+BEGIN;
 UPDATE audit_logs SET action = 'user_updated',
   details = json_build_object('wrongJoin', true, 'correctedBy', '<your user id>', 'originalAction', action, 'originalDetails', details)::text
 WHERE id = '<audit record id>';
+-- UPDATE 1? Then:
+COMMIT;
 ```
 
 - **The record cannot be read:** find out from a backup which accounts it joined and correct its `details`, or use the statement
   above if it joined none.
 
-Then look at the request again and process it.
+Before you process the request, get it again with `GET /api/coppa/data-deletion/:requestId`. It must show no `accountsError`, and after
+a wrong join only the accounts of the right athlete. If another account is still there, a record that joins it is left.
 
 ### Monitoring Checklist
 
