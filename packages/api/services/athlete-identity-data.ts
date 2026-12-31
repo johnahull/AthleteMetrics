@@ -111,9 +111,10 @@ export async function accountsForRequest(athleteId: string | null): Promise<
  * their results (a profile merge drops the link of the merged profile, not its global athlete). Call it before the results and the link are deleted.
  * Not one of somebody else: made for another person's account, which is linked to it, while no own link was ever confirmed
  * (a sibling with the same address gets such a link). It must not carry the athlete's name: an earlier deletion can have rebuilt
- * it from the athlete, and created_by does not say so. Locks the global athletes, so a deletion at the same time has finished.
+ * it from the athlete, and created_by does not say so. An ordinary delete passes keepSameName: there, wiping another person who
+ * has the same name is the worse mistake. Locks the global athletes, so a deletion at the same time has finished.
  */
-export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<string[]> {
+export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[], { keepSameName = false } = {}): Promise<string[]> {
   const linked = await tx.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks).where(inArray(userGlobalAthleteLinks.userId, athleteIds));
   const made = await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(inArray(globalAthletes.createdBy, athleteIds));
   const onResults = await tx.selectDistinct({ id: sql<string>`${measurements.globalAthleteId}` }).from(measurements)
@@ -130,7 +131,7 @@ export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<
       notExists(tx.select({ id: otherLink.id }).from(otherLink)
         .where(and(eq(otherLink.globalAthleteId, globalAthletes.id), inArray(otherLink.userId, athleteIds), sql`NOT (${neverConfirmed(otherLink)})`))),
       or(isNull(globalAthletes.createdBy), notInArray(globalAthletes.createdBy, athleteIds)),
-      sql`NOT EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds} AND a.full_name = ${globalAthletes.canonicalFullName})`,
+      keepSameName ? undefined : sql`NOT EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds} AND a.full_name = ${globalAthletes.canonicalFullName})`,
       exists(tx.select({ id: otherLink.id }).from(otherLink).innerJoin(users, eq(users.id, otherLink.userId)).where(and(
         eq(otherLink.globalAthleteId, globalAthletes.id), notInArray(otherLink.userId, athleteIds), eq(otherLink.linkStatus, 'confirmed'), isNull(users.deletedAt),
       ))),
