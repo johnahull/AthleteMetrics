@@ -33,11 +33,13 @@ test.describe('Compare runs', () => {
         data: {
           firstName: name, lastName: `Run${unique}`, fullName: `${name} Run${unique}`,
           emails: [`${name}.${unique}@example.com`.toLowerCase()], birthDate: '2008-02-10', birthYear: 2008, sports: ['Soccer'],
+          organizationId,
         },
       });
       expect(response.ok(), await response.text()).toBeTruthy();
       const athlete = await response.json();
-      await api.post(`${BASE_URL}/api/teams/${team.id}/athletes`, { data: { athleteId: athlete.id } });
+      const joined = await api.post(`${BASE_URL}/api/teams/${team.id}/athletes`, { data: { athleteId: athlete.id } });
+      expect(joined.ok(), await joined.text()).toBeTruthy();
       const run = await api.post(`${BASE_URL}/api/measurements/runs`, {
         data: {
           runId: crypto.randomUUID(), athleteId: athlete.id, organizationId, drillMetric: 'DASH_40YD',
