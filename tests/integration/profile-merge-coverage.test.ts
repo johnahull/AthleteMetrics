@@ -12,10 +12,11 @@ import { eq, inArray, like } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
   achievementDefinitions, apiTokens, coppaAuditLog, dataDeletionRequests, dataExportRequests, emailVerificationTokens, evaluationRefundChecks, globalAthleteClaims, globalAthletes, invitations,
-  measurements, notificationHistory, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles,
+  measurements, notificationHistory, notificationPreferences, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles,
   userAchievements, users, waiverSubmissions,
 } from '@shared/schema';
 import { coppaService } from '../../packages/api/services/coppa-service';
+import { profileMergeService } from '../../packages/api/services/profile-merge-service';
 import { exportAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { testFixtures, uid } from '../helpers/fixtures';
 
@@ -250,6 +251,30 @@ describe('child status', () => {
     await consent(target, { aiConsentGranted: true, confirmedAt: new Date('2026-01-15') });
     await merge(source, target);
     expect(await coppaService.canAccessAI(target.id)).toBe(true);
+  });
+
+  it.each([['AI only', true], ['full', false]] as const)('a withdrawal (%s) that waits for a merge reaches the consents that move in', async (_kind, aiOnly) => {
+    const [source, target] = [await athlete('source'), await athlete('target')];
+    await consent(source, { aiConsentGranted: true, confirmedAt: new Date('2026-02-01') });
+    await consent(target, { aiConsentGranted: true, confirmedAt: new Date('2026-01-01') });
+    await add(notificationPreferences, { userId: source.id });
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    let merging!: Promise<unknown>;
+    let withdrawal!: ReturnType<typeof coppaService.revokeConsent>;
+    // Holds the merge after it locked the consents, until the withdrawal waits behind it
+    await db.transaction(async (tx) => {
+      await tx.select().from(notificationPreferences).where(eq(notificationPreferences.userId, source.id)).for('update');
+      merging = profileMergeService.mergeProfiles(orgA, source.id, target.id, siteAdmin.id);
+      merging.catch(() => undefined);
+      await sleep(800);
+      withdrawal = coppaService.revokeConsent(target.id, aiOnly, siteAdmin.id);
+      await sleep(300);
+    });
+    await merging;
+    expect(await withdrawal).toEqual({ success: true });
+    expect(await coppaService.canAccessAI(target.id)).toBe(false);
+    const consents = await db.select().from(parentalConsents).where(eq(parentalConsents.athleteUserId, target.id));
+    expect(consents.map((c) => (aiOnly ? c.aiConsentGranted : c.status))).toEqual(aiOnly ? [false, false] : ['revoked', 'revoked']);
   });
 
   it('an unanswered consent link of the source stops working', async () => {

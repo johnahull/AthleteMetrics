@@ -19,6 +19,7 @@ import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
+import { lockConsents } from './athlete-identity-merge';
 import { endFutureBookings } from './session-booking-service';
 import {
   parentalConsents,
@@ -646,6 +647,8 @@ export class CoppaService extends BaseService {
         // record is guaranteed to exist if the consent change succeeds.
         let revokedAi = false;
         await db.transaction(async (tx) => {
+          // Waits for a merge of this athlete, so that the update also sees the consents that it moved in
+          await lockConsents(tx, [athleteUserId]);
           const updated = await tx.update(parentalConsents)
             .set({ aiConsentGranted: false })
             .where(and(
@@ -677,6 +680,7 @@ export class CoppaService extends BaseService {
         // exists where consent is revoked but the user still has active access.
         let revokedCount = 0;
         await db.transaction(async (tx) => {
+          await lockConsents(tx, [athleteUserId]); // as above
           const updated = await tx.update(parentalConsents)
             .set({ status: 'revoked' as ConsentStatus, revokedAt: new Date() })
             .where(and(
