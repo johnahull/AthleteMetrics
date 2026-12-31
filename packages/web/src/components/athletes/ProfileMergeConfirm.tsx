@@ -71,7 +71,7 @@ export function ProfileMergeConfirm({
 
   const otherDataTransferred = preview.otherData.filter(({ source }) => source > 0);
   const totalDataTransferred =
-    otherDataTransferred.length +
+    otherDataTransferred.reduce((sum, { source }) => sum + source, 0) +
     preview.source.measurementCount +
     preview.source.teamMembershipCount +
     preview.source.goalCount +
