@@ -1,9 +1,10 @@
 /**
  * Who may delete an athlete account. storage.deleteAthlete removes the records of every organization, former ones included, so a
- * caller who is not a site admin must manage every organization that has a record it removes.
+ * caller who is not a site admin must manage every organization that has a record it removes. A result that somebody else entered
+ * without an organization or team can be of any organization, so it needs a site admin too.
  */
 
-import { eq, getTableColumns, is, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableColumns, is, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { getTableConfig, PgTable, type PgColumn } from 'drizzle-orm/pg-core';
 import type { db } from '../db';
 import * as schema from '@shared/schema';
@@ -65,7 +66,9 @@ export async function checkAthleteDelete(tx: Tx, caller: Parameters<typeof getAt
   if (!managesWholeAccount(authority)) throw new AthleteDeleteRefused('Access denied - you do not manage this athlete in every organization they belong to');
   const [{ found }] = await tx.execute<{ found: boolean }>(sql`SELECT EXISTS (
     SELECT 1 FROM (${organizationsOfRows(athleteId)}) AS removed(organization_id) WHERE organization_id NOT IN ${authority.managedOrgIds}
+  ) OR EXISTS (
+    SELECT 1 FROM ${measurements} WHERE ${and(eq(measurements.userId, athleteId), isNull(measurements.organizationId), isNull(measurements.teamId), ne(measurements.submittedBy, athleteId))}
   ) AS found`);
-  if (found) throw new AthleteDeleteRefused('This athlete has records in an organization you do not manage. Only a site admin can delete this athlete.', true);
+  if (found) throw new AthleteDeleteRefused('This athlete has records that are not in an organization you manage. Only a site admin can delete this athlete.', true);
   return true;
 }
