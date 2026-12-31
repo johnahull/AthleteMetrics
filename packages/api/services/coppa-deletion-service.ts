@@ -231,7 +231,7 @@ export class CoppaDeletionService extends BaseService {
    * The athlete of a request. A permanently deleted account is no longer on the request, but still on its audit entry; data
    * that names it can be left (accountCluster), so the request can still be processed.
    */
-  private async athleteOf(request: DeletionRequest): Promise<string> {
+  async athleteOf(request: DeletionRequest): Promise<string> {
     if (request.athleteUserId) return request.athleteUserId;
     const [entry] = await db.select({ athleteUserId: coppaAuditLog.athleteUserId }).from(coppaAuditLog)
       .where(and(eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_REQUESTED), sql`strpos(${coppaAuditLog.details}, ${`"requestId":"${request.id}"`}) > 0`))
@@ -279,12 +279,12 @@ export class CoppaDeletionService extends BaseService {
 
   /**
    * Deletes or empties everything about these accounts of ONE athlete, in the caller's transaction, with an audit entry for
-   * each account. The caller holds the locks (lockAccounts). Bucket objects are returned, to be deleted after the commit.
+   * each account. Also used by scripts/recheck-past-privacy-deletions.ts (no person: processedBy is null). The caller holds the locks (lockAccounts). Bucket objects are returned, to be deleted after the commit.
    */
   async deleteAccountData(
     tx: Tx,
     accountIds: string[],
-    { requestId, processedBy, ip }: { requestId: string; processedBy: string; ip?: string },
+    { requestId, processedBy, ip }: { requestId: string; processedBy: string | null; ip?: string },
   ): Promise<{ deletedCategories: string[]; imageKeys: string[] }> {
     const deletedCategories: string[] = [];
     const globalAthleteIds = await globalAthleteIdsOf(tx, accountIds); // for STEP 5d, before its sources are deleted

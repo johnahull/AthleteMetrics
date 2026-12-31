@@ -637,6 +637,12 @@ COMMIT;
 Before you process the request, get it again with `GET /api/coppa/data-deletion/:requestId`. It must show no `accountsError`, and after
 a wrong join only the accounts of the right athlete. If another account is still there, a record that joins it is left.
 
+### Checking privacy deletions of older versions
+
+Older versions did not delete everything, and not on every account. `scripts/recheck-past-privacy-deletions.ts` checks the completed
+requests; it changes nothing unless you pass `--apply=<database name>`. The top of the file says what it finds, what it cannot find,
+and how to run it.
+
 ### Monitoring Checklist
 
 **Daily:**
