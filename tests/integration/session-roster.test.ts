@@ -29,6 +29,7 @@ import {
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/services/session-booking-service';
 import { getRoster, setCheckIn } from '../../packages/api/services/session-roster-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
@@ -773,10 +774,10 @@ describe('two accounts of one athlete become one', () => {
     db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
   const merge = (source: any, target: any, actor = u.orgadmin) => new ProfileMergeService().mergeProfiles(orgB, source.id, target.id, actor.id);
 
-  describe('a membership request linked to an existing athlete', () => {
+  describe.skipIf(!allowsUnlinkedAccounts)('a membership request linked to an existing athlete', () => {
     const ask = async (requester: any) => (await db.insert(membershipRequests).values({ userId: requester.id, organizationId: orgB }).returning())[0].id;
     const setup = async () => {
-      const existing = await mkAthlete('unlinked');
+      const existing = await mkAthlete('unlinked', { password: null });
       const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: 'parent@example.com' });
       return { existing, requester, approve: async (actor = u.orgadmin) => storage.approveMembershipRequest(await ask(requester), actor.id, existing.id) };
     };
@@ -841,7 +842,7 @@ describe('two accounts of one athlete become one', () => {
   });
 
   it.each(['merge', 'link'] as const)('a removal in progress and a %s do not deadlock', async (kind) => {
-    const [source, target] = [await mkAthlete('remsrc'), kind === 'merge' ? await mkAthlete('remdst') : await mkUser('remreq')];
+    const [source, target] = [await mkAthlete('remsrc', kind === 'link' && allowsUnlinkedAccounts ? { password: null } : {}), kind === 'merge' ? await mkAthlete('remdst') : await mkUser('remreq')];
     await join(source.id, orgA, 'athlete');
     const left = kind === 'merge' ? orgA : orgB;
     const id = kind === 'merge' ? (await bookIn(await mkOrgASession(), source)).id : await added(await mkSession(), source);

@@ -33,6 +33,7 @@ import { CoppaExportService } from '../../packages/api/services/coppa-export-ser
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { loadReportRunMedia } from '../../packages/api/services/report-run-media';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 import { emailService } from '../../packages/api/services/email-service';
 import { resetFormReviewNotificationThrottle } from '../../packages/api/services/athlete-form-review-service';
 import { fakeBucket } from '../helpers/fake-media-storage';
@@ -430,8 +431,8 @@ describe('every row-delete path removes the object', () => {
     await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, x.id));
   });
 
-  it.each(['profile merge', 'linked join request'])('%s: a clashing source review loses its object, a transferred one keeps it', async (kind) => {
-    const src = await mkUser('csrc');
+  it.each(allowsUnlinkedAccounts ? ['profile merge', 'linked join request'] : ['profile merge'])('%s: a clashing source review loses its object, a transferred one keeps it', async (kind) => {
+    const src = await mkUser('csrc', kind === 'profile merge' ? {} : { password: null });
     const dst = await mkUser('cdst');
     await join(src.id, orgA, 'athlete');
     const shared = vid();

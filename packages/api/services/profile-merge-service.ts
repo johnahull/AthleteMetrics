@@ -46,6 +46,7 @@ import {
   pushSubscriptions,
   notificationPreferences,
   parentalConsents,
+  parentAthleteLinks,
   membershipRequests,
   accountLinkingTokens,
   auditLogs,
@@ -106,7 +107,7 @@ export interface MergePreview {
  * Represents a conflict that may occur during merge
  */
 export interface MergeConflict {
-  type: "measurement_same_date" | "team_membership_overlap" | "oauth_same_provider" | "global_athlete_different" | "child_status";
+  type: "measurement_same_date" | "team_membership_overlap" | "oauth_same_provider" | "global_athlete_different" | "child_status" | "parent_account";
   description: string;
   sourceData?: any;
   targetData?: any;
@@ -421,18 +422,20 @@ export class ProfileMergeService extends BaseService {
    * Moves the data of an athlete whose join request was linked to an existing profile, under the rules of a merge. Runs in the
    * transaction of the approval; the caller deletes the returned images after the commit. The requester keeps only their own emails.
    */
-  async linkProfiles(tx: Transaction, orgId: string, existingAthleteId: string, requesterId: string, actorId: string): Promise<string[]> {
+  async linkProfiles(tx: Transaction, orgId: string, existingAthleteId: string, requesterId: string, actorId: string) {
     // The approval holds these locks already (it needs them before its other locks); this reads the rows as they are now
     const locked = await this.lockProfiles(tx, [existingAthleteId, requesterId]);
     const existing = locked.find(u => u.id === existingAthleteId);
     const requester = locked.find(u => u.id === requesterId);
     const [membership] = await tx.select({ role: userOrganizations.role }).from(userOrganizations)
       .where(and(eq(userOrganizations.userId, existingAthleteId), eq(userOrganizations.organizationId, orgId)));
-    if (!requester || !existing?.isActive || existing.deletedAt || membership?.role !== "athlete" || existingAthleteId === requesterId) {
+    // Someone who can sign in may have claimed the account after the list was shown
+    const hasSignIn = existing?.password || existing?.googleId || existing?.appleId;
+    if (!requester || !existing?.isActive || existing.deletedAt || hasSignIn || membership?.role !== "athlete" || existingAthleteId === requesterId) {
       throw new Error("This request can no longer be approved");
     }
     await this.validateAuthorityAndConflicts(existing, requester, actorId, tx);
-    return (await this.moveAthleteData(tx, orgId, existing, requester, actorId)).droppedImageKeys;
+    return this.moveAthleteData(tx, orgId, existing, requester, actorId);
   }
 
   /** The first step of a merge: waits for other merges, deletions and bookings of either profile, and returns the rows as they are now */
@@ -1081,6 +1084,17 @@ export class ProfileMergeService extends BaseService {
         description: `${measurementConflicts.length} measurement(s) exist on the same date for the same metric. Both will be kept by default.`,
         sourceData: { count: measurementConflicts.length },
         resolution: "keep_both",
+      });
+    }
+
+    // A parent's account is another person: a merge would mix their data and access with the athlete's
+    const [asParent] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+      .where(and(inArray(parentAthleteLinks.parentUserId, [sourceUserId, targetUserId]), eq(parentAthleteLinks.isActive, true)));
+    if (asParent) {
+      conflicts.push({
+        type: "parent_account",
+        description: "One of the profiles is the account of a parent or guardian, so it is not the same person as the athlete.",
+        resolution: "blocked",
       });
     }
 

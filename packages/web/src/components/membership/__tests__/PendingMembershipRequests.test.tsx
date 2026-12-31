@@ -115,6 +115,7 @@ describe('PendingMembershipRequests', () => {
     await waitFor(() => expect(getMock).toHaveBeenCalledWith('/api/organizations/org-b/unlinked-athletes'));
     expect(getMock).not.toHaveBeenCalledWith('/api/organizations/org-a/unlinked-athletes');
 
+    expect(screen.getByText(/in every organization: results, .*parent links and consents/i)).toBeInTheDocument();
     fireEvent.click(await screen.findByText('Old Athlete'));
     fireEvent.click(screen.getByRole('button', { name: /link & approve/i }));
     await waitFor(() =>

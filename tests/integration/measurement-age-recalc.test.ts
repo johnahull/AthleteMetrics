@@ -14,6 +14,7 @@ import { MeasurementService } from '../../packages/api/services/measurement-serv
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { measurements, organizations, users } from '@shared/schema';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 
 const userIds: string[] = [];
 const orgIds: string[] = [];
@@ -114,7 +115,7 @@ describe('measurements that move', () => {
     expect(await ageOf(m)).toBe(15);
   });
 
-  it.each([
+  it.skipIf(!allowsUnlinkedAccounts).each([
     ['2011-08-11', 15],
     [null, 14],
   ])('claiming an athlete record (requester born %s) gives %i', async (birthDate, expected) => {
@@ -122,6 +123,7 @@ describe('measurements that move', () => {
     const admin = await makeUser(org, null, true);
     const existing = await makeUser(org, '2011-12-01');
     const requester = await makeUser(org, birthDate);
+    await db.update(users).set({ password: null }).where(eq(users.id, existing));
     const m = await makeRow(existing, org, '2026-11-01', 51);
 
     await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester, existing, org, admin, tx));

@@ -435,19 +435,18 @@ describe("Membership Request Storage", () => {
     });
   });
 
-  describe("approveMembershipRequest with athlete linking", () => {
+  describe.skipIf(hasAuthMethodConstraint)("approveMembershipRequest with athlete linking", () => {
     let existingAthleteId: string;
     let testTeamId: string;
     let existingMeasurementId: string;
 
     beforeAll(async () => {
-      // Create an existing athlete (placeholder password - to be linked)
+      // Create an existing athlete (no sign-in - to be linked)
       const [existingAthlete] = await db.insert(users).values({
         username: `existing_athlete${testSuffix}`,
         firstName: "Existing",
         lastName: "Athlete",
         fullName: "Existing Athlete",
-        password: "hashed",
         birthYear: 2005,
         school: "Test High School",
         isActive: true,

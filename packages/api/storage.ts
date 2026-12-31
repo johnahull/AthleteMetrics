@@ -214,7 +214,7 @@ export interface IStorage {
   getMembershipRequest(id: string): Promise<MembershipRequest | undefined>;
   getMembershipRequestsByOrganization(organizationId: string, filters?: { status?: string }): Promise<(MembershipRequest & { user: User })[]>;
   getMembershipRequestsByUser(userId: string): Promise<(MembershipRequest & { organization: Organization })[]>;
-  approveMembershipRequest(id: string, processedBy: string): Promise<MembershipRequest>;
+  approveMembershipRequest(id: string, processedBy: string, linkToAthleteId?: string, context?: { ipAddress?: string; userAgent?: string }): Promise<MembershipRequest>;
   getPendingMembershipRequestsForOrganizations(orgIds: string[] | null): Promise<PendingMembershipRequest[]>;
   approvePendingAutoJoinRequests(userId: string): Promise<number>;
   rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest>;
@@ -2428,11 +2428,14 @@ export class DatabaseStorage implements IStorage {
    *
    * This is consistent with how invitation acceptance works - the account with
    * login credentials becomes the surviving account.
+   *
+   * The audit entry is part of the approval: it is the only record of which account was linked, and accountCluster reads it.
    */
   async approveMembershipRequest(
     id: string,
     processedBy: string,
-    linkToAthleteId?: string
+    linkToAthleteId?: string,
+    context?: { ipAddress?: string; userAgent?: string }
   ): Promise<MembershipRequest> {
     const request = await this.getMembershipRequest(id);
     if (!request) {
@@ -2442,7 +2445,7 @@ export class DatabaseStorage implements IStorage {
       throw new Error('Only pending requests can be approved');
     }
 
-    let droppedImageKeys: string[] = [];
+    let linked: Awaited<ReturnType<DatabaseStorage['linkAthleteAccounts']>> | undefined;
     // Use transaction to ensure atomicity of approval operations
     const approved = await db.transaction(async (tx: any) => {
       // Before the share lock below, which two approvals of one request could otherwise both hold and wait for each other
@@ -2488,7 +2491,7 @@ export class DatabaseStorage implements IStorage {
       // If linking to existing athlete, perform the data transfer. Done only after winning the status flip
       // above, so a losing concurrent approval never moves any data (and a failure here rolls the flip back).
       if (linkToAthleteId) {
-        droppedImageKeys = await this.linkAthleteAccounts(
+        linked = await this.linkAthleteAccounts(
           request.userId,        // requester (with login) - survives
           linkToAthleteId,       // existing athlete (no login) - gets data transferred
           request.organizationId,
@@ -2501,9 +2504,24 @@ export class DatabaseStorage implements IStorage {
       // commits or rolls back as one (a failure part-way no longer leaves moved data behind a pending request).
       await this.addUserToOrganization(request.userId, request.organizationId, 'athlete', tx);
 
+      await tx.insert(auditLogs).values({
+        userId: processedBy,
+        action: 'membership_request_approved',
+        resourceType: 'membership_request',
+        resourceId: id,
+        details: JSON.stringify({
+          requesterId: request.userId,
+          organizationId: request.organizationId,
+          linkedAthleteId: linkToAthleteId || null,
+          // As in the entry of a merge
+          ...(linked && { summary: linked.summary, childStatusTaken: Object.keys(linked.childStatus), aiRefused: linked.aiRefused }),
+        }),
+        ...context,
+      });
+
       return updated;
     });
-    await deleteObjects(droppedImageKeys);
+    await deleteObjects(linked?.droppedImageKeys ?? []);
     return approved;
   }
 
@@ -2517,7 +2535,7 @@ export class DatabaseStorage implements IStorage {
    * @param organizationId - The organization context for the linking
    * @param processedBy - Who approves; needs the authority to merge the two accounts
    * @param executor - The transaction to run in, so the whole approval commits or rolls back together
-   * @returns stored images to delete after the commit
+   * @returns what moved, and the stored images to delete after the commit
    */
   private async linkAthleteAccounts(
     requesterId: string,
@@ -2525,10 +2543,10 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     processedBy: string,
     executor: any
-  ): Promise<string[]> {
+  ) {
     // 1. Everything a merge moves, memberships and child status included. Imported here: that service imports this file
     const { profileMergeService } = await import('./services/profile-merge-service');
-    const droppedImageKeys = await profileMergeService.linkProfiles(executor, organizationId, existingAthleteId, requesterId, processedBy);
+    const moved = await profileMergeService.linkProfiles(executor, organizationId, existingAthleteId, requesterId, processedBy);
 
     // 2. Copy profile data from existing athlete to requester (if requester is missing it)
     const [existingAthlete] = await executor.select()
@@ -2574,7 +2592,7 @@ export class DatabaseStorage implements IStorage {
       .set({ isActive: false })
       .where(eq(users.id, existingAthleteId));
 
-    return droppedImageKeys;
+    return moved;
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {

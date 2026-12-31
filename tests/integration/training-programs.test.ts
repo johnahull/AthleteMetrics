@@ -27,6 +27,7 @@ import {
 import type { EnrollmentPlan } from '@shared/training-programs';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 import { emailService } from '../../packages/api/services/email-service';
 import { coppaService } from '../../packages/api/services/coppa-service';
 import { bookAthlete, endBooking, lockMember } from '../../packages/api/services/session-booking-service';
@@ -737,10 +738,11 @@ describe('leaving and consent (B5, B11)', () => {
     await expectEnded(revoked, 'consent_revoked');
   });
 
-  it('an account link moves the enrollment to the surviving account', async () => {
+  it.skipIf(!allowsUnlinkedAccounts)('an account link moves the enrollment to the surviving account', async () => {
     const { athlete } = await enrolled('imported');
     const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: PARENT });
     const admin = await mkUser('siteadmin', { isSiteAdmin: true });
+    await db.update(users).set({ password: null }).where(eq(users.id, athlete.id));
     await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester.id, athlete.id, org, admin.id, tx));
     expect(await enrollmentsOf(athlete)).toEqual([]);
     expect(await enrollmentsOf(requester)).toMatchObject([{ endedOn: null }]);
