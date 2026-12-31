@@ -97,8 +97,8 @@ export function joinProblem(accounts: Awaited<ReturnType<typeof accountCluster>>
 export const sameIds = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === b.length && b.every((id) => a.includes(id));
 
 /**
- * Two of the joined accounts name parents, and none in common. A wrong join would show one family the child of another, so only a
- * site admin who has looked at the accounts may export them.
+ * Two of the joined accounts name parents, by address or by account id, and none in common. A wrong join would show
+ * one family the child of another, so only a site admin who has looked at the accounts may export them.
  */
 export async function haveDifferentParents(accounts: Awaited<ReturnType<typeof accountCluster>>): Promise<boolean> {
   if (accounts.length < 2) return false;
