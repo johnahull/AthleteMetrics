@@ -9,9 +9,7 @@ This document provides step-by-step procedures for rolling back database migrati
 1. **Automatic Backups**: Database backups are created before every deployment
 2. **Migration Validation**: Migrations are validated for safety before being applied
 3. **Safe Migration Commands**: Using `db:migrate` instead of `db:push` to prevent accidental schema drops
-4. **Backup Retention**:
-   - Staging: 7 days
-   - Production: 30 days
+4. **Backup Retention**: deploy backups are kept 30 days
 
 ## Pre-Deployment Workflow
 
@@ -31,21 +29,16 @@ graph TD
 
 ## Backup Locations
 
-### Railway Automatic Backups
-- **Location**: Railway Dashboard → Database → Backups
-- **Retention**: 7 days (Hobby plan)
-- **Access**: Via Railway web interface
+All backups are Railway volume backups of the database service (`production-db`, `staging-db`): Railway Dashboard →
+service → Backups, or `railway postgres pitr backup list -p <project> -e <environment> -s <service>`.
 
-### Manual Script Backups
-- **Location**: `backups/` directory (local to CI runner)
-- **Format**: `pre-deploy-backup-YYYY-MM-DDTHH-MM-SS.sql`
-- **Retention**: Configured via `BACKUP_RETENTION_DAYS` environment variable
+- **Deploy backups** (`deploy-<sha>-<run>-<attempt>`): created by `scripts/backup-database.js` before migrations. The
+  deploy stops if the backup is not listed. Railway never expires a manual backup, so the script deletes its own after
+  30 days.
+- **Scheduled backups** (production only): daily (kept 6 days) and weekly (kept 27 days).
 
-### GitHub Actions Artifacts
-- **Location**: GitHub Actions run artifacts
-- **Retention**: 30 days (production), 7 days (staging)
-- **Access**: Via GitHub Actions workflow run page
-- **⚠️ Security Notice**: See Security Considerations section below
+These backups hold user data, including minors'. Data deleted from the app stays in them until they expire; after a
+restore, redo any deletions (including COPPA deletions) made since the backup.
 
 ## Rollback Scenarios
 
@@ -143,21 +136,13 @@ graph TD
 
 **Prerequisites:**
 - Access to Railway CLI
-- Backup file from `scripts/backup-database.js`
-- Database credentials
+- A backup from the list above
 
 **Steps:**
 
-#### 1. Download Latest Backup
+#### 1. Pick the Backup
 ```bash
-# Access backups stored on Railway during CI/CD
-railway run --service <SERVICE_ID> ls backups/
-
-# Download specific backup file
-railway run --service <SERVICE_ID> cat backups/pre-deploy-backup-YYYY-MM-DDTHH-MM-SS.sql > backup.sql
-
-# NOTE: Backups are NOT stored in GitHub Actions artifacts for security reasons
-# Database backups contain sensitive data and should not be stored in GitHub
+railway postgres pitr backup list -p <project> -e <environment> -s <db-service>
 ```
 
 #### 2. Stop Application Traffic (Optional but Recommended)
@@ -167,13 +152,11 @@ railway down --service <SERVICE_ID>
 ```
 
 #### 3. Restore Database
+**This overwrites the current database. Everything written after the backup is lost.**
 ```bash
-# Using Railway CLI
-railway run --service <SERVICE_ID> psql $DATABASE_URL < backup-file.sql
-
-# Or using pg_restore if backup is in custom format
-railway run --service <SERVICE_ID> pg_restore -d $DATABASE_URL backup-file.dump
+railway postgres pitr backup restore <backup-id> -p <project> -e <environment> -s <db-service>
 ```
+Or use Restore on the backup in the dashboard.
 
 #### 4. Verify Restoration
 ```bash
@@ -265,54 +248,8 @@ git push origin develop
 
 ## Security Considerations
 
-### Backup Artifact Security
-
-**⚠️ IMPORTANT: Database backups contain sensitive production data**
-
-Backup files uploaded to GitHub Actions artifacts may contain:
-- User personal information (names, emails, phone numbers)
-- Athlete performance measurements
-- Team and organization data
-- Any other data stored in the database
-
-**Access Control:**
-- GitHub Actions artifacts are accessible to users with **repository read access**
-- Production backups (30-day retention) have extended exposure window
-- Staging backups (7-day retention) have shorter exposure window
-
-**Recommended Practices:**
-
-1. **Delete Artifacts After Use**
-   - Navigate to the GitHub Actions run
-   - Delete backup artifacts once restoration is confirmed
-   - Don't keep artifacts longer than necessary
-
-2. **Repository Access Management**
-   - Limit repository access to authorized team members
-   - Review repository collaborators regularly
-   - Use branch protection rules
-
-3. **Backup Encryption (Future Enhancement)**
-   For high-security environments, consider encrypting backups before upload:
-   ```bash
-   # Encrypt backup before upload
-   gpg --symmetric --cipher-algo AES256 \
-     --passphrase "$BACKUP_ENCRYPTION_KEY" backup.sql
-
-   # Decrypt for restoration
-   gpg --decrypt --passphrase "$BACKUP_ENCRYPTION_KEY" \
-     backup.sql.gpg > backup.sql
-   ```
-
-4. **Compliance Requirements**
-   - If handling regulated data (HIPAA, GDPR, etc.), ensure backup storage complies
-   - Consider using encrypted Railway backups instead of GitHub artifacts
-   - Document backup handling in privacy policy
-
-**Current Implementation:**
-- Backups are stored **unencrypted** in GitHub Actions artifacts
-- Access is controlled by GitHub repository permissions
-- Automatic cleanup after retention period expires
+Backups stay inside Railway; do not copy them into GitHub or CI artifacts. Limit Railway project access to people who
+may see user data.
 
 ---
 
