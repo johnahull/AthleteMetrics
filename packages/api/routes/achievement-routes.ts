@@ -47,7 +47,7 @@ export function registerAchievementRoutes(app: Express) {
 
   /**
    * Get user's unlocked achievements
-   * Athletes can only view their own achievements
+   * Athletes can only view their own achievements, in the organization `organizationId` (one of theirs; default: the first)
    * Coaches/admins can view achievements for athletes in their organization
    */
   app.get('/api/achievements/user', achievementLimiter, requireAuth, async (req, res) => {
@@ -98,12 +98,17 @@ export function registerAchievementRoutes(app: Express) {
       } else {
         // No userId specified, or your own - return current user's achievements
         targetUserId = currentUser.id;
-        // Get current user's first organization
+        const { organizationId: requestedOrgId } = req.query;
+        if (requestedOrgId !== undefined && typeof requestedOrgId !== 'string') {
+          return res.status(400).json({ message: 'organizationId must be a string' });
+        }
         const userOrgs = await storage.getUserOrganizations(currentUser.id);
-        if (userOrgs.length === 0) {
+        // The requested organization, otherwise the first one by name
+        const ownOrg = requestedOrgId === undefined ? userOrgs[0] : userOrgs.find(org => org.organizationId === requestedOrgId);
+        if (!ownOrg) {
           return res.status(403).json({ message: 'Access denied' });
         }
-        organizationId = userOrgs[0].organizationId;
+        organizationId = ownOrg.organizationId;
       }
 
       const achievements = await storage.getUserAchievements(targetUserId, organizationId!);
