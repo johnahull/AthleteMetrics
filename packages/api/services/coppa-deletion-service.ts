@@ -284,7 +284,7 @@ export class CoppaDeletionService extends BaseService {
   async deleteAccountData(
     tx: Tx,
     accountIds: string[],
-    { requestId, processedBy, ip }: { requestId: string; processedBy: string | null; ip?: string },
+    { requestId, processedBy, ip, refundNotes }: { requestId: string; processedBy: string | null; ip?: string; refundNotes?: boolean },
   ): Promise<{ deletedCategories: string[]; imageKeys: string[] }> {
     const deletedCategories: string[] = [];
     const globalAthleteIds = await globalAthleteIdsOf(tx, accountIds); // for STEP 5d, before its sources are deleted
@@ -423,7 +423,7 @@ export class CoppaDeletionService extends BaseService {
 
     // STEP 5c: Delete session and program data, in every organization (AM-FEAT-038). Before the memberships and parent
     // links, which tell which evaluation requests are the athlete's.
-    deletedCategories.push(...await deleteAthleteSessionData(tx, accountIds));
+    deletedCategories.push(...await deleteAthleteSessionData(tx, accountIds, { refundNotes }));
 
     // STEP 5d: Delete identity data. After STEP 5c, which needs the proof in the verification tokens.
     deletedCategories.push(...await deleteAthleteIdentityData(tx, accountIds, globalAthleteIds));

@@ -640,7 +640,7 @@ a wrong join only the accounts of the right athlete. If another account is still
 ### Checking privacy deletions of older versions
 
 Older versions did not delete everything, and not on every account. `scripts/recheck-past-privacy-deletions.ts` checks the completed
-requests; it changes nothing unless you pass `--apply=<database name>`. The top of the file says what it finds, what it cannot find,
+requests; it changes nothing unless you pass `--apply=<host:port>/<database name>`. The top of the file says what it finds, what it cannot find,
 and how to run it.
 
 ### Monitoring Checklist

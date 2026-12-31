@@ -9,6 +9,7 @@
  * The dry run does the deletion in a transaction that is always rolled back, so its counts are the real ones. It locks the rows of
  * one athlete at a time for a moment.
  *
+ * Refund notes of evaluations hold only the address of the family and can be about a sibling, so they are neither counted nor deleted.
  * Images in the bucket are counted, never touched: run `npm run media:sweep-orphans` afterwards. No email is sent.
  *
  * It cannot find:
@@ -17,12 +18,14 @@
  *   - the accounts of a request whose account was permanently deleted and whose audit entry is gone (reported, without the account);
  *   - whose global identity it was, once the link was deleted. Identities without any account are counted, to be checked by hand.
  *
- * Prints the database name and host, request and account ids, and counts: no user, password, names or emails.
+ * A request that fails is reported and the others are still checked; the script then exits with 1.
+ * Prints the database host and name, request and account ids, and counts: no user, password, names or emails.
  *
  * Usage, with the code of the release that is deployed on that database:
  *   1. DATABASE_URL="..." npx tsx scripts/recheck-past-privacy-deletions.ts                  # dry run (default)
  *   2. Review the result and back up the database: deleted rows come back only from a backup.
- *   3. DATABASE_URL="..." npx tsx scripts/recheck-past-privacy-deletions.ts --apply=<database name>
+ *   3. DATABASE_URL="..." npx tsx scripts/recheck-past-privacy-deletions.ts --apply=<host:port>/<database name>
+ *      The dry run prints that value. The name alone is refused, because it can be the same on every host.
  */
 
 import { pathToFileURL } from 'url';
@@ -30,7 +33,7 @@ import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { db } from '../packages/api/db';
 import { AccountReviewError, accountCluster, joinProblem } from '../packages/api/services/athlete-identity-data';
 import { coppaDeletionService, type DeletionRequest } from '../packages/api/services/coppa-deletion-service';
-import { dataDeletionRequests, users } from '../packages/shared/schema';
+import { dataDeletionRequests, parentalConsents, users } from '../packages/shared/schema';
 import { describeError } from './clean-orphan-rows';
 
 const ROLLBACK = new Error('rollback');
@@ -64,11 +67,14 @@ export async function recheckRequest(request: DeletionRequest, apply: boolean): 
       if (!same) throw new AccountReviewError('The accounts changed while the script ran. Run it again.');
       // Older versions did not clear these two on the account
       const fields = await tx.$count(users, and(inArray(users.id, accountIds), or(isNotNull(users.gender), isNotNull(users.graduationYear))));
-      const { deletedCategories, imageKeys } = await coppaDeletionService.deleteAccountData(tx, accountIds, { requestId: request.id, processedBy: null });
+      const emptied = accountIds.filter((id) => !surviving.includes(id));
+      const openConsents = await tx.$count(parentalConsents, and(inArray(parentalConsents.athleteUserId, emptied), inArray(parentalConsents.status, ['pending', 'confirmed'])));
+      const { deletedCategories, imageKeys } = await coppaDeletionService.deleteAccountData(tx, accountIds, { requestId: request.id, processedBy: null, refundNotes: false });
       result.images = imageKeys.length;
       result.left = [
         ...deletedCategories.filter((category) => category !== 'user_pii_cleared' && !category.includes('retained')), // these two are always there
         ...(fields > 0 ? [`gender or graduation year (${fields})`] : []),
+        ...(openConsents > 0 ? [`open parental consents (${openConsents})`] : []), // ended, not deleted
       ];
       if (!apply || surviving.length > 0 || result.left.length === 0) throw ROLLBACK;
     });
@@ -84,17 +90,23 @@ async function main() {
   const args = process.argv.slice(2);
   const apply = args.length > 0;
   const confirmed = args.length === 1 ? /^--apply=(.+)$/.exec(args[0])?.[1] : undefined;
-  if (apply && !confirmed) throw new Error('The only option is --apply=<database name>');
+  if (apply && !confirmed) throw new Error('The only option is --apply=<host:port>/<database name>');
   const [{ name }] = await db.execute(sql`SELECT current_database() AS name`) as unknown as Array<{ name: string }>;
-  console.log(`Database ${name} on ${new URL(process.env.DATABASE_URL!).hostname}`);
-  if (apply && confirmed !== name) throw new Error(`--apply names another database; to change this one use --apply=${name}`);
+  const target = `${new URL(process.env.DATABASE_URL!).host}/${name}`;
+  console.log(`Database ${target}`);
+  if (apply && confirmed !== target) throw new Error(`--apply names another database; to change this one use --apply=${target}`);
 
   const requests = await db.select().from(dataDeletionRequests).where(eq(dataDeletionRequests.status, 'completed')).orderBy(dataDeletionRequests.processedAt);
   const seen = new Set<string>();
-  const totals = { 'need a new request': 0, 'emptied, but data is left': 0, 'need a person': 0 };
+  const totals = { 'need a new request': 0, 'emptied, but data is left': 0, 'need a person': 0, failed: 0 };
   for (const request of requests) {
     if (request.athleteUserId && seen.has(request.athleteUserId)) continue; // an earlier request covered all its accounts
-    const { accountIds, surviving, left, images, changed, problem } = await recheckRequest(request, apply);
+    const checked = await recheckRequest(request, apply).catch((error) => {
+      console.error(`\nRequest ${request.id} failed: ${describeError(error)}`);
+      totals.failed++;
+    });
+    if (!checked) continue;
+    const { accountIds, surviving, left, images, changed, problem } = checked;
     for (const id of accountIds) seen.add(id);
     if (!problem && surviving.length === 0 && left.length === 0) continue;
     totals[problem ? 'need a person' : surviving.length > 0 ? 'need a new request' : 'emptied, but data is left']++;
@@ -112,11 +124,12 @@ async function main() {
   console.log(`\nChecked ${requests.length} completed requests.`, totals);
   console.log(`Global identities without any account or result, to check by hand: ${n}`);
   console.log('Not found by this script: see the list at the top of the file.');
-  if (!apply) console.log('Dry run: nothing changed. Back up the database, then re-run with --apply=<database name>.');
+  if (!apply) console.log(`Dry run: nothing changed. Back up the database, then re-run with --apply=${target}.`);
+  return totals.failed;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().then(() => process.exit(0)).catch((err) => {
+  main().then((failed) => process.exit(failed > 0 ? 1 : 0)).catch((err) => {
     console.error(describeError(err));
     process.exit(1);
   });

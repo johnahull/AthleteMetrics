@@ -54,9 +54,10 @@ export const deleteEvaluationRequests = (tx: Tx, athleteIds: string[]) =>
  * the organization's retention policy may keep some of it is an open attorney question; the answer changes this function
  * only (deleteAthlete and hardDeleteUser remove the user row, so there the foreign keys cascade, after
  * deleteEvaluationRequests).
+ * refundNotes false keeps the refund notes: they hold only the address, so long after the deletion they can be about a sibling.
  * Returns the deleted categories for the audit log.
  */
-export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[]): Promise<string[]> {
+export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[], { refundNotes = true } = {}): Promise<string[]> {
   const categories: string[] = [];
   for (const table of [
     sessionEmailOutbox, sessionHistory, sessionBookings, sessionStandingSpots, programEnrollments,
@@ -66,7 +67,7 @@ export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[]): Pr
     if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
   }
   // Before the requests: a confirmed one proves the address
-  const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteIds)).returning({ id: evaluationRefundChecks.id });
+  const refunds = !refundNotes ? [] : await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteIds)).returning({ id: evaluationRefundChecks.id });
   if (refunds.length > 0) categories.push(`${getTableName(evaluationRefundChecks)} (${refunds.length})`);
   const requests = await deleteEvaluationRequests(tx, athleteIds);
   if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);

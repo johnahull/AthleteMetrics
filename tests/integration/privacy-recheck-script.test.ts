@@ -5,11 +5,11 @@ process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'child_process';
 import { randomUUID } from 'crypto';
-import { eq, inArray, like } from 'drizzle-orm';
+import { eq, inArray, like, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { PRIVACY_DELETED_PASSWORD } from '../../packages/api/services/athlete-identity-data';
 import {
-  auditLogs, coppaAuditLog, dataDeletionRequests, globalAthletes, measurements, parentalConsents, sprintFvProfiles, users, waiverSubmissions,
+  auditLogs, coppaAuditLog, dataDeletionRequests, evaluationRefundChecks, globalAthletes, measurements, parentalConsents, sprintFvProfiles, users, waiverSubmissions,
 } from '@shared/schema';
 import { testFixtures, uid } from '../helpers/fixtures';
 import { recheckRequest } from '../../scripts/recheck-past-privacy-deletions';
@@ -101,6 +101,27 @@ describe('recheck of past privacy deletions', () => {
     expect(await state(gone)).toEqual(after);
   });
 
+  it('keeps a refund note with the address of the family, which can be about a sibling', async () => {
+    const gone = await scrubbed('refund');
+    const address = `refund_${uid()}@example.com`;
+    await db.insert(parentalConsents).values({ athleteUserId: gone.id, parentEmail: address, tokenHash: randomUUID(), status: 'revoked', confirmedAt: new Date(), expiresAt: new Date() });
+    await db.insert(evaluationRefundChecks).values({ organizationId: org, contactEmail: address, payment: 'paid', markedAt: new Date() });
+    await profile(gone.id);
+    expect(await recheckRequest(await completed(gone.id), true)).toMatchObject({ left: ['sprint_fv_profiles (1)'], changed: true });
+    expect(await db.select().from(evaluationRefundChecks).where(eq(evaluationRefundChecks.contactEmail, address))).toHaveLength(1);
+  });
+
+  it('reports a consent that is still open on an emptied account, and ends it with apply', async () => {
+    const gone = await scrubbed('open');
+    await db.insert(parentalConsents).values((['pending', 'confirmed', 'revoked'] as const).map((status) => (
+      { athleteUserId: gone.id, parentEmail: 'p@example.com', tokenHash: randomUUID(), status, expiresAt: new Date() })));
+    const request = await completed(gone.id);
+    expect(await recheckRequest(request, false)).toMatchObject({ left: ['open parental consents (2)'], changed: false });
+    expect(await recheckRequest(request, true)).toMatchObject({ left: ['open parental consents (2)'], changed: true });
+    expect((await state(gone)).consents.map((c) => c.status)).toEqual(['revoked', 'revoked', 'revoked']);
+    expect(await recheckRequest(request, true)).toMatchObject({ left: [], changed: false });
+  });
+
   it('leaves it to a person when the accounts cannot be told or may be two people', async () => {
     const [unreadable, joined, staff] = [await scrubbed('unreadable'), await scrubbed('joined'), await fx.mkUser('staff', { [org]: 'coach' })];
     await mergedInto(unreadable, coach, `{"sourceUserId":"${unreadable.id}"`);
@@ -125,7 +146,7 @@ describe('command line', () => {
     const before = await state(source, target);
     const { status, stdout, stderr } = cli();
     expect(status, stderr).toBe(0);
-    expect(stdout).toContain(`Database ${url.pathname.slice(1)} on ${url.hostname}`);
+    expect(stdout).toContain(`Database ${url.host}${url.pathname}`);
     expect(stdout).toContain(request.id);
     expect(stdout).toContain(target.id);
     expect(stdout).toContain('Dry run: nothing changed');
@@ -133,7 +154,27 @@ describe('command line', () => {
     expect(await state(source, target)).toEqual(before);
   }, 60_000);
 
-  it.each(['--apply', '--apply=', '--apply=some_other_database', '--force'])('refuses %s', (arg) => {
+  it('goes on after a request that fails, and then exits with 1', async () => {
+    const [broken, fine] = [await scrubbed('broken'), await scrubbed('fine')];
+    for (const person of [broken, fine]) await profile(person.id);
+    const [first, second] = [await completed(broken.id), await completed(fine.id)];
+    await db.update(dataDeletionRequests).set({ processedAt: new Date('2020-01-01') }).where(eq(dataDeletionRequests.id, first.id));
+    await db.execute(sql.raw(`CREATE FUNCTION recheck_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'personal text'; END $$`));
+    await db.execute(sql.raw(`CREATE TRIGGER recheck_fail BEFORE DELETE ON sprint_fv_profiles FOR EACH ROW WHEN (OLD.user_id = '${broken.id}') EXECUTE FUNCTION recheck_fail()`));
+    try {
+      const { status, stdout, stderr } = cli();
+      expect(status).toBe(1);
+      expect(stdout).toContain(`Request ${second.id}`);
+      expect(stdout + stderr).toContain(`Request ${first.id} failed: P0001`);
+      expect(stdout + stderr).not.toContain('personal text');
+      expect(stdout).toContain('Checked ');
+    } finally {
+      await db.execute(sql.raw('DROP FUNCTION recheck_fail() CASCADE'));
+    }
+  }, 60_000);
+
+  // The name alone is not enough: every hosted database can be called the same
+  it.each(['--apply', '--apply=', '--apply=some_other_database', `--apply=${url.pathname.slice(1)}`, `--apply=other.example.com:1${url.pathname}`, '--force'])('refuses %s', (arg) => {
     const { status, stdout, stderr } = cli(arg);
     expect(status).toBe(1);
     expect(stderr).toContain('--apply');
