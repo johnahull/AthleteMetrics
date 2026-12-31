@@ -53,3 +53,14 @@ export async function revokeAfterWrite(revoke: () => Promise<unknown>): Promise<
     console.error('SECURITY: post-write session revoke failed', error);
   }
 }
+
+/**
+ * Activate or deactivate an account. Deactivating signs them out first, so a failed revoke changes nothing, and again
+ * after the write (best-effort) for a session saved in between.
+ */
+export async function setUserActive(userId: string, isActive: boolean) {
+  if (!isActive) await storage.revokeAllUserSessions(userId);
+  const updated = await storage.updateUser(userId, { isActive });
+  if (!isActive) await revokeAfterWrite(() => storage.revokeAllUserSessions(userId));
+  return updated;
+}

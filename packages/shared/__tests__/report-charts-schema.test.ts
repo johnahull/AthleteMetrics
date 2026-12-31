@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { insertReportSchema, updateReportSchema } from '../schema-original';
+import { insertReportSchema, updateReportSchema } from '../schema';
 
 /**
  * Regression coverage for a bug caught in code review: insertReportSchema /
@@ -45,6 +45,10 @@ describe('insertReportSchema / updateReportSchema — config.charts', () => {
     });
 
     expect(result.config?.charts).toEqual(teamChartsPayload);
+  });
+
+  it('updateReportSchema drops organizationId (a report cannot move organizations)', () => {
+    expect(updateReportSchema.parse({ name: 'x', organizationId: 'org-2' })).not.toHaveProperty('organizationId');
   });
 
   // Same stripping failure mode as above, for the individual-report fvProfile key.

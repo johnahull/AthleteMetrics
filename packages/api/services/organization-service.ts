@@ -2,13 +2,23 @@
  * Organization management service
  */
 
+import { z } from "zod";
 import { BaseService } from "./base-service";
-import { insertOrganizationSchema, updateOrganizationSchema } from "@shared/schema";
-import type { Organization, InsertOrganization, UpdateOrganization, User, UserOrganization } from "@shared/schema";
+import { db } from "../db";
+import { insertOrganizationSchema, insertUserSchema, updateOrganizationSchema } from "@shared/schema";
+import type { Organization, InsertOrganization, InsertUser, UpdateOrganization, User, UserOrganization } from "@shared/schema";
+import { passwordSchema } from "@shared/password-validation";
 import crypto from "crypto";
 import { invitationsVisibleTo, toSafeUser, visibilityForRole } from "../lib/safe-user";
 import { omitOrgAiTextUnless } from "./ai-style-example";
 import { revokeAfterWrite } from "../lib/session-helpers";
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { isMinorAge, isUnder13 } from "@shared/coppa-utils";
+
+/** The only fields an org admin may set on a user they create; any other field in the request is dropped. */
+const addOrganizationUserSchema = insertUserSchema
+  .pick({ username: true, emails: true, firstName: true, lastName: true, birthDate: true })
+  .extend({ password: passwordSchema, role: z.enum(["org_admin", "coach", "athlete"]).default("athlete") });
 
 export interface OrganizationFilters {
   search?: string;
@@ -341,7 +351,7 @@ export class OrganizationService extends BaseService {
       }
 
       // The caller's role in THIS organization decides how much of each member they see and which
-      // invitations (and their bearer tokens) they get. Membership of any role passes the access check above.
+      // invitations they get. Membership of any role passes the access check above.
       const memberships = await this.storage.getUserOrganizations(requestingUserId);
       const roleInOrg = memberships.find(m => m.organizationId === organizationId)?.role;
       const visibility = visibilityForRole(roleInOrg, isSiteAdmin);
@@ -437,7 +447,7 @@ export class OrganizationService extends BaseService {
    */
   async addUserToOrganization(
     organizationId: string,
-    userData: any,
+    userData: unknown,
     requestingUserId: string
   ): Promise<User> {
     const startTime = Date.now();
@@ -449,29 +459,35 @@ export class OrganizationService extends BaseService {
         throw new Error("Unauthorized: Access denied to this organization");
       }
 
+      const { role, ...newUser } = addOrganizationUserSchema.parse(userData);
+
       // Check if username already exists
       // Note: Using generic error to prevent username enumeration attacks
-      if (userData.username) {
-        const existingUser = await this.storage.getUserByUsername(userData.username);
-        if (existingUser) {
-          throw new Error("Unable to create user. Please check your input and try again.");
-        }
+      const existingUser = await this.storage.getUserByUsername(newUser.username);
+      if (existingUser) {
+        throw new Error("Unable to create user. Please check your input and try again.");
       }
 
-      // Create user and add to organization
+      if (newUser.birthDate && isUnder13(newUser.birthDate)) {
+        // "Invalid" keeps the message visible through sanitizeError in production
+        throw new Error("Invalid birth date: athletes under 13 need parental consent. Send an invitation instead.");
+      }
+
+      // One transaction: a failed membership must not leave a user without an organization.
       // Each user can only have one role per organization.
-      // Clamp the role to valid organization-scoped roles (every role except the
-      // global 'site_admin') and never let a client-supplied `isSiteAdmin` flag
-      // through to createUser — site-admin status is granted only via dedicated
-      // site-admin tooling, never here. See packages/shared/role-types.ts.
-      const validOrgRoles = ['org_admin', 'coach', 'athlete', 'parent', 'guest'];
-      const role = validOrgRoles.includes(userData.role) ? userData.role : 'athlete';
-      const { isSiteAdmin: _ignoredIsSiteAdmin, ...safeUserData } = userData;
-      const user = await this.storage.createUser(safeUserData);
-      await this.storage.addUserToOrganization(user.id, organizationId, role);
+      const user = await db.transaction(async (tx) => {
+        const created = await this.storage.createUser(
+          { ...newUser, isMinor: newUser.birthDate ? isMinorAge(newUser.birthDate) : undefined } as InsertUser, tx);
+        await this.storage.addUserToOrganization(created.id, organizationId, role, tx);
+        return created;
+      });
 
       return user;
-    } catch (error) {
+    } catch (caught) {
+      // A database error carries the query parameters, the password hash among them: never log or return it
+      const error = caught instanceof DrizzleQueryError
+        ? new Error("Unable to create user. Please check your input and try again.")
+        : caught;
       console.error("OrganizationService.addUserToOrganization:", error);
 
       // Normalize timing to prevent username enumeration via timing analysis

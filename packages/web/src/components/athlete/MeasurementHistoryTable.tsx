@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { SortableTableHead } from '@/components/ui/sortable-head';
 import { VerificationBadge } from './VerificationBadge';
 import { OrgBadge, PersonalBadge } from './OrgBadge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -24,11 +25,10 @@ import { Badge } from '@/components/ui/badge';
 import { ChevronDown, ChevronUp, Download, Pencil, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
-import { formatMeasurement } from '@shared/duration-format';
 import { AthleteOrgContext } from '@/lib/athlete-org-context';
 import { Link } from 'wouter';
 import { toCalendarDate } from '@/utils/date-utils';
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
 
 export interface MeasurementHistoryTableProps {
   measurements: Measurement[];
@@ -69,7 +69,7 @@ export function MeasurementHistoryTable({
   const showActions = Boolean(onEdit || onDelete);
   const { getLabel, formats } = useMetricLabels();
   const valueText = (m: { metric: string; value: string; units: string }) =>
-    formats[m.metric] ? formatMeasurement(Number(m.value), formats[m.metric]) : formatValueWithUnit(m.value, m.units);
+    formatRecordedValue(m.value, m.units, formats[m.metric]);
 
   // Try to get filter mode from context to determine if we should show org column
   const athleteOrgContext = useContext(AthleteOrgContext);
@@ -118,14 +118,22 @@ export function MeasurementHistoryTable({
     setExpandedRowId(expandedRowId === measurementId ? null : measurementId);
   }, [expandedRowId]);
 
-  const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return null;
-    return sortDirection === 'asc' ? (
-      <ChevronUp className="ml-1 h-4 w-4 inline-block" />
-    ) : (
-      <ChevronDown className="ml-1 h-4 w-4 inline-block" />
-    );
-  };
+  const sortableHead = (field: SortField, label: string) => (
+    <SortableTableHead
+      active={sortField === field}
+      direction={sortDirection}
+      onSort={() => handleSort(field)}
+      className="cursor-pointer hover:bg-muted/50 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-1"
+      role="columnheader"
+    >
+      {label}
+      {sortField === field && (sortDirection === 'asc' ? (
+        <ChevronUp className="ml-1 h-4 w-4 inline-block" />
+      ) : (
+        <ChevronDown className="ml-1 h-4 w-4 inline-block" />
+      ))}
+    </SortableTableHead>
+  );
 
   if (isLoading) {
     return (
@@ -201,54 +209,9 @@ export function MeasurementHistoryTable({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead
-              className="cursor-pointer hover:bg-muted/50 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-1"
-              onClick={() => handleSort('date')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleSort('date');
-                }
-              }}
-              tabIndex={0}
-              aria-sort={sortField === 'date' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-              role="columnheader"
-            >
-              Date
-              <SortIcon field="date" />
-            </TableHead>
-            <TableHead
-              className="cursor-pointer hover:bg-muted/50 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-1"
-              onClick={() => handleSort('metric')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleSort('metric');
-                }
-              }}
-              tabIndex={0}
-              aria-sort={sortField === 'metric' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-              role="columnheader"
-            >
-              Metric
-              <SortIcon field="metric" />
-            </TableHead>
-            <TableHead
-              className="cursor-pointer hover:bg-muted/50 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-1"
-              onClick={() => handleSort('value')}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleSort('value');
-                }
-              }}
-              tabIndex={0}
-              aria-sort={sortField === 'value' ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
-              role="columnheader"
-            >
-              Value
-              <SortIcon field="value" />
-            </TableHead>
+            {sortableHead('date', 'Date')}
+            {sortableHead('metric', 'Metric')}
+            {sortableHead('value', 'Value')}
             {showOrgColumn && <TableHead>Source</TableHead>}
             <TableHead>Status</TableHead>
             {showActions && <TableHead className="w-24">Actions</TableHead>}
@@ -291,7 +254,11 @@ export function MeasurementHistoryTable({
                         </Link>
                       ) : measurement.organizationId ? (
                         <OrgBadge
-                          organizationName={organizationNames[measurement.organizationId] || 'Unknown'}
+                          organizationName={
+                            organizationNames[measurement.organizationId] ||
+                            athleteOrgContext?.organizations.find((org) => org.id === measurement.organizationId)?.name ||
+                            'Unknown'
+                          }
                           organizationId={measurement.organizationId}
                           size="sm"
                         />

@@ -24,12 +24,15 @@ import { BatchWizard, BatchWizardConfig } from '@/components/batch-measurement-e
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useBatchMeasurementForm } from '@/components/batch-measurement-entry/use-batch-measurement-form';
 import { useAuth } from '@/lib/auth';
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
+import { EntryOrganizationSelect } from "@/components/EntryOrganizationSelect";
 import { useToast } from '@/hooks/use-toast';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
-import { formatMeasurement } from '@shared/duration-format';
 import { RESPONSIVE_BREAKPOINTS } from '@shared/constants';
 import type { UserOrganization } from '@shared/schema';
-import { formatValueWithUnit } from "@/lib/metrics";
+import { formatRecordedValue } from "@/lib/metrics";
+import { initials } from '@/utils/initials';
+import { selectedMeasurementOrg } from "@/lib/measurement-scope";
 
 // Lazy load the Import/Export panel to keep initial page load fast
 const ImportExportPanel = lazy(() => import('@/components/import/ImportExportPanel'));
@@ -40,7 +43,7 @@ const ImportBatchHistory = lazy(() => import('@/components/device-import').then(
 
 export default function DataEntry() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, organizationContext, userOrganizations: memberships } = useAuth();
   const { getLabel, formats } = useMetricLabels();
   const canDeviceImport = user?.isSiteAdmin || user?.role === 'org_admin' || user?.role === 'coach';
   const isMobile = useMediaQuery(`(max-width: ${RESPONSIVE_BREAKPOINTS.MOBILE_BREAKPOINT - 1}px)`);
@@ -53,7 +56,8 @@ export default function DataEntry() {
     queryKey: ["/api/auth/me/organizations"],
     enabled: !!user?.id,
   });
-  const organizationId = userOrganizations?.[0]?.organizationId;
+  const { organizationId, required: needsOrganization } = useEntryOrganization();
+  const missingOrganization = needsOrganization && !organizationId;
 
   // Derive tab from URL query parameter
   const getTabFromUrl = (search: string) => {
@@ -81,8 +85,17 @@ export default function DataEntry() {
     window.history.replaceState(null, '', newUrl);
   };
 
+  const recentOrgId = selectedMeasurementOrg(user, organizationContext, memberships);
   const { data: recentMeasurements = [] } = useQuery({
-    queryKey: ["/api/measurements"],
+    queryKey: recentOrgId ? ["/api/measurements", recentOrgId] : ["/api/measurements"],
+    queryFn: async () => {
+      const response = await fetch(
+        recentOrgId ? `/api/measurements?organizationId=${recentOrgId}` : "/api/measurements",
+        { credentials: "include" }
+      );
+      if (!response.ok) throw new Error('Failed to fetch measurements');
+      return response.json();
+    },
   }) as { data: any[] };
 
   const {
@@ -145,7 +158,7 @@ export default function DataEntry() {
     );
 
     // Use setValue for atomic update (better performance than multiple append calls)
-    form.setValue('measurements', [...fields, ...newRows], { shouldDirty: true });
+    form.setValue('measurements', [...form.getValues('measurements'), ...newRows], { shouldDirty: true });
 
     toast({
       title: 'Grid Generated',
@@ -162,6 +175,12 @@ export default function DataEntry() {
         </div>
 
         {/* Tabs for Single, Batch, and Import/Export Entry */}
+        {/* One choice for every tab: single, run, batch and the imports */}
+        <div className="mb-4 max-w-sm">
+          {/* Batch rows hold this organization's athletes */}
+          <EntryOrganizationSelect lockedReason={fields.length > 0 && organizationId ? "Clear the batch rows to change the organization." : undefined} />
+        </div>
+
         <Tabs value={activeTab} onValueChange={handleTabChange} className="mb-6">
           {/* Scrolls sideways on a phone, where five labels do not fit */}
           <TabsList className={`flex w-full max-w-2xl justify-start overflow-x-auto sm:grid ${canDeviceImport ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`}>
@@ -179,7 +198,7 @@ export default function DataEntry() {
             <Card className="bg-white mb-6">
               <CardContent className="p-6">
                 <h3 className="text-lg font-semibold text-gray-900 mb-6">Add New Measurement</h3>
-                <MeasurementForm />
+                <MeasurementForm showOrganization={false} />
               </CardContent>
             </Card>
           </TabsContent>
@@ -193,7 +212,7 @@ export default function DataEntry() {
                   Enter the final time and any gate splits. Fly times and top speed are worked out for you.
                 </p>
                 <div className="max-w-md">
-                  <RunEntryForm />
+                  <RunEntryForm showOrganization={false} />
                 </div>
               </CardContent>
             </Card>
@@ -216,6 +235,7 @@ export default function DataEntry() {
                       type="button"
                       onClick={() => setWizardOpen(true)}
                       data-testid="batch-quick-setup"
+                      disabled={missingOrganization}
                       variant="default"
                       size="sm"
                       className="bg-primary"
@@ -228,6 +248,7 @@ export default function DataEntry() {
                       type="button"
                       onClick={addRow}
                       data-testid="batch-add-row"
+                      disabled={missingOrganization}
                       variant="outline"
                       size="sm"
                     >
@@ -264,7 +285,7 @@ export default function DataEntry() {
                         type="button"
                         onClick={handleSaveAll}
                         data-testid="batch-save-all"
-                        disabled={saving || fields.length === 0}
+                        disabled={saving || fields.length === 0 || missingOrganization}
                         size="sm"
                       >
                         <Save className="h-4 w-4 mr-2" />
@@ -390,7 +411,7 @@ export default function DataEntry() {
                   <CardHeader>
                     <CardTitle>No Organization</CardTitle>
                     <CardDescription>
-                      You need to be a member of an organization to import device data.
+                      Select an organization above to import device data.
                     </CardDescription>
                   </CardHeader>
                 </Card>
@@ -409,7 +430,7 @@ export default function DataEntry() {
                   <div className="flex items-center gap-x-4">
                     <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center">
                       <span className="text-white text-sm font-medium">
-                        {measurement.user.firstName.charAt(0)}{measurement.user.lastName.charAt(0)}
+                        {initials(measurement.user.firstName, measurement.user.lastName)}
                       </span>
                     </div>
                     <div>
@@ -417,9 +438,7 @@ export default function DataEntry() {
                       <div className="flex items-center gap-x-4 text-sm text-gray-600">
                         <span>
                           {getLabel(measurement.metric)}:{" "}
-                          {formats[measurement.metric]
-                            ? formatMeasurement(Number(measurement.value), formats[measurement.metric])
-                            : formatValueWithUnit(measurement.value, measurement.units)}
+                          {formatRecordedValue(measurement.value, measurement.units, formats[measurement.metric])}
                         </span>
                         <span>•</span>
                         <span>{measurement.date}</span>

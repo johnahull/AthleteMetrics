@@ -38,6 +38,7 @@ import {
   TEAM_HANDLING_DESCRIPTIONS
 } from "@shared/import-types";
 import { useAuth } from "@/lib/auth";
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 
 /**
@@ -80,6 +81,7 @@ export default function ImportExportPanel() {
   const [previewData, setPreviewData] = useState<ImportPreview | null>(null);
   const [showTeamConfirmDialog, setShowTeamConfirmDialog] = useState(false);
   const [selectedOrgForTeams, setSelectedOrgForTeams] = useState("");
+  const { organizationId: entryOrganizationId, required: needsOrganization } = useEntryOrganization();
   const [useColumnMapping, setUseColumnMapping] = useState(false);
   const [csvParseResult, setCsvParseResult] = useState<CSVParseResult | null>(null);
   const [columnMappings, setColumnMappings] = useState<Record<string, string>>({});
@@ -234,10 +236,10 @@ export default function ImportExportPanel() {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('preview', 'true');
-      // The preview checks teams in the organization the import will use
-      const { organizationId } = buildImportOptions();
-      if (organizationId) {
-        formData.append('options', JSON.stringify({ organizationId }));
+      // The preview checks teams in the organization, and with the column mapping, the import will use
+      const { organizationId, columnMappings } = buildImportOptions();
+      if (organizationId || columnMappings) {
+        formData.append('options', JSON.stringify({ organizationId, columnMappings }));
       }
 
       const response = await fetch(`/api/import/${type}`, {
@@ -389,12 +391,15 @@ export default function ImportExportPanel() {
       teamHandling,
       updateExisting,
       skipDuplicates,
-      columnMappings: Object.keys(columnMappings).length > 0 ? columnMappings : undefined,
+      columnMappings: useColumnMapping && Object.keys(columnMappings).length > 0 ? columnMappings : undefined,
     };
 
     // Add organization ID if available
-    if (selectedOrgForTeams) {
-      options.organizationId = selectedOrgForTeams;
+    if (importType === 'measurements') {
+      // The same choice as the entry forms, shown above the page
+      options.organizationId = entryOrganizationId;
+    } else if (selectedOrgForTeams || entryOrganizationId) {
+      options.organizationId = selectedOrgForTeams || entryOrganizationId;
     } else if (organizationContext) {
       // The organization being viewed (a site admin may belong to none)
       options.organizationId = organizationContext;
@@ -435,6 +440,7 @@ export default function ImportExportPanel() {
         f.name.endsWith('.csv') || f.name.endsWith('.xlsx')
       );
       setUploadFiles(files);
+      setColumnMappings({}); // chosen for the previous file
       setImportResults(null);
       setBatchResults(new Map());
 
@@ -456,6 +462,7 @@ export default function ImportExportPanel() {
         f.name.endsWith('.csv') || f.name.endsWith('.xlsx')
       );
       setUploadFiles(files);
+      setColumnMappings({}); // chosen for the previous file
       setImportResults(null);
       setBatchResults(new Map());
 
@@ -783,25 +790,21 @@ export default function ImportExportPanel() {
       return;
     }
 
-    // Check if we need team confirmation dialog
-    const needsTeamConfirmation = teamHandling === 'auto_create_confirm' &&
-      (importType === 'athletes' || (importType === 'measurements' && measurementMode === 'create_athletes'));
+    startSingleImport(uploadFile);
+  };
 
-    // For athletes import or measurements with create mode, preview to check for missing teams
-    if (needsTeamConfirmation) {
-      previewMutation.mutate({
-        file: uploadFile,
-        type: importType,
-      });
+  const startSingleImport = (file: File) => {
+    // An athlete file is previewed first, to ask before creating missing teams. The server has no preview for
+    // measurements: it would import the file, and the import after it would do so again.
+    if (teamHandling === 'auto_create_confirm' && importType === 'athletes') {
+      previewMutation.mutate({ file, type: importType });
     } else {
-      // Proceed directly with import
-      const options = buildImportOptions();
       importMutation.mutate({
-        file: uploadFile,
+        file,
         type: importType,
         mode: importMode, // Legacy
         teamId: selectedTeamId, // Legacy
-        options
+        options: buildImportOptions()
       });
     }
   };
@@ -820,39 +823,13 @@ export default function ImportExportPanel() {
 
   const handlePreviewConfirm = () => {
     setShowPreviewDialog(false);
-    if (uploadFiles.length === 0) return;
-    const uploadFile = uploadFiles[0];
-
-    // Check for missing teams if in create mode
-    if (importType === "athletes" && importMode === "create") {
-      previewMutation.mutate({
-        file: uploadFile,
-        type: importType,
-      });
-    } else {
-      // Proceed with import
-      if (importMode === "create" && !selectedTeamId) {
-        toast({
-          title: "Error",
-          description: "Please select a team for creating missing athletes",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      importMutation.mutate({
-        file: uploadFile,
-        type: importType,
-        mode: importMode,
-        teamId: selectedTeamId,
-      });
-    }
+    if (uploadFiles.length > 0) startSingleImport(uploadFiles[0]);
   };
 
   const handleExport = async (exportType: string) => {
     try {
       // Get effective organization ID
-      const effectiveOrgId = organizationContext || userOrganizations?.[0]?.organizationId;
+      const effectiveOrgId = entryOrganizationId || organizationContext || userOrganizations?.[0]?.organizationId;
 
       // Build URL with organizationId parameter if available
       let url = `/api/export/${exportType}`;
@@ -1359,7 +1336,7 @@ Jordan,Williams,2009-01-10,2009,2027,Male,"jordan.williams@email.com,j.williams@
                 <div className="flex gap-2">
                   <Button
                     onClick={handleImport}
-                    disabled={uploadFiles.length === 0 || importMutation.isPending || processingProgress !== null || batchProgress !== null}
+                    disabled={uploadFiles.length === 0 || importMutation.isPending || processingProgress !== null || batchProgress !== null || (importType === 'measurements' && needsOrganization && !entryOrganizationId)}
                     className="flex-1"
                     data-testid="csv-confirm-import"
                   >

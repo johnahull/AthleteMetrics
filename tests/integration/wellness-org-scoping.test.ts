@@ -13,7 +13,7 @@ process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
 process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import session from 'express-session';
@@ -319,6 +319,14 @@ describe('request-by-id routes', () => {
     expect(res.body.total).toBe(2);
   });
 
+  it('completion-rate athletes never include a member of another organization, and an athlete cannot read them', async () => {
+    const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id, athleteB.id], teams: [teamB.id] });
+    const url = `/api/organizations/${orgA.id}/wellness/requests/${r.id}/completion-rate`;
+    const res = await request(app).get(url).set('Cookie', cookies.coachA);
+    expect(res.body.athletes).toEqual([{ id: athleteA.id, name: athleteA.fullName, lastResponseDate: null }]);
+    expect((await request(app).get(url).set('Cookie', cookies.athleteA)).status).toBe(403);
+  });
+
   it('GET own request: 200', async () => {
     const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id] });
     expect((await request(app).get(`/api/organizations/${orgA.id}/wellness/requests/${r.id}`).set('Cookie', cookies.coachA)).status).toBe(200);
@@ -492,5 +500,172 @@ describe('stored rows that predate the scoping', () => {
     const url = (token: string) => `/api/wellness/requests/by-token/${token}/template`;
     expect((await request(app).get(url(foreign.publicToken!))).status).toBe(404);
     expect((await request(app).get(url(system.publicToken!))).status).toBe(200);
+  });
+});
+
+describe('requests built on a system template', () => {
+  const answer = (r: any) => ({
+    requestId: r.id, templateId: tplSys.id, date: new Date().toISOString().split('T')[0], responses: { q1: { value: 5, label: 'Sleep' } },
+  });
+
+  it('a signed-in athlete can answer; the response belongs to the organization of the request', async () => {
+    const r = await insertRequest(orgA.id, tplSys.id, { athletes: [athleteA.id] });
+    const res = await request(app).post('/api/wellness/responses').set('Cookie', cookies.athleteA).send(answer(r));
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ organizationId: orgA.id, userId: athleteA.id, teamId: teamA.id });
+  });
+
+  it('an athlete can answer through the magic link', async () => {
+    const r = await insertRequest(orgA.id, tplSys.id, { athletes: [athleteA.id] });
+    const res = await request(app).post('/api/wellness/responses')
+      .send({ ...answer(r), token: r.publicToken, athlete: athleteA.id, selectedAthleteId: athleteA.id });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ organizationId: orgA.id, userId: athleteA.id, teamId: teamA.id });
+  });
+
+  it('someone outside the organization of the request is refused', async () => {
+    const r = await insertRequest(orgA.id, tplSys.id, { athletes: [athleteA.id] });
+    const res = await request(app).post('/api/wellness/responses').set('Cookie', cookies.outsider).send(answer(r));
+    expect(res.status).toBe(403);
+  });
+
+  it('a template of another organization is refused', async () => {
+    const r = await insertRequest(orgA.id, tplA.id, { athletes: [dual.id] });
+    const res = await request(app).post('/api/wellness/responses').set('Cookie', cookies.dual).send({ ...answer(r), templateId: tplB.id });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('submitted template', () => {
+  it('a template other than the request one is refused, signed in', async () => {
+    const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id] });
+    const res = await request(app).post('/api/wellness/responses').set('Cookie', cookies.athleteA).send({
+      requestId: r.id, templateId: tplSys.id, date: new Date().toISOString().split('T')[0], responses: { q1: { value: 5, label: 'Sleep' } },
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('notifications of a request sent to a team', () => {
+  beforeEach(() => {
+    mockSendToUser.mockReset();
+    mockSendToUser.mockResolvedValue({ successful: 1, failed: 0 });
+  });
+  const notified = () => mockSendToUser.mock.calls.map(c => c[0]).sort();
+
+  it('create: every team member gets the push', async () => {
+    const res = await request(app).post(`/api/organizations/${orgA.id}/wellness/requests`).set('Cookie', cookies.coachA)
+      .send({ templateId: tplA.id, distributionMethod: 'athlete_account', targetTeamIds: [teamA.id] });
+    expect(res.status).toBe(201);
+    expect(notified()).toEqual([athleteA.id, dual.id].sort());
+  });
+
+  it('resend: every team member gets the push', async () => {
+    const [r] = await db.insert(wellnessRequests).values({
+      organizationId: orgA.id, templateId: tplA.id, distributionMethod: 'athlete_account',
+      targetAthleteIds: [], targetTeamIds: [teamA.id], status: 'active',
+    }).returning();
+    const res = await request(app).post(`/api/organizations/${orgA.id}/wellness/requests/${r.id}/resend-notifications`).set('Cookie', cookies.coachA);
+    expect(res.status).toBe(200);
+    expect(notified()).toEqual([athleteA.id, dual.id].sort());
+  });
+});
+
+describe('magic link submission without a chosen athlete', () => {
+  it('never stores a typed name: the response belongs to the athlete of the link', async () => {
+    const r = await insertRequest(orgA.id, tplA.id, { athletes: [athleteA.id] });
+    const res = await request(app).post('/api/wellness/responses').send({
+      requestId: r.id, templateId: tplA.id, date: new Date().toISOString().split('T')[0], responses: { q1: { value: 5, label: 'Sleep' } },
+      token: r.publicToken, athlete: athleteA.id, athleteName: 'Somebody Else',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ userId: athleteA.id, userFullName: athleteA.fullName });
+  });
+});
+
+describe('organization with wellness switched off', () => {
+  let orgOff: any, coachOff: any, athleteOff: any, tplOff: any, reqOff: any, responseOff: any;
+
+  beforeAll(async () => {
+    [orgOff] = await db.insert(organizations).values({ name: `${PREFIX} Org Off`, orgType: 'club', wellnessEnabled: false }).returning();
+    coachOff = await makeUser('coachOff');
+    athleteOff = await makeUser('athleteOff');
+    // The coach also belongs to an organization that has wellness on
+    await storage.addUserToOrganization(coachOff.id, orgA.id, 'coach');
+    await storage.addUserToOrganization(coachOff.id, orgOff.id, 'coach');
+    await storage.addUserToOrganization(athleteOff.id, orgOff.id, 'athlete');
+    [tplOff] = await db.insert(wellnessTemplates).values({ organizationId: orgOff.id, name: `${PREFIX} Off`, config }).returning();
+    reqOff = await insertRequest(orgOff.id, tplOff.id, { athletes: [athleteOff.id] });
+    [responseOff] = await db.insert(wellnessResponses).values({
+      organizationId: orgOff.id, templateId: tplOff.id, userId: athleteOff.id, userFullName: athleteOff.fullName,
+      submittedAt: new Date(), date: '2026-01-15', responses: { q1: { value: 5 } },
+    }).returning();
+    await login('coachOff', coachOff, 'coach');
+    await login('athleteOff', athleteOff, 'athlete');
+  });
+
+  afterAll(async () => {
+    await db.delete(wellnessResponses).where(eq(wellnessResponses.organizationId, orgOff.id));
+    await db.delete(wellnessTemplates).where(eq(wellnessTemplates.organizationId, orgOff.id));
+    await purgeTestRows({ usernameLike: [`${PREFIX}_%Off`], orgIds: [orgOff.id] });
+  });
+
+  const range = 'startDate=2026-01-01&endDate=2026-01-31';
+  it.each<[string, 'get' | 'post' | 'put' | 'delete', () => string]>([
+    ['template update', 'put', () => `templates/${tplOff.id}`],
+    ['template delete', 'delete', () => `templates/${crypto.randomUUID()}`],
+    ['library', 'get', () => 'library'],
+    ['request create', 'post', () => 'requests'],
+    ['request list', 'get', () => 'requests'],
+    ['request by id', 'get', () => `requests/${reqOff.id}`],
+    ['request cancel', 'put', () => `requests/${crypto.randomUUID()}/cancel`],
+    ['request resend', 'post', () => `requests/${reqOff.id}/resend-notifications`],
+    ['request delete', 'delete', () => `requests/${crypto.randomUUID()}`],
+    ['responses', 'get', () => `responses?${range}`],
+    ['team analytics', 'get', () => `analytics/team?${range}`],
+    ['athlete analytics', 'get', () => `analytics/athlete/${athleteOff.id}?${range}`],
+    ['trends', 'get', () => `analytics/trends?${range}`],
+    ['dashboard', 'get', () => 'dashboard'],
+    ['schedules (coach also in an organization with wellness on)', 'get', () => 'schedules'],
+  ])('%s is refused', async (_name, method, path) => {
+    const res = await request(app)[method](`/api/organizations/${orgOff.id}/wellness/${path()}`).set('Cookie', cookies.coachOff);
+    expect(res.status).toBe(403);
+    expect(res.body.featureDisabled).toBe(true);
+  });
+
+  it('an athlete can still read the questions of past answers', async () => {
+    const res = await request(app).get(`/api/organizations/${orgOff.id}/wellness/templates/${tplOff.id}`).set('Cookie', cookies.athleteOff);
+    expect(res.status).toBe(200);
+  });
+
+  it('schedules of an organization with wellness on stay available to that coach', async () => {
+    const res = await request(app).get(`/api/organizations/${orgA.id}/wellness/schedules`).set('Cookie', cookies.coachOff);
+    expect(res.status).toBe(200);
+  });
+
+  it.each(['', '/template', '/targeted-athletes'])('public link%s is refused', async (suffix) => {
+    const res = await request(app).get(`/api/wellness/requests/by-token/${reqOff.publicToken}${suffix}`);
+    expect(res.status).toBe(403);
+    expect(res.body.featureDisabled).toBe(true);
+  });
+
+  it('my-requests does not list its requests', async () => {
+    const res = await request(app).get('/api/wellness/my-requests').set('Cookie', cookies.athleteOff);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([]);
+  });
+
+  it('answers are refused, signed in and through the link', async () => {
+    const body = { requestId: reqOff.id, templateId: tplOff.id, date: new Date().toISOString().split('T')[0], responses: { q1: { value: 5, label: 'Sleep' } } };
+    const signedIn = await request(app).post('/api/wellness/responses').set('Cookie', cookies.athleteOff).send(body);
+    const link = await request(app).post('/api/wellness/responses').send({ ...body, token: reqOff.publicToken, athlete: athleteOff.id });
+    expect([signedIn.status, link.status]).toEqual([403, 403]);
+    expect([signedIn.body.featureDisabled, link.body.featureDisabled]).toEqual([true, true]);
+  });
+
+  it('a coach cannot open a response; the athlete still can open their own', async () => {
+    const url = `/api/wellness/responses/${responseOff.id}`;
+    expect((await request(app).get(url).set('Cookie', cookies.coachOff)).status).toBe(403);
+    expect((await request(app).get(url).set('Cookie', cookies.athleteOff)).status).toBe(200);
   });
 });

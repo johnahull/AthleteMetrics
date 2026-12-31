@@ -398,7 +398,7 @@ describe('TeamService', () => {
       expect(result.isActive).toBe(false);
     });
 
-    it('should reactivate membership when leftAt is null', async () => {
+    it('should not reopen a closed membership', async () => {
       const [team] = await db.insert(teams).values({
         name: 'Reactivation Test',
         organizationId: testOrgId,
@@ -417,8 +417,8 @@ describe('TeamService', () => {
         { leftAt: undefined }
       );
 
-      expect(result.isActive).toBe(true);
-      expect(result.leftAt).toBeNull(); // Database stores NULL not undefined
+      expect(result.isActive).toBe(false);
+      expect(result.leftAt).not.toBeNull();
     });
   });
 
@@ -454,7 +454,7 @@ describe('TeamService', () => {
       expect(result.id).toBe(existing.id);
     });
 
-    it('should reactivate inactive membership', async () => {
+    it('should rejoin after an inactive membership', async () => {
       const [team] = await db.insert(teams).values({
         name: 'Reactivation Test',
         organizationId: testOrgId,
@@ -473,7 +473,7 @@ describe('TeamService', () => {
       expect(result.leftAt).toBeNull();
     });
 
-    it('should reactivate historical membership (preserves temporal record)', async () => {
+    it('should keep the historical membership and add a new one', async () => {
       const [team] = await db.insert(teams).values({
         name: 'Historical Test',
         organizationId: testOrgId,
@@ -488,8 +488,8 @@ describe('TeamService', () => {
 
       const result = await teamService.addUserToTeam(testUserId, team.id);
 
-      // Should reactivate the same record to preserve temporal history
-      expect(result.id).toBe(historical.id);
+      // A new record: the old stint keeps its dates
+      expect(result.id).not.toBe(historical.id);
       expect(result.isActive).toBe(true);
       expect(result.leftAt).toBeNull();
     });

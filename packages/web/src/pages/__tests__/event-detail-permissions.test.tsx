@@ -27,7 +27,8 @@ beforeAll(() => {
 });
 
 // Stable mocks the delete-flow tests assert on
-const { mockNavigate, mockToast, mockDeleteMutateAsync } = vi.hoisted(() => ({
+const { mockNavigate, mockToast, mockDeleteMutateAsync, mockApprove } = vi.hoisted(() => ({
+  mockApprove: vi.fn(),
   mockNavigate: vi.fn(),
   mockToast: vi.fn(),
   mockDeleteMutateAsync: vi.fn(),
@@ -79,7 +80,7 @@ vi.mock('@/lib/events-api', () => ({
   useMyEventRegistration: vi.fn(() => ({ data: null, isLoading: false })),
   useFreezeEvent: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
   useUnfreezeEvent: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
-  useApproveRegistration: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
+  useApproveRegistration: vi.fn(() => ({ mutateAsync: mockApprove, isPending: false })),
   useDeclineRegistration: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
   useCancelInvitation: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
   useCancelRegistration: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })),
@@ -149,6 +150,31 @@ describe('Event Detail Page Permissions', () => {
     vi.clearAllMocks();
     mockUser = null;
     mockUserOrganizations = [];
+  });
+
+  describe('Freeze button', () => {
+    it.each([['coach', false], ['org_admin', true]] as const)('for a %s is shown: %s', async (role, shown) => {
+      mockUser = { id: 'staff-1', firstName: 'Sam', lastName: 'Staff', role, isSiteAdmin: false };
+      mockUserOrganizations = [{ organizationId: 'org-123', role }];
+      render(<EventDetail />, { wrapper: createWrapper() });
+
+      await screen.findByTestId('tab-settings');
+      expect(screen.queryByRole('button', { name: 'Freeze' }) !== null).toBe(shown);
+    });
+  });
+
+  it('approves a registration by the athlete id the route expects, not the registration id', async () => {
+    mockUser = { id: 'staff-1', firstName: 'Sam', lastName: 'Staff', role: 'coach', isSiteAdmin: false };
+    mockUserOrganizations = [{ organizationId: 'org-123', role: 'coach' }];
+    mockRegistrations[0].status = 'pending';
+    const user = userEvent.setup();
+    render(<EventDetail />, { wrapper: createWrapper() });
+
+    await user.click(await screen.findByTestId('tab-registrations'));
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    mockRegistrations[0].status = 'approved';
+
+    expect(mockApprove).toHaveBeenCalledWith({ eventId: 'test-event-123', registrationId: 'user-1' });
   });
 
   describe('Athlete View (no management permissions)', () => {
@@ -325,16 +351,6 @@ describe('Event Detail Page Permissions', () => {
       });
 
       expect(screen.getByRole('button', { name: /edit event/i })).toBeInTheDocument();
-    });
-
-    it('should show Freeze button for coaches', async () => {
-      render(<EventDetail />, { wrapper: createWrapper() });
-
-      await waitFor(() => {
-        expect(screen.getByText('Spring Combine 2024')).toBeInTheDocument();
-      });
-
-      expect(screen.getByRole('button', { name: /freeze/i })).toBeInTheDocument();
     });
 
     it('should show Quick Actions card for coaches', async () => {

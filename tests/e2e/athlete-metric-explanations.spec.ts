@@ -1,135 +1,68 @@
-import { test, expect, Page } from '@playwright/test';
-import { loginAsAthlete } from './helpers/auth';
+import { test, expect } from '@playwright/test';
+import { connect } from './helpers/organization';
+import { createWorld, type World } from './helpers/world';
 
 /**
- * E2E Tests — Athlete Metric Explanations
- *
- * Verifies the always-visible metric explanations added for athletes on
- * /my-dashboard, /my-peer-comparison, and /my-measurements.
- *
- * Scope:
- *  1. On /my-dashboard, metric cards surface a human title (never the raw
- *     code like "FLY10_TIME") and an inline short description.
- *  2. The "What is this?" disclosure expands to render what-it-measures
- *     and why-it-matters panels.
- *  3. On /my-peer-comparison, metric cards use human titles (previously
- *     showed raw codes due to the deprecated getMetricDisplayName bug).
- *  4. On /my-measurements, filtering to a specific metric surfaces the
- *     explanation block; the page does NOT render a bottom-of-page
- *     glossary dump.
+ * The metric explanations an athlete sees: human titles instead of metric codes, with an explanation, on their
+ * dashboard, peer comparison and measurements pages.
  */
 
-const BASE_URL = process.env.TESTING_URL || process.env.STAGING_URL || 'http://localhost:5000';
+let world: World;
 
-const METRIC_CODES = ['FLY10_TIME', 'VERTICAL_JUMP', 'AGILITY_505_M', 'AGILITY_505_YD', 'AGILITY_5105', 'T_TEST', 'DASH_40YD', 'TOP_SPEED', 'RSI'];
-
-async function hasAnyVisibleMetricCard(page: Page): Promise<boolean> {
-  const cards = page.locator('[data-testid="metric-progress-card"]');
-  return (await cards.count()) > 0;
-}
-
-test.describe('Athlete Metric Explanations — E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    await loginAsAthlete(page);
-  });
-
-  test('dashboard metric cards show human title + inline short description', async ({ page }) => {
-    await page.goto(`${BASE_URL}/my-dashboard`);
-    await page.waitForLoadState('networkidle');
-
-    if (!(await hasAnyVisibleMetricCard(page))) {
-      test.skip(true, 'Athlete has no measurements — nothing to render');
-      return;
+test.beforeAll(async () => {
+  world = await createWorld('Explanations', { athletes: 3 });
+  // Peer percentiles need at least 10 athletes with a result
+  const sql = connect();
+  try {
+    for (let i = 0; i < 10; i++) {
+      const [peer] = await sql<Array<{ id: string }>>`
+        INSERT INTO users (username, password, first_name, last_name, full_name, birth_date, gender)
+        VALUES (${`e2e_peer${i}_${world.tag}`}, 'no-sign-in', 'Peer', ${`${i} ${world.tag}`}, ${`Peer ${i} ${world.tag}`}, '1995-01-01', 'Female')
+        RETURNING id`;
+      await sql`INSERT INTO user_organizations (user_id, organization_id, role) VALUES (${peer.id}, ${world.org.id}, 'athlete')`;
+      await sql`
+        INSERT INTO measurements (user_id, submitted_by, verified_by, is_verified, date, age, metric, value, units, organization_id)
+        VALUES (${peer.id}, ${world.users.coach.id}, ${world.users.coach.id}, true, CURRENT_DATE - 3, 30, 'FLY10_TIME', ${1.2 + i / 100}, 's', ${world.org.id})`;
     }
+  } finally {
+    await sql.end();
+  }
+});
+test.afterAll(async () => { await world?.remove(); });
+test.beforeEach(async ({ page }) => { await world.signIn(page, 'athlete'); });
 
-    // No metric card should render a raw metric code as its title. The
-    // `getMetricDisplayName` bug would have surfaced codes like "FLY10_TIME"
-    // as the label; the fix sources the title from explanation.title instead.
-    for (const code of METRIC_CODES) {
-      const card = page.locator('[data-testid="metric-progress-card"]', {
-        hasText: new RegExp(`^\\s*${code}\\s*$`, 'm'),
-      });
-      expect(await card.count(), `metric cards should not show raw code ${code}`).toBe(0);
-    }
+const RAW_CODE = /FLY10_TIME|VERTICAL_JUMP/;
 
-    // At least one short description must be present on the grid.
-    const anyShortDescription = page.locator('[data-testid="athlete-metric-short-description"]').first();
-    await expect(anyShortDescription).toBeVisible();
-  });
+test('dashboard cards explain each metric, with more behind "What is this?"', async ({ page }) => {
+  await page.goto('/my-dashboard');
+  const cards = page.getByTestId('metric-progress-card');
+  await expect(cards.first()).toBeVisible({ timeout: 20_000 });
+  await expect(cards.filter({ hasText: RAW_CODE })).toHaveCount(0);
+  await expect(page.getByTestId('athlete-metric-short-description').first()).toBeVisible();
 
-  test('"What is this?" disclosure expands to reveal detail panel', async ({ page }) => {
-    await page.goto(`${BASE_URL}/my-dashboard`);
-    await page.waitForLoadState('networkidle');
+  const trigger = page.getByTestId('athlete-metric-learn-more').first();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const panel = page.getByTestId('athlete-metric-panel').first();
+  await expect(panel).toContainText(/What it measures/i);
+  await expect(panel).toContainText(/Why it matters/i);
+});
 
-    if (!(await hasAnyVisibleMetricCard(page))) {
-      test.skip(true, 'Athlete has no measurements — nothing to expand');
-      return;
-    }
+test('peer comparison names metrics, not codes', async ({ page }) => {
+  await page.goto('/my-peer-comparison');
+  await expect(page.getByText('10-Yard Fly', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Vertical Jump', { exact: true })).toBeVisible();
+  await expect(page.getByText(RAW_CODE)).toHaveCount(0);
+});
 
-    const trigger = page.locator('[data-testid="athlete-metric-learn-more"]').first();
-    await expect(trigger).toBeVisible();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-
-    await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-
-    const panel = page.locator('[data-testid="athlete-metric-panel"]').first();
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText(/What it measures/i);
-    await expect(panel).toContainText(/Why it matters/i);
-  });
-
-  test('peer comparison page renders human titles, not raw codes', async ({ page }) => {
-    await page.goto(`${BASE_URL}/my-peer-comparison`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1500);
-
-    const peerCards = page.locator('[data-testid^="peer-metric-card-"]');
-    const count = await peerCards.count();
-    if (count === 0) {
-      test.skip(true, 'Athlete has no peer comparison data');
-      return;
-    }
-
-    // None of the peer metric cards should show a raw code header. The
-    // previous bug was specifically that `getMetricDisplayName` returned
-    // the code unchanged, so "FLY10_TIME" appeared as the title.
-    for (const code of METRIC_CODES) {
-      const rawCodeHeaders = peerCards.getByRole('heading', { name: new RegExp(`^\\s*${code}\\s*$`) });
-      expect(await rawCodeHeaders.count(), `peer card must not show raw code ${code}`).toBe(0);
-    }
-  });
-
-  test('my-measurements shows explanation only when filtered and no bottom glossary', async ({ page }) => {
-    await page.goto(`${BASE_URL}/my-measurements`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(1000);
-
-    // The plan explicitly forbids a glossary dump at the bottom of the page;
-    // reports have one, athlete pages must not. Guard against regression.
-    const glossary = page.locator('[data-testid="report-metrics-glossary"]');
-    await expect(glossary).toHaveCount(0);
-
-    // No explanation block should render when the "All metrics" filter is active.
-    await expect(page.locator('[data-testid="metric-explanation-header"]')).toHaveCount(0);
-
-    // Try to switch to a single-metric filter; implementation is a shadcn
-    // Select identified by aria-label. If the athlete has no data or the
-    // select is absent, skip the deeper assertion.
-    const select = page.getByRole('combobox', { name: /Filter by metric/i });
-    if ((await select.count()) === 0) {
-      return;
-    }
-
-    await select.click();
-    const firstRealOption = page.getByRole('option').filter({ hasNotText: /^all/i }).first();
-    if ((await firstRealOption.count()) === 0) {
-      return;
-    }
-    await firstRealOption.click();
-    await page.waitForTimeout(500);
-
-    const explanationBlock = page.locator('[data-testid="metric-explanation-header"]');
-    await expect(explanationBlock).toBeVisible();
-  });
+test('measurements explain a metric only when filtered to it, without a glossary', async ({ page }) => {
+  await page.goto('/my-measurements');
+  const filter = page.getByRole('combobox', { name: /Filter by metric/i });
+  await expect(filter).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('metric-explanation-header')).toHaveCount(0);
+  await expect(page.getByTestId('report-metrics-glossary')).toHaveCount(0);
+  await filter.click();
+  await page.getByRole('option').filter({ hasNotText: /^all/i }).first().click();
+  await expect(page.getByTestId('metric-explanation-header')).toBeVisible();
 });

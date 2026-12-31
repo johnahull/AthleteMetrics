@@ -24,8 +24,10 @@ import { buildReportLlmExport } from "./report-llm-export";
 import { ShareReportDialog } from "./ShareReportDialog";
 import { SendReportToAthleteDialog } from "./SendReportToAthleteDialog";
 import { CoachingInsightsCard } from "./CoachingInsightsCard";
+import { ReadOnlyCoachingInsights } from "./ReadOnlyCoachingInsights";
 import { useOrganizationDetails } from "@/hooks/use-organization-details";
 import { MetricExplanation } from "./MetricExplanation";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
 import { ResultNoteEditor } from "@/components/reports/ResultNoteEditor";
 import { DraftResultNotesButton } from "@/components/reports/ResultNoteDraftButton";
@@ -52,9 +54,11 @@ import type { Report } from "@/types/report-types";
 
 interface IndividualReportViewProps {
   report: Report;
+  /** A report shared with the athlete: same sections, but no coach controls whatever role the viewer holds */
+  readOnly?: boolean;
 }
 
-export function IndividualReportView({ report }: IndividualReportViewProps) {
+export function IndividualReportView({ report, readOnly = false }: IndividualReportViewProps) {
   const [showShareDialog, setShowShareDialog] = useState(false);
   const [showSendDialog, setShowSendDialog] = useState(false);
   const generateReport = useGenerateReport(report.id);
@@ -65,10 +69,10 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
   // LLM export is a coaching tool — athletes don't see the button even on their own report.
   // Judged by the role in the report's own organization, not the session role (first org by name).
   const orgRole = getOrgRole(user, userOrganizations, report.organizationId);
-  const canExportForLlm = orgRole === "site_admin" || orgRole === "coach" || orgRole === "org_admin";
+  const canExportForLlm = !readOnly && (orgRole === "site_admin" || orgRole === "coach" || orgRole === "org_admin");
 
   // Determine if AI is enabled for this organization
-  const { data: organization } = useOrganizationDetails(report.organizationId);
+  const { data: organization } = useOrganizationDetails(readOnly ? null : report.organizationId);
 
   const aiEnabled = organization?.aiEnabled && organization?.aiEnabledBySiteAdmin;
 
@@ -137,7 +141,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
@@ -187,26 +191,34 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
                 <FileDown className="h-4 w-4 mr-2" />
                 {isPdfDownloading ? "Downloading..." : "Export PDF"}
               </Button>
-              <Button variant="outline" onClick={() => setShowShareDialog(true)}>
-                <Share2 className="h-4 w-4 mr-2" />
-                Share
-              </Button>
-              <Button variant="outline" onClick={() => setShowSendDialog(true)} data-testid="send-to-athlete-button">
-                <Send className="h-4 w-4 mr-2" />
-                Send to Athlete
-              </Button>
+              {!readOnly && (
+                <>
+                  <Button variant="outline" onClick={() => setShowShareDialog(true)}>
+                    <Share2 className="h-4 w-4 mr-2" />
+                    Share
+                  </Button>
+                  <Button variant="outline" onClick={() => setShowSendDialog(true)} data-testid="send-to-athlete-button">
+                    <Send className="h-4 w-4 mr-2" />
+                    Send to Athlete
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </CardHeader>
       </Card>
 
+      {readOnly && report.coachingInsights && (
+        <ReadOnlyCoachingInsights insights={report.coachingInsights} generatedAt={report.coachingInsightsGeneratedAt} />
+      )}
+
       {measurementCodes.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">
-            No measurements recorded for this athlete in this report yet.
+            No verified results for this athlete in this report yet.
           </CardContent>
         </Card>
-      ) : (
+      ) : !readOnly && (
         <CoachingInsightsCard
           reportId={report.id}
           initialInsights={report.coachingInsights}
@@ -219,6 +231,8 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
           metricOptions={measurementCodes.map((code) => ({ code, label: metricLabels?.[code] || code }))}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={(code) => metricLabels?.[code] || code} />
 
       {/* Performance Table */}
       {athlete.measurements && Object.keys(athlete.measurements).length > 0 && (
@@ -431,6 +445,10 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         />
       )}
 
+      {sel.fvProfile && reportData.fvProfileUnverified && (
+        <p className="text-sm text-muted-foreground">No force-velocity profile from verified results</p>
+      )}
+
       {sel.fvProfile && reportData.fvProfile && (
         <FvProfileSection athleteName={athlete.userName} fvProfile={reportData.fvProfile} />
       )}
@@ -469,7 +487,7 @@ export function IndividualReportView({ report }: IndividualReportViewProps) {
         />
       )}
 
-      {athleteId && athlete && (
+      {!readOnly && athleteId && athlete && (
         <SendReportToAthleteDialog
           open={showSendDialog}
           onOpenChange={setShowSendDialog}

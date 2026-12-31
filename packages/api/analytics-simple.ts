@@ -2,9 +2,9 @@
  * Simplified Analytics Service for initial testing
  */
 
-import { eq, and, inArray, gte, lte, sql, exists, desc } from "drizzle-orm";
+import { eq, and, or, inArray, gte, lte, sql, exists, desc } from "drizzle-orm";
 import { db } from "./db";
-import { measurements, users, userOrganizations, teams, userTeams, siteMetrics } from "@shared/schema";
+import { measurements, users, teams, userTeams, siteMetrics } from "@shared/schema";
 import { PAGINATION } from "./constants/pagination";
 import type {
   AnalyticsRequest,
@@ -24,11 +24,22 @@ import {
   calculateDateRange,
   formatDateForDatabase,
   validateAnalyticsFilters,
-  parseDecimalValue
+  parseDecimalValue,
+  percentileRank
 } from "@shared/analytics-utils";
 import { isRankableMetric } from "@shared/peer-comparison-exclusions";
 import DOMPurify from "isomorphic-dompurify";
 import { getMetricTypes } from "./utils/metric-type";
+import { verifiedInOrg } from "./utils/measurement-scope";
+
+/** The organization's verified rows, plus the viewer's own verified rows from anywhere when they look at themself */
+function visibleRows(organizationId: string, ownAthleteId?: string) {
+  if (!ownAthleteId) return verifiedInOrg(organizationId);
+  return or(
+    verifiedInOrg(organizationId),
+    and(eq(measurements.isVerified, true), eq(measurements.userId, ownAthleteId))
+  )!;
+}
 
 // Type for the database query result
 type QueryResult = {
@@ -331,15 +342,12 @@ export class AnalyticsService {
 
     rankedMetrics.forEach(metric => {
       const values = completeAthletes.map(athlete => athlete.measurements[metric]);
-      const sortedValues = [...values].sort((a, b) => a - b);
+      const lowerIsBetter = metricTypes[metric] === 'lower_is_better';
 
       metricPercentiles[metric] = {};
       completeAthletes.forEach(athlete => {
-        const value = athlete.measurements[metric];
-        const rank = sortedValues.findIndex(v => v === value);
-        // Handle edge case where there's only one athlete
-        const percentile = sortedValues.length === 1 ? 50 : (rank / (sortedValues.length - 1)) * 100;
-        metricPercentiles[metric][athlete.athleteId] = percentile;
+        metricPercentiles[metric][athlete.athleteId] =
+          percentileRank(athlete.measurements[metric], values, lowerIsBetter);
       });
     });
 
@@ -359,14 +367,11 @@ export class AnalyticsService {
   /**
    * Get count of measurements per metric for given filters
    * Used to show data availability in metric selector
+   * @param ownAthleteId The viewer, when they look at their own data: their rows from every organization count
    */
-  async getMetricsAvailability(filters: AnalyticsFilters): Promise<Record<string, number>> {
-    // Use teams.organizationId OR userOrganizations.organizationId to support soft-deleted users
-    // Soft-deleted users maintain measurements through team → organization path
-    const conditions = [
-      eq(measurements.isVerified, true),
-      sql`(${teams.organizationId} = ${filters.organizationId} OR ${userOrganizations.organizationId} = ${filters.organizationId})`
-    ];
+  async getMetricsAvailability(filters: AnalyticsFilters, ownAthleteId?: string): Promise<Record<string, number>> {
+    // The row's own organization, so soft-deleted users keep counting
+    const conditions = [visibleRows(filters.organizationId, ownAthleteId)];
 
     // Apply team filter - filter by athlete team membership
     // Note: Don't filter by userTeams.isActive to include measurements from soft-deleted users
@@ -402,8 +407,6 @@ export class AnalyticsService {
       })
       .from(measurements)
       .leftJoin(users, eq(measurements.userId, users.id))
-      .leftJoin(userOrganizations, eq(users.id, userOrganizations.userId))
-      .leftJoin(teams, eq(measurements.teamId, teams.id))
       .where(and(...conditions))
       .groupBy(measurements.metric);
 
@@ -429,7 +432,10 @@ export class AnalyticsService {
     return metricsAvailability;
   }
 
-  async getAnalyticsData(request: AnalyticsRequest): Promise<AnalyticsResponse> {
+  /**
+   * @param ownAthleteId The viewer, when they look at their own data: their rows from every organization count
+   */
+  async getAnalyticsData(request: AnalyticsRequest, ownAthleteId?: string): Promise<AnalyticsResponse> {
     try {
       // Validate request
       const validation = validateAnalyticsFilters(request.filters);
@@ -455,13 +461,15 @@ export class AnalyticsService {
       }
 
       // Build where conditions
-      // Use teams.organizationId OR userOrganizations.organizationId to support soft-deleted users
-      // Soft-deleted users maintain measurements through team → organization path
+      // The row's own organization, so soft-deleted users keep counting
       const whereConditions = [
-        eq(measurements.isVerified, true),
-        sql`(${teams.organizationId} = ${request.filters.organizationId} OR ${userOrganizations.organizationId} = ${request.filters.organizationId})`,
+        visibleRows(request.filters.organizationId, ownAthleteId),
         inArray(measurements.metric, allMetrics),
       ];
+
+      if (request.filters.athleteIds && request.filters.athleteIds.length > 0) {
+        whereConditions.push(inArray(measurements.userId, request.filters.athleteIds));
+      }
 
       // Add team filtering if specified - filter by athlete team membership
       if (request.filters.teams && request.filters.teams.length > 0) {
@@ -521,8 +529,7 @@ export class AnalyticsService {
       const metricTypes = await getMetricTypes(allMetrics, request.filters.organizationId);
 
       // The row limit must never drop the rows that decide the result, so 'best' (one row per athlete+metric) and
-      // 'trends' (one per athlete+metric+date) collapse to the best row in SQL before the limit. row_number() also
-      // drops the copies of a measurement that the userOrganizations join makes for a member of several orgs.
+      // 'trends' (one per athlete+metric+date) collapse to the best row in SQL before the limit.
       // Sort key per metric, ascending = best first: the value for lower_is_better, the latest date for tracking
       // (what filterToBestMeasurements keeps), the negated value otherwise. A tied best keeps the latest date, then
       // the entry recorded last (two tracking entries of one date), then the lowest measurement id.
@@ -552,8 +559,6 @@ export class AnalyticsService {
         })
         .from(measurements)
         .leftJoin(users, eq(measurements.userId, users.id))
-        .leftJoin(userOrganizations, eq(users.id, userOrganizations.userId))
-        .leftJoin(teams, eq(measurements.teamId, teams.id))
         .where(and(...whereConditions))
         .as('ranked');
 
@@ -684,7 +689,7 @@ export class AnalyticsService {
           athleteIds: request.filters.athleteIds
           // Intentionally omit dateRange to show all available data
         };
-        metricsAvailability = await this.getMetricsAvailability(availabilityFilters);
+        metricsAvailability = await this.getMetricsAvailability(availabilityFilters, ownAthleteId);
       } catch (error) {
         console.error('ERROR in getMetricsAvailability:', error);
         metricsAvailabilityError = true;

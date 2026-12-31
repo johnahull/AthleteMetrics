@@ -26,7 +26,7 @@ vi.mock('../../packages/api/vite.js', () => ({
 import { registerRoutes } from '../../packages/api/routes';
 import { db } from '../../packages/api/db';
 import { users, organizations, teams, userTeams, measurements, userOrganizations } from '@shared/schema';
-import { eq, inArray, and, isNull } from 'drizzle-orm';
+import { eq, inArray, and } from 'drizzle-orm';
 
 // Test app and data
 let app: Express;
@@ -503,7 +503,7 @@ const cleanupTestData = async () => {
   }
 };
 
-describe.skip('Measurement API Filters Integration Tests', () => {
+describe('Measurement API Filters Integration Tests', () => {
   beforeAll(async () => {
     // Validate DATABASE_URL is set
     if (!process.env.DATABASE_URL) {
@@ -528,12 +528,6 @@ describe.skip('Measurement API Filters Integration Tests', () => {
 
     // Register routes
     await registerRoutes(app);
-
-    // Clean up legacy NULL organizationId measurements to prevent test pollution
-    // These measurements are included by MeasurementService for backward compatibility
-    // but interfere with test expectations
-    // SAFETY: Only executes when NODE_ENV=test (checked above)
-    await db.delete(measurements).where(isNull(measurements.organizationId));
 
     // Setup test data
     await setupTestData();
@@ -583,9 +577,9 @@ describe.skip('Measurement API Filters Integration Tests', () => {
       expect(response.body).toBeInstanceOf(Array);
       expect(response.body.length).toBe(6); // Athletes 1, 2, 5 with 2 measurements each
 
-      // Verify all measurements are from team1
+      // Verify all measurements are from team1 members
       response.body.forEach((m: any) => {
-        expect(m.teamId).toBe(team1Id);
+        expect([athlete1Id, athlete2Id, athlete5Id]).toContain(m.userId);
       });
     });
 
@@ -599,9 +593,9 @@ describe.skip('Measurement API Filters Integration Tests', () => {
       expect(response.body).toBeInstanceOf(Array);
       expect(response.body.length).toBe(11); // All team measurements (excluding independent athlete 6)
 
-      // Verify all measurements are from team1 or team2
+      // Athlete 6 is on no team
       response.body.forEach((m: any) => {
-        expect([team1Id, team2Id]).toContain(m.teamId);
+        expect(m.userId).not.toBe(athlete6Id);
       });
     });
 
@@ -738,7 +732,7 @@ describe.skip('Measurement API Filters Integration Tests', () => {
 
       // Verify filters are applied correctly
       response.body.forEach((m: any) => {
-        expect(m.teamId).toBe(team1Id);
+        expect([athlete1Id, athlete2Id, athlete5Id]).toContain(m.userId);
         expect(m.user.gender).toBe('Male');
       });
     });
@@ -751,11 +745,11 @@ describe.skip('Measurement API Filters Integration Tests', () => {
         .expect(200);
 
       expect(response.body).toBeInstanceOf(Array);
-      expect(response.body.length).toBe(5); // Athletes 3 (3) and 4 (2) on Team 2 play Soccer
+      expect(response.body.length).toBe(7); // Athletes 3 (3), 4 (2) and 5 (2, on both teams)
 
       // Verify filters are applied correctly
       response.body.forEach((m: any) => {
-        expect(m.teamId).toBe(team2Id);
+        expect([athlete3Id, athlete4Id, athlete5Id]).toContain(m.userId);
         expect(m.user.sports).toContain('Soccer');
       });
     });
@@ -772,7 +766,7 @@ describe.skip('Measurement API Filters Integration Tests', () => {
 
       // Verify all filters are applied correctly
       response.body.forEach((m: any) => {
-        expect(m.teamId).toBe(team1Id);
+        expect([athlete1Id, athlete2Id, athlete5Id]).toContain(m.userId);
         expect(m.user.gender).toBe('Female');
         expect(m.user.sports).toContain('Soccer');
       });
@@ -790,7 +784,7 @@ describe.skip('Measurement API Filters Integration Tests', () => {
 
       // Verify filters
       response.body.forEach((m: any) => {
-        expect(m.teamId).toBe(team2Id);
+        expect([athlete3Id, athlete4Id, athlete5Id]).toContain(m.userId);
         expect(m.user.gender).toBe('Male');
         expect(m.user.sports).toContain('Soccer');
       });
@@ -841,7 +835,7 @@ describe.skip('Measurement API Filters Integration Tests', () => {
       response.body.forEach((m: any) => {
         expect(m.user.birthYear).toBeGreaterThanOrEqual(2000);
         expect(m.user.birthYear).toBeLessThanOrEqual(2001);
-        expect(m.teamId).toBe(team1Id);
+        expect([athlete1Id, athlete2Id, athlete5Id]).toContain(m.userId);
         expect(m.user.gender).toBe('Female');
       });
     });

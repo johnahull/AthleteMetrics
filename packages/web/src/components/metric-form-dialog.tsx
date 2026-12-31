@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { MetricMeaningField } from "@/components/metric-meaning-field";
 import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
@@ -90,6 +91,11 @@ interface MetricFormDialogProps {
 // Prevents excessive API calls while user is typing
 const FORMULA_VALIDATION_DEBOUNCE_MS = 500;
 
+/** POST /api/metrics/validate-formula answers { valid, errors, referencedMetrics } */
+export function toFormulaCheck(data: { valid: boolean; errors?: string[]; referencedMetrics?: string[] }) {
+  return { valid: data.valid, dependentMetrics: data.referencedMetrics, error: data.errors?.join(', ') };
+}
+
 // Hook for formula validation with debounce
 function useValidateFormula(formula: string, excludeCode?: string) {
   const debouncedFormula = useDebounce(formula, FORMULA_VALIDATION_DEBOUNCE_MS);
@@ -106,7 +112,7 @@ function useValidateFormula(formula: string, excludeCode?: string) {
         const error = await res.json();
         throw new Error(error.message || 'Validation failed');
       }
-      return res.json() as Promise<{ valid: boolean; dependentMetrics?: string[]; error?: string }>;
+      return toFormulaCheck(await res.json());
     },
     enabled: debouncedFormula.length > 0,
     staleTime: 30000,
@@ -544,28 +550,7 @@ export default function MetricFormDialog({
                   )}
                 />
 
-                <FormField
-                  control={form.control}
-                  name="meaning"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Meaning for families</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          {...field}
-                          placeholder="What a good or slow result says about the athlete..."
-                          rows={3}
-                          maxLength={MAX_METRIC_MEANING_LENGTH}
-                          data-testid="metric-meaning-input"
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        Written for parents, no numbers, no medical claims ({field.value?.length ?? 0}/{MAX_METRIC_MEANING_LENGTH})
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                <MetricMeaningField control={form.control} name="meaning" />
               </div>
             </div>
 

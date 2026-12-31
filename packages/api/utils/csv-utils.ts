@@ -3,6 +3,8 @@
  * Security utilities for CSV handling and formula injection prevention
  */
 
+import { neutralizeCsvFormula } from "@shared/csv-sanitize";
+
 /**
  * Sanitizes CSV values to prevent formula injection attacks
  * @param value - The value to sanitize
@@ -21,18 +23,7 @@ export function sanitizeCSVValue(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length === 0) return trimmed;
 
-  // Check if value is a negative number (starts with - followed by digits)
-  // Allow negative numbers: -10, -5.5, -0.123, etc.
-  if (/^-\d/.test(trimmed)) {
-    return trimmed;
-  }
-
-  // If value starts with a formula character, prepend a single quote
-  // This makes Excel/Sheets treat it as text instead of a formula
-  if (/^[=+\-@|%\t\r]/.test(trimmed)) {
-    return `'${trimmed}`;
-  }
-  return trimmed;
+  return neutralizeCsvFormula(trimmed);
 }
 
 /**
@@ -45,8 +36,7 @@ export function escapeCSVValue(value: string): string {
 
   const stringValue = String(value);
 
-  // Escape commas, quotes, and newlines
-  if (stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')) {
+  if (/[",;\r\n]/.test(stringValue)) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
 

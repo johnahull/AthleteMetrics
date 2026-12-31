@@ -1,7 +1,6 @@
 /**
- * AM-FEAT-015 R2 on the storage-based import paths: the CSV import and the photo
- * (OCR) import write through storage.createMeasurement,
- * not MeasurementService, so each applies the MQ role allowlist itself.
+ * AM-FEAT-015 R2 on the import paths: the CSV import and the photo (OCR) import
+ * apply the MQ role allowlist themselves, before any athlete is matched or created.
  * Only coach, org_admin and site_admin may write a Movement Quality score;
  * athlete, parent and guest sessions are denied and nothing is written.
  * Re-applies migration 0146 in beforeAll.
@@ -255,15 +254,13 @@ describe('MQ role allowlist on the import paths (CSV, OCR)', () => {
     // Issue #514: only a coach / org_admin in the organization being imported into (or a site admin) may import
     // a photo. A guest member used to get past the athlete-only check and was stopped per row for MQ metrics
     // only; now the whole request is refused before OCR runs, so no metric can be written.
-    // The options send no organizationId on purpose: a guest has a membership, so the route defaults to their
-    // first organization and reaches the role check (only a user with NO membership gets the 400 below).
     it('a guest photo import is refused before OCR (403) and nothing is written', async () => {
       ocrReturns('MQ_JUMP');
       vi.mocked(ocrService.extractTextFromImage).mockClear();
       const res = await request(app)
         .post('/api/import/photo')
         .set('Cookie', cookies.guest)
-        .field('options', JSON.stringify({ measurementMode: 'match_only' }))
+        .field('options', JSON.stringify({ organizationId: orgId, measurementMode: 'match_only' }))
         .attach('file', PNG, 'scores.png');
       expect(res.status).toBe(403);
       expect(ocrService.extractTextFromImage).not.toHaveBeenCalled();
@@ -283,7 +280,7 @@ describe('MQ role allowlist on the import paths (CSV, OCR)', () => {
         .field('options', JSON.stringify({ measurementMode: 'match_only' }))
         .attach('file', PNG, 'scores.png');
       expect(noOrg.status).toBe(400);
-      expect(noOrg.body.message).toMatch(/organization is required/i);
+      expect(noOrg.body.message).toMatch(/select an organization/i);
       const withOrg = await request(app)
         .post('/api/import/photo')
         .set('Cookie', cookies.parent)
@@ -317,10 +314,10 @@ describe('MQ role allowlist on the import paths (CSV, OCR)', () => {
       const res = await request(app)
         .post('/api/import/photo')
         .set('Cookie', cookies.guest)
-        .field('options', JSON.stringify({ measurementMode: 'match_only' }))
+        .field('options', JSON.stringify({ organizationId: orgId, measurementMode: 'match_only' }))
         .attach('file', PNG, 'scores.png');
       expect(res.status).toBe(403);
-      expect(res.body.message).toMatch(/role cannot import measurement data/i);
+      expect(res.body.message).toMatch(/role cannot create measurements in this organization/i);
     });
 
     it('a coach OCR row for a manual MQI_TOTAL is rejected and nothing is written', async () => {

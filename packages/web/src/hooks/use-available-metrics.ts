@@ -62,7 +62,7 @@ export interface AvailableMetric {
 export const compareMetricLabels = (a: { label: string }, b: { label: string }) =>
   a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true });
 
-export function useAvailableMetrics(): {
+export function useAvailableMetrics(organizationId?: string): {
   metrics: AvailableMetric[];
   isLoading: boolean;
   error: Error | null;
@@ -71,7 +71,7 @@ export function useAvailableMetrics(): {
 
   // Determine current organization ID
   // Note: currentOrgId may be undefined during initial load when userOrganizations is still loading
-  const currentOrgId = organizationContext || userOrganizations?.[0]?.organizationId;
+  const currentOrgId = organizationId || organizationContext || userOrganizations?.[0]?.organizationId;
 
   // Fetch organization metrics (active site metrics + org-enabled only)
   // The hook already handles empty orgId gracefully with enabled: !!organizationId

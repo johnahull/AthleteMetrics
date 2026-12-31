@@ -3,8 +3,9 @@ import { format } from 'date-fns';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { z } from 'zod';
-import { useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useEntryOrganization } from '@/hooks/use-entry-organization';
 
 // Batch measurement row schema (aligned with server insertMeasurementSchema)
 const batchMeasurementRowSchema = z.object({
@@ -32,6 +33,9 @@ const AUTO_SAVE_INTERVAL = 30000; // 30 seconds
 
 export function useBatchMeasurementForm() {
   const { user } = useAuth();
+  const { organizationId: selectedOrganizationId, setOrganizationId } = useEntryOrganization();
+  // The picker in the quick-add dialog can change while rows exist: the rows keep their organization
+  const rowsOrganization = useRef<string | undefined>(undefined);
 
   const form = useForm<BatchMeasurementForm>({
     resolver: zodResolver(batchMeasurementSchema),
@@ -45,6 +49,11 @@ export function useBatchMeasurementForm() {
     name: 'measurements',
   });
 
+  const rowCount = fields.length;
+  if (rowCount === 0) rowsOrganization.current = undefined;
+  else rowsOrganization.current ??= selectedOrganizationId;
+  const organizationId = rowsOrganization.current ?? selectedOrganizationId;
+
   // Load draft from localStorage on mount
   useEffect(() => {
     const loadDraft = () => {
@@ -56,6 +65,11 @@ export function useBatchMeasurementForm() {
         if (draft) {
           const parsed = JSON.parse(draft);
           if (parsed.measurements && Array.isArray(parsed.measurements)) {
+            // The rows' athletes and teams are of the organization they were entered for
+            if (parsed.organizationId) {
+              rowsOrganization.current = parsed.organizationId;
+              setOrganizationId(parsed.organizationId);
+            }
             form.setValue('measurements', parsed.measurements);
           }
         }
@@ -85,7 +99,7 @@ export function useBatchMeasurementForm() {
         if (form.formState.isDirty && values.measurements.length > 0) {
           localStorage.setItem(
             `${STORAGE_KEY}-${currentUserId}`,
-            JSON.stringify(values)
+            JSON.stringify({ ...values, organizationId })
           );
         }
       } catch (error) {
@@ -105,12 +119,14 @@ export function useBatchMeasurementForm() {
     return () => {
       clearInterval(interval);
     };
-  }, [user?.id, form]);
+  }, [user?.id, form, organizationId]);
 
   // Add a new row
   const addRow = useCallback(() => {
     const today = format(new Date(), 'yyyy-MM-dd');
-    const lastRow = fields[fields.length - 1];
+    // `fields` holds the values each row was created with, not what was typed since
+    const rows = form.getValues('measurements');
+    const lastRow = rows[rows.length - 1];
 
     append({
       athleteId: '',
@@ -120,7 +136,7 @@ export function useBatchMeasurementForm() {
       notes: '',
       teamId: lastRow?.teamId || '',
     });
-  }, [append, fields]);
+  }, [append, form]);
 
   // Delete a row
   const deleteRow = useCallback((index: number) => {
@@ -129,8 +145,9 @@ export function useBatchMeasurementForm() {
 
   // Copy previous row (except athlete)
   const copyPreviousRow = useCallback(() => {
-    if (fields.length > 0) {
-      const lastRow = fields[fields.length - 1];
+    const rows = form.getValues('measurements');
+    const lastRow = rows[rows.length - 1];
+    if (lastRow) {
       append({
         athleteId: '',
         date: lastRow.date,
@@ -141,7 +158,7 @@ export function useBatchMeasurementForm() {
         teamId: lastRow.teamId,
       });
     }
-  }, [append, fields]);
+  }, [append, form]);
 
   // Clear all rows
   const clearAll = useCallback(() => {
@@ -155,39 +172,61 @@ export function useBatchMeasurementForm() {
   // Batch save mutation
   const saveMutation = useMutation({
     mutationFn: async (data: BatchMeasurementForm) => {
-      // Transform athleteId -> userId for backend
-      const transformedData = {
-        measurements: data.measurements.map(m => ({
-          userId: m.athleteId, // Map athleteId to userId for backend schema
-          date: m.date,
-          metric: m.metric,
-          value: m.value,
-          flyInDistance: m.flyInDistance,
-          notes: m.notes,
-          teamId: m.teamId,
-        })),
-      };
-
-      const response = await fetch('/api/measurements/batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(transformedData),
-        credentials: 'include',
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || 'Failed to save measurements');
+      // The server takes 100 rows per request. athleteId is userId there
+      const rows = data.measurements;
+      const failed: Array<{ index: number; message: string }> = [];
+      let created = 0;
+      for (let start = 0; start < rows.length; start += 100) {
+        let response: Response;
+        let body: any;
+        try {
+          response = await fetch('/api/measurements/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId,
+            measurements: rows.slice(start, start + 100).map(m => ({
+              userId: m.athleteId,
+              date: m.date,
+              metric: m.metric,
+              value: m.value,
+              flyInDistance: m.flyInDistance,
+              notes: m.notes,
+              teamId: m.teamId,
+            })),
+          }),
+          credentials: 'include',
+        });
+          body = await response.json();
+        } catch (error) {
+          // No answer: earlier chunks are saved, and this one may be too
+          if (start === 0) throw error;
+          for (let i = start; i < rows.length; i++) failed.push({ index: i, message: 'Connection lost: check before saving again' });
+          break;
+        }
+        if (!response.ok && !body.errors?.every((e: { index?: number }) => typeof e.index === 'number')) {
+          // Nothing of this request was saved; earlier ones were
+          if (start === 0) throw new Error(body.message || 'Failed to save measurements');
+          for (let i = start; i < rows.length; i++) failed.push({ index: i, message: body.message || 'Not saved' });
+          break;
+        }
+        created += body.created ?? 0;
+        for (const error of body.errors ?? []) failed.push({ index: start + error.index, message: error.message });
       }
-
-      return response.json();
+      return { created, failed, rows };
     },
-    onSuccess: () => {
-      // Clear draft after successful save
+    onSuccess: ({ failed, rows }) => {
       if (user?.id) {
         localStorage.removeItem(`${STORAGE_KEY}-${user.id}`);
       }
-      form.reset();
+      if (failed.length === 0) return form.reset();
+      // Keep only what was not saved, so saving again cannot duplicate the rest
+      const keep = new Set(failed.map((f) => f.index));
+      const kept = rows.filter((_, i) => keep.has(i));
+      form.setValue('measurements', kept, { shouldDirty: true });
+      if (user?.id) {
+        localStorage.setItem(`${STORAGE_KEY}-${user.id}`, JSON.stringify({ measurements: kept, organizationId }));
+      }
     },
   });
 
@@ -238,6 +277,16 @@ export function useBatchMeasurementForm() {
       }
 
       const result = await saveMutation.mutateAsync(data);
+
+      if (result.failed.length > 0) {
+        return {
+          success: false,
+          errors: [
+            `${result.created} saved, ${result.failed.length} not saved (kept below)`,
+            ...result.failed.map((f, position) => `Row ${position + 1}: ${f.message}`),
+          ],
+        };
+      }
 
       return {
         success: true,

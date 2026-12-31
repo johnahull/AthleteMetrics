@@ -1,4 +1,4 @@
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { format } from "date-fns";
 import { useForm, FormProvider, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -14,9 +14,11 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { insertMeasurementSchema, insertAthleteSchema, Gender, type InsertMeasurement, type InsertAthlete, type Team } from "@shared/schema";
 import { Save, Calculator, AlertCircle } from "lucide-react";
-import { useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
+import { teamIsOptional, useMeasurementForm, type Athlete, type ActiveTeam } from "@/hooks/use-measurement-form";
 import { AthleteSelector } from "@/components/ui/athlete-selector";
 import { useAuth } from "@/lib/auth";
+import { useEntryOrganization, athletesKey } from "@/hooks/use-entry-organization";
+import { EntryOrganizationSelect } from "@/components/EntryOrganizationSelect";
 import { useAvailableMetrics } from "@/hooks/use-available-metrics";
 import { FormErrorSummary } from "@/components/ui/form-error-summary";
 import { useFormErrors } from "@/hooks/useFormErrors";
@@ -26,6 +28,7 @@ import { PairedInputFields } from "@/components/measurement/PairedInputFields";
 import { LastSetContextLine } from "@/components/measurement/LastSetContextLine";
 import { parseFieldError } from "@/lib/parse-field-error";
 import { DurationInput } from "@/components/duration-input";
+import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
 
 // Create dynamic measurement schema that accepts any metric string
 // Backend will validate against org-enabled metrics
@@ -47,16 +50,19 @@ function hasBirthYearProperty(athlete: any): athlete is Athlete & { birthYear: n
   return athlete && typeof athlete.birthYear === 'number';
 }
 
-export default function MeasurementForm() {
+export default function MeasurementForm({ showOrganization = true }: { showOrganization?: boolean }) {
   const labels = useContextualLabels();
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [overrideCalculated, setOverrideCalculated] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user, organizationContext, userOrganizations } = useAuth();
+  const { organizationId, required: needsOrganization } = useEntryOrganization();
 
+  // Staff see only the athletes of the organization they are entering for
   const { data: athletes } = useQuery({
-    queryKey: ["/api/athletes"],
+    queryKey: athletesKey(organizationId),
+    enabled: !needsOrganization || !!organizationId,
   });
 
   const { data: teams } = useQuery({
@@ -64,7 +70,7 @@ export default function MeasurementForm() {
   });
 
   // Get available metrics using centralized hook (filters by active+enabled)
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics } = useAvailableMetrics(organizationId);
 
   const firstMetricCode = "FLY10_TIME";
 
@@ -108,21 +114,36 @@ export default function MeasurementForm() {
     fetchActiveTeams,
     resetTeamState,
     cleanup
-  } = useMeasurementForm(form as UseFormReturn<InsertMeasurement>);
+  } = useMeasurementForm(form as UseFormReturn<InsertMeasurement>, organizationId);
+
+  // A metric the chosen organization does not offer cannot stay selected
+  useEffect(() => {
+    const current = form.getValues("metric");
+    if (organizationId && availableMetrics.length > 0 && !availableMetrics.some((m) => m.code === current)) {
+      form.setValue("metric", availableMetrics[0].code);
+    }
+  }, [organizationId, availableMetrics]);
+
+  // Another organization has other athletes and teams
+  const previousOrganization = useRef(organizationId);
+  useEffect(() => {
+    if (previousOrganization.current && previousOrganization.current !== organizationId) {
+      setSelectedAthlete(null);
+      form.setValue("userId", "");
+      quickAddForm.setValue("teamIds", []);
+      resetTeamState();
+    }
+    previousOrganization.current = organizationId;
+  }, [organizationId]);
 
   const createMeasurementMutation = useMutation({
     mutationFn: async (data: DynamicInsertMeasurement) => {
       // Backend will set submittedBy automatically based on session
-      const response = await apiRequest("POST", "/api/measurements", data);
+      const response = await apiRequest("POST", "/api/measurements", { ...data, organizationId });
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/measurements"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/analytics/dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/search/global"] });
-      // Invalidate the last-set context too — the measurement we just created
-      // may now be the "last set" the next entry should reference.
-      queryClient.invalidateQueries({ queryKey: ["last-set-context"] });
+      invalidateMeasurementQueries(queryClient);
       toast({
         title: "Success",
         description: "Measurement added successfully",
@@ -163,7 +184,7 @@ export default function MeasurementForm() {
 
   const createAthleteMutation = useMutation({
     mutationFn: async (data: InsertAthlete) => {
-      const response = await apiRequest("POST", "/api/athletes", data);
+      const response = await apiRequest("POST", "/api/athletes", { ...data, organizationId });
       return response.json();
     },
     onSuccess: (newAthlete) => {
@@ -298,6 +319,7 @@ export default function MeasurementForm() {
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+        {showOrganization && <EntryOrganizationSelect />}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Athlete Selection */}
           <div>
@@ -602,7 +624,9 @@ export default function MeasurementForm() {
             ) : (
               <div className="space-y-2">
                 <p className="text-sm text-blue-800">
-                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - please select {labels.team.toLowerCase()} context:
+                  {labels.athlete} is on {activeTeams.length} {labels.teams.toLowerCase()} - {teamIsOptional(activeTeams, selectedAthlete.id === user?.id)
+                    ? `${labels.team.toLowerCase()} context is optional:`
+                    : `please select ${labels.team.toLowerCase()} context:`}
                 </p>
                 <FormField
                   control={form.control}
@@ -774,7 +798,7 @@ export default function MeasurementForm() {
                               </SelectTrigger>
                             </FormControl>
                             <SelectContent>
-                              {Array.isArray(teams) ? teams.filter((team: Team) => team.isArchived !== true).map((team: Team) => (
+                              {Array.isArray(teams) ? teams.filter((team: Team) => team.isArchived !== true && (!organizationId || team.organizationId === organizationId)).map((team: Team) => (
                                 <SelectItem key={team.id} value={team.id}>
                                   {team.name}
                                 </SelectItem>
@@ -842,7 +866,7 @@ export default function MeasurementForm() {
           </Button>
           <Button
             type="submit"
-            disabled={createMeasurementMutation.isPending || !selectedAthlete || usesCalculatedValue || isPreviewPending}
+            disabled={createMeasurementMutation.isPending || !selectedAthlete || usesCalculatedValue || isPreviewPending || (needsOrganization && !organizationId)}
             aria-describedby={usesCalculatedValue ? autoCalculatedMessageId : undefined}
             data-testid="submit-measurement"
           >

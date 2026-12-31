@@ -10,7 +10,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { passwordSchema } from "@shared/password-validation";
 import { apiRequest, STALE_TIME } from "@/lib/queryClient";
+import { COPY_INVITATION_LINK_LABEL, copyNewInvitationLink } from "@/lib/invitation-helpers";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirmation } from "@/components/ui/confirmation-dialog";
 import { UserPlus, Trash2, Link as LinkIcon, User, CheckCircle, XCircle, Clock, UserCheck, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
@@ -52,7 +54,6 @@ type Organization = {
     isUsed: boolean;
     expiresAt: string;
     createdAt: string;
-    token: string;
   }[];
 };
 
@@ -68,12 +69,7 @@ const siteAdminSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters"),
   firstName: z.string().min(1, "First name is required"),
   lastName: z.string().min(1, "Last name is required"),
-  password: z.string()
-    .min(12, "Password must be at least 12 characters")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number")
-    .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character"),
+  password: passwordSchema,
 });
 
 type SiteAdmin = {
@@ -510,26 +506,10 @@ export default function UserManagement() {
     });
   };
 
-  const copyExistingInviteLink = async (invitation: any) => {
-    try {
-      // Get the invitation details to build the link
-      const inviteLink = `${window.location.protocol}//${window.location.host}/accept-invitation?token=${invitation.token}`;
-
-      await navigator.clipboard.writeText(inviteLink);
-      toast({
-        title: "Invitation link copied!",
-        description: `Link for ${invitation.email || 'user'} copied to clipboard.`,
-      });
-    } catch (error: any) {
-      toast({
-        title: "Error copying invite link",
-        description: error.message,
-        variant: "destructive"
-      });
-    }
+  const copyExistingInviteLink = async (invitation: { id: string; email: string }) => {
+    toast(await copyNewInvitationLink(invitation));
+    queryClient.invalidateQueries({ queryKey: ["/api/organizations-with-users"] }); // the expiry moved
   };
-
-
 
   return (
     <div className="container mx-auto p-6 space-y-6">
@@ -1181,6 +1161,8 @@ export default function UserManagement() {
                                 variant="outline"
                                 size="sm"
                                 onClick={() => copyExistingInviteLink(invitation)}
+                                title={COPY_INVITATION_LINK_LABEL}
+                                aria-label={COPY_INVITATION_LINK_LABEL}
                                 data-testid={`invitation-copy-link-${invitation.id}`}
                               >
                                 <LinkIcon className="h-4 w-4" />

@@ -11,11 +11,12 @@ import type { Express, Request } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { z } from "zod";
 import { db } from "../db";
+import { replySchema } from "@shared/session-bookings";
 import { requireAuth } from "../middleware";
 import { requireSessionsEnabled } from "../middleware/require-sessions-enabled";
 import { bookableOrganizationId, familyOf, findBooking, getFamilyBookings, getSchedule } from "../services/family-session-service";
 import { listSessionMemberships } from "../services/session-athlete-service";
-import { bookAthlete, endBooking } from "../services/session-booking-service";
+import { bookAthlete, endBooking, setReply } from "../services/session-booking-service";
 import { notFound } from "../services/session-changes";
 import { sessionOrganizationId } from "../services/training-session-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -73,7 +74,7 @@ export function registerFamilySessionRoutes(app: Express) {
     res.set("Cache-Control", "private, no-store").json(bookings);
   }));
 
-  app.post("/api/my/sessions/:id/bookings", ofSession, writeLimiter(60), handle("booking the session", async (req, res) => {
+  app.post("/api/my/sessions/:id/bookings", ofSession, writeLimiter(60), handle("signing up for the session", async (req, res) => {
     const actorId = req.session.user!.id;
     const organizationId = await bookableOrganizationId(req.params.id);
     const family = (await listSessionMemberships(await familyOf({ id: actorId }))).filter((m) => m.organizationId === organizationId);
@@ -84,7 +85,7 @@ export function registerFamilySessionRoutes(app: Express) {
     res.status(201).json({ id: booking.id });
   }));
 
-  app.post("/api/my/session-bookings/:id/cancel", ofBooking, writeLimiter(10), handle("cancelling the booking", async (req, res) => {
+  app.post("/api/my/session-bookings/:id/cancel", ofBooking, writeLimiter(10), handle("cancelling the spot", async (req, res) => {
     const actorId = req.session.user!.id;
     const booking = await findBooking(req.params.id);
     if (!booking || !(await familyOf({ id: actorId })).includes(booking.athleteId)) throw notFound();
@@ -92,5 +93,15 @@ export function registerFamilySessionRoutes(app: Express) {
       sessionId: booking.sessionId, bookingId: req.params.id, reason: "cancelled_by_family", actor: { type: "family", id: actorId },
     }));
     res.json({ id: req.params.id });
+  }));
+
+  app.post("/api/my/session-bookings/:id/reply", ofBooking, writeLimiter(60), handle("saving the answer", async (req, res) => {
+    const actorId = req.session.user!.id;
+    const booking = await findBooking(req.params.id);
+    const athleteIds = await familyOf({ id: actorId });
+    if (!booking || !athleteIds.includes(booking.athleteId)) throw notFound();
+    const input = replySchema.parse(req.body);
+    await db.transaction((tx) => setReply(tx, { ...input, sessionId: booking.sessionId, bookingId: req.params.id, athleteIds, actor: { type: "family", id: actorId } }));
+    res.json({ id: req.params.id, reply: input.reply });
   }));
 }

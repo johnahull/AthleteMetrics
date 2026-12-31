@@ -1,10 +1,7 @@
 import { Plus, Video } from 'lucide-react';
-import { toCalendarDate } from '@/utils/date-utils';
+import { formatCalendarDate } from '@/utils/date-utils';
 import type { PlaceableReview } from '@/utils/run-reviews';
 import { KinogramButton } from './KinogramButton';
-
-const formatDate = (date: string) =>
-  toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
 /**
  * Form review video links and kinogram buttons of one run row (AM-FEAT-035), and for a coach the button that adds a review
@@ -34,7 +31,7 @@ export function RunReviewActions({ reviews, date, onAdd }: { reviews: PlaceableR
         <button
           type="button"
           onClick={onAdd}
-          aria-label={`Add form review for the run on ${formatDate(date)}`}
+          aria-label={`Add form review for the run on ${formatCalendarDate(date)}`}
           title="Add form review"
           className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-600 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

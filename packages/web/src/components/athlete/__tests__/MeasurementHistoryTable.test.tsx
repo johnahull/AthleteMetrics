@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MeasurementHistoryTable } from '../MeasurementHistoryTable';
+import { AthleteOrgContext } from '@/lib/athlete-org-context';
 import type { Measurement } from '@shared/schema';
 
 const METRIC_LABELS: Record<string, string> = {
@@ -375,5 +376,17 @@ describe('MeasurementHistoryTable', () => {
       expect(screen.getAllByText(/6:42\.5/).length).toBeGreaterThan(0);
       expect(screen.queryByText(/402\.5/)).toBeNull();
     });
+  });
+
+  it('names the organization of a measurement from the athlete organization context', () => {
+    render(
+      <AthleteOrgContext.Provider
+        value={{ filterMode: 'all', setFilterMode: vi.fn(), organizations: [{ id: 'org-1', name: 'Springfield Club' }] }}
+      >
+        <MeasurementHistoryTable measurements={[mockMeasurements[0]]} />
+      </AthleteOrgContext.Provider>
+    );
+    expect(screen.getByText('Springfield Club')).toBeInTheDocument();
+    expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
   });
 });

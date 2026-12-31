@@ -33,7 +33,9 @@ describe('top speed from 20 and 30 yd run-in flies', () => {
   const topSpeeds = () =>
     db.select().from(measurements).where(and(eq(measurements.userId, athleteId), eq(measurements.metric, 'TOP_SPEED_MPH')));
   const typed = (metric: string, value: number) =>
-    service.createMeasurement({ userId: athleteId, date: `${DAY}T12:00:00.000Z`, metric, value } as any, coachId, 'coach');
+    service.createMeasurement({ userId: athleteId, date: `${DAY}T12:00:00.000Z`, metric, value } as any, coachId, 'coach', undefined, {
+      authorizedOrganizationId: orgId,
+    });
   const flying20 = (split: number, final: number) => {
     const cols = new Array(HEADER.split(',').length).fill('');
     Object.assign(cols, { 0: '12/05/2026 10:00:00', 1: 'Chris', 3: lastName, 4: 'Flying', 6: 'Imperial', 7: '20', 8: String(split), 9: '10', 26: String(final), 27: '20' });

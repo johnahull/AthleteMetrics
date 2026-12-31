@@ -20,7 +20,7 @@ import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks } from '@shared/schema';
+import { organizations, users, userOrganizations, reports, reportShares, parentAthleteLinks, measurements } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from '../../packages/api/lib/pg-error';
@@ -196,6 +196,42 @@ describe('an athlete of the report organization', () => {
     expect(pdf.status).toBe(200);
     expect(pdf.headers['content-type']).toContain('application/pdf');
     expect((await getPdf('athlete', 'athleteReport', u.teammate.id)).status).toBe(200);
+  });
+
+  it('a shared report gives the athlete the data of the selected sections, with nothing of a teammate or for coaches only', async () => {
+    const measure = (tag: string, date: string, value: string) => ({
+      userId: u[tag].id, submittedBy: u.coachB.id, organizationId: orgB, metric: 'FLY10_TIME', date, value, units: 's', age: 30, isVerified: true,
+    });
+    await db.insert(measurements).values([
+      measure('athlete', '2024-01-10', '1.40'), measure('athlete', '2024-02-10', '1.30'),
+      measure('teammate', '2024-02-10', '1.21'), measure('otherKid', '2024-02-10', '1.52'),
+    ] as any);
+    const [row] = await db.insert(reports).values({
+      name: `rptacc_${stamp}_sections`, organizationId: orgB, createdBy: u.coachB.id, reportType: 'individual',
+      config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteId: u.athlete.id, charts: { trends: true, distribution: true } },
+      coachNotes: { whatISaw: 'secret coach words' }, resultNotes: { FLY10_TIME: { text: 'x', status: 'ahead', editedBy: u.coachB.id, editedAt: 'y' } },
+    } as any).returning();
+    r.sections = row;
+    await share('sections', 'athlete');
+
+    const res = await generate('athlete', 'sections', u.teammate.id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.athlete.measurements).toEqual({ FLY10_TIME: 1.3 });
+    expect(res.body.trends.FLY10_TIME.series.map((p: { value: number }) => p.value)).toEqual([1.4, 1.3]);
+    expect(res.body.distributions.FLY10_TIME.athleteValue).toBe(1.3);
+
+    const [{ id: shareId }] = await db.select({ id: reportShares.id }).from(reportShares).where(eq(reportShares.reportId, row.id));
+    const detail = await get('athlete', `/api/my/reports/${shareId}`);
+    expect(detail.status).toBe(200);
+    for (const text of [JSON.stringify(res.body), JSON.stringify(detail.body.report)]) {
+      for (const tag of ['teammate', 'otherKid']) {
+        expect(text).not.toContain(u[tag].id);
+        expect(text).not.toContain(u[tag].fullName);
+      }
+      expect(text).not.toMatch(/secret coach words|coachNotes|editedBy/);
+    }
+    // The share would count in the listing tests below
+    await db.delete(reports).where(eq(reports.id, row.id));
   });
 
   it('a shared team report generates and downloads', async () => {
@@ -399,6 +435,12 @@ describe('share listings follow membership of the report organization', () => {
     expect(current).toContain(r.athleteReport.id);
   });
 
+  it('/api/my/reports/:shareId is 404 once the athlete left the organization', async () => {
+    const [row] = await db.select({ id: reportShares.id }).from(reportShares)
+      .where(and(eq(reportShares.reportId, r.leftKidReport.id), eq(reportShares.athleteId, u.leftKid.id)));
+    expect((await get('leftKid', `/api/my/reports/${row.id}`)).status).toBe(404);
+  });
+
   it('a parent\'s child report list leaves them out too', async () => {
     const left = await get('leftKidParent', `/api/parent/children/${u.leftKid.id}/reports`);
     expect(left.status).toBe(200);
@@ -439,5 +481,59 @@ describe('share listings count each share once', () => {
   it('an eval share hidden from an under-13 athlete is not counted as unread either', async () => {
     expect((await get('youngKid', '/api/my/reports')).body.reports).toEqual([]);
     expect((await get('youngKid', '/api/my/reports/unread-count')).body.unreadCount).toBe(0);
+  });
+});
+
+describe('an individual report belongs to its own athlete only', () => {
+  const NOT_OWN = { message: 'An individual report can only be shared with its own athlete' };
+
+  beforeAll(async () => {
+    await mkReport('shareTarget', 'individual', u.coachB.id, u.teammate.id);
+    await mkReport('shareBulk', 'individual', u.coachB.id, u.teammate.id);
+    await mkReport('strayShare', 'individual', u.coachB.id, u.teammate.id);
+    // Shape of old rows: the athlete only as the single entry of athleteIds
+    [r.strayIds] = await db.insert(reports).values({
+      name: `rptacc_${stamp}_strayIds`, organizationId: orgB, createdBy: u.coachB.id, reportType: 'individual',
+      config: { timeframe: TIMEFRAME, metrics: ['FLY10_TIME'], athleteIds: [u.teammate.id] },
+    } as any).returning();
+    // Shares made before the share routes checked the athlete
+    await share('strayShare', 'otherKid');
+    await share('strayIds', 'otherKid');
+  });
+
+  const sharesOf = async (key: string) =>
+    (await db.select({ athleteId: reportShares.athleteId }).from(reportShares).where(eq(reportShares.reportId, r[key].id)))
+      .map((s) => s.athleteId);
+
+  it('share: 400 for another athlete, 201 for its own', async () => {
+    const other = await post('coachB', `/api/reports/${r.shareTarget.id}/share`, { athleteId: u.otherKid.id });
+    expect(other.status, JSON.stringify(other.body)).toBe(400);
+    expect(other.body).toEqual(NOT_OWN);
+    expect((await post('coachB', `/api/reports/${r.shareTarget.id}/share`, { athleteId: u.teammate.id })).status).toBe(201);
+    expect(await sharesOf('shareTarget')).toEqual([u.teammate.id]);
+  });
+
+  it('share-bulk: skips everyone but its own athlete', async () => {
+    const res = await post('coachB', `/api/reports/${r.shareBulk.id}/share-bulk`, { athleteIds: [u.otherKid.id, u.teammate.id] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ shared: 1, skipped: 1 });
+    expect(await sharesOf('shareBulk')).toEqual([u.teammate.id]);
+  });
+
+  it('an existing share of another athlete\'s report gives nothing: read, lists, unread count, parent', async () => {
+    for (const key of ['strayShare', 'strayIds']) {
+      for (const who of ['otherKid', 'otherParent']) {
+        expect((await get(who, `/api/reports/${r[key].id}`)).status, `${who} ${key}`).toBe(404);
+        expect((await generate(who, key)).status, `${who} ${key}`).toBe(404);
+      }
+    }
+    const stray = [r.strayShare.id, r.strayIds.id];
+    const mine = (await get('otherKid', '/api/my/reports')).body.reports as Array<{ reportId: string }>;
+    expect(mine.map((x) => x.reportId).filter((id) => stray.includes(id))).toEqual([]);
+    expect((await get('otherKid', '/api/my/reports/unread-count')).body.unreadCount).toBe(mine.length);
+    const child = (await get('otherParent', `/api/parent/children/${u.otherKid.id}/reports`)).body as Array<{ id: string }>;
+    expect(child.map((x) => x.id).filter((id) => stray.includes(id))).toEqual([]);
+    const [row] = await db.select({ id: reportShares.id }).from(reportShares).where(eq(reportShares.reportId, r.strayShare.id));
+    expect((await get('otherKid', `/api/my/reports/${row.id}`)).status).toBe(404);
   });
 });

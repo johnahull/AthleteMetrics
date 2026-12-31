@@ -3,7 +3,9 @@
  * Supports coach reports (team-level aggregations) and individual reports (athlete-level)
  */
 
+import { currentAge } from '@shared/age';
 import { db } from '../db';
+import { countsForTeams } from '../utils/current-roster';
 import {
   reports,
   reportSnapshots,
@@ -31,6 +33,7 @@ import { nanoid } from 'nanoid';
 import { quantileRank, median, mean, min, max, standardDeviation } from 'simple-statistics';
 import { BaseService } from './base-service';
 import { evaluateTierBenchmark as evaluateTierBenchmarkPure } from './benchmark-tiers';
+import { meetsTarget } from '@shared/benchmark-utils';
 import { getMetricType, getMetricTypes } from '../utils/metric-type';
 import { type MetricExplanation } from '@shared/metric-explanations';
 import { isPeerComparisonExcludedMetric, isRankableMetric } from '@shared/peer-comparison-exclusions';
@@ -163,6 +166,8 @@ interface TeamReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
   eventContext?: EventContext; // Present when eventId filter is used
   orgBranding?: OrgBranding;
   teamTrends?: TeamReportTrends; // present only when chartSelection.trends is true
@@ -180,6 +185,10 @@ interface IndividualReportData {
   /** Duration (mm:ss) metrics only; absent on data generated before it existed */
   metricFormats?: Record<string, MeasurementFormat>;
   metricExplanations: Record<string, MetricExplanation>;
+  /** Configured metrics without a verified result; absent on data generated before it existed */
+  metricsWithoutResults?: string[];
+  /** F-V was selected and every profile in the window rests on unverified or deleted results */
+  fvProfileUnverified?: boolean;
   eventContext?: EventContext; // Present when eventId filter is used
   orgBranding?: OrgBranding;
   trends?: ReportTrends; // present only when reportConfig.showTrends is true
@@ -575,6 +584,7 @@ export class ReportService extends BaseService {
       metricFormats,
       metricExplanations,
       metricDirections,
+      metricsWithoutResults: config.metrics.filter(m => !teamStatistics.some(s => s.metric === m)),
       eventContext,
       teamTrends,
       teamDistributions,
@@ -599,6 +609,7 @@ export class ReportService extends BaseService {
     const conditions = [
       eq(measurements.userId, athleteId),
       eq(measurements.organizationId, report.organizationId),
+      eq(measurements.isVerified, true),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
       inArray(measurements.metric, config.metrics),
@@ -687,6 +698,7 @@ export class ReportService extends BaseService {
     const measurementConditions = [
       eq(measurements.userId, athleteId),
       eq(measurements.organizationId, report.organizationId),
+      eq(measurements.isVerified, true),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
       inArray(measurements.metric, config.metrics),
@@ -805,6 +817,7 @@ export class ReportService extends BaseService {
     // sprint-FV feature flag (site + org, fails closed) so a report can't
     // surface F-V data for an org that has the module off.
     let fvProfile: ReportFvProfile | undefined;
+    let fvProfileUnverified: boolean | undefined;
     if (chartSelection.fvProfile) {
       const flag = await checkSprintFvEnabled(report.organizationId);
       if (flag.enabled) {
@@ -812,9 +825,21 @@ export class ReportService extends BaseService {
           userId: athleteId,
           dateFrom: startDate,
           dateTo: endDate,
+          // shortcut: not the default page of 50, so unverified profiles cannot hide an older verified one;
+          // filter in SQL if one athlete ever nears this many
+          limit: 10_000,
         });
-        const latest = pickLatestInWindow(profiles, startDate, endDate);
+        // A profile is fitted from splits and a body weight: every source must still exist and be verified
+        const sourceIds = profiles.flatMap(p => [...p.sourceMeasurementIds, ...(p.weightMeasurementId ? [p.weightMeasurementId] : [])]);
+        const verified = new Set(sourceIds.length === 0 ? [] : (await db
+          .select({ id: measurements.id })
+          .from(measurements)
+          .where(and(inArray(measurements.id, sourceIds), eq(measurements.isVerified, true)))).map(m => m.id));
+        const verifiedProfiles = profiles.filter(p =>
+          p.sourceMeasurementIds.every(id => verified.has(id)) && (!p.weightMeasurementId || verified.has(p.weightMeasurementId)));
+        const latest = pickLatestInWindow(verifiedProfiles, startDate, endDate);
         if (latest) fvProfile = toReportFvProfile(latest);
+        if (profiles.length > 0 && verifiedProfiles.length === 0) fvProfileUnverified = true;
       }
     }
 
@@ -924,9 +949,7 @@ export class ReportService extends BaseService {
       userName: athlete.fullName,
       gender: athlete.gender || undefined,
       positions: athlete.positions || undefined,
-      age: athlete.birthYear
-        ? new Date().getFullYear() - athlete.birthYear
-        : undefined,
+      age: currentAge(athlete.birthDate, athlete.birthYear) ?? undefined,
       shareBlockedUnder13: isUnder13OrUnknownDob(athlete.birthDate),
       sports: athlete.sports || undefined,
       teams: teamNames.length > 0 ? teamNames : undefined,
@@ -967,7 +990,7 @@ export class ReportService extends BaseService {
         const participantCount = await db
           .select({ count: sql<number>`count(distinct ${measurements.userId})` })
           .from(measurements)
-          .where(eq(measurements.eventId, config.eventId))
+          .where(and(eq(measurements.eventId, config.eventId), eq(measurements.isVerified, true)))
           .then((rows) => rows[0]?.count || 0);
 
         eventContext = {
@@ -988,10 +1011,12 @@ export class ReportService extends BaseService {
       metricUnits,
       metricFormats,
       metricExplanations,
+      metricsWithoutResults: config.metrics.filter(m => bestPerformances[m] === undefined),
       eventContext,
       trends,
       distributions,
       fvProfile,
+      fvProfileUnverified,
       sprintRunMeasurements,
       flyRunMeasurements,
       sprintRunsCapped,
@@ -1144,7 +1169,8 @@ export class ReportService extends BaseService {
         .where(
           and(
             eq(measurements.eventId, eventId),
-            eq(measurements.metric, metric)
+            eq(measurements.metric, metric),
+            eq(measurements.isVerified, true)
           )
         );
 
@@ -1180,6 +1206,64 @@ export class ReportService extends BaseService {
     return { percentiles };
   }
 
+  /** The site and custom benchmarks a report selected that this organization may see. */
+  private async loadSelectedBenchmarks(siteIds: string[] | undefined, customIds: string[] | undefined, organizationId: string) {
+    // Site benchmarks are global data, so no per-organization enablement row is required: the wizard's
+    // benchmark-set mode selects ids that have none (sets use opt-out visibility)
+    let site: Array<{ benchmark: typeof siteBenchmarks.$inferSelect }> = [];
+    if (siteIds && siteIds.length > 0) {
+      site = await db
+        .select({
+          benchmark: siteBenchmarks,
+        })
+        .from(siteBenchmarks)
+        .leftJoin(
+          organizationBenchmarks,
+          and(
+            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
+            eq(organizationBenchmarks.benchmarkType, 'site'),
+            eq(organizationBenchmarks.organizationId, organizationId)
+          )
+        )
+        .where(
+          and(
+            eq(siteBenchmarks.isActive, true),
+            inArray(siteBenchmarks.id, siteIds),
+            // No row = visible (set opt-out model); an explicit disable still hides it
+            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
+          )
+        );
+    }
+
+    // Custom benchmarks of this organization AND selected in the report
+    let custom: Array<{ benchmark: typeof customBenchmarks.$inferSelect }> = [];
+    if (customIds && customIds.length > 0) {
+      custom = await db
+        .select({
+          benchmark: customBenchmarks,
+        })
+        .from(customBenchmarks)
+        .innerJoin(
+          organizationBenchmarks,
+          and(
+            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
+            eq(organizationBenchmarks.benchmarkType, 'custom'),
+            eq(organizationBenchmarks.organizationId, organizationId),
+            eq(organizationBenchmarks.isEnabled, true)
+          )
+        )
+        .where(
+          and(
+            eq(customBenchmarks.organizationId, organizationId),
+            eq(customBenchmarks.isActive, true),
+            inArray(customBenchmarks.id, customIds)
+          )
+        );
+    }
+
+    return { site, custom };
+  }
+
   /**
    * Get benchmark comparisons for an athlete.
    * Called once per individual report (not per athlete in team reports —
@@ -1212,64 +1296,11 @@ export class ReportService extends BaseService {
       .from(reportBenchmarks)
       .where(eq(reportBenchmarks.reportId, reportId));
 
-    // Get selected site benchmark IDs from report config
-    const selectedSiteBenchmarkIds = reportConfig.benchmarks?.site || [];
-
-    // Site benchmarks are global data, so no per-organization enablement row is required: the wizard's
-    // benchmark-set mode selects ids that have none (sets use opt-out visibility)
-    let siteBenchmarksList: Array<{ benchmark: typeof siteBenchmarks.$inferSelect }> = [];
-    if (selectedSiteBenchmarkIds.length > 0) {
-      siteBenchmarksList = await db
-        .select({
-          benchmark: siteBenchmarks,
-        })
-        .from(siteBenchmarks)
-        .leftJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'site'),
-            eq(organizationBenchmarks.organizationId, organizationId)
-          )
-        )
-        .where(
-          and(
-            eq(siteBenchmarks.isActive, true),
-            inArray(siteBenchmarks.id, selectedSiteBenchmarkIds),
-            // No row = visible (set opt-out model); an explicit disable still hides it
-            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
-          )
-        );
-    }
-
-    // Get selected custom benchmark IDs from report config
-    const selectedCustomBenchmarkIds = reportConfig.benchmarks?.custom || [];
-
-    // Get custom benchmarks for this organization AND selected in the report
-    let customBenchmarksList: Array<{ benchmark: typeof customBenchmarks.$inferSelect }> = [];
-    if (selectedCustomBenchmarkIds.length > 0) {
-      customBenchmarksList = await db
-        .select({
-          benchmark: customBenchmarks,
-        })
-        .from(customBenchmarks)
-        .innerJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'custom'),
-            eq(organizationBenchmarks.organizationId, organizationId),
-            eq(organizationBenchmarks.isEnabled, true)
-          )
-        )
-        .where(
-          and(
-            eq(customBenchmarks.organizationId, organizationId),
-            eq(customBenchmarks.isActive, true),
-            inArray(customBenchmarks.id, selectedCustomBenchmarkIds)
-          )
-        );
-    }
+    const { site: siteBenchmarksList, custom: customBenchmarksList } = await this.loadSelectedBenchmarks(
+      reportConfig.benchmarks?.site,
+      reportConfig.benchmarks?.custom,
+      organizationId,
+    );
 
     // Collect all benchmarks from all sources for unified processing.
     // Tag each with _source so tier group map keys are namespaced by table,
@@ -1336,7 +1367,7 @@ export class ReportService extends BaseService {
 
       for (const benchmark of allBenchmarks) {
         if (benchmark.metricCode !== metricCode) continue;
-        // Note: we intentionally do NOT filter by benchmarkMatchesAthlete() here.
+        // Note: we intentionally do NOT filter by athlete attributes here.
         // This applies to ALL benchmarks (both tier and single-value).
         // These benchmarks were explicitly selected by the user for this report,
         // so they should always appear regardless of athlete attribute filters
@@ -1685,6 +1716,7 @@ export class ReportService extends BaseService {
   ) {
     let whereConditions = [
       eq(measurements.organizationId, organizationId),
+      eq(measurements.isVerified, true),
       inArray(measurements.metric, metrics),
       gte(measurements.date, startDate),
       lte(measurements.date, endDate),
@@ -1697,9 +1729,7 @@ export class ReportService extends BaseService {
 
     // Apply team filter
     if (filters?.teamIds && filters.teamIds.length > 0) {
-      whereConditions.push(
-        inArray(measurements.teamId, filters.teamIds)
-      );
+      whereConditions.push(countsForTeams(organizationId, filters.teamIds));
     }
 
     // Get measurements with user data for filtering
@@ -1881,9 +1911,7 @@ export class ReportService extends BaseService {
           userName: item.user?.fullName || 'Unknown',
           gender: item.user?.gender,
           positions: item.user?.positions,
-          age: item.user?.birthYear
-            ? new Date().getFullYear() - item.user?.birthYear
-            : undefined,
+          age: currentAge(item.user?.birthDate, item.user?.birthYear) ?? undefined,
           measurements: {},
           percentiles: {},
           eventPercentiles: {}, // Will be populated if includeEventPercentiles is true
@@ -2017,9 +2045,11 @@ export class ReportService extends BaseService {
             comparisons.push({
               benchmarkName: benchmark.name,
               benchmarkValue: benchmark.value,
-              meetsOrExceeds: metricInfo.lowerIsBetter
-                ? value <= benchmark.value
-                : value >= benchmark.value,
+              meetsOrExceeds: meetsTarget(
+                value,
+                benchmark.value,
+                benchmark.comparisonOperator === 'eq' ? 'eq' : metricInfo.lowerIsBetter ? 'lte' : 'gte'
+              ),
               percentageDiff: benchmark.value !== 0
                 ? ((value - benchmark.value) / benchmark.value) * 100
                 : 0,
@@ -2054,57 +2084,14 @@ export class ReportService extends BaseService {
     return athletes;
   }
 
-  private benchmarkMatchesAthlete(
-    benchmark: any,
-    athlete: any,
-    athleteAge: number | undefined
-  ): boolean {
-    // Check gender filter
-    if (benchmark.gender && benchmark.gender !== athlete.gender) {
-      return false;
-    }
-
-    // Check age filter
-    if (athleteAge !== undefined) {
-      if (benchmark.ageMin && athleteAge < benchmark.ageMin) {
-        return false;
-      }
-      if (benchmark.ageMax && athleteAge > benchmark.ageMax) {
-        return false;
-      }
-    }
-
-    // Check position filter
-    if (
-      benchmark.position &&
-      athlete.positions &&
-      !athlete.positions.includes(benchmark.position)
-    ) {
-      return false;
-    }
-
-    return true;
-  }
-
   private createBenchmarkComparison(
     name: string,
     benchmarkValue: number,
     athleteValue: number,
     comparisonOperator: string
   ): BenchmarkComparison {
-    let meetsTarget = false;
-
-    switch (comparisonOperator) {
-      case 'lte':
-        meetsTarget = athleteValue <= benchmarkValue;
-        break;
-      case 'gte':
-        meetsTarget = athleteValue >= benchmarkValue;
-        break;
-      case 'eq':
-        meetsTarget = Math.abs(athleteValue - benchmarkValue) < 0.01;
-        break;
-    }
+    const op = comparisonOperator;
+    const meets = (op === 'lte' || op === 'gte' || op === 'eq') && meetsTarget(athleteValue, benchmarkValue, op);
 
     const percentageDiff =
       benchmarkValue !== 0
@@ -2115,7 +2102,7 @@ export class ReportService extends BaseService {
       benchmarkName: name,
       benchmarkValue,
       athleteValue,
-      meetsOrExceeds: meetsTarget,
+      meetsOrExceeds: meets,
       percentageDiff,
       comparisonOperator,
     };
@@ -2181,127 +2168,85 @@ export class ReportService extends BaseService {
       }
     }
 
-    // Get site benchmarks
-    if (benchmarkConfig.site && benchmarkConfig.site.length > 0) {
-      const siteBenchmarksList = await db
-        .select({
-          benchmark: siteBenchmarks,
-        })
-        .from(siteBenchmarks)
-        .leftJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, siteBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'site'),
-            eq(organizationBenchmarks.organizationId, organizationId)
-          )
-        )
-        .where(
-          and(
-            eq(siteBenchmarks.isActive, true),
-            inArray(siteBenchmarks.id, benchmarkConfig.site),
-            // No row = visible (set opt-out model); an explicit disable still hides it
-            or(isNull(organizationBenchmarks.id), eq(organizationBenchmarks.isEnabled, true))
-          )
-        );
+    const { site: siteBenchmarksList, custom: customBenchmarksList } = await this.loadSelectedBenchmarks(
+      benchmarkConfig.site,
+      benchmarkConfig.custom,
+      organizationId,
+    );
 
-      for (const { benchmark } of siteBenchmarksList) {
-        if (!benchmarksByMetric[benchmark.metricCode]) {
-          benchmarksByMetric[benchmark.metricCode] = [];
-        }
-
-        // Handle tier groups and range benchmarks (minValue/maxValue)
-        if (benchmark.minValue != null && benchmark.maxValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.tierName || benchmark.name,
-            value: null, // No single value for range benchmarks
-            minValue: parseFloat(String(benchmark.minValue)),
-            maxValue: parseFloat(String(benchmark.maxValue)),
-            comparisonOperator: 'range',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: benchmark.coachingNote ?? null,
-          });
-        }
-        // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
-        else if (benchmark.benchmarkValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.name,
-            value: parseFloat(String(benchmark.benchmarkValue)),
-            comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: benchmark.coachingNote ?? null,
-          });
-        }
-        // Skip benchmarks with neither (invalid data)
+    // Site benchmarks
+    for (const { benchmark } of siteBenchmarksList) {
+      if (!benchmarksByMetric[benchmark.metricCode]) {
+        benchmarksByMetric[benchmark.metricCode] = [];
       }
+
+      // Handle tier groups and range benchmarks (minValue/maxValue)
+      if (benchmark.minValue != null && benchmark.maxValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.tierName || benchmark.name,
+          value: null, // No single value for range benchmarks
+          minValue: parseFloat(String(benchmark.minValue)),
+          maxValue: parseFloat(String(benchmark.maxValue)),
+          comparisonOperator: 'range',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: benchmark.coachingNote ?? null,
+        });
+      }
+      // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
+      else if (benchmark.benchmarkValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.name,
+          value: parseFloat(String(benchmark.benchmarkValue)),
+          comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: benchmark.coachingNote ?? null,
+        });
+      }
+      // Skip benchmarks with neither (invalid data)
     }
 
-    // Get custom benchmarks
-    if (benchmarkConfig.custom && benchmarkConfig.custom.length > 0) {
-      const customBenchmarksList = await db
-        .select({
-          benchmark: customBenchmarks,
-        })
-        .from(customBenchmarks)
-        .innerJoin(
-          organizationBenchmarks,
-          and(
-            eq(organizationBenchmarks.benchmarkId, customBenchmarks.id),
-            eq(organizationBenchmarks.benchmarkType, 'custom'),
-            eq(organizationBenchmarks.organizationId, organizationId),
-            eq(organizationBenchmarks.isEnabled, true)
-          )
-        )
-        .where(
-          and(
-            eq(customBenchmarks.organizationId, organizationId),
-            eq(customBenchmarks.isActive, true),
-            inArray(customBenchmarks.id, benchmarkConfig.custom)
-          )
-        );
-
-      for (const { benchmark } of customBenchmarksList) {
-        if (!benchmarksByMetric[benchmark.metricCode]) {
-          benchmarksByMetric[benchmark.metricCode] = [];
-        }
-
-        // Handle tier groups and range benchmarks (minValue/maxValue)
-        if (benchmark.minValue != null && benchmark.maxValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.tierName || benchmark.name,
-            value: null, // No single value for range benchmarks
-            minValue: parseFloat(String(benchmark.minValue)),
-            maxValue: parseFloat(String(benchmark.maxValue)),
-            comparisonOperator: 'range',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            // customBenchmarks doesn't carry coaching_note (site-level only)
-            coachingNote: null,
-          });
-        }
-        // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
-        else if (benchmark.benchmarkValue != null) {
-          benchmarksByMetric[benchmark.metricCode].push({
-            name: benchmark.name,
-            value: parseFloat(String(benchmark.benchmarkValue)),
-            comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
-            tierName: benchmark.tierName ?? undefined,
-            tierColor: benchmark.tierColor ?? undefined,
-            tierGroupId: benchmark.tierGroupId ?? undefined,
-            tierOrder: benchmark.tierOrder ?? undefined,
-            coachingNote: null,
-          });
-        }
-        // Skip benchmarks with neither (invalid data)
+    // Custom benchmarks
+    for (const { benchmark } of customBenchmarksList) {
+      if (!benchmarksByMetric[benchmark.metricCode]) {
+        benchmarksByMetric[benchmark.metricCode] = [];
       }
+
+      // Handle tier groups and range benchmarks (minValue/maxValue)
+      if (benchmark.minValue != null && benchmark.maxValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.tierName || benchmark.name,
+          value: null, // No single value for range benchmarks
+          minValue: parseFloat(String(benchmark.minValue)),
+          maxValue: parseFloat(String(benchmark.maxValue)),
+          comparisonOperator: 'range',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          // customBenchmarks doesn't carry coaching_note (site-level only)
+          coachingNote: null,
+        });
+      }
+      // Handle single-value benchmarks (may also be part of a tier group with lte/gte operator)
+      else if (benchmark.benchmarkValue != null) {
+        benchmarksByMetric[benchmark.metricCode].push({
+          name: benchmark.name,
+          value: parseFloat(String(benchmark.benchmarkValue)),
+          comparisonOperator: (benchmark.comparisonOperator as 'lte' | 'gte' | 'eq') ?? 'gte',
+          tierName: benchmark.tierName ?? undefined,
+          tierColor: benchmark.tierColor ?? undefined,
+          tierGroupId: benchmark.tierGroupId ?? undefined,
+          tierOrder: benchmark.tierOrder ?? undefined,
+          coachingNote: null,
+        });
+      }
+      // Skip benchmarks with neither (invalid data)
     }
 
     return benchmarksByMetric;

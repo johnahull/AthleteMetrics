@@ -6,10 +6,10 @@
  * session.user.role (their role in their first organization).
  */
 
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
-import { teams, userTeams, type InsertMeasurement } from "@shared/schema";
+import { organizations, teams, type InsertMeasurement } from "@shared/schema";
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/index";
 import { hasOrganizationAccess } from "../helpers/org-access";
@@ -24,6 +24,8 @@ export class MeasurementCreateDenied extends Error {
     this.name = "MeasurementCreateDenied";
   }
 }
+
+export const SELECT_ORGANIZATION = "Select an organization before entering a measurement (reload the page if you see no choice)";
 
 export type WriterMemberships = Array<{ organizationId: string; role: string }>;
 
@@ -43,15 +45,46 @@ export async function loadMeasurementWriterMemberships(user: SessionUser): Promi
 }
 
 /**
+ * The organization a staff write goes to, and the writer's role there. A request without one (a page opened before
+ * the picker existed) uses the writer's only organization; a site admin, or a writer of several, must name it.
+ */
+export async function requireWriterOrganization(
+  user: SessionUser,
+  requested: string | undefined,
+  memberships?: WriterMemberships,
+): Promise<{ organizationId: string; writerRole: string }> {
+  let organizationId = requested;
+  if (!organizationId && !isSiteAdmin(user)) {
+    const all: WriterMemberships = memberships ?? (await storage.getUserOrganizations(user.id)) ?? [];
+    const writable = [...new Set(all.filter((m) => isMeasurementWriterRole(m.role)).map((m) => m.organizationId))];
+    if (writable.length === 1) organizationId = writable[0];
+  }
+  if (!organizationId) throw new MeasurementCreateDenied(400, SELECT_ORGANIZATION);
+
+  const writerRole = await getOrgRole(user, organizationId);
+  if (!isMeasurementWriterRole(writerRole)) {
+    throw new MeasurementCreateDenied(403, "Your role cannot create measurements in this organization");
+  }
+  const [organization] = await db.select({ isActive: organizations.isActive })
+    .from(organizations).where(eq(organizations.id, organizationId));
+  if (!organization?.isActive) throw new MeasurementCreateDenied(400, "That organization is not active");
+  return { organizationId, writerRole: writerRole! };
+}
+
+/**
  * writerRole goes to the service (Movement Quality / clip rules, auto-verification). expectedOrganizationId is the
  * organization the write is authorized against; the service re-checks it inside its transaction.
  * undefined: no restriction (site admin); null: a personal row.
+ *
+ * `selected` is the organization the writer is working in. Writing for someone else requires it: the row belongs to it,
+ * a team is optional, and authorizedOrganizationId is returned.
  */
 export async function authorizeMeasurementCreate(
   user: SessionUser,
   memberships: WriterMemberships,
   data: Pick<InsertMeasurement, 'userId' | 'date' | 'teamId'>,
-): Promise<{ writerRole: string; expectedOrganizationId: string | null | undefined }> {
+  selected: { organizationId: string | undefined },
+): Promise<{ writerRole: string; expectedOrganizationId: string | null | undefined; authorizedOrganizationId?: string }> {
   // SECURITY: Validate teamId exists (applies to all users)
   if (data.teamId) {
     const [team] = await db
@@ -67,57 +100,35 @@ export async function authorizeMeasurementCreate(
     }
   }
 
-  if (isSiteAdmin(user)) return { writerRole: 'site_admin', expectedOrganizationId: undefined };
-
   const isSelf = data.userId === user.id;
   const hasTeam = !!data.teamId && data.teamId.trim() !== '';
 
-  // Writing for someone else needs a coach / org_admin role somewhere. Refuse everyone else before any
-  // lookup that depends on the target: a 404 or 400 about the target's teams would reveal who is on one.
-  if (!isSelf && !memberships.some(m => m.role === 'coach' || m.role === 'org_admin')) {
-    throw new MeasurementCreateDenied(403, "Athletes can only create measurements for themselves");
+  if (!isSelf) {
+    const { organizationId, writerRole } = await requireWriterOrganization(user, selected.organizationId, memberships);
+    if (hasTeam) {
+      const [team] = await db.select({ organizationId: teams.organizationId }).from(teams).where(eq(teams.id, data.teamId!));
+      if (team?.organizationId !== organizationId) {
+        throw new MeasurementCreateDenied(400, "The team is not part of the selected organization");
+      }
+    }
+    if (!(await measurementService.athleteBelongsTo(data.userId, organizationId))) {
+      throw new MeasurementCreateDenied(400, "This athlete does not belong to the selected organization");
+    }
+    return { writerRole, expectedOrganizationId: organizationId, authorizedOrganizationId: organizationId };
   }
 
-  if (isSelf && !hasTeam) {
+  if (isSiteAdmin(user)) return { writerRole: 'site_admin', expectedOrganizationId: undefined };
+
+  // Only a result for yourself gets here
+  if (!hasTeam) {
     // Personal self-entry: no team, no organization, the athlete's own row
     return { writerRole: 'athlete', expectedOrganizationId: null };
   }
 
-  let expectedOrganizationId: string | null;
-  if (!isSelf) {
-    // The athlete must currently be on an active team (the same check coaches always had)
-    const targetUserTeams = await db
-      .select({ organizationId: teams.organizationId })
-      .from(userTeams)
-      .innerJoin(teams, eq(userTeams.teamId, teams.id))
-      .where(and(
-        eq(userTeams.userId, data.userId),
-        eq(userTeams.isActive, true),      // SECURITY: Only current team memberships
-        eq(teams.isArchived, false)        // SECURITY: Only active teams
-      ));
-
-    if (targetUserTeams.length === 0) throw new MeasurementCreateDenied(404, "User not found or not on any team");
-
-    const target = await measurementService.resolveMeasurementOrganization(data);
-    if (!target.organizationId) {
-      throw new MeasurementCreateDenied(400, target.ambiguous
-        ? "This athlete is on several teams: choose a team (teamId) for this measurement"
-        : "This athlete had no team on that date: choose a team (teamId) for this measurement");
-    }
-    // SECURITY: the athlete must belong to the organization the row will be attributed to,
-    // otherwise a coach could attribute a row to their own team for any user
-    if (!targetUserTeams.some(t => t.organizationId === target.organizationId)) {
-      throw new MeasurementCreateDenied(403, "Cannot create measurements for users in different organizations");
-    }
-    expectedOrganizationId = target.organizationId;
-  } else {
-    // Self-entry on a chosen team: the team's organization
-    expectedOrganizationId = (await measurementService.resolveMeasurementOrganization(data)).organizationId;
-  }
-
+  // Self-entry on a chosen team: the team's organization
+  const expectedOrganizationId = (await measurementService.resolveMeasurementOrganization(data)).organizationId;
   const orgRole = await getOrgRole(user, expectedOrganizationId);
-  if (orgRole === 'athlete' && isSelf) return { writerRole: 'athlete', expectedOrganizationId };
-  if (orgRole === 'athlete') throw new MeasurementCreateDenied(403, "Athletes can only create measurements for themselves");
+  if (orgRole === 'athlete') return { writerRole: 'athlete', expectedOrganizationId };
   if (isMeasurementWriterRole(orgRole)) return { writerRole: orgRole!, expectedOrganizationId };
   throw new MeasurementCreateDenied(403, "Your role cannot create measurements in this organization");
 }

@@ -25,7 +25,7 @@ import {
   CalendarPlus,
 } from "lucide-react";
 import { format, formatDistanceToNow, isPast } from "date-fns";
-import { toCalendarDate, isCalendarDateFuture } from "@/utils/date-utils";
+import { toCalendarDate, isCalendarDateFuture, formatEventDateRange } from "@/utils/date-utils";
 
 export default function EventInvite() {
   const { token } = useParams();
@@ -88,10 +88,7 @@ export default function EventInvite() {
     const startDate = toCalendarDate(invitation.event.startDate)!;
     const endDate = toCalendarDate(invitation.event.endDate);
 
-    if (!endDate || format(startDate, "yyyy-MM-dd") === format(endDate, "yyyy-MM-dd")) {
-      return format(startDate, "EEEE, MMMM d, yyyy");
-    }
-    return `${format(startDate, "MMM d")} - ${format(endDate, "MMM d, yyyy")}`;
+    return formatEventDateRange(startDate, endDate);
   };
 
   // Loading state
@@ -130,8 +127,8 @@ export default function EventInvite() {
     );
   }
 
-  // Already used invitation
-  if (invitation.status !== "pending") {
+  // Already used invitation. Not the one just answered here: the refetch after it must not replace the confirmation
+  if (invitation.status !== "pending" && !actionComplete) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-gray-50">
         <Card className="w-full max-w-md">

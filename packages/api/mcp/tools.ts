@@ -280,8 +280,8 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
   }, async (args, scope) => {
     const org = await resolveOrganization(args.organizationId, scope);
     try {
-      const board = await analyticsService.getLeaderboard(org.id, args.metric, { teamId: args.teamId, limit: args.limit, onlyOrganizationRows: true });
-      // isPersonalBest compares with results from every organization: not sent
+      const board = await analyticsService.getLeaderboard(org.id, args.metric, { teamId: args.teamId, limit: args.limit });
+      // isPersonalBest (the best in this organization, not overall) could mislead an agent: not sent
       return { ...board, rankings: board.rankings.map(({ isPersonalBest: _pb, ...entry }) => entry) };
     } catch (error) {
       if (error instanceof InvalidMetricError) throw new McpToolError("Unknown metric: take a code from list_metrics");
@@ -298,7 +298,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
 
   tool("create_measurement", {
     title: "Create measurement",
-    description: "Record one measurement for an athlete. It is saved UNVERIFIED and tagged as pushed by an agent: reports ignore it and the athlete is not told until a coach verifies it. Pushing the same athlete, metric, date and value again returns the existing row. Needs an active team (pass teamId when the athlete is on several).",
+    description: "Record one measurement for an athlete. It is saved UNVERIFIED and tagged as pushed by an agent: reports ignore it and the athlete is not told until a coach verifies it. Pushing the same athlete, metric, date and value again returns the existing row. A team is optional.",
     readOnly: false,
     inputSchema: {
       athleteId: uuid, organizationId: optionalOrganizationId, metric: metricCode, value: z.number().finite(), date: calendarDate, teamId: uuid.optional(),
@@ -317,7 +317,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
 
     // The same rules as POST /api/measurements, then pinned to the organization this tool resolved
     const memberships = await loadMeasurementWriterMemberships(user);
-    const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, data);
+    const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, data, { organizationId: org.id });
     if (expectedOrganizationId !== org.id || (writerRole !== "coach" && writerRole !== "org_admin")) {
       throw new McpToolError("That team or date does not belong to the organization you chose");
     }
@@ -332,7 +332,7 @@ export function registerMcpTools(server: McpServer, ctx: McpContext): void {
       if (existing) return { id: existing.id, created: false, isVerified: existing.isVerified };
 
       const created = await measurementService.createMeasurement(data, user.id, writerRole, undefined, {
-        expectedOrganizationId, forceUnverified: true, importSource: AI_IMPORT_SOURCE, suppressSideEffects: true,
+        expectedOrganizationId, authorizedOrganizationId, forceUnverified: true, importSource: AI_IMPORT_SOURCE, suppressSideEffects: true,
       });
       return { id: created.id, created: true, isVerified: created.isVerified, metric: created.metric, value: created.value, units: created.units, date: created.date, warnings: created.warnings };
     });

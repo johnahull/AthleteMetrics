@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { DB_WRITING_TESTS } from './vitest.db-tests';
 
 /**
  * Vitest configuration for INTEGRATION tests (requires database)
@@ -15,7 +16,7 @@ export default defineConfig({
     environment: 'node', // server tests; a file needing a DOM can set // @vitest-environment happy-dom
     setupFiles: ['./tests/setup/integration-setup.ts'],
     // Fails the run when an integration test leaves organizations, users, teams or measurements behind (issue #539).
-    // Covers this lane only: packages/api/__tests__ and packages/api/routes/__tests__ run in the unit lane.
+    // Covers this lane only, including the packages/api tests listed in vitest.db-tests.ts.
     // SKIP_LEAK_CHECK=1 opts out; see tests/setup/leak-check-global.ts.
     globalSetup: ['./tests/setup/leak-check-global.ts'],
     hookTimeout: 30000,
@@ -40,13 +41,9 @@ export default defineConfig({
       'tests/migration/**/*.{test,spec}.{ts,tsx}',
 
       // Other tests that require real database
-      // global-athlete-*: whole-table deletes, so they must not run in parallel (issue #538)
-      'packages/api/__tests__/global-athlete-*.test.ts',
-      'tests/import/import-flow-integration.test.ts',
-      'tests/import/import-security.test.ts',
+      // packages/api tests that write to the database, so they must not run in parallel (issue #538)
+      ...DB_WRITING_TESTS,
       'tests/email/**/*.{test,spec}.{ts,tsx}',
-      'tests/security/**/*.{test,spec}.{ts,tsx}',
-      'tests/invitation/**/*.{test,spec}.{ts,tsx}',
     ],
     exclude: [
       '**/node_modules/**',

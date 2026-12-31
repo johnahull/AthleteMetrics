@@ -3,10 +3,13 @@
  * Extracted from routes.ts for better maintainability
  */
 
+import { csvCell } from "@shared/csv-sanitize";
+import { measurementAge } from '../lib/measurement-age';
 import { parseFlyInInput, parseFlyRunInChoice, FLY10_CODE_BY_RUN_IN_YD, OCR_FLY10_NEUTRAL_METRIC } from "@shared/fly-run-in";
 import type { Express, Request, Response } from "express";
 import multer from "multer";
 import rateLimit from "express-rate-limit";
+import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
@@ -24,14 +27,22 @@ import { templateGeneratorService } from "../services/template-generator-service
 import { metricService } from "../services/metric-service";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { importValidationService, type ValidationContext } from "../services/import-validation-service";
+import { MeasurementCreateDenied, requireWriterOrganization } from "../services/measurement-create-auth";
 import { logAuthorizationFailure } from "../helpers/audit-logging";
 import { getCachedUserOrganizations } from "../helpers/cached-org-access";
 import { and, eq, inArray } from "drizzle-orm";
 import { users, userTeams, userOrganizations, siteMetrics, customOrgMetrics, type SiteMetric, type User } from "@shared/schema";
-import { DerivedMetricCalculator } from "../services/derived-metric-calculator";
-import { assertCanEnterMetric, MovementQualityPermissionError } from "../services/measurement-service";
+import { assertCanEnterMetric, MeasurementService, MovementQualityPermissionError } from "../services/measurement-service";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { db } from "../db";
+import { isUuid } from "../lib/validation-utils";
+import { placeContactData } from "@shared/contact-data";
+
+/** CSV column to field. Two columns for one field would silently drop one of them. */
+const columnMappingsSchema = z.record(z.string(), z.string()).refine((mappings) => {
+  const fields = Object.values(mappings).filter(Boolean);
+  return new Set(fields).size === fields.length;
+}).optional();
 
 /**
  * Remove an athlete that a CSV row auto-created (create_athletes) when the same row then failed, so a failed
@@ -50,6 +61,31 @@ async function removeAutoCreatedAthlete(userId: string): Promise<void> {
   } catch (cleanupError) {
     console.warn(`[CSV IMPORT] Could not remove auto-created athlete ${userId} after a failed row:`, cleanupError);
   }
+}
+
+/**
+ * Match an imported name against the athletes of one organization (CSV measurements and photo OCR). With
+ * `holdAmbiguous`, a match that needs review (several athletes fit, or below 75 percent) comes back as a row error,
+ * so the caller never writes to a guessed athlete.
+ */
+async function resolveImportAthlete(
+  criteria: MatchingCriteria,
+  organizationId: string | undefined,
+  holdAmbiguous: boolean,
+): Promise<{ matchResult: MatchResult; error?: string; foundByName: boolean }> {
+  const { firstName, lastName } = criteria;
+  const athletes = await storage.getAthletes({ search: `${firstName} ${lastName}`, organizationId });
+  const matchResult = findBestAthleteMatch(criteria, athletes);
+  const ambiguous = holdAmbiguous && matchResult.type !== 'none' &&
+    (matchResult.requiresManualReview || matchResult.confidence < 75);
+  return {
+    matchResult,
+    // True when the name search found someone, even too weak a match to name
+    foundByName: athletes.length > 0,
+    error: ambiguous
+      ? `Ambiguous athlete match for ${firstName} ${lastName} (confidence: ${matchResult.confidence}%): resolve and re-import`
+      : undefined,
+  };
 }
 
 /**
@@ -168,56 +204,6 @@ const getDefaultUnit = (metric: string, metricsMap?: Map<string, SiteMetric>): s
   return 's'; // Default to seconds if metric not found
 };
 
-// Phone number validation function
-const isValidPhoneNumber = (value: string): boolean => {
-  // Remove all non-digit characters for validation
-  const cleaned = value.replace(/\D/g, '');
-  // Support various formats:
-  // - US/Canada: 10 digits or 1 + 10 digits
-  // - International: 7-15 digits, optionally starting with +
-  // - Extensions are not supported in this simplified version
-  return /^(\+?1?\d{10}|\+?\d{7,15})$/.test(cleaned) && cleaned.length >= 7 && cleaned.length <= 15;
-};
-
-// Smart data placement function - detects emails and phone numbers regardless of column
-const smartPlaceContactData = (row: any): { emails: string[], phoneNumbers: string[], warnings: string[] } => {
-  const emails: string[] = [];
-  const phoneNumbers: string[] = [];
-  const warnings: string[] = [];
-
-  // Check all possible contact fields for smart detection
-  const contactFields = ['emails', 'phoneNumbers', 'email', 'phone', 'contact', 'contactInfo'];
-
-  contactFields.forEach(field => {
-    if (row[field] && row[field].trim()) {
-      const values = row[field].split(/[,;]/).map((v: string) => v.trim()).filter(Boolean);
-
-      values.forEach((value: string) => {
-        if (isValidEmail(value)) {
-          if (!emails.includes(value)) {
-            emails.push(value);
-            if (field === 'phoneNumbers' || field === 'phone') {
-              warnings.push(`Found email "${value}" in phone number field, moved to emails`);
-            }
-          }
-        } else if (isValidPhoneNumber(value)) {
-          if (!phoneNumbers.includes(value)) {
-            phoneNumbers.push(value);
-            if (field === 'emails' || field === 'email') {
-              warnings.push(`Found phone number "${value}" in email field, moved to phone numbers`);
-            }
-          }
-        } else if (value.length > 0) {
-          // If it's not empty but doesn't match either format, warn about it
-          warnings.push(`Unrecognized contact format: "${value}" in ${field} field`);
-        }
-      });
-    }
-  });
-
-  return { emails, phoneNumbers, warnings };
-};
-
 // Rate limiting for upload endpoints
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -275,6 +261,8 @@ const imageUpload = multer({
   }
 });
 
+const measurementService = new MeasurementService();
+
 const OCR_505_NEUTRAL_METRIC = 'AGILITY_505_UNRESOLVED';
 
 export function registerImportExportRoutes(app: Express) {
@@ -330,15 +318,13 @@ export function registerImportExportRoutes(app: Express) {
         return res.status(403).json({ message: photoOrgAccessError });
       }
 
-      // Athlete lookup and creation are scoped to one organization: the validated
-      // client-supplied one, else the caller's first membership (same default as CSV import).
-      let photoOrganizationId: string | undefined = options.organizationId;
-      if (!photoOrganizationId) {
-        const photoUserOrgs = await storage.getUserOrganizations(currentUser.id);
-        photoOrganizationId = photoUserOrgs[0]?.organizationId;
-      }
-      if (!photoOrganizationId) {
-        return res.status(400).json({ message: "An organization is required to import measurements from a photo" });
+      // Athlete lookup, creation and every row are scoped to the selected organization
+      let photoOrganizationId: string;
+      try {
+        ({ organizationId: photoOrganizationId } = await requireWriterOrganization(currentUser, options.organizationId));
+      } catch (error) {
+        if (error instanceof MeasurementCreateDenied) return res.status(error.status).json({ message: error.message });
+        throw error;
       }
 
       // SECURITY (issue #514): the caller's role in the organization being imported into decides, not the
@@ -395,7 +381,6 @@ export function registerImportExportRoutes(app: Express) {
             .filter((m): m is string => typeof m === 'string' && m !== '')
         ),
       ]);
-      const photoSubmitter = (await storage.getActiveUserById(currentUser.id)) ?? null;
 
       // Convert extracted data to the same format as CSV import
       const processedData: any[] = [];
@@ -435,27 +420,28 @@ export function registerImportExportRoutes(app: Express) {
           assertCanEnterMetric(photoRole, extracted.metric);
 
           // Find or create the athlete
-          const athletes = await storage.getAthletes({
-            organizationId: photoOrganizationId,
-            search: `${extracted.firstName} ${extracted.lastName}`
-          });
+          const { matchResult, error: matchError, foundByName } = await resolveImportAthlete(
+            { firstName: extracted.firstName, lastName: extracted.lastName },
+            photoOrganizationId,
+            true,
+          );
+          if (matchError) {
+            errors.push({ row: rowNum, error: matchError, data: extracted });
+            continue;
+          }
+          // Never create a second athlete beside a similar name: a person decides
+          if (matchResult.type === 'none' && measurementMode === 'create_athletes' && foundByName) {
+            errors.push({ row: rowNum, error: `Ambiguous athlete match for ${extracted.firstName} ${extracted.lastName}: similar names exist, resolve and re-import`, data: extracted });
+            continue;
+          }
 
-          let userId: string | null = null;
-          let athleteCreated = false;
+          let userId: string;
+          const match = matchResult.candidate;
 
-          if (athletes.length > 0) {
-            // Found existing athlete(s)
-            const exactMatch = athletes.find(a =>
-              a.firstName.toLowerCase() === extracted.firstName!.toLowerCase() &&
-              a.lastName.toLowerCase() === extracted.lastName!.toLowerCase()
-            );
-
-            if (exactMatch) {
-              userId = exactMatch.id;
-            } else {
-              // Partial match - suggest the closest one
-              userId = athletes[0].id;
-              warnings.push(`Using closest match for ${extracted.firstName} ${extracted.lastName}: ${athletes[0].firstName} ${athletes[0].lastName}`);
+          if (match) {
+            userId = match.id;
+            if (matchResult.confidence < 90) {
+              warnings.push(`${extracted.firstName} ${extracted.lastName} matched to ${match.firstName} ${match.lastName} (confidence: ${matchResult.confidence}%)`);
             }
           } else {
             // No match found - check if we should create
@@ -472,7 +458,6 @@ export function registerImportExportRoutes(app: Express) {
               });
 
               userId = newAthlete.id;
-              athleteCreated = true;
               rowAutoCreated = { id: newAthlete.id, name: `${newAthlete.firstName} ${newAthlete.lastName}` };
 
               // Add to the selected organization so a repeat import finds this athlete
@@ -497,12 +482,7 @@ export function registerImportExportRoutes(app: Express) {
           if (!age && extracted.date) {
             const user = await storage.getUser(userId);
             if (user?.birthDate) {
-              const measurementDate = new Date(extracted.date);
-              const birthDate = new Date(user.birthDate);
-              age = measurementDate.getFullYear() - birthDate.getFullYear();
-              if (measurementDate < new Date(measurementDate.getFullYear(), birthDate.getMonth(), birthDate.getDate())) {
-                age -= 1;
-              }
+              age = measurementAge(user.birthDate, extracted.date);
             }
           }
 
@@ -520,29 +500,17 @@ export function registerImportExportRoutes(app: Express) {
           };
 
           // Create the measurement
-          const measurement = await storage.createMeasurement(measurementData, currentUser.id, undefined, {
-            submitterRole: photoRole,
+          const measurement = await measurementService.createMeasurement(measurementData, currentUser.id, photoRole, undefined, {
+            imported: true,
             authorizedOrganizationId: photoOrganizationId,
             metricConfig: photoMetricConfigs.get(extracted.metric as string),
-            submitter: photoSubmitter,
+            suppressSideEffects: true,
           });
 
           // The athlete auto-created for this row now has its measurement: keep it and report it
           if (rowAutoCreated) {
             createdAthletes.push(rowAutoCreated);
             rowAutoCreated = null;
-          }
-
-          // DERIVED METRICS: Trigger automatic calculation of derived metrics
-          try {
-            const calculator = new DerivedMetricCalculator(db);
-            await calculator.processNewMeasurement(measurement, {
-              event: 'bulk_import',
-              userId: currentUser.id,
-              sourceMeasurementId: measurement.id,
-            });
-          } catch (derivedError) {
-            console.warn(`[OCR IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
           }
 
           // PROFILE SYNC: Update user profile weight/height when physical metrics are imported
@@ -649,26 +617,27 @@ export function registerImportExportRoutes(app: Express) {
 
       const suggestedMappings: any[] = [];
 
-      // Simple auto-detection based on column name similarity
-      headers.forEach(csvColumn => {
-        const normalized = csvColumn.toLowerCase().replace(/[\s_-]/g, '');
-
-        for (const systemField of systemFields) {
-          const normalizedSystem = systemField.toLowerCase().replace(/[\s_-]/g, '');
-
-          if (normalized === normalizedSystem ||
-              normalized.includes(normalizedSystem) ||
-              normalizedSystem.includes(normalized)) {
+      // Simple auto-detection based on column name similarity. Exact names first: each field is suggested once.
+      const normalize = (name: string) => name.toLowerCase().replace(/[\s_-]/g, '');
+      const isExact = (column: string, field: string) => normalize(column) === normalize(field);
+      const isSimilar = (column: string, field: string) =>
+        normalize(column) !== '' &&
+        (normalize(column).includes(normalize(field)) || normalize(field).includes(normalize(column)));
+      for (const matches of [isExact, isSimilar]) {
+        for (const csvColumn of headers) {
+          if (suggestedMappings.some(m => m.csvColumn === csvColumn)) continue;
+          const systemField = systemFields.find(field =>
+            matches(csvColumn, field) && !suggestedMappings.some(m => m.systemField === field));
+          if (systemField) {
             suggestedMappings.push({
               csvColumn,
               systemField,
               isRequired: ['firstName', 'lastName', 'date', 'metric', 'value'].includes(systemField),
               autoDetected: true
             });
-            break;
           }
         }
-      });
+      }
 
       res.json({
         headers,
@@ -731,6 +700,13 @@ export function registerImportExportRoutes(app: Express) {
         return res.status(400).json({ message: `Import mode '${options.measurementMode}' is no longer supported: the manual review queue was removed. Use 'match_only' or 'create_athletes'.` });
       }
 
+      // CSV column -> field, chosen in the mapping dialog; '' is "Don't import"
+      const parsedMappings = columnMappingsSchema.safeParse(options.columnMappings);
+      if (!parsedMappings.success) {
+        return res.status(400).json({ message: "Invalid column mapping: map each field to one column" });
+      }
+      const columnMappings = parsedMappings.data && new Map(Object.entries(parsedMappings.data));
+
       // Tenant isolation: reject a client-supplied organizationId the caller
       // does not belong to before any org-scoped read/preview or write.
       const importOrgAccessError = await checkImportOrgAccess(req.session.user, options.organizationId);
@@ -782,12 +758,19 @@ export function registerImportExportRoutes(app: Express) {
 
       const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
 
+      const repeated = headers.find((header, index) => columnMappings?.get(header) && headers.indexOf(header) !== index);
+      if (repeated) {
+        return res.status(400).json({ message: `The file has more than one column named "${repeated}". Rename one of them.` });
+      }
+
       for (let i = 1; i < lines.length; i++) {
         const values = lines[i].split(',').map(v => v.trim().replace(/^"|"$/g, ''));
         const row: any = {};
         headers.forEach((header, index) => {
+          const field = columnMappings ? columnMappings.get(header) : header;
+          if (!field) return;
           // Apply sanitization to prevent CSV formula injection
-          row[header] = sanitizeCSVValue(values[index] || '');
+          row[field] = sanitizeCSVValue(values[index] || '');
         });
         csvData.push(row);
         totalRows++;
@@ -895,7 +878,7 @@ export function registerImportExportRoutes(app: Express) {
             }
 
             // Smart contact data detection and placement
-            const contactData = smartPlaceContactData(row);
+            const contactData = placeContactData(row, isValidEmail);
             const emailArray = contactData.emails;
             const phoneArray = contactData.phoneNumbers;
 
@@ -1136,7 +1119,8 @@ export function registerImportExportRoutes(app: Express) {
                       birthDate: birthDateLocked ? undefined : athleteData.birthDate,
                       birthYear: birthDateLocked ? undefined : athleteData.birthYear,
                       graduationYear: athleteData.graduationYear,
-                      sports: athleteData.sports,
+                      // As the other fields: a row without a valid sport keeps the sports on file
+                      sports: athleteData.sports.length > 0 ? athleteData.sports : undefined,
                       height: athleteData.height,
                       weight: athleteData.weight,
                       school: athleteData.school,
@@ -1228,48 +1212,27 @@ export function registerImportExportRoutes(app: Express) {
         const validationContext = await importValidationService.loadValidationContext();
 
         // PERFORMANCE: Load teams once before the loop to avoid N+1 queries.
-        // Tenant isolation: a non-site-admin may only match teams within their
-        // own organizations, so a team name cannot resolve to another tenant's
-        // team (which would attribute measurements to the wrong organization).
         const measurementImportUser = req.session.user;
         if (!measurementImportUser?.id) {
           return res.status(401).json({ message: "User not authenticated" });
         }
-        let allTeamsForMeasurements = await storage.getTeams();
-        if (!measurementImportUser.isSiteAdmin) {
-          const callerOrgIds = new Set(
-            (await storage.getUserOrganizations(measurementImportUser.id)).map((o) => o.organizationId)
-          );
-          allTeamsForMeasurements = allTeamsForMeasurements.filter(
-            (t) => t.organization?.id && callerOrgIds.has(t.organization.id)
-          );
+        // Every row goes to the selected organization; the caller's role there decides (#514)
+        let importOrganization: { organizationId: string; writerRole: string };
+        try {
+          importOrganization = await requireWriterOrganization(measurementImportUser, options.organizationId);
+        } catch (error) {
+          if (error instanceof MeasurementCreateDenied) return res.status(error.status).json({ message: error.message });
+          throw error;
         }
+        const { organizationId, writerRole: rowRole } = importOrganization;
+        // Only that organization's teams: the same team name elsewhere must not move a row there
+        const allTeamsForMeasurements = (await storage.getTeams()).filter((t) => t.organization?.id === organizationId);
 
         // Looked up once per import instead of once per row (issue #527): the site_metrics rows of every distinct
-        // metric in the file (one query), the submitting user, and the caller's primary organization (the
-        // fallback for a row whose team name matches none of their teams).
+        // metric in the file (one query).
         const importMetricConfigs = await storage.getMetricWriteConfigs([
           ...new Set(csvData.map((r: any) => r?.metric).filter((m: unknown): m is string => typeof m === 'string' && m !== '')),
         ]);
-        const importSubmitter = (await storage.getActiveUserById(measurementImportUser.id)) ?? null;
-        let primaryOrganizationLookup: Promise<string | undefined> | undefined;
-        const primaryOrganizationId = () =>
-          (primaryOrganizationLookup ??= storage
-            .getUserOrganizations(measurementImportUser.id)
-            .then((orgs) => orgs[0]?.organizationId)
-            .catch((error) => {
-              // Do not cache a failure: the next row retries, as it did before the lookup was memoized
-              primaryOrganizationLookup = undefined;
-              throw error;
-            }));
-
-        // The caller's role in each organization a row can belong to, looked up once per organization (#514)
-        const importRoleCache = new Map<string, string | undefined>();
-        const importRoleFor = async (orgId: string | undefined) => {
-          const key = orgId ?? '';
-          if (!importRoleCache.has(key)) importRoleCache.set(key, await getOrgRole(measurementImportUser, orgId));
-          return importRoleCache.get(key);
-        };
 
         // Athletes auto-created earlier in THIS import (create_athletes), so later rows for the same
         // name reuse them instead of creating a duplicate per row.
@@ -1303,46 +1266,24 @@ export function registerImportExportRoutes(app: Express) {
               warnings.push(`Row ${rowNum}: ${metricValidation.warning}`);
             }
 
-            // Get organization context and teamId for measurement
-            let organizationId: string | undefined;
-            let teamId: string | undefined;
-            const currentUser = req.session.user!;
-            if (teamName) {
-              // Try to find the team to get organization context and teamId (reuse loaded teams)
-              const team = allTeamsForMeasurements.find(t => t.name?.toLowerCase().trim() === teamName.toLowerCase().trim());
-              organizationId = team?.organization?.id;
-              teamId = team?.id; // Store teamId for measurement
-            }
-            if (!organizationId) {
-              // Fallback to current user's primary organization (looked up once per import)
-              organizationId = await primaryOrganizationId();
-            }
+            // A team of the selected organization with this name, if there is one
+            const teamId: string | undefined = teamName
+              ? allTeamsForMeasurements.find(t => t.name?.toLowerCase().trim() === teamName.toLowerCase().trim())?.id
+              : undefined;
 
-            // SECURITY (issue #514): the role in THIS row's organization decides, not the session role. Only a
-            // coach / org_admin there (or a site admin) may import; Movement Quality scores are checked with the
-            // same role, before any athlete matching or creation.
-            const rowRole = await importRoleFor(organizationId);
-            if (!isMeasurementWriterRole(rowRole)) {
-              errors.push({ row: rowNum, error: "Your role in this organization cannot import measurement data" });
-              continue;
-            }
+            // Movement Quality scores are checked with the role there, before any athlete matching or creation
             assertCanEnterMetric(rowRole, metric);
 
-            // Use simplified athlete matching system with organization filtering
-            const athletes = await storage.getAthletes({
-              search: `${firstName} ${lastName}`,
-              organizationId: organizationId
-            });
-
-            // Build matching criteria
-            const matchingCriteria: MatchingCriteria = {
-              firstName,
-              lastName,
-              teamName
-            };
-
-            // Find best match using advanced matching algorithm
-            const matchResult: MatchResult = findBestAthleteMatch(matchingCriteria, athletes);
+            // Careful Import: hold ambiguous matches back instead of writing to a guessed athlete
+            const { matchResult, error: matchError } = await resolveImportAthlete(
+              { firstName, lastName, teamName },
+              organizationId,
+              Boolean(options.holdAmbiguousMatches),
+            );
+            if (matchError) {
+              errors.push({ row: rowNum, error: matchError });
+              continue;
+            }
 
             let matchedAthlete;
             const measurementMode = options.measurementMode || 'match_only';
@@ -1350,7 +1291,7 @@ export function registerImportExportRoutes(app: Express) {
             if (matchResult.type === 'none') {
               // No suitable match found
               if (measurementMode === 'create_athletes') {
-                const athleteKey = `${organizationId ?? ''}:${firstName.toLowerCase().trim()}:${lastName.toLowerCase().trim()}`;
+                const athleteKey = `${organizationId}:${firstName.toLowerCase().trim()}:${lastName.toLowerCase().trim()}`;
                 const alreadyCreated = autoCreatedAthletes.get(athleteKey);
 
                 if (alreadyCreated) {
@@ -1456,13 +1397,6 @@ export function registerImportExportRoutes(app: Express) {
             // Keep the athlete auto-created above (a 'none' match has no candidate)
             matchedAthlete = matchedAthlete ?? matchResult.candidate;
 
-            // Careful Import: hold ambiguous matches back instead of writing to a guessed athlete
-            if (options.holdAmbiguousMatches && matchResult.type !== 'none' &&
-                (matchResult.requiresManualReview || matchResult.confidence < 75)) {
-              errors.push({ row: rowNum, error: `Ambiguous athlete match for ${firstName} ${lastName} (confidence: ${matchResult.confidence}%): resolve and re-import` });
-              continue;
-            }
-
             if (!matchedAthlete) {
               errors.push({ row: rowNum, error: `No valid athlete match found for ${firstName} ${lastName}` });
               continue;
@@ -1482,18 +1416,18 @@ export function registerImportExportRoutes(app: Express) {
               age: age && !isNaN(parseInt(age)) ? parseInt(age) : undefined,
               metric,
               value: csvValue,
-              units: units || getDefaultUnit(metric, validationContext.metrics),
               flyInDistance: parseFlyInInput(metric, flyInDistance),
               notes: notes || undefined,
               teamId: teamId || undefined, // Pass teamId from CSV teamName lookup
               isVerified: "false"
             };
 
-            const measurement = await storage.createMeasurement(measurementData, req.session.user!.id, undefined, {
-              submitterRole: rowRole,
+            const measurement = await measurementService.createMeasurement(measurementData, req.session.user!.id, rowRole, undefined, {
+              imported: true,
               authorizedOrganizationId: organizationId,
+              units: units || getDefaultUnit(metric, validationContext.metrics),
               metricConfig: importMetricConfigs.get(metric),
-              submitter: importSubmitter,
+              suppressSideEffects: true,
             });
 
             // The athlete auto-created for this row now has its measurement: keep it and report it
@@ -1501,20 +1435,6 @@ export function registerImportExportRoutes(app: Express) {
               createdAthletes.push({ id: rowAutoCreated.id, name: rowAutoCreated.name });
               warnings.push(`Row ${rowNum}: Created new athlete ${rowAutoCreated.name}`);
               rowAutoCreated = null;
-            }
-
-            // DERIVED METRICS: Trigger automatic calculation of derived metrics
-            // This ensures metrics like BLOCK_REACH (=BLOCK_JUMP + STANDING_REACH) get calculated on import
-            try {
-              const calculator = new DerivedMetricCalculator(db);
-              await calculator.processNewMeasurement(measurement, {
-                event: 'bulk_import',
-                userId: req.session.user!.id,
-                sourceMeasurementId: measurement.id,
-              });
-            } catch (derivedError) {
-              // Log but don't fail the import if derived metric calculation fails
-              console.warn(`[CSV IMPORT] Derived metric calculation failed for measurement ${measurement.id}:`, derivedError);
             }
 
             // PROFILE SYNC: Update user profile weight/height when physical metrics are imported
@@ -1653,15 +1573,8 @@ export function registerImportExportRoutes(app: Express) {
           athlete.school || '',
           teamName
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1790,15 +1703,8 @@ export function registerImportExportRoutes(app: Express) {
             ? formatMeasurement(Number(measurement.value), durationFormat)
             : measurement.value || ''
         ].map(field => {
-          // SECURITY: Sanitize for formula injection, then escape for CSV format
-          let value = String(field || '');
-          value = sanitizeCSVValue(value);
-
-          // Escape commas and quotes for CSV
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          const value = String(field || '');
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1868,12 +1774,8 @@ export function registerImportExportRoutes(app: Express) {
           team.notes || '',
           team.createdAt
         ].map(field => {
-          // Escape commas and quotes for CSV
           const value = String(field || '');
-          if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-            return `"${value.replace(/"/g, '""')}"`;
-          }
-          return value;
+          return csvCell(value);
         }).join(',');
       });
 
@@ -1913,8 +1815,7 @@ export function registerImportExportRoutes(app: Express) {
       }
 
       // Validate UUID format for all teamIds
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !uuidRegex.test(id));
+      const invalidTeamIds = teamIds.filter((id: unknown) => typeof id !== 'string' || !isUuid(id));
       if (invalidTeamIds.length > 0) {
         return res.status(400).json({ message: "Invalid team ID format" });
       }

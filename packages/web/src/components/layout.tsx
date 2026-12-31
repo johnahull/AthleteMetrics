@@ -52,6 +52,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     '/wellness/submit',
     '/public/reports',
     '/cancel-booking',
+    '/session-reply',
     '/confirm-request',
     '/accept-evaluation',
     '/schedule',

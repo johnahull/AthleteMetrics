@@ -6,6 +6,12 @@
 > each in its own transaction (tracked in `manual_migrations`). Down migrations are never applied
 > by the script; run them by hand.
 >
+> **Drizzle runner (`scripts/run-migrations.js`):** all migrations are marked as applied without running only when the
+> tables exist and nothing is tracked yet (a database made with `db:push`). Otherwise pending migrations run, and the
+> runner stops before changing anything when a migration has no record but is not newer than the newest applied one,
+> because drizzle would skip it. The error names the migration and says what to do.
+> Tests: `tests/migrations/run-migrations-pending.test.ts`.
+>
 > **Reserved numbers:** 0144 and 0145 are reserved for AM-FEAT-016, so the manual sequence has a
 > gap there until that feature lands (AM-FEAT-015 uses 0146-0149).
 > 0153 is provisional for AM-FEAT-019 (eval report templates; 0151 is taken by both the yard-benchmark
@@ -94,6 +100,18 @@
 > 0209 (`training_sessions.repeat_id` and `repeat_slot`: the dates of a repeating session are linked, AM-FEAT-038; 3 CHECKs, 1 index; idempotent; `_down` drops the columns, so every session stays but is no longer linked; run it before the 0199 `_down`) is provisional: renumber at merge if another branch lands 0209 first (file, `_down`, tests `0199-session-tables` and `0209-session-repeats`, tracking row, this line). Needs 0199.
 >
 > 0211 (index `training_sessions_org_date_idx` on `(organization_id, session_date)` for the coach week and month views, AM-FEAT-038; idempotent; `_down` drops the index only) is provisional: #978 holds 0210. Renumber at merge if another branch lands 0211 first (file, `_down`, tests `0199-session-tables` and `0211-session-date-index`, tracking row, this line). Needs 0199.
+>
+> **`migrations/0000-0013` (checked 2026-12-29):** neither runner applies them (`db:migrate` reads `drizzle/migrations/`,
+> `db:migrate:manual` starts at 0014). Compared with a database built by `db:push` plus every manual migration, 0213 adds
+> the indexes that nothing else served (audit_logs x4, measurements submitted_by / verified_by / team_id,
+> user_organizations (organization_id, user_id), user_teams both orders); idempotent; `_down` drops them.
+> Left out because an existing index serves the same lookup: `teams_org_name_unique`, `organizations_is_active_idx`, the
+> partial `users(id)` / `deleted_at` indexes, `idx_measurements_date_metric`, `idx_measurements_user_date`,
+> `idx_user_organizations_user_org`. Left out on purpose: CHECKs `check_is_active_deleted_at_consistency` (0002) and
+> `audit_logs_details_length` (0003). Production does not have them by this path, and adding them could fail the deploy on
+> existing rows or start refusing writes.
+>
+> 0214 (`session_bookings.reply`, `reply_starts_at` and `replied_at`: the family's Yes or No for one start time, AM-FEAT-038; 2 CHECKs; no backfill; idempotent; code from before it ignores the columns; `_down` drops them, so every booking stays and the answers are lost; run it before the 0199 `_down`) is provisional: #1028 holds 0212 and #1051 holds 0213. Renumber at merge if another branch lands 0214 first (file, `_down`, tests `0199-session-tables` and `0214-booking-reply`, tracking row, this line). Needs 0199.
 
 ## Current State (2025-10-30)
 
@@ -358,8 +376,8 @@ Update CLAUDE.md and README with new migration workflow:
 
 This project uses a **dual migration system**:
 
-1. **Drizzle migrations** (0000-0013): Applied via `npm run db:migrate`
-2. **Manual SQL migrations** (0014-0021): Applied via `npm run db:migrate:manual`
+1. **Drizzle migrations** (`drizzle/migrations/`): Applied via `npm run db:migrate`
+2. **Manual SQL migrations** (`migrations/`, 0014 and above): Applied via `npm run db:migrate:manual`
 
 To apply all migrations: `npm run db:migrate:all`
 

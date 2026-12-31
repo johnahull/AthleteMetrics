@@ -98,6 +98,8 @@ describe('getAtRiskAthletes decline direction', () => {
     expect(declined).toEqual([ORG_RUN, SITE_MILE].sort());
     const orgRun = result.declining.find((d) => d.metric === ORG_RUN);
     expect(orgRun?.declinePercent).toBe(20);
+    // A site metric outside the built-in code list still gets its label, not the raw code
+    expect(result.declining.find((d) => d.metric === SITE_MILE)?.metricLabel).toBe('Mile');
     // Last measurement is 2026-06-15, far past the 14-day threshold; scoped to the org's athletes only
     expect(result.inactive.map((i) => i.athleteId)).toEqual([main.athleteId]);
   });
@@ -110,11 +112,12 @@ describe('getAtRiskAthletes decline direction', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('reports one entry per athlete and metric, the larger decline, when two orgs disagree on direction', async () => {
+  it('reports only the decline in the organization itself when two orgs disagree on direction', async () => {
     const result = await new AnalyticsService().getAtRiskAthletes(both.orgId);
     const flips = result.declining.filter((d) => d.athleteId === both.athleteId && d.metric === ORG_FLIP);
     expect(flips).toHaveLength(1);
-    expect(flips[0].declinePercent).toBe(20);
+    // The 20% rise recorded in HigherOnly does not count here
+    expect(flips[0].declinePercent).toBe(16.67);
   });
 
   it('works when no measured metric is lower-is-better (a rising jump is not a decline)', async () => {

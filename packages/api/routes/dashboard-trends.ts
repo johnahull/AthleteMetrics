@@ -10,8 +10,11 @@ import rateLimit from "express-rate-limit";
 import { requireAuth } from "../middleware";
 import { isSiteAdmin } from "../utils/auth-helpers";
 import { hasOrgRole } from "../permissions/measurement-helpers";
+import { verifiedInOrg } from "../utils/measurement-scope";
 import { db } from "../db";
-import { users, userTeams, teams, measurements } from "@shared/schema";
+import { isUuid } from "../lib/validation-utils";
+import { isOnTeamOfOrganization } from "./analytics-filters";
+import { users, teams, measurements } from "@shared/schema";
 import { eq, and, sql, gte, lt, inArray } from "drizzle-orm";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
 import {
@@ -19,6 +22,7 @@ import {
   calculateComparisonPeriods,
   type TimeframePreset
 } from "@shared/dashboard-timeframe";
+import { getAthleteIdsForScope } from "../utils/athlete-filters";
 
 // Rate limiting for dashboard endpoints
 const dashboardLimiter = rateLimit({
@@ -133,9 +137,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
         return res.status(400).json({ message: "organizationId parameter is required" });
       }
 
-      // UUID validation
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (!uuidRegex.test(organizationId)) {
+      if (!isUuid(organizationId)) {
         return res.status(400).json({ message: "Invalid organizationId format" });
       }
 
@@ -150,10 +152,10 @@ export function registerDashboardTrendsRoutes(app: Express) {
       const athleteId = req.query.athleteId as string | undefined;
 
       // Validate UUID format for filters
-      if (teamId && !uuidRegex.test(teamId)) {
+      if (teamId && !isUuid(teamId)) {
         return res.status(400).json({ message: "Invalid teamId format" });
       }
-      if (athleteId && !uuidRegex.test(athleteId)) {
+      if (athleteId && !isUuid(athleteId)) {
         return res.status(400).json({ message: "Invalid athleteId format" });
       }
 
@@ -224,19 +226,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
       let athleteIds: string[];
       if (athleteId) {
         // SECURITY: Verify athlete belongs to the organization (IDOR protection)
-        const athleteBelongsToOrg = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(
-            and(
-              eq(userTeams.userId, athleteId),
-              eq(teams.organizationId, organizationId)
-            )
-          )
-          .limit(1);
-
-        if (athleteBelongsToOrg.length === 0) {
+        if (!(await isOnTeamOfOrganization(athleteId, organizationId))) {
           return res.status(403).json({ message: "Access denied - athlete does not belong to organization" });
         }
 
@@ -257,27 +247,10 @@ export function registerDashboardTrendsRoutes(app: Express) {
           return res.status(400).json({ message: "Team not found in organization" });
         }
 
-        // Filter to athletes in specific team
-        const teamAthleteIds = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .where(
-            and(
-              eq(userTeams.teamId, teamId),
-              eq(userTeams.isActive, true)
-            )
-          )
-          .groupBy(userTeams.userId);
-        athleteIds = [...new Set(teamAthleteIds.map(a => a.userId))];
+        // Same athlete set as the stat cards: active team memberships only
+        athleteIds = await getAthleteIdsForScope(organizationId, teamId);
       } else {
-        // Get all athlete IDs for organization
-        const orgAthleteIds = await db
-          .select({ userId: userTeams.userId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(eq(teams.organizationId, organizationId))
-          .groupBy(userTeams.userId);
-        athleteIds = [...new Set(orgAthleteIds.map(a => a.userId))];
+        athleteIds = await getAthleteIdsForScope(organizationId);
       }
 
       // Defensive check: if no athletes found, return early with empty data
@@ -351,7 +324,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
               inArray(measurements.userId, athleteIds),
               gte(measurements.date, currentMonthStartStr),
               lt(measurements.date, currentMonthEndStr),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 
@@ -366,7 +339,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
               inArray(measurements.userId, athleteIds),
               gte(measurements.date, previousMonthStartStr),
               lt(measurements.date, previousMonthEndStr),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 
@@ -385,7 +358,7 @@ export function registerDashboardTrendsRoutes(app: Express) {
           .where(
             and(
               inArray(measurements.userId, athleteIds),
-              eq(measurements.isVerified, true)
+              verifiedInOrg(organizationId)
             )
           );
 

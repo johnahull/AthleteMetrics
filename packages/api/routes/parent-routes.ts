@@ -29,6 +29,7 @@ import { storage } from "../storage";
 import { omitMediaUrlFromRows } from "../utils/measurement-redaction";
 import { reports, reportShares, auditLogs } from "@shared/schema";
 import { shareAthleteIsMember } from "./report-write-access";
+import { shareIsForItsAthlete } from "../services/report-share-scope";
 import { isSiteAdmin } from "@shared/auth-utils";
 import type { AuthenticatedRequest } from "../middleware";
 
@@ -212,6 +213,7 @@ export function registerParentRoutes(app: Express) {
             eq(reportShares.athleteId, athleteId),
             // Only while the child is still a member of the report's organization (opening it needs that too)
             shareAthleteIsMember,
+            shareIsForItsAthlete,
             isNull(reportShares.dismissedAt),
             isNull(reports.archivedAt),
           ));

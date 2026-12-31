@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useCollapsedCard } from '@/hooks/useCollapsedCard';
-import { toCalendarDate } from '@/utils/date-utils';
+import { formatCalendarDate } from '@/utils/date-utils';
 import { placeReviews, reviewTarget, type RunReviews } from '@/utils/run-reviews';
 import { RunReviewActions } from './RunReviewActions';
 import { BestMark } from './BestMark';
@@ -61,9 +61,6 @@ const REPORT_TABLE_CHUNK = 12;
 const REPORT_MAX_RUNS = 48;
 
 const RANGE_LABEL: Record<SprintRange, string> = { '6m': 'Last 6 months', '12m': 'Last 12 months', all: 'All time' };
-
-const formatDate = (date: string) =>
-  toCalendarDate(date)?.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) ?? date;
 
 const intervalKey = (from: number, to: number) => `${from}-${to}`;
 
@@ -173,7 +170,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
           label={`Best ${summary.bestFinal.distance} ${suffix}`}
           value={`${summary.bestFinal.time.toFixed(2)} s`}
           // With the change line shown, a second since-first-run number beside it would confuse
-          note={summary.bestFinal.delta !== null && !change ? `${minus(summary.bestFinal.delta)} since ${formatDate(summary.bestFinal.sinceDate)}` : undefined}
+          note={summary.bestFinal.delta !== null && !change ? `${minus(summary.bestFinal.delta)} since ${formatCalendarDate(summary.bestFinal.sinceDate)}` : undefined}
         />
       )}
       {showBestFlies && summary.bestFlies.map(fly => (
@@ -181,11 +178,11 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
           key={fly.runInYd}
           label={`Best fly 10 (RI${fly.runInYd})`}
           value={`${fly.time.toFixed(2)} s`}
-          note={fly.delta !== null ? `${minus(fly.delta)} since ${formatDate(fly.sinceDate)}` : undefined}
+          note={fly.delta !== null ? `${minus(fly.delta)} since ${formatCalendarDate(fly.sinceDate)}` : undefined}
         />
       ))}
       {topMph && (
-        <SummaryStat label={`Best Top 10 ${suffix} mph`} value={`${formatMph(topMph.mph)} mph`} note={formatDate(topMph.date)} />
+        <SummaryStat label={`Best Top 10 ${suffix} mph`} value={`${formatMph(topMph.mph)} mph`} note={formatCalendarDate(topMph.date)} />
       )}
       {summary.biggestGain && (
         <SummaryStat
@@ -199,9 +196,9 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
         value={String(summary.runCount)}
         note={
           summary.firstDate && summary.lastDate && summary.firstDate !== summary.lastDate
-            ? `${formatDate(summary.firstDate)} – ${formatDate(summary.lastDate)}`
+            ? `${formatCalendarDate(summary.firstDate)} – ${formatCalendarDate(summary.lastDate)}`
             : summary.firstDate
-              ? formatDate(summary.firstDate)
+              ? formatCalendarDate(summary.firstDate)
               : undefined
         }
       />
@@ -254,7 +251,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
           <TableRow>
             <TableHead scope="row" className="whitespace-nowrap font-normal text-foreground">
               {reportMode ? (
-                formatDate(run.date)
+                formatCalendarDate(run.date)
               ) : (
                 <button
                   type="button"
@@ -263,7 +260,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                   onClick={() => onToggle(run.key)}
                   className="rounded px-1 -mx-1 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {formatDate(run.date)}
+                  {formatCalendarDate(run.date)}
                 </button>
               )}
               {prKeys.has(run.key) && <Badge className="ml-2 bg-green-700 text-white">PR</Badge>}
@@ -354,7 +351,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   }
 
   const cappedNote = cappedFrom ? (
-    <p className="text-sm text-gray-600">{`From ${formatDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>
+    <p className="text-sm text-gray-600">{`From ${formatCalendarDate(cappedFrom)}: older runs are not included (that day may be incomplete).`}</p>
   ) : null;
 
   if (summaryLevel) {
@@ -371,10 +368,10 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                 // Two decimals: the 2% rule uses the unrounded value, so 1.98% must not print as 2.0%
                 ? `within normal variation (${Math.abs(change.pct).toFixed(2)}%). `
                 : `${Math.abs(change.change).toFixed(2)} s ${change.change < 0 ? 'faster' : 'slower'} (${Math.abs(change.pct).toFixed(1)}%). `}
-              {`Best of the first session ${change.first.time.toFixed(2)} s (${formatDate(change.first.date)}); `}
+              {`Best of the first session ${change.first.time.toFixed(2)} s (${formatCalendarDate(change.first.date)}); `}
               {recentSessions
-                ? `best of the last 2 sessions ${change.recent.time.toFixed(2)} s (${formatDate(change.recent.fromDate)} – ${formatDate(change.recent.toDate)}).`
-                : `best of the last session ${change.recent.time.toFixed(2)} s (${formatDate(change.recent.toDate)}).`}
+                ? `best of the last 2 sessions ${change.recent.time.toFixed(2)} s (${formatCalendarDate(change.recent.fromDate)} – ${formatCalendarDate(change.recent.toDate)}).`
+                : `best of the last session ${change.recent.time.toFixed(2)} s (${formatCalendarDate(change.recent.toDate)}).`}
             </p>
           )}
           {cappedNote}

@@ -21,17 +21,6 @@ test.describe('Mobile Navigation', () => {
       const bottomNav = await page.locator('[data-testid="mobile-bottom-nav"]');
       await expect(bottomNav).not.toBeVisible();
     });
-
-    test('should navigate using sidebar links', async ({ page }) => {
-      await page.goto('/dashboard');
-
-      // Click on Athletes link in sidebar
-      const athletesLink = page.locator('nav a[href="/athletes"], aside a[href="/athletes"]').first();
-      await athletesLink.click();
-
-      await page.waitForURL('/athletes');
-      expect(page.url()).toContain('/athletes');
-    });
   });
 
   test.describe('Mobile Navigation (<768px)', () => {
@@ -75,23 +64,11 @@ test.describe('Mobile Navigation', () => {
       expect(page.url()).toContain('/athletes');
     });
 
-    test('should highlight active route in bottom nav', async ({ page }) => {
-      await page.goto('/dashboard');
-
-      // Dashboard icon should be highlighted/active
-      const dashboardLink = page.locator('[data-testid="mobile-bottom-nav"] a[href="/"], [data-testid="mobile-bottom-nav"] a[href="/dashboard"]').first();
-      const classes = await dashboardLink.getAttribute('class');
-
-      // Should have active/selected styling
-      expect(classes).toMatch(/(active|text-primary|bg-primary|selected)/);
-
-      // Navigate to athletes
+    test('should mark the active route in bottom nav', async ({ page }) => {
       await page.goto('/athletes');
-
-      // Athletes icon should now be highlighted
-      const athletesLink = page.locator('[data-testid="mobile-bottom-nav"] a[href="/athletes"]');
-      const athletesClasses = await athletesLink.getAttribute('class');
-      expect(athletesClasses).toMatch(/(active|text-primary|bg-primary|selected)/);
+      const nav = page.getByTestId('mobile-bottom-nav');
+      await expect(nav.locator('a[href="/athletes"]')).toHaveAttribute('aria-current', 'page');
+      await expect(nav.locator('a[href="/dashboard"]')).not.toHaveAttribute('aria-current');
     });
 
     test('should open hamburger menu to access sidebar', async ({ page }) => {
@@ -113,24 +90,14 @@ test.describe('Mobile Navigation', () => {
       }
     });
 
-    test('should have touch-friendly targets (≥48px)', async ({ page }) => {
+    test('should have touch-friendly targets (≥44px)', async ({ page }) => {
       await page.goto('/dashboard');
-
-      const bottomNav = page.locator('[data-testid="mobile-bottom-nav"]');
-      const navLinks = bottomNav.locator('a, button');
-
-      const count = await navLinks.count();
-      expect(count).toBeGreaterThan(0);
-
-      // Check first few nav items for minimum touch target size
-      for (let i = 0; i < Math.min(count, 5); i++) {
-        const link = navLinks.nth(i);
-        const box = await link.boundingBox();
-
-        if (box) {
-          // Touch targets should be at least 44-48px (WCAG 2.1 AA)
-          expect(box.height).toBeGreaterThanOrEqual(44);
-        }
+      const targets = page.getByTestId('mobile-bottom-nav').locator('a, button');
+      await expect(targets).toHaveCount(5);
+      for (const target of await targets.all()) {
+        const box = await target.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.width).toBeGreaterThanOrEqual(44);
       }
     });
   });

@@ -24,6 +24,7 @@ import { isUnder13, isMinorAge, isTeenMinor } from "@shared/coppa-utils";
 import { db } from "../db";
 import { parentalConsents, parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { appUrl } from "../utils/url-utils";
 
 // Rate limiting for registration endpoints (stricter than normal auth)
 const registrationLimiter = rateLimit({
@@ -44,6 +45,14 @@ export const availabilityCheckLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
 });
+
+const registrationPassword = z.string()
+  .min(12, "Password must be at least 12 characters")
+  .max(128, "Password must be 128 characters or less")
+  .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+  .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+  .regex(/[0-9]/, "Password must contain at least one number")
+  .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character");
 
 // Validation schema for registration
 const registrationSchema = z.object({
@@ -66,13 +75,7 @@ const registrationSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .toLowerCase()
     .trim(),
-  password: z.string()
-    .min(12, "Password must be at least 12 characters")
-    .max(128, "Password must be 128 characters or less")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number")
-    .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character"),
+  password: registrationPassword,
   legalAcceptedAt: z.string()
     .min(1, MISSING_ACCEPTANCE_MESSAGE)
     .refine(
@@ -139,13 +142,7 @@ const parentRegistrationSchema = z.object({
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .toLowerCase()
     .trim(),
-  password: z.string()
-    .min(12, "Password must be at least 12 characters")
-    .max(128, "Password must be 128 characters or less")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one number")
-    .regex(/[^a-zA-Z0-9]/, "Password must contain at least one special character"),
+  password: registrationPassword,
   legalAcceptedAt: z.string()
     .min(1, MISSING_ACCEPTANCE_MESSAGE)
     .refine(
@@ -389,7 +386,7 @@ export function registerRegistrationRoutes(app: Express) {
       }
 
       // Send verification email (outside transaction - email failure shouldn't rollback registration)
-      const verificationLink = `${process.env.APP_URL}/verify-email?token=${verificationToken}`;
+      const verificationLink = `${appUrl()}/verify-email?token=${verificationToken}`;
       const emailSent = await emailService.sendEmailVerification(email, {
         userName: firstName,
         verificationLink,
@@ -590,7 +587,7 @@ export function registerRegistrationRoutes(app: Express) {
 
       // Send email verification
       const { token: verificationToken } = await storage.createEmailVerificationToken(userId, email);
-      const verificationLink = `${process.env.APP_URL}/verify-email?token=${verificationToken}`;
+      const verificationLink = `${appUrl()}/verify-email?token=${verificationToken}`;
       const emailSent = await emailService.sendEmailVerification(email, {
         userName: firstName,
         verificationLink,
@@ -639,7 +636,7 @@ export function registerRegistrationRoutes(app: Express) {
         const { token } = await storage.createEmailVerificationToken(user.id, email);
 
         // Send verification email
-        const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
+        const verificationLink = `${appUrl()}/verify-email?token=${token}`;
         await emailService.sendEmailVerification(email, {
           userName: user.firstName,
           verificationLink,

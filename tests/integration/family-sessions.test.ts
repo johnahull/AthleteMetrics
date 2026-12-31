@@ -24,13 +24,14 @@ import bcrypt from 'bcrypt';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  auditLogs, invitations, organizations, parentAthleteLinks, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations,
-  sessionSettings, trainingSessions, userOrganizations, users, waiverRecords,
+  auditLogs, invitations, organizations, parentAthleteLinks, programEnrollments, sessionAthleteSettings, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations,
+  sessionSettings, trainingPrograms, trainingSessions, userOrganizations, users, waiverRecords,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import type { FamilyBookings, FamilySchedule } from '@shared/family-sessions';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { EmailService } from '../../packages/api/services/email-service';
+import { adoptBookings, bookAthlete, endFutureBookings, setReply } from '../../packages/api/services/session-booking-service';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 
@@ -157,7 +158,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   vi.setSystemTime(new Date(NOW));
-  for (const table of [sessionEmailOutbox, sessionHistory, sessionBookings, trainingSessions, sessionLocations, sessionAthleteSettings, waiverRecords, sessionSettings]) {
+  for (const table of [sessionEmailOutbox, sessionHistory, sessionBookings, programEnrollments, trainingSessions, trainingPrograms, sessionLocations, sessionAthleteSettings, waiverRecords, sessionSettings]) {
     await db.delete(table).where(inArray(table.organizationId, orgIds));
   }
   await db.insert(sessionSettings).values({ organizationId: org, sessionsEnabled: true, timeZone: 'America/Chicago', contactNumber: '512-555-0100' });
@@ -176,7 +177,7 @@ describe('who may see and book (B3)', () => {
       const session = await mkSession();
       const res = await book(who, session, u.ana);
       expect(res.status, JSON.stringify(res.body)).toBe(201);
-      expect((await bookingsOf(u.ana)).at(-1)).toMatchObject({ sessionId: session.id, status: 'active', bookedBy: who.id, overrides: [] });
+      expect((await bookingsOf(u.ana)).find((b) => b.sessionId === session.id)).toMatchObject({ sessionId: session.id, status: 'active', bookedBy: who.id, overrides: [] });
       expect((await db.select().from(sessionHistory).where(eq(sessionHistory.sessionId, session.id)))[0]).toMatchObject({ actorType: 'family', actorId: who.id, action: 'booked' });
     }
   });
@@ -276,7 +277,7 @@ describe('the schedule (V1-V3, P3, S7, B8)', () => {
     const { sessions, organizations: orgs } = await schedule(u.parent);
     expect(sessions.map((s) => [s.id, s.availability])).toEqual([[open.id, 'open'], [full.id, 'full'], [placed.id, 'coach_placement'], [later.id, 'open']]);
     expect(sessions[0]).toMatchObject({ name: 'Acceleration', focus: 'First steps', area: 'Austin', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', address: null });
-    expect(sessions[0].places).toEqual([u.ana, u.ben].map((a) => ({ athleteId: a.id, bookingId: null, canCancel: false, refusal: null, needsWaiver: false })));
+    expect(sessions[0].places).toEqual([u.ana, u.ben].map((a) => ({ athleteId: a.id, bookingId: null, canCancel: false, reply: null, canReply: false, refusal: null, needsWaiver: false })));
     expect(orgs).toMatchObject([{ id: org, contactNumber: '512-555-0100', messageFull: 'This session is full. Text us about other times.' }]);
   });
 
@@ -500,6 +501,172 @@ describe('write limits', () => {
     } finally {
       limits.on = false;
     }
+  });
+});
+
+describe('is the athlete coming? (Yes and No)', () => {
+  const START = '2027-01-05T23:00:00.000Z';
+  const mkProgramDate = async (over: object = {}) => {
+    const [program] = await db.insert(trainingPrograms).values({ organizationId: org, name: '8-Week', weeks: 8, levels: ['middle_school', 'high_school'], status: 'published' }).returning();
+    return mkSession({ programId: program.id, bookingMode: 'coach_assigned', ...over });
+  };
+  const answer = (who: any, bookingId: string, reply: string, startsAt = START) => send(who, 'post', `/api/my/session-bookings/${bookingId}/reply`, { reply, startsAt });
+  const row = async (id: string) => (await db.select().from(sessionBookings).where(eq(sessionBookings.id, id)))[0];
+  const history = async (id: string) => (await db.select().from(sessionHistory).where(eq(sessionHistory.entityId, id)).orderBy(asc(sessionHistory.createdAt))).filter((h) => h.action === 'replied');
+  const shownReply = async (who: any, id: string) => (await mine(who)).flatMap((a) => a.upcoming).find((b) => b.bookingId === id);
+  const toCoaches = async () => (await emails()).filter((e) => e.kind === 'said_no');
+
+  it('program date: no answer, Yes, No and back; the spot stays, and the same answer twice writes nothing', async () => {
+    const session = await mkProgramDate();
+    const { id } = await seat(session, u.ana);
+    expect(await shownReply(u.parent, id)).toMatchObject({ programDate: true, reply: null, canReply: true, canCancel: false });
+    for (const reply of ['yes', 'no', 'no', 'yes']) {
+      const res = await answer(u.parent, id, reply);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toEqual({ id, reply });
+      expect(await row(id)).toMatchObject({ status: 'active', reply, replyStartsAt: new Date(START) });
+      expect(await shownReply(u.ana, id)).toMatchObject({ reply, canReply: true });
+      expect(await place(u.ana, session, u.ana)).toMatchObject({ reply, canReply: true, canCancel: false });
+    }
+    expect((await history(id)).map((h) => [h.actorType, h.actorId, (h.earlierValues as any).reply, (h.newValues as any).reply])).toEqual([
+      ['family', u.parent.id, null, 'yes'], ['family', u.parent.id, 'yes', 'no'], ['family', u.parent.id, 'no', 'yes'],
+    ]);
+    // Answering is not an edit of the session: reminders look at updated_at
+    expect((await db.select().from(trainingSessions).where(eq(trainingSessions.id, session.id)))[0].updatedAt).toEqual(session.updatedAt);
+    expect(await emails()).toEqual([]);
+  });
+
+  it('either of two parents can answer, and the last answer counts', async () => {
+    const { id } = await seat(await mkProgramDate(), u.ana);
+    expect((await answer(u.parent, id, 'yes')).status).toBe(200);
+    expect((await answer(u.coachParent, id, 'no')).status).toBe(200);
+    expect(await row(id)).toMatchObject({ reply: 'no' });
+  });
+
+  it('single session: only Yes, or cancel; a program date cannot be cancelled by the family', async () => {
+    const single = await seat(await mkSession(), u.ana);
+    expect(await shownReply(u.parent, single.id)).toMatchObject({ programDate: false, canReply: true, canCancel: true });
+    expect((await answer(u.parent, single.id, 'no')).body.code).toBe('cancel_instead');
+    expect((await answer(u.parent, single.id, 'yes')).status).toBe(200);
+    expect((await cancel(u.parent, single.id)).status).toBe(200);
+    const program = await seat(await mkProgramDate(), u.ana);
+    const refused = await cancel(u.parent, program.id);
+    expect([refused.status, refused.body.code]).toEqual([409, 'answer_instead']);
+    expect(await row(program.id)).toMatchObject({ status: 'active', reply: null });
+  });
+
+  it('refused after the start, checked in, ended, cancelled; an unknown answer is 400', async () => {
+    const program = async (over: object, booking: object = {}) => seat(await mkProgramDate(over), u.ana, booking);
+    const started = await program(RUNNING);
+    expect((await answer(u.parent, started.id, 'yes', '2027-01-04T14:30:00.000Z')).body.code).toBe('started');
+    const checkedIn = await program({}, { checkedInAt: new Date(), checkedInBy: u.coach.id });
+    expect((await answer(u.parent, checkedIn.id, 'no')).body.code).toBe('checked_in');
+    const ended = await program({}, endedAs('removed_by_coach'));
+    expect((await answer(u.parent, ended.id, 'yes')).status).toBe(404);
+    const cancelled = await program({ status: 'cancelled', cancelledAt: new Date() }, endedAs('session_cancelled'));
+    expect((await answer(u.parent, cancelled.id, 'yes')).status).toBe(409);
+    const open = await program({});
+    expect((await answer(u.parent, open.id, 'maybe')).status).toBe(400);
+    for (const b of [started, checkedIn, ended, cancelled, open]) {
+      expect(await row(b.id)).toMatchObject({ reply: null });
+      expect(await history(b.id)).toEqual([]);
+    }
+  });
+
+  it("404 for everyone who is not the athlete or a linked parent, for a draft, and while Sessions is off", async () => {
+    const { id } = await seat(await mkProgramDate(), u.ana);
+    for (const who of [u.unverified, u.ended, u.cleo, u.stranger, u.coach, u.siteadmin]) expect((await answer(who, id, 'no')).status, who.lastName).toBe(404);
+    const draft = await seat(await mkProgramDate({ status: 'draft' }), u.ana);
+    expect((await answer(u.parent, draft.id, 'yes')).status).toBe(404);
+    // The athlete of the row is checked again when it is written: a merge can move the booking
+    await expect(db.transaction((tx) => setReply(tx, { bookingId: id, sessionId: draft.sessionId, athleteIds: [u.ana.id], reply: 'yes', startsAt: START, actor: { type: 'family', id: u.parent.id } }))).rejects.toMatchObject({ status: 404 });
+    const { sessionId } = await row(id);
+    await expect(db.transaction((tx) => setReply(tx, { bookingId: id, sessionId, athleteIds: [u.ben.id], reply: 'yes', startsAt: START, actor: { type: 'family', id: u.parent.id } }))).rejects.toMatchObject({ status: 404 });
+    await settings({ sessionsEnabled: false });
+    expect((await answer(u.parent, id, 'no')).status).toBe(404);
+    expect(await row(id)).toMatchObject({ reply: null });
+  });
+
+  it('an answer belongs to one start time: a moved session has none, and an answer for the earlier time is refused', async () => {
+    const session = await mkProgramDate();
+    const { id } = await seat(session, u.ana);
+    await answer(u.parent, id, 'no');
+    const move = (values: object) => db.update(trainingSessions).set(values).where(eq(trainingSessions.id, session.id));
+    await move({ name: 'Speed', spots: 9, endTime: '18:30' });
+    expect(await shownReply(u.parent, id)).toMatchObject({ reply: 'no' });
+    await move({ startTime: '16:00' });
+    expect(await shownReply(u.parent, id)).toMatchObject({ reply: null });
+    const stale = await answer(u.parent, id, 'yes');
+    expect([stale.status, stale.body.code]).toEqual([409, 'time_changed']);
+    expect((await answer(u.parent, id, 'no', '2027-01-05T22:00:00.000Z')).status).toBe(200); // the same word, for the new time
+    expect(await shownReply(u.parent, id)).toMatchObject({ reply: 'no' });
+    await move({ timeZone: 'America/Denver' }); // the same local time is another moment
+    expect(await shownReply(u.parent, id)).toMatchObject({ reply: null });
+  });
+
+  it('a family that signs up starts as Yes; a coach, also one who enrolls later, leaves the answer open or as it is', async () => {
+    const own = (await book(u.parent, await mkSession(), u.ana)).body.id;
+    expect(await row(own)).toMatchObject({ reply: 'yes', replyStartsAt: new Date(START) });
+    const session = await mkProgramDate();
+    const placed = await db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: u.ana.id, actor: { type: 'coach', id: u.coach.id } }));
+    expect(placed).toMatchObject({ reply: null, replyStartsAt: null, repliedAt: null });
+    await answer(u.parent, placed.id, 'no');
+    const [enrollment] = await db.insert(programEnrollments).values({ organizationId: org, programId: session.programId!, athleteId: u.ana.id, startDate: '2027-01-04', endDate: '2027-03-01' }).returning();
+    await db.transaction((tx) => adoptBookings(tx, [session.id], u.ana.id, enrollment.id, u.coach.id));
+    expect(await row(placed.id)).toMatchObject({ enrollmentId: enrollment.id, reply: 'no' });
+  });
+
+  it('an answer that crosses a removal: the removal wins, and nothing is written about the answer', async () => {
+    const session = await mkProgramDate();
+    const { id } = await seat(session, u.ana);
+    let racing!: Promise<any>;
+    await db.transaction(async (tx) => {
+      await endFutureBookings(tx, u.ana.id, 'left_organization', { organizationId: org });
+      racing = answer(u.parent, id, 'yes');
+      racing.catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect((await racing).status).toBe(404);
+    expect(await row(id)).toMatchObject({ status: 'ended', reply: null });
+    expect(await history(id)).toEqual([]);
+  });
+
+  it('a No on the day of the session tells the coaches, at most once per start time', async () => {
+    const early = await seat(await mkProgramDate(), u.ana);
+    await answer(u.parent, early.id, 'no');
+    expect(await toCoaches()).toEqual([]);
+    const today = await seat(await mkProgramDate(TODAY), u.ana);
+    const at = '2027-01-04T23:00:00.000Z';
+    for (const reply of ['yes', 'no', 'yes', 'no']) expect((await answer(u.parent, today.id, reply, at)).status).toBe(200);
+    expect(await toCoaches()).toMatchObject([{ athleteId: u.ana.id, payload: { to: 'coach', bookingIds: [today.id] } }]);
+    expect(JSON.stringify(await history(today.id))).not.toContain('ana');
+  });
+
+  it('60 answers in 15 minutes', async () => {
+    const { id } = await seat(await mkProgramDate(), u.cleo);
+    limits.on = true;
+    try {
+      for (let i = 0; i < 60; i++) expect((await answer(u.cleo, id, 'yes')).status).toBe(200);
+      expect((await answer(u.cleo, id, 'no')).status).toBe(429);
+    } finally {
+      limits.on = false;
+    }
+  });
+
+  it('V3: a family never receives how many are coming; past dates say who said No', async () => {
+    const session = await mkProgramDate();
+    const { id } = await seat(session, u.ana);
+    await seat(session, u.cleo, { reply: 'yes', replyStartsAt: new Date(START), repliedAt: new Date() });
+    for (const url of ['/api/my/session-schedule', '/api/my/session-bookings', `/api/my/sessions/${session.id}`]) {
+      const text = JSON.stringify((await send(u.parent, 'get', url)).body);
+      expect(text).not.toContain('replies');
+      expect(text).not.toContain('cleo');
+    }
+    const over = await mkProgramDate(ENDED);
+    await seat(over, u.ana, { reply: 'no', replyStartsAt: over.startsAt, repliedAt: new Date() });
+    const [ana] = await mine(u.ana);
+    expect(ana.past).toMatchObject([{ outcome: 'said_no', reply: 'no', canReply: false }]);
+    expect(ana.upcoming.map((b) => b.bookingId)).toEqual([id]);
   });
 });
 

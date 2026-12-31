@@ -199,6 +199,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete1Id,
         submittedBy: athlete1Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'FLY10_TIME',
         value: '0.95',
@@ -209,6 +210,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete1Id,
         submittedBy: athlete1Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'VERTICAL_JUMP',
         value: '32.0',
@@ -223,6 +225,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete2Id,
         submittedBy: athlete2Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'FLY10_TIME',
         value: '1.10',
@@ -233,6 +236,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete2Id,
         submittedBy: athlete2Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'VERTICAL_JUMP',
         value: '28.0',
@@ -247,6 +251,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete3Id,
         submittedBy: athlete3Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'FLY10_TIME',
         value: '1.05',
@@ -257,6 +262,7 @@ describe('BenchmarkAnalyticsService', () => {
       {
         userId: athlete3Id,
         submittedBy: athlete3Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'VERTICAL_JUMP',
         value: '31.0',
@@ -564,6 +570,7 @@ describe('BenchmarkAnalyticsService', () => {
       await db.insert(measurements).values({
         userId: otherAthlete.id,
         submittedBy: otherAthlete.id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'VERTICAL_JUMP',
         value: '35.0',
@@ -630,6 +637,7 @@ describe('BenchmarkAnalyticsService', () => {
       await db.insert(measurements).values({
         userId: athlete2Id,
         submittedBy: athlete2Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-20').toISOString(),
         metric: 'FLY10_TIME',
         value: '0.98',
@@ -753,6 +761,7 @@ describe('BenchmarkAnalyticsService', () => {
       await db.insert(measurements).values({
         userId: otherAthlete.id,
         submittedBy: otherAthlete.id,
+        organizationId: testOrgId,
         date: new Date('2024-01-15').toISOString(),
         metric: 'FLY10_TIME',
         value: '0.90',
@@ -807,6 +816,7 @@ describe('BenchmarkAnalyticsService', () => {
       await db.insert(measurements).values({
         userId: athlete2Id,
         submittedBy: athlete2Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-10').toISOString(),
         metric: 'FLY10_TIME',
         value: '0.99',
@@ -819,6 +829,7 @@ describe('BenchmarkAnalyticsService', () => {
       await db.insert(measurements).values({
         userId: athlete2Id,
         submittedBy: athlete2Id,
+        organizationId: testOrgId,
         date: new Date('2024-01-20').toISOString(),
         metric: 'FLY10_TIME',
         value: '1.05',

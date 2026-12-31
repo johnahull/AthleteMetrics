@@ -1,0 +1,106 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`@shared/schema accepted input keys > matches the recorded keys and object modes of every exported zod schema 1`] = `
+"archiveTeamSchema [strip] archiveDate,season,teamId
+changePasswordSchema [strip] confirmPassword,currentPassword,newPassword
+completeProfileSchema [strip] birthDate,email,joinCode,parentEmail
+createMembershipRequestSchema [strip] discoveryMethod,organizationId
+createSiteAdminSchema [strip] firstName,lastName,password,username
+deleteOrganizationSchema [strip] confirmationName
+derivedCalculationConfigSchema [strip] alternativeSources,anchorMetric,dateMatchStrategy,maxDateDifference,missingSourceBehavior,sameRunInputs,sourceSelection
+derivedCalculationConfigSchema.alternativeSources <record>
+insertAthleteProfileSchema [strip] coachNotes,emergencyContact,medicalNotes,userId
+insertAthleteSchema [strip] birthDate,emails,firstName,gender,graduationYear,height,lastName,organizationId,parentEmail,phoneNumbers,positions,school,sports,teamIds,weight
+insertBenchmarkSetItemSchema [strip] benchmarkId,benchmarkType,customLabel,displayOrder
+insertBenchmarkSetSchema [strip] description,gender,isTemplate,level,name,sport
+insertCustomBenchmarkSchema [strip] ageMax,ageMin,benchmarkValue,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,metricCode,minValue,name,organizationId,position,sport,tierColor,tierGroupId,tierName,tierOrder
+insertEventInvitationSchema [strip] acceptedAt,cancelledAt,cancelledBy,declinedAt,email,emailSent,emailSentAt,eventId,expiresAt,invitedBy,status,token,userId
+insertEventMetricSchema [strip] customLabel,displayOrder,eventId,isRequired,metricCode
+insertEventRegistrationSchema [strip] adminNotes,approvedAt,approvedBy,athleteNotes,checkedInAt,checkedInBy,completedAt,declineReason,declinedAt,declinedBy,discoveryMethod,eventId,organizationIdSnapshot,organizationNameSnapshot,registrationNumber,status,userFullNameSnapshot,userId,waitlistPosition
+insertEventSchema [strip] createdBy,description,endDate,eventCode,eventType,location,maxRegistrations,name,organizationId,registrationClosesAt,registrationMode,registrationOpensAt,resultsVisibility,startDate,status,timezone,visibility
+insertGoalSchema [strip] baselineValue,currentValue,goalType,metric,notes,status,targetDate,targetValue,userId
+insertInvitationSchema [strip] acceptedAt,acceptedBy,attemptCount,birthDate,cancelledAt,cancelledBy,email,emailSent,emailSentAt,expiresAt,firstName,invitedBy,lastAttemptAt,lastName,organizationId,parentEmail,playerId,role,status,teamIds
+insertMeasurementSchema [strip] auxiliaryValue,calculatedFromMeasurementIds,calculationMetadata,date,flyInDistance,globalAthleteId,isCalculated,mediaUrl,metric,notes,season,teamId,teamNameSnapshot,userId,value
+insertMeasurementSchema.calculationMetadata|1 <record>
+insertMeasurementSchema.calculationMetadata|1.* <any>
+insertMeasurementSchema.calculationMetadata|2[] <any>
+insertMembershipRequestSchema [strip] discoveryMethod,expiresAt,organizationId,rejectionReason,requestedRole,status,userId
+insertOAuthUserSchema [strip] accountLinkedAt,appleId,backupCodes,birthDate,coppaConsentConfirmedAt,coppaStatus,deletedAt,emails,firstName,gender,googleId,graduationYear,hasCompletedOnboarding,height,isActive,isEmailVerified,isMinor,isSiteAdmin,lastAuthMethod,lastLoginAt,lastName,legalAcceptedAt,legalAcceptedVersion,lockedUntil,loginAttempts,mfaEnabled,mfaSecret,oauthEmail,oauthEmailVerified,oauthProvider,parentConsentId,parentEmail,password,passwordChangedAt,peerComparisonConsentedAt,phoneNumbers,positions,requiresPasswordChange,role,school,showPeerComparisons,sports,teamIds,username,weight
+insertOrganizationBenchmarkSchema [strip] benchmarkId,benchmarkType,customName,displayOrder,isEnabled,organizationId
+insertOrganizationMetricSchema [strip] customLabel,displayOrder,isEnabled,metricCode,organizationId
+insertOrganizationSchema [strip] aiEnabled,aiEnabledBySiteAdmin,allowCustomBenchmarks,allowMembershipRequests,autoApproveRequests,benchmarksEnabled,description,eventsEnabled,isPublicDirectory,joinCode,location,name,orgType,wellnessEnabled
+insertPushSubscriptionSchema [strip] auth,deviceName,endpoint,expiresAt,p256dh,userAgent,userId
+insertReportBenchmarkSchema [strip] ageMax,ageMin,benchmarkValue,comparisonOperator,gender,metricCode,name,position,reportId
+insertReportSchema [strip] coachingInsights,coachingInsightsGeneratedAt,coachingInsightsModel,config,description,isPinned,isTemplate,name,organizationId,reportType
+insertReportSchema.config [strip] athleteId,athleteIds,audience,benchmarks,charts,compositeIndex,eventId,filters,groupComparison,includeEventPercentiles,metrics,showTrends,timeframe
+insertReportSchema.config.benchmarks [strip] custom,site,userDefined
+insertReportSchema.config.benchmarks.userDefined[] [strip] label,metricCode,value
+insertReportSchema.config.charts [strip] benchmarkStanding,boxSwarm,distribution,flyRuns,flyRunsDetail,fvProfile,leaderboard,radar,sprintRuns,sprintRunsDetail,tierDistribution,trends
+insertReportSchema.config.compositeIndex [strip] enabled,weights
+insertReportSchema.config.compositeIndex.weights <record>
+insertReportSchema.config.filters [strip] gender,positions,teamIds
+insertReportSchema.config.timeframe [strip] customEnd,customStart,preset,type
+insertReportSnapshotSchema [strip] expiresAt,isActive,reportId,snapshotData
+insertReportSnapshotSchema.snapshotData [strip] dataSnapshot,generatedAt,generatedBy,reportConfig
+insertReportSnapshotSchema.snapshotData.dataSnapshot <any>
+insertReportSnapshotSchema.snapshotData.reportConfig <any>
+insertSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkSource,benchmarkValue,coachingNote,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,metricCode,minValue,name,peerFilterCriteria,peerPercentileTarget,position,sport,tierColor,tierGroupId,tierName,tierOrder
+insertSiteBenchmarkSchema.peerFilterCriteria|1 <record>
+insertSiteBenchmarkSchema.peerFilterCriteria|1.* <any>
+insertSiteBenchmarkSchema.peerFilterCriteria|2[] <any>
+insertSiteMetricSchema [strip] auxiliaryInputConfig,availableOrgTypes,calculationConfig,category,code,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+insertSiteMetricSchema.auxiliaryInputConfig [strict] computeFormula,label,primaryInputLabel,primaryInputUnit,required,unit,validationMax,validationMin
+insertSiteMetricSchema.calculationConfig [strip] alternativeSources,anchorMetric,dateMatchStrategy,maxDateDifference,missingSourceBehavior,sameRunInputs,sourceSelection
+insertSiteMetricSchema.calculationConfig.alternativeSources <record>
+insertSitePositionSchema [strip] code,color,description,displayOrder,isActive,name,shortName,sportId
+insertSiteSettingsSchema [strip] aiModel,pushDefaultOrgSettings,pushNotificationsEnabled,wellnessModuleEnabled
+insertSiteSettingsSchema.pushDefaultOrgSettings|1 <record>
+insertSiteSettingsSchema.pushDefaultOrgSettings|1.* <any>
+insertSiteSettingsSchema.pushDefaultOrgSettings|2[] <any>
+insertSiteSportSchema [strip] code,color,description,displayOrder,icon,isActive,name
+insertTeamSchema [strip] level,name,notes,organizationId,season,sport
+insertTierGroupSchema [strip] ageMax,ageMin,applicableOrgTypes,comparisonOperator,description,gender,level,metricCode,name,position,sport,tiers
+insertTierGroupSchema.tiers[] [strip] benchmarkValue,maxValue,minValue,tierColor,tierName,tierOrder
+insertUserOrganizationSchema [strip] organizationId,role,userId
+insertUserSchema [strip] accountLinkedAt,appleId,backupCodes,birthDate,coppaConsentConfirmedAt,coppaStatus,deletedAt,emails,firstName,gender,googleId,graduationYear,hasCompletedOnboarding,height,isActive,isEmailVerified,isMinor,isSiteAdmin,lastAuthMethod,lastLoginAt,lastName,legalAcceptedAt,legalAcceptedVersion,lockedUntil,loginAttempts,mfaEnabled,mfaSecret,oauthEmail,oauthEmailVerified,oauthProvider,parentConsentId,parentEmail,password,passwordChangedAt,peerComparisonConsentedAt,phoneNumbers,positions,requiresPasswordChange,role,school,showPeerComparisons,sports,teamIds,username,weight
+insertUserTeamSchema [strip] leftAt,season,teamId,userId
+mediaUrlSchema <string>
+reorderBenchmarkSetItemsSchema [strip] items
+reorderBenchmarkSetItemsSchema.items[] [strip] displayOrder,id
+tierDefinitionSchema [strip] benchmarkValue,maxValue,minValue,tierColor,tierName,tierOrder
+toggleSiteSetVisibilitySchema [strip] isEnabled
+updateBenchmarkSetItemSchema [strip] customLabel,displayOrder
+updateBenchmarkSetSchema [strip] description,gender,isActive,isTemplate,level,name,sport
+updateCustomBenchmarkSchema [strip] ageMax,ageMin,benchmarkValue,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,minValue,name,position,sport,tierColor,tierGroupId,tierName,tierOrder
+updateEventRegistrationSchema [strip] adminNotes,approvedAt,approvedBy,athleteNotes,checkedInAt,checkedInBy,completedAt,declineReason,declinedAt,declinedBy,registrationNumber,status,updatedAt,waitlistPosition
+updateEventSchema [strip] createdBy,description,endDate,eventCode,eventType,frozenAt,frozenBy,frozenReason,isFrozen,location,maxRegistrations,name,organizationId,registrationClosesAt,registrationMode,registrationOpensAt,resultsPublishedAt,resultsPublishedBy,resultsVisibility,startDate,status,timezone,updatedAt,visibility
+updateGoalSchema [strict] baselineValue,currentValue,goalType,metric,notes,status,targetDate,targetValue
+updateNotificationPreferencesSchema [strip] emailEnabled,emailNewMeasurements,emailTeamAnnouncements,emailWellnessDigest,emailWellnessSurveys,pushEnabled,pushNewMeasurements,pushTeamAnnouncements,pushWellnessDigest,pushWellnessSurveys,quietHoursEnabled,quietHoursEnd,quietHoursStart,quietHoursTimezone
+updateOrganizationBenchmarkSchema [strip] customName,displayOrder,isEnabled
+updateOrganizationMetricSchema [strip] customLabel,displayOrder,isEnabled
+updateOrganizationSchema [strip] aiEnabled,aiEnabledBySiteAdmin,allowCustomBenchmarks,benchmarksEnabled,brandLogoUrl,brandPrimaryColor,brandSecondaryColor,brandTagline,coppaContactEmail,coppaEnabled,customMetricsEnabled,description,eventsEnabled,isActive,location,name,orgType,sprintFvEnabled,wellnessEnabled
+updateOrganizationStatusSchema [strip] isActive
+updateOrgMembershipSettingsSchema [strip] allowMembershipRequests,autoApproveRequests,isPublicDirectory
+updateOrgNotificationSettingsSchema [strip] defaultEmailAnnouncements,defaultEmailMeasurements,defaultEmailWellnessSurveys,defaultPushAnnouncements,defaultPushMeasurements,defaultPushWellnessSurveys,digestSkipWeekends,digestTime,digestTimezone,newMeasurementsEnabled,pushEnabled,teamAnnouncementsEnabled,wellnessDigestEnabled,wellnessSurveysEnabled
+updateProfileSchema [strip] emails,firstName,lastName,parentEmail
+updateReportInsightsSchema [strip] coachingInsights
+updateReportSchema [strip] config,description,isTemplate,name
+updateReportSchema.config [strip] athleteId,athleteIds,audience,benchmarks,charts,compositeIndex,eventId,filters,groupComparison,includeEventPercentiles,metrics,showTrends,timeframe
+updateReportSchema.config.benchmarks [strip] custom,site,userDefined
+updateReportSchema.config.benchmarks.userDefined[] [strip] label,metricCode,value
+updateReportSchema.config.charts [strip] benchmarkStanding,boxSwarm,distribution,flyRuns,flyRunsDetail,fvProfile,leaderboard,radar,sprintRuns,sprintRunsDetail,tierDistribution,trends
+updateReportSchema.config.compositeIndex [strip] enabled,weights
+updateReportSchema.config.compositeIndex.weights <record>
+updateReportSchema.config.filters [strip] gender,positions,teamIds
+updateReportSchema.config.timeframe [strip] customEnd,customStart,preset,type
+updateSiteBenchmarkSchema [strip] ageMax,ageMin,applicableOrgTypes,benchmarkValue,coachingNote,color,comparisonOperator,description,displayOrder,gender,icon,isActive,level,maxValue,minValue,name,position,sport,tierColor,tierGroupId,tierName,tierOrder
+updateSiteMetricSchema [strip] auxiliaryInputConfig,availableOrgTypes,calculationConfig,category,color,decimalPrecision,dependentMetrics,description,displayFormat,displayOrder,formula,icon,isActive,isDerived,label,meaning,metricType,shortDescription,sportAssociations,unit,validationMax,validationMin,whatItMeasures,whyItMatters
+updateSiteMetricSchema.auxiliaryInputConfig [strict] computeFormula,label,primaryInputLabel,primaryInputUnit,required,unit,validationMax,validationMin
+updateSiteMetricSchema.calculationConfig [strip] alternativeSources,anchorMetric,dateMatchStrategy,maxDateDifference,missingSourceBehavior,sameRunInputs,sourceSelection
+updateSiteMetricSchema.calculationConfig.alternativeSources <record>
+updateSitePositionSchema [strip] color,description,displayOrder,isActive,name,shortName
+updateSiteSettingsSchema [strip] aiModel,aiPromptOverrides,sprintFvEnabled,wellnessModuleEnabled
+updateSiteSettingsSchema.aiPromptOverrides [strict] analysisChecklist,philosophy,role,toneAthlete,toneCoach,toneParent
+updateSiteSportSchema [strip] color,description,displayOrder,icon,isActive,name
+updateTeamMembershipSchema [strip] joinedAt,leftAt,season,teamId,userId"
+`;

@@ -9,7 +9,9 @@ import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionE
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
 import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
-import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
+import {
+  authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied, requireWriterOrganization,
+} from "../services/measurement-create-auth";
 import { insertMeasurementSchema, teams, userTeams, siteMetrics, type Measurement } from "@shared/schema";
 import {
   computePairedInputMeasurement,
@@ -21,6 +23,8 @@ import { MeasurementValueValidationError } from "@shared/measurement-value-valid
 import { isSiteAdmin, type SessionUser } from "../utils/auth-helpers";
 import {
   getOrgRole,
+  hasOrgRole,
+  readerOrgIds,
   isMeasurementWriterRole,
   canVerifyMeasurement,
   canUseBatchEndpoint,
@@ -38,6 +42,7 @@ import { storage } from "../storage";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { clipViewer, omitClipsHiddenFromViewer } from "../utils/measurement-redaction";
 import type { MeasurementVisibilityScope } from "../services/derived-metric-calculator";
+import { isUuid } from "../lib/validation-utils";
 
 // Rate limiting for measurement endpoints
 const measurementLimiter = rateLimit({
@@ -93,7 +98,6 @@ const orgSpecificLimiter = rateLimit({
 });
 
 // Shared UUID validation pattern (RFC 4122 format: 8-4-4-4-12 hex pattern)
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Maximum number of organizations that can be queried in a single request
 const MAX_ORG_IDS = 100;
@@ -106,7 +110,7 @@ const measurementQuerySchema = z.object({
   // Accept any metric code - supports derived metrics and custom metrics
   metric: z.string().regex(/^[A-Z0-9_]+$/, "Invalid metric code format").optional(),
   teamIds: z.string().optional().refine(
-    (val) => !val || val.split(',').every(id => UUID_PATTERN.test(id.trim())),
+    (val) => !val || val.split(',').every(id => isUuid(id.trim())),
     { message: "teamIds must be comma-separated valid UUIDs" }
   ), // Comma-separated UUIDs
   sport: z.string().min(1).max(100).optional(),
@@ -137,7 +141,7 @@ const measurementQuerySchema = z.object({
       { message: `orgIds cannot exceed ${MAX_ORG_IDS} organizations` }
     )
     .refine(
-      (val) => !val || val.split(',').every(id => UUID_PATTERN.test(id.trim())),
+      (val) => !val || val.split(',').every(id => isUuid(id.trim())),
       { message: "orgIds must be comma-separated valid UUIDs" }
     ),
 }).refine(
@@ -174,6 +178,7 @@ interface MeasurementFilters {
   filterMode?: 'all' | 'personal' | 'org';
   orgIds?: string;
   personalOwnerId?: string;
+  viewer?: { userId: string; readerOrgIds: string[] };
 }
 
 /**
@@ -188,6 +193,16 @@ async function roleForExistingRow(
 ): Promise<string | undefined> {
   return (await getOrgRole(user, row.organizationId)) ?? (row.userId === user.id ? 'athlete' : undefined);
 }
+
+/** The organization the writer has selected; not part of the row's schema, and verified before use */
+const selectedOrganization = (body: unknown): string | undefined => {
+  const value = (body as { organizationId?: unknown } | null)?.organizationId;
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = z.string().uuid().safeParse(value);
+  // A garbled value must not fall back to the writer's only organization
+  if (!parsed.success) throw new MeasurementCreateDenied(400, 'organizationId is not valid');
+  return parsed.data;
+};
 
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
@@ -217,7 +232,9 @@ export function registerMeasurementRoutes(app: Express) {
    * @param {number} [offset] - Pagination offset
    *
    * @rateLimit 200 req/15min (general), 10 req/15min per orgIds combination (cross-org)
-   * @security Non-admins can only query organizations they belong to
+   * @security Non-admins can only query organizations they belong to, and get other athletes' rows only from
+   *   organizations where they are coach / org admin; everyone else (athlete, parent, guest) gets their own rows.
+   *   Parents read a linked child through GET /api/parent/children/:athleteId/measurements.
    * @returns {Measurement[]} Array of measurement objects
    */
   // Two-tier rate limiting strategy:
@@ -315,9 +332,17 @@ export function registerMeasurementRoutes(app: Express) {
       if (filters.filterMode && !allowCrossOrganization) {
         filters.personalOwnerId = user.id;
       }
+      const memberships = allowCrossOrganization ? [] : await storage.getUserOrganizations(user.id);
+      // SECURITY: other athletes' rows only from organizations where the caller is coach / org admin
+      if (!allowCrossOrganization) {
+        filters.viewer = {
+          userId: user.id,
+          readerOrgIds: [...await readerOrgIds(user, memberships.map(m => m.organizationId))],
+        };
+      }
       const result = await measurementService.getMeasurements(filters, allowCrossOrganization);
       // Clips only for coaches / org admins of the row's org, the owning athlete and site admins
-      const viewer = clipViewer(user, allowCrossOrganization ? [] : await storage.getUserOrganizations(user.id));
+      const viewer = clipViewer(user, memberships);
       // Return just the measurements array for backwards compatibility
       res.json(omitClipsHiddenFromViewer(result.measurements, viewer));
     } catch (error) {
@@ -369,14 +394,16 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(404).json({ message: "Athlete not found or not on any team" });
       }
 
-      // Validate user has access to at least one of the athlete's organizations
+      // Validate user may read at least one of the athlete's organizations
       // SECURITY: the preview reads only rows the caller could read one by one via
-      // GET /api/measurements/:id: rows in the caller's organizations, and personal (no-org)
-      // rows only for the athlete themself. Site admins see every row (scope undefined).
+      // GET /api/measurements/:id: for the athlete themself, rows in their organizations and personal
+      // (no-org) rows; for anyone else, rows in organizations where they are coach / org admin.
+      // Site admins see every row (scope undefined).
       let scope: MeasurementVisibilityScope | undefined;
       if (!canQueryCrossOrganization(user)) {
         const userOrgs = await storage.getUserOrganizations(user.id);
-        const userOrgIds = new Set(userOrgs.map(o => o.organizationId));
+        const memberOrgIds = userOrgs.map(o => o.organizationId);
+        const userOrgIds = athleteId === user.id ? new Set(memberOrgIds) : await readerOrgIds(user, memberOrgIds);
         const hasOrgAccess = targetUserTeams.some(t => userOrgIds.has(t.organizationId));
         if (!hasOrgAccess) {
           return res.status(403).json({
@@ -532,9 +559,11 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(404).json({ message: "Measurement not found" });
       }
 
-      // SECURITY: Validate user has access to measurement's organization via database membership
+      // SECURITY: a member reads their own row; anyone else's needs coach / org admin in the ROW's organization
       if (measurement.organizationId) {
-        const hasAccess = await hasOrganizationAccess(user, measurement.organizationId);
+        const hasAccess = measurement.userId === user.id
+          ? await hasOrganizationAccess(user, measurement.organizationId)
+          : await hasOrgRole(user, measurement.organizationId, 'coach');
         if (!hasAccess) {
           return res.status(403).json({ message: getAuthorizationError(AUTH_ERRORS.MEASUREMENT_ACCESS_DENIED) });
         }
@@ -571,14 +600,16 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedData = insertMeasurementSchema.parse(req.body);
 
       // SECURITY (issues #514, #515): the role in the organization the row will belong to decides, not session.user.role
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, validatedData);
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(
+        user, memberships, validatedData, { organizationId: selectedOrganization(req.body) }
+      );
 
       const measurement = await measurementService.createMeasurement(
         validatedData,
         user.id,
         writerRole,
         undefined,
-        { expectedOrganizationId }
+        { expectedOrganizationId, authorizedOrganizationId }
       );
       res.status(201).json(measurement);
     } catch (error) {
@@ -616,15 +647,16 @@ export function registerMeasurementRoutes(app: Express) {
       }
       const memberships = await loadMeasurementWriterMemberships(user);
       const run = runEntrySchema.parse(req.body);
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
         userId: run.athleteId,
         date: run.date,
         teamId: run.teamId,
-      });
+      }, { organizationId: selectedOrganization(req.body) });
       const result = await runEntryService.createRun(run, {
         submittedBy: user.id,
         submitterRole: writerRole,
         expectedOrganizationId,
+        authorizedOrganizationId,
       });
       res.status(201).json(result);
     } catch (error) {
@@ -659,12 +691,6 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can use batch endpoint
-      const batchPermission = canUseBatchEndpoint(user);
-      if (!batchPermission.allowed) {
-        return res.status(403).json({ message: batchPermission.reason });
-      }
-
       // Validate batch request structure
       // Backend limit: 100 measurements per API request (DoS protection)
       // Frontend wizard limit: 500 total grid rows (UX/browser performance limit)
@@ -676,11 +702,10 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBatch = batchSchema.parse(req.body);
       const measurements = validatedBatch.measurements;
 
-      // Call batch service method with cross-org permission check
+      const { organizationId, writerRole } = await requireWriterOrganization(user, selectedOrganization(req.body));
+
       const result = await measurementService.createMeasurementsBatch(
-        measurements,
-        user,
-        canQueryCrossOrganization(user)
+        measurements, { id: user.id, role: writerRole }, organizationId
       );
 
       // Return appropriate HTTP status code
@@ -703,6 +728,9 @@ export function registerMeasurementRoutes(app: Express) {
           : `${result.created} measurements created successfully, ${result.failed} failed`
       });
     } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error("Batch create measurements error:", error);
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid batch data", errors: error.issues });
@@ -775,7 +803,8 @@ export function registerMeasurementRoutes(app: Express) {
       }
 
       // Validate request body using partial schema (for updates)
-      const updateSchema = insertMeasurementSchema.partial();
+      // userId is left out: an edit never moves a row to another athlete (the new one would be unchecked)
+      const updateSchema = insertMeasurementSchema.omit({ userId: true }).partial();
       const validatedData = updateSchema.parse(req.body);
 
       // Defense-in-depth: the service re-checks that the row is in the organization we authorized against

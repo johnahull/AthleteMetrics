@@ -19,6 +19,7 @@ import {
   NotificationType,
 } from '@shared/schema';
 import { getPgErrorCode, getPgError, PG_UNIQUE_VIOLATION } from '../lib/pg-error';
+import { isUuid } from "../lib/validation-utils";
 
 // Web Push payload size limit (4KB as per spec)
 // Reserve 200 bytes for ECDH encryption overhead and padding
@@ -270,7 +271,7 @@ export class PushNotificationService {
       // drizzle-orm >=0.44 wraps driver errors in DrizzleQueryError; walk the
       // full cause chain via getPgError() to find the raw PG error.
       const pgError = getPgError(error);
-      if (pgError?.code === PG_UNIQUE_VIOLATION && pgError?.constraint === 'push_subscriptions_endpoint_unique') {
+      if (pgError?.code === PG_UNIQUE_VIOLATION && ['push_subscriptions_endpoint_unique', 'push_subscriptions_endpoint_key'].includes(pgError.constraint_name) /* drizzle | migration 0086 */) {
         // Endpoint already exists - must belong to different user
         throw new Error('This device is already registered to a different user');
       }
@@ -474,7 +475,7 @@ export class PushNotificationService {
     }
 
     // Validate orgId format if provided (UUID format)
-    if (orgId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) {
+    if (orgId && !isUuid(orgId)) {
       console.error(`Invalid orgId format: ${orgId}`);
       return { successful: 0, failed: 0, skipped: true, reason: 'invalid_org_id' };
     }
@@ -664,9 +665,18 @@ export class PushNotificationService {
     const teamMembers = await this.db
       .select({ userId: userTeams.userId })
       .from(userTeams)
-      .where(eq(userTeams.teamId, teamId));
+      .where(and(eq(userTeams.teamId, teamId), eq(userTeams.isActive, true)));
 
-    if (teamMembers.length === 0) {
+    return this.sendToMembers(teamMembers, notification, orgId);
+  }
+
+  /** Send to each member and add up the results */
+  private async sendToMembers(
+    members: Array<{ userId: string }>,
+    notification: NotificationPayload,
+    orgId?: string
+  ): Promise<TeamSendResult> {
+    if (members.length === 0) {
       return {
         totalMembers: 0,
         successful: 0,
@@ -682,7 +692,7 @@ export class PushNotificationService {
 
     // Send to all members with concurrency control
     const results = await Promise.all(
-      teamMembers.map(member =>
+      members.map(member =>
         limit(() => this.sendToUser(member.userId, notification, orgId))
       )
     );
@@ -705,7 +715,7 @@ export class PushNotificationService {
     }
 
     return {
-      totalMembers: teamMembers.length,
+      totalMembers: members.length,
       successful,
       failed,
       noSubscription,
@@ -741,51 +751,7 @@ export class PushNotificationService {
 
     const orgMembers = await query;
 
-    if (orgMembers.length === 0) {
-      return {
-        totalMembers: 0,
-        successful: 0,
-        failed: 0,
-        noSubscription: 0,
-        skipped: 0,
-      };
-    }
-
-    // Limit concurrent push sends to avoid overwhelming the system
-    // Max 50 concurrent requests to push services (FCM, Apple, etc.)
-    const limit = pLimit(50);
-
-    // Send to all members with concurrency control
-    const results = await Promise.all(
-      orgMembers.map(member =>
-        limit(() => this.sendToUser(member.userId, notification, orgId))
-      )
-    );
-
-    // Aggregate results
-    let successful = 0;
-    let failed = 0;
-    let noSubscription = 0;
-    let skipped = 0;
-
-    for (const result of results) {
-      if (result.noSubscription) {
-        noSubscription++;
-      } else if (result.skipped) {
-        skipped++;
-      } else {
-        successful += result.successful;
-        failed += result.failed;
-      }
-    }
-
-    return {
-      totalMembers: orgMembers.length,
-      successful,
-      failed,
-      noSubscription,
-      skipped,
-    };
+    return this.sendToMembers(orgMembers, notification, orgId);
   }
 }
 

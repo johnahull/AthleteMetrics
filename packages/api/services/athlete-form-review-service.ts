@@ -17,6 +17,7 @@ import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
 import { emailService } from "./email-service";
 import { getPushNotificationService, type NotificationPayload } from "./push-notification-service";
+import { appUrl } from "../utils/url-utils";
 
 type Actor = Parameters<typeof getOrgRole>[0];
 
@@ -49,6 +50,7 @@ export function resetFormReviewNotificationThrottle(): void {
   lastNotifiedAt.clear();
 }
 
+/** An event may be linked only when it belongs to the row's own organization (a null-org event never matches). */
 export async function eventInOrganization(eventId: string, organizationId: string): Promise<boolean> {
   const [event] = await db.select({ organizationId: events.organizationId }).from(events).where(eq(events.id, eventId));
   return event?.organizationId === organizationId;
@@ -202,8 +204,7 @@ export async function notifyAthlete(athleteId: string, organizationId: string, a
 
     if (emailOn && athlete.emails && athlete.emails.length > 0) {
       try {
-        const appUrl = process.env.APP_URL || "https://athletemetrics.app";
-        await emailService.sendFormReviewNotification(athlete.emails[0], { viewUrl: `${appUrl}/my-dashboard` });
+        await emailService.sendFormReviewNotification(athlete.emails[0], { viewUrl: `${appUrl()}/my-dashboard` });
       } catch (error) {
         console.error(`Failed to send form review email - Coach: ${actorId}, Athlete: ${athleteId}, Org: ${organizationId}`, error);
       }

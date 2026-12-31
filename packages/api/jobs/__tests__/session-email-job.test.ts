@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { schedule, stop, sendNext, queueReminders } = vi.hoisted(() => ({ schedule: vi.fn(), stop: vi.fn(), sendNext: vi.fn(), queueReminders: vi.fn() }));
+const { schedule, stop, sendNext, queueReminders, queueWeekly } = vi.hoisted(() => ({ schedule: vi.fn(), stop: vi.fn(), sendNext: vi.fn(), queueReminders: vi.fn(), queueWeekly: vi.fn() }));
 vi.mock('node-cron', () => ({ default: { schedule } }));
-vi.mock('../../services/session-email-service', () => ({ queueReminderEmails: queueReminders, sendNextSessionEmail: sendNext }));
+vi.mock('../../services/session-email-service', () => ({ queueReminderEmails: queueReminders, queueWeeklyEmails: queueWeekly, sendNextSessionEmail: sendNext }));
 import { sendDueSessionEmails, startSessionEmailJob, stopSessionEmailJob } from '../session-email-job';
 
 describe('session email job', () => {
@@ -11,6 +11,7 @@ describe('session email job', () => {
     schedule.mockReturnValue({ stop });
     sendNext.mockReset().mockResolvedValue(false);
     queueReminders.mockReset().mockResolvedValue(undefined);
+    queueWeekly.mockReset().mockResolvedValue(undefined);
     startSessionEmailJob();
   });
   afterEach(() => { stopSessionEmailJob(); vi.useRealTimers(); });
@@ -65,19 +66,21 @@ describe('session email job', () => {
     expect(sendNext).toHaveBeenCalledTimes(2);
   });
 
-  it('queues the reminders before it sends', async () => {
+  it('queues the weekly emails, then the reminders, before it sends', async () => {
     await sendDueSessionEmails();
+    expect(queueWeekly.mock.invocationCallOrder[0]).toBeLessThan(queueReminders.mock.invocationCallOrder[0]);
     expect(queueReminders).toHaveBeenCalledTimes(1);
     expect(queueReminders.mock.invocationCallOrder[0]).toBeLessThan(sendNext.mock.invocationCallOrder[0]);
   });
 
-  it('reminders that cannot be queued do not stop the other emails, and the log holds no data', async () => {
+  it.each([['weekly emails', queueWeekly], ['reminders', queueReminders]])('%s that cannot be queued do not stop the other emails, and the log holds no data', async (_name, queue) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    queueReminders.mockRejectedValue(new Error('parent@example.com'));
+    queue.mockRejectedValue(new Error('parent@example.com'));
     sendNext.mockResolvedValueOnce(true);
     const run = sendDueSessionEmails();
     await vi.runAllTimersAsync();
     await run;
+    expect(queueReminders).toHaveBeenCalledTimes(1);
     expect(sendNext).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(log.mock.calls)).not.toContain('parent@example.com');
   });

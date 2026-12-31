@@ -1,7 +1,7 @@
 /**
  * AM-FEAT-017: the code is authoritative for a fly's run-in. A flyInDistance
- * that disagrees is rejected (field-level) in storage (CSV / OCR / review
- * imports) and in MeasurementService (single + batch). Legacy FLY10_TIME rows
+ * that disagrees is rejected (field-level) in MeasurementService
+ * (single, batch and the CSV / OCR imports). Legacy FLY10_TIME rows
  * carrying 10 stay editable. Re-applies migration 0150 in beforeAll.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
@@ -16,7 +16,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { MeasurementValueValidationError } from '../../packages/shared/measurement-value-validation';
-import { measurements, users } from '@shared/schema';
+import { measurements, organizations, userOrganizations, users } from '@shared/schema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const service = new MeasurementService();
@@ -24,6 +24,7 @@ const service = new MeasurementService();
 describe('flyInDistance must match the fly code run-in', () => {
   let athleteId: string;
   let coachId: string;
+  let orgId: string;
 
   beforeAll(async () => {
     const upSql = fs.readFileSync(path.resolve(__dirname, '../../migrations/0150_add_fly10_run_in_variants.sql'), 'utf-8');
@@ -49,28 +50,40 @@ describe('flyInDistance must match the fly code run-in', () => {
       )[0].id;
     athleteId = await mk('ath');
     coachId = await mk('coach');
+    [{ id: orgId }] = await db.insert(organizations).values({ name: `Fly Org ${suffix}` }).returning();
+    await db.insert(userOrganizations).values([
+      { userId: athleteId, organizationId: orgId, role: 'athlete' },
+      { userId: coachId, organizationId: orgId, role: 'coach' },
+    ]);
   });
 
   afterEach(async () => {
     await db.delete(measurements).where(eq(measurements.userId, athleteId));
+    await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, orgId));
     await db.delete(users).where(inArray(users.id, [athleteId, coachId]));
+    await db.delete(organizations).where(eq(organizations.id, orgId));
   });
 
   const input = (metric: string, flyInDistance?: number | null, value = 1.5) =>
     ({ userId: athleteId, metric, value, date: '2026-03-10', flyInDistance } as any);
 
-  describe('storage.createMeasurement (CSV / OCR / import-review path)', () => {
+  describe('imported rows (CSV / OCR)', () => {
+    const importRow = (row: any) =>
+      service.createMeasurement(row, coachId, 'coach', undefined, {
+        imported: true, suppressSideEffects: true, authorizedOrganizationId: orgId,
+      });
+
     it('rejects a mismatch with field flyInDistance and writes nothing', async () => {
-      const err = await storage.createMeasurement(input('FLY10_TIME_RI10', 20), coachId).catch((e) => e);
+      const err = await importRow(input('FLY10_TIME_RI10', 20)).catch((e) => e);
       expect(err).toBeInstanceOf(MeasurementValueValidationError);
       expect(err.field).toBe('flyInDistance');
       expect(await db.select().from(measurements).where(eq(measurements.userId, athleteId))).toHaveLength(0);
     });
 
     it('accepts a matching or null flyInDistance, and anything on FLY10M_TIME', async () => {
-      await storage.createMeasurement(input('FLY10_TIME_RI10', 10), coachId);
-      await storage.createMeasurement(input('FLY10_TIME_RI5', null), coachId);
-      await storage.createMeasurement(input('FLY10M_TIME', 10), coachId);
+      await importRow(input('FLY10_TIME_RI10', 10));
+      await importRow(input('FLY10_TIME_RI5', null));
+      await importRow(input('FLY10M_TIME', 10));
       expect(await db.select().from(measurements).where(eq(measurements.userId, athleteId))).toHaveLength(3);
     });
   });
@@ -97,11 +110,11 @@ describe('flyInDistance must match the fly code run-in', () => {
 
   describe('MeasurementService', () => {
     it('create rejects a mismatch', async () => {
-      await expect(service.createMeasurement(input('FLY10_TIME', 10), coachId, 'coach')).rejects.toMatchObject({ field: 'flyInDistance' });
+      await expect(service.createMeasurement(input('FLY10_TIME', 10), coachId, 'coach', undefined, { authorizedOrganizationId: orgId })).rejects.toMatchObject({ field: 'flyInDistance' });
     });
 
     it('create accepts a match', async () => {
-      const m = await service.createMeasurement(input('FLY10_TIME_RI15', 15), coachId, 'coach');
+      const m = await service.createMeasurement(input('FLY10_TIME_RI15', 15), coachId, 'coach', undefined, { authorizedOrganizationId: orgId });
       expect(m.metric).toBe('FLY10_TIME_RI15');
     });
 
@@ -119,7 +132,7 @@ describe('flyInDistance must match the fly code run-in', () => {
       const res = await service.createMeasurementsBatch(
         [input('FLY10_TIME_RI10', 10), input('FLY10_TIME_RI10', 20), input('FLY10_TIME_RI30', null)],
         { id: coachId, role: 'coach' },
-        true,
+        orgId,
       );
       expect(res.created).toBe(2);
       expect(res.failed).toBe(1);

@@ -4,6 +4,7 @@
 
 import type { Express } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { z } from "zod";
 import { OrganizationService } from "../services/organization-service";
 import { OrganizationTypeService } from "../services/organization-type-service";
 import { profileMergeService } from "../services/profile-merge-service";
@@ -18,6 +19,8 @@ import { AI_PROMPT_OVERRIDE_MAX, ORG_AI_PROMPT_OVERRIDE_KEYS, orgAiPromptOverrid
 import type { OrganizationType } from "@shared/schema";
 import { isSafeLogoUrl } from "./report-branding-utils";
 import { revokeAfterWrite } from "../lib/session-helpers";
+import { toSafeUser } from "../lib/safe-user";
+import { createErrorSanitizer } from "../lib/sanitize-error";
 // Session types are loaded globally
 
 const organizationService = new OrganizationService();
@@ -39,34 +42,16 @@ const directoryLimiter = rateLimit({
  * Sanitize error messages for production
  * Prevents leaking sensitive implementation details in error responses
  */
-function sanitizeError(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) {
-    return fallback;
-  }
-
-  // In production, only return safe error messages to prevent info disclosure
-  const isProduction = process.env.NODE_ENV === 'production';
-
-  // Allowlist of error messages safe to expose (don't reveal internal paths, SQL, etc.)
-  const safeErrors = [
-    'Unauthorized',
-    'not found',
-    'access denied',
-    'Invalid',
-    'confirmation',
-    'dependencies',
-    'already exists',
-    'already'
-  ];
-
-  if (isProduction) {
-    const isSafeError = safeErrors.some(safe => error.message.includes(safe));
-    return isSafeError ? error.message : fallback;
-  }
-
-  // In development, return full error message for debugging
-  return error.message;
-}
+const sanitizeError = createErrorSanitizer([
+  'Unauthorized',
+  'not found',
+  'access denied',
+  'Invalid',
+  'confirmation',
+  'dependencies',
+  'already exists',
+  'already',
+]);
 
 /**
  * Rate limit configuration constants
@@ -858,8 +843,11 @@ export function registerOrganizationRoutes(app: Express) {
         req.session.user!.id
       );
 
-      res.status(201).json(user);
+      res.status(201).json(toSafeUser(user, "staff"));
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.issues[0].message });
+      }
       console.error("Add user to organization error:", error);
       const message = sanitizeError(error, "Failed to add user to organization");
       const statusCode = message.includes("Unauthorized") ? 403 : 400;

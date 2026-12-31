@@ -31,9 +31,11 @@ import { eventRegistrations } from '@shared/schema/tables/events';
 import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
+import { shareIsForItsAthlete } from './report-share-scope';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
+import { appUrl } from '../utils/url-utils';
 
 // ============================================================================
 // Types
@@ -265,7 +267,7 @@ export class CoppaExportService extends BaseService {
       });
 
       // Send export ready notification email with raw download token
-      const baseUrl = process.env.APP_URL || process.env.BASE_URL || 'https://athletemetrics.app';
+      const baseUrl = appUrl();
       const downloadUrl = `${baseUrl}/api/coppa/data-export/download/${rawDownloadToken}`;
 
       await this.emailService.sendExportReadyNotification(requestedByEmail, {
@@ -457,7 +459,8 @@ export class CoppaExportService extends BaseService {
     // report metadata to an unauthorized parent (a COPPA violation).
     const sharedReportIds = await db.select({ reportId: reportShares.reportId })
       .from(reportShares)
-      .where(eq(reportShares.athleteId, athleteUserId));
+      .innerJoin(reports, eq(reportShares.reportId, reports.id))
+      .where(and(eq(reportShares.athleteId, athleteUserId), shareIsForItsAthlete));
 
     if (sharedReportIds.length > 0) {
       athleteReportSnapshots = await db.select({

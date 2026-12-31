@@ -42,10 +42,11 @@ beforeEach(() => {
 
 describe("Sessions page", () => {
   it("groups the week by day, with time, place and how many are booked", async () => {
-    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07", startTime: "09:00", endTime: "10:00", bookedCount: 0 })]);
+    renderPage([coachSession({ replies: { yes: 2, no: 1, none: 1 } }), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07", startTime: "09:00", endTime: "10:00", bookedCount: 0 })]);
     expect(await row("Acceleration")).toHaveTextContent("5:00 PM – 6:15 PM");
     expect(await row("Acceleration")).toHaveTextContent("Austin");
     expect(await row("Acceleration")).toHaveTextContent("4 of 6 booked");
+    expect(await row("Acceleration")).toHaveTextContent("2 yes · 1 no · 1 no reply");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Tuesday, January 5 (today)", "Thursday, January 7"]);
     expect(screen.getByText(/Jan 4 – Jan 10, 2027/)).toBeInTheDocument();
     expect(screen.getByText(/Central Time/)).toBeInTheDocument();
@@ -196,7 +197,7 @@ describe("Sessions page, month view", () => {
   const lastWeekParams = () => api.get.mock.calls.filter(([url]) => url === "/organizations/o1/sessions").slice(-1)[0][1];
 
   it("asks for the weeks of the month and puts each session on its day", async () => {
-    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
+    renderPage([coachSession({ replies: { yes: 2, no: 1, none: 1 } }), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
     expect(await dayButton(/^Tuesday, January 5, 1 session$/)).toHaveAttribute("aria-current", "date");
     expect(await dayButton(/^Thursday, January 7, 1 session$/)).toBeInTheDocument();
     expect(await dayButton(/^Friday, January 8, no sessions$/)).toBeInTheDocument();
@@ -206,8 +207,9 @@ describe("Sessions page, month view", () => {
   });
 
   it("starts on today, and lists the sessions of the chosen day", async () => {
-    renderPage([coachSession(), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
+    renderPage([coachSession({ replies: { yes: 2, no: 1, none: 1 } }), coachSession({ id: "s2", name: "Speed", sessionDate: "2027-01-07" })], january);
     expect(await row("Acceleration")).toHaveTextContent("4 of 6 booked");
+    expect(await row("Acceleration")).toHaveTextContent("2 yes · 1 no · 1 no reply");
     expect(await dayButton(/January 5,/)).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(await dayButton(/January 7,/));
     expect(screen.getByRole("heading", { level: 2, name: "Thursday, January 7" })).toBeInTheDocument();

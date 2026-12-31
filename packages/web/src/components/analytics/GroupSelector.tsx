@@ -16,7 +16,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { X, Users, Calendar, Settings, Loader2 } from 'lucide-react';
 import type { GroupDefinition } from '@shared/analytics-types';
 import { devLog } from '@/utils/dev-logger';
-import { getGroupColor as getChartGroupColor, sanitizeColor, DEFAULT_GROUP_COLOR } from '@/utils/chart-colors';
+import { getGroupColor, sanitizeColor, DEFAULT_GROUP_COLOR } from '@/utils/chart-colors';
 import { useContextualLabels } from '@/hooks/useContextualLabels';
 
 /**
@@ -140,7 +140,7 @@ export function GroupSelector({
         name: teamName,
         type: 'team',
         memberIds: teamAthletes.map(a => a.id),
-        color: getGroupColor(selectedGroups.length),
+        color: nextGroupColor(),
         criteria: { teams: [teamName] }
       };
       updatedGroups.push(newGroup);
@@ -170,7 +170,7 @@ export function GroupSelector({
         name: `Ages ${ageRange.label}`,
         type: 'age',
         memberIds: ageGroupAthletes.map(a => a.id),
-        color: getGroupColor(selectedGroups.length),
+        color: nextGroupColor(),
         criteria: { ageFrom: ageRange.min, ageTo: ageRange.max }
       };
       updatedGroups.push(newGroup);
@@ -207,7 +207,7 @@ export function GroupSelector({
       name: sanitizedName,
       type: 'custom',
       memberIds: validatedAthleteIds,
-      color: getGroupColor(selectedGroups.length),
+      color: nextGroupColor(),
       criteria: { athleteIds: validatedAthleteIds }
     };
 
@@ -222,9 +222,11 @@ export function GroupSelector({
     onGroupSelectionChange(updatedGroups);
   }, [selectedGroups, onGroupSelectionChange]);
 
-  // Get color for group (using centralized utility with unlimited color generation)
-  function getGroupColor(index: number): string {
-    return getChartGroupColor(index);
+  // First palette colour no selected group uses, so groups stay distinct after one is removed
+  function nextGroupColor(): string {
+    let index = 0;
+    while (selectedGroups.some(g => g.color === getGroupColor(index))) index++;
+    return getGroupColor(index);
   }
 
   devLog.log('GroupSelector', { selectedGroups, uniqueTeams, ageRanges });

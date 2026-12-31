@@ -35,7 +35,7 @@ import {
   wellnessResponses,
   siteSettings
 } from '@shared/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import crypto from 'crypto';
 import type { WellnessTemplateConfig } from '@shared/wellness-types';
 import { emailService } from '../../packages/api/services/email-service';
@@ -279,11 +279,14 @@ describe('Wellness Template Routes', () => {
         config: sampleConfig,
         isDefault: false,
         isActive: true,
+        category: 'recovery',
+        tags: ['daily'],
       });
 
     expect(res.status).toBe(201);
     expect(res.body).toHaveProperty('id');
     expect(res.body.name).toBe('Daily Wellness Check');
+    expect(res.body).toMatchObject({ category: 'recovery', tags: ['daily'] });
     expect(res.body.organizationId).toBe(testOrg.id);
 
     createdTemplateIds.push(res.body.id);
@@ -924,6 +927,103 @@ describe('Standing (anytime) Wellness Requests', () => {
     }
   });
 
+  it('GET .../wellness/dashboard - team trend is down when a lower-is-better score rises', async () => {
+    const template = await storage.createWellnessTemplate({
+      organizationId: testOrg.id,
+      name: 'Fatigue Template',
+      config: {
+        questions: [{ id: 'fatigue', type: 'scale', label: 'Fatigue', scaleMin: 1, scaleMax: 10, required: true }],
+        statusConfig: { scaleOrientation: 'lower_is_better', redThreshold: 8, yellowThreshold: 5, injuryQuestionIds: [] },
+      },
+      createdBy: testUser.id,
+    });
+    createdTemplateIds.push(template.id);
+    const [team] = await db.insert(teams).values({ organizationId: testOrg.id, name: `Fatigue Team ${Date.now()}` }).returning();
+    await storage.addUserToTeam(testAthlete.id, team.id);
+    const row = (day: number, value: number) => ({
+      organizationId: testOrg.id,
+      templateId: template.id,
+      userId: testAthlete.id,
+      userFullName: testAthlete.fullName,
+      submittedAt: new Date(),
+      date: utcDay(day),
+      responses: { fatigue: { value, label: 'Fatigue' } },
+    });
+
+    try {
+      await db.insert(wellnessResponses).values([row(-1, 3), row(0, 9)]);
+
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/dashboard?teamIds=${team.id}&date=${utcDay(0)}`)
+        .set('Cookie', coachCookie);
+
+      expect(res.status).toBe(200);
+      expect(res.body[0].trend).toBe('down');
+      expect(res.body[0].templateAggregates[0].trend).toBe('down');
+    } finally {
+      await db.delete(wellnessResponses).where(eq(wellnessResponses.templateId, template.id));
+      await purgeTestRows({ teamIds: [team.id] });
+    }
+  });
+
+  it('GET .../wellness/dashboard - a team is scored with the templates its own athletes answered', async () => {
+    const createTemplate = async (name: string, statusConfig: any) => {
+      const template = await storage.createWellnessTemplate({
+        organizationId: testOrg.id,
+        name,
+        config: {
+          questions: [{ id: 'q', type: 'scale', label: name, scaleMin: 1, scaleMax: 10, required: true }],
+          statusConfig: { injuryQuestionIds: [], ...statusConfig },
+        },
+        createdBy: testUser.id,
+      });
+      createdTemplateIds.push(template.id);
+      return template;
+    };
+    const energy = await createTemplate('Energy', { scaleOrientation: 'higher_is_better', redThreshold: 3, yellowThreshold: 7 });
+    const fatigue = await createTemplate('Fatigue', { scaleOrientation: 'lower_is_better', redThreshold: 8, yellowThreshold: 5 });
+    const stamp = Date.now();
+    const other = await storage.createUser({ username: `mixed-${stamp}`, password: 'TestPassword123!', firstName: 'Mixed', lastName: 'Athlete', emails: [`mixed-${stamp}@example.com`] } as any);
+    const [energyTeam, fatigueTeam, mixedTeam] = await db.insert(teams)
+      .values(['Energy', 'Fatigue', 'Mixed'].map(name => ({ organizationId: testOrg.id, name: `${name} Team ${stamp}` })))
+      .returning();
+    await storage.addUserToOrganization(other.id, testOrg.id, 'athlete');
+    await storage.addUserToTeam(testAthlete.id, energyTeam.id);
+    await storage.addUserToTeam(other.id, fatigueTeam.id);
+    await storage.addUserToTeam(testAthlete.id, mixedTeam.id);
+    await storage.addUserToTeam(other.id, mixedTeam.id);
+    const row = (athlete: any, templateId: string, day: number, value: number) => ({
+      organizationId: testOrg.id,
+      templateId,
+      userId: athlete.id,
+      userFullName: athlete.fullName,
+      submittedAt: new Date(),
+      date: utcDay(day),
+      responses: { q: { value, label: 'Q' } },
+    });
+
+    try {
+      // Both athletes go from the worst answer to the best one
+      await db.insert(wellnessResponses).values([
+        row(testAthlete, energy.id, -1, 1), row(testAthlete, energy.id, 0, 10),
+        row(other, fatigue.id, -1, 10), row(other, fatigue.id, 0, 1),
+      ]);
+
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/dashboard?teamIds=${energyTeam.id},${fatigueTeam.id},${mixedTeam.id}&date=${utcDay(0)}`)
+        .set('Cookie', coachCookie);
+
+      expect(res.status).toBe(200);
+      const byTeam = Object.fromEntries(res.body.map((t: any) => [t.teamId, t]));
+      expect(byTeam[energyTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 10, scaleMax: 10, trend: 'up' });
+      expect(byTeam[fatigueTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 1, scaleMax: 10, trend: 'up' });
+      expect(byTeam[mixedTeam.id]).toMatchObject({ teamStatus: 'green', teamAverageScore: 10, scaleMax: 10, trend: 'up' });
+    } finally {
+      await db.delete(wellnessResponses).where(inArray(wellnessResponses.templateId, [energy.id, fatigue.id]));
+      await purgeTestRows({ userIds: [other.id], teamIds: [energyTeam.id, fatigueTeam.id, mixedTeam.id] });
+    }
+  });
+
   it('POST /api/wellness/responses - a different date adds a second live row', async () => {
     const standing = await createStanding();
 
@@ -1191,7 +1291,7 @@ describe('Standing (anytime) Wellness Requests', () => {
         .set('Cookie', siteAdminCookie);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ completed: 0, total: 0, percentage: 0 });
+      expect(res.body).toEqual({ completed: 0, total: 0, percentage: 0, athletes: [] });
     });
 
     const insertEntry = async (requestId: string, date: string, superseded = false) => {
@@ -1230,6 +1330,7 @@ describe('Standing (anytime) Wellness Requests', () => {
         completed: 1,
         total: 1,
         percentage: 100,
+        athletes: [{ id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(0) }],
         standing: true,
         windows: {
           last7: {
@@ -1265,14 +1366,79 @@ describe('Standing (anytime) Wellness Requests', () => {
       }
     });
 
-    it('one-time request: response shape is unchanged', async () => {
+    it('one-time request: counts and athletes', async () => {
       const oneTime = await createStanding({ isStanding: false });
       expect((await submit(oneTime.id, utcDay(0), 6)).status).toBe(201);
 
       const res = await completionRate(oneTime.id);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ completed: 1, total: 1, percentage: 100 });
+      expect(res.body).toEqual({
+        completed: 1,
+        total: 1,
+        percentage: 100,
+        athletes: [{ id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(0) }],
+      });
+    });
+
+    const listRow = async (requestId: string) => {
+      const res = await request(app)
+        .get(`/api/organizations/${testOrg.id}/wellness/requests`)
+        .set('Cookie', coachCookie);
+      expect(res.status).toBe(200);
+      return res.body.find((r: { id: string }) => r.id === requestId);
+    };
+
+    it('list and completion-rate give the same numbers for team, direct and mixed targets', async () => {
+      const targets = [
+        { targetAthleteIds: [], targetTeamIds: [testTeam.id] },
+        { targetAthleteIds: [testAthlete.id], targetTeamIds: [] },
+        { targetAthleteIds: [nonTargetedAthlete.id], targetTeamIds: [testTeam.id] },
+      ];
+      const requests = [];
+      for (const t of targets) requests.push(await createStanding({ ...t, isStanding: false }));
+      for (const r of requests) await insertEntry(r.id, utcDay(-1));
+
+      const expected = [{ completed: 1, total: 1 }, { completed: 1, total: 1 }, { completed: 1, total: 2 }];
+      for (const [i, r] of requests.entries()) {
+        expect((await listRow(r.id)).completion).toEqual(expected[i]);
+        expect((await completionRate(r.id)).body).toMatchObject(expected[i]);
+      }
+    });
+
+    it('athletes: latest live date, null without a response, sorted by name', async () => {
+      const oneTime = await createStanding({
+        isStanding: false,
+        targetAthleteIds: [testAthlete.id, nonTargetedAthlete.id],
+      });
+      await insertEntry(oneTime.id, utcDay(-5));
+      await insertEntry(oneTime.id, utcDay(-3));
+      await insertEntry(oneTime.id, utcDay(-1), true); // superseded: ignored
+
+      expect((await completionRate(oneTime.id)).body.athletes).toEqual([
+        { id: nonTargetedAthlete.id, name: nonTargetedAthlete.fullName, lastResponseDate: null },
+        { id: testAthlete.id, name: testAthlete.fullName, lastResponseDate: utcDay(-3) },
+      ]);
+    });
+
+    it('a deactivated athlete picked by name is not counted or listed', async () => {
+      const oneTime = await createStanding({
+        isStanding: false,
+        targetAthleteIds: [testAthlete.id, nonTargetedAthlete.id],
+      });
+      await db.update(users).set({ isActive: false }).where(eq(users.id, nonTargetedAthlete.id));
+      try {
+        const rate = (await completionRate(oneTime.id)).body;
+        expect(rate.athletes.map((a: { id: string }) => a.id)).toEqual([testAthlete.id]);
+        expect((await listRow(oneTime.id)).completion).toEqual({ completed: 0, total: 1 });
+      } finally {
+        await db.update(users).set({ isActive: true }).where(eq(users.id, nonTargetedAthlete.id));
+      }
+    });
+
+    it('list: an Anytime request carries no completion', async () => {
+      const standing = await createStanding();
+      expect(await listRow(standing.id)).not.toHaveProperty('completion');
     });
   });
 });
@@ -2129,9 +2295,27 @@ describe('POST .../resend-notifications push link', () => {
       expect(res.status).toBe(200);
       expect(sendToUser).toHaveBeenCalledWith(
         testAthlete.id,
-        expect.objectContaining({ url: 'https://app.example.com/wellness/my-requests' }),
+        expect.objectContaining({
+          url: 'https://app.example.com/wellness/my-requests',
+          title: '⏰ Reminder: Wellness Check',
+          tag: `wellness-reminder-${req.id}`,
+          data: expect.objectContaining({ requestId: req.id, templateName: 'Reminder Link Template', isReminder: true }),
+          actions: [{ action: 'open', title: 'Complete Now' }],
+        }),
         testOrg.id
       );
+      expect(res.body).toEqual({
+        message: 'Notifications resent',
+        results: { sent: 1, failed: 0, noSubscription: 0, skipped: 0, errors: [] },
+      });
+
+      const getUsersByIds = vi.spyOn(storage, 'getUsersByIds').mockRejectedValue(new Error('DB down'));
+      const failed = await request(app)
+        .post(`/api/organizations/${testOrg.id}/wellness/requests/${req.id}/resend-notifications`)
+        .set('Cookie', coachCookie);
+      getUsersByIds.mockRestore();
+      expect(failed.status).toBe(500);
+      expect(failed.body).toEqual({ message: 'Failed to resend notifications', error: 'DB down' });
     } finally {
       sendToUser.mockRestore();
     }

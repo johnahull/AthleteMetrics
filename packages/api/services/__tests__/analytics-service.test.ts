@@ -199,6 +199,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: new Date('2024-01-15').toISOString(),
           metric: 'FLY10_TIME',
           value: '1.45',
@@ -210,6 +211,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: new Date('2024-01-20').toISOString(),
           metric: 'FLY10_TIME',
           value: '1.50',
@@ -221,6 +223,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: new Date('2024-01-15').toISOString(),
           metric: 'VERTICAL_JUMP',
           value: '32.0',
@@ -278,6 +281,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'FLY10_TIME',
           value: '1.40',
@@ -288,6 +292,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'FLY10_TIME',
           value: '1.50',
@@ -298,6 +303,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'VERTICAL_JUMP',
           value: '34.0',
@@ -308,6 +314,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'VERTICAL_JUMP',
           value: '32.0',
@@ -377,6 +384,7 @@ describe('AnalyticsService', () => {
       await db.insert(measurements).values({
         userId: testUserId1,
         submittedBy: testSubmitterId,
+        organizationId: testOrgId,
         date: oldDate.toISOString(),
         metric: 'FLY10_TIME',
         value: '1.30', // Better value but too old
@@ -399,6 +407,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'HEIGHT',
           value: '72.0', // 6 feet
@@ -409,6 +418,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'HEIGHT',
           value: '68.0', // 5'8"
@@ -419,6 +429,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId1,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'WEIGHT',
           value: '180.0',
@@ -429,6 +440,7 @@ describe('AnalyticsService', () => {
         {
           userId: testUserId2,
           submittedBy: testSubmitterId,
+          organizationId: testOrgId,
           date: recentDate.toISOString(),
           metric: 'WEIGHT',
           value: '175.0',

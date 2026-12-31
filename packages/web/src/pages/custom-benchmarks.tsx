@@ -1,5 +1,5 @@
 import { useParams } from "wouter";
-import { CustomBenchmarkList } from "@/components/benchmarks";
+import { BenchmarkList } from "@/components/benchmarks";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
 export default function CustomBenchmarksPage() {
@@ -9,5 +9,5 @@ export default function CustomBenchmarksPage() {
     return <LoadingSpinner text="Loading custom benchmarks..." />;
   }
 
-  return <CustomBenchmarkList organizationId={id} />;
+  return <BenchmarkList scope="organization" organizationId={id} />;
 }

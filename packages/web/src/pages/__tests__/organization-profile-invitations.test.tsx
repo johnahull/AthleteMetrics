@@ -63,6 +63,7 @@ function renderWithProviders(component: React.ReactElement) {
   );
 }
 
+// Skipped: still failing with a queryFn and the current profile shape; the Manage Users button detaches on refetch.
 describe.skip('Organization Profile - User Invitation Functionality (TDD)', () => {
   beforeEach(() => {
     // Reset mocks before each test

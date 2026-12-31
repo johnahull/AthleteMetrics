@@ -8,7 +8,7 @@ import { DEFAULT_AI_MODEL_KEY } from "@shared/ai-models";
 import rateLimit from "express-rate-limit";
 import { sortCodesByGroups, isGenericReport } from "@shared/metric-order";
 import { reportGrowthLine } from "@shared/result-note-copy";
-import { buildMeasurementRows, buildBenchmarkRows, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
+import { buildMeasurementRows, buildBenchmarkRows, buildSnapshotTargetTables, buildStatsRows, buildAchievementRows, groupLabelFor } from "./pdf-metric-rows";
 import { ReportService } from "../services/report-service";
 import { BIGGEST_CHANGE_PREFIX } from "../services/ai-insights-service";
 import { aboveAverageResults, belowAverageResults } from "../services/ai-insights-meaning";
@@ -53,7 +53,6 @@ import { isLowerBetter, sortAthletesByMetric, getBenchmarkLabel, tierLegendRows,
 import { getMetricTypes } from "../utils/metric-type";
 import { getPgErrorCode, PG_UNIQUE_VIOLATION } from "../lib/pg-error";
 import { calculateTierDistributions } from "@shared/benchmark-utils";
-import { requireRole } from "../permissions/middleware";
 import { emailService } from "../services/email-service";
 import { getPushNotificationService, type NotificationPayload } from "../services/push-notification-service";
 import { notificationPreferences } from "@shared/schema";
@@ -67,13 +66,15 @@ import { coachNotesSchema, type CoachNotes } from "@shared/coach-notes";
 import { memberNamesIn } from "../services/ai-style-example";
 import { omitCoachNotes, writerOrgIds, forViewer } from "./report-coach-notes-access";
 import { getOrgRole, isMeasurementWriterRole } from "../permissions/measurement-helpers";
-import { configuredAthlete, isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
+import { isOrgWriter, isOwnSelfReport, resolveReportAccess, shareAthleteIsMember } from "./report-write-access";
+import { configuredAthlete, isShareableWith, shareIsForItsAthlete } from "../services/report-share-scope";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { formatCalendarDate, formatEventReportTimeframe } from "../utils/calendar-date";
 import { isValidTimezone } from "../lib/wellness-schedule-utils";
 import type { BenchmarkComparison } from "@shared/benchmark-types";
 import { mergePromptOverrides } from "../services/ai-prompt-overrides-service";
+import { appUrl } from "../utils/url-utils";
 
 const REPORT_NOT_FOUND = { message: "Report not found" };
 
@@ -155,12 +156,12 @@ function isTeamReportConfig(config: unknown): config is TeamReportConfig {
 }
 
 // Zod validation schemas for report sharing
-const shareReportSchema = z.object({
+export const shareReportSchema = z.object({
   athleteId: z.string().uuid(),
   message: z.string().max(1000, "Message cannot exceed 1000 characters").optional(),
 });
 
-const bulkShareReportSchema = z.object({
+export const bulkShareReportSchema = z.object({
   athleteIds: z.array(z.string().uuid()).optional(),
   message: z.string().max(1000, "Message cannot exceed 1000 characters").optional(),
 });
@@ -253,9 +254,210 @@ const bulkOperationLimiter = rateLimit({
 
 const reportService = new ReportService();
 
-/** Writer (coach / org_admin / site admin) of the report's own organization. */
-async function isReportWriter(user: Parameters<typeof getOrgRole>[0], report: { organizationId: string }): Promise<boolean> {
-  return isMeasurementWriterRole(await getOrgRole(user, report.organizationId));
+const CHANGE_DENIED = "Only coaches and administrators can change this report";
+const READ_DENIED = "Only coaches and administrators can do this for a report";
+
+/**
+ * Load `:id` for a writer of the report's own organization. Sends the 401 / 404 / 403 itself and returns undefined.
+ * allowSelf also admits the creator of an individual report about themselves (`writer` is then false).
+ */
+async function loadReportForWriter(
+  req: express.Request,
+  res: express.Response,
+  denied: string,
+  { allowSelf = false } = {},
+) {
+  const user = req.session.user;
+  if (!user?.id) {
+    res.status(401).json({ message: "User not authenticated" });
+    return;
+  }
+
+  const [report] = await db.select().from(reports).where(eq(reports.id, req.params.id)).limit(1);
+  if (!report) {
+    res.status(404).json({ message: "Report not found" });
+    return;
+  }
+
+  // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
+  if (!(await canAccessEvalRow(user, report))) {
+    res.status(404).json(REPORT_NOT_FOUND);
+    return;
+  }
+
+  if (!(await reportService["validateOrganizationAccess"](user.id, report.organizationId))) {
+    res.status(403).json({ message: "Access denied to this report" });
+    return;
+  }
+
+  // Writer role in the report's own organization (requireRole only sees the primary one)
+  const writer = await isOrgWriter(user, report.organizationId);
+  if (!writer && !(allowSelf && isOwnSelfReport(user.id, report))) {
+    res.status(403).json({ message: denied });
+    return;
+  }
+
+  return { user, report, writer };
+}
+
+/** Bulk changes: sends the refusal and returns true unless the caller may change every one of these reports. */
+async function refuseBulkWrite(
+  user: Parameters<typeof hasInaccessibleEval>[0],
+  targetReports: Array<typeof reports.$inferSelect>,
+  res: express.Response,
+): Promise<boolean> {
+  // AM-FEAT-019: an eval the caller may not touch refuses the whole request, with the same body as "not found"
+  if (await hasInaccessibleEval(user, targetReports)) {
+    res.status(404).json(REPORT_NOT_FOUND);
+    return true;
+  }
+
+  // Get unique organization IDs to validate access
+  const orgIds = [...new Set(targetReports.map((r) => r.organizationId))];
+
+  // Validate user has access to all organizations
+  for (const orgId of orgIds) {
+    if (!(await reportService["validateOrganizationAccess"](user.id, orgId))) {
+      res.status(403).json({ message: "Access denied to one or more report organizations" });
+      return true;
+    }
+    // Writer role in every involved organization (requireRole only sees the primary one)
+    if (!(await isOrgWriter(user, orgId))) {
+      res.status(403).json({ message: "Only coaches and administrators can change reports in one or more organizations" });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** PDF of a stored report from live data (GET and POST /api/reports/:id/pdf). */
+async function sendReportPdf(
+  req: express.Request,
+  res: express.Response,
+  { athleteId, format, chartImages, timeZone }: { athleteId: string | undefined; format: string; chartImages?: ChartImage[]; timeZone?: string },
+) {
+  const reportId = req.params.id;
+  let report: Report | undefined;
+
+  try {
+    const user = req.session.user;
+    if (!user?.id) {
+      return res.status(401).json({ message: "User not authenticated" });
+    }
+
+    report = await db
+      .select()
+      .from(reports)
+      .where(eq(reports.id, reportId))
+      .limit(1)
+      .then((rows) => rows[0]);
+
+    if (!report) {
+      return res.status(404).json({ message: "Report not found" });
+    }
+
+    // AM-FEAT-019: eval reports render from their frozen model, after their own org + role check
+    if (report.reportType === EVAL_REPORT_TYPE) return await sendEvalReportPdf(user, report, res);
+
+    // Same access and athlete pinning as /generate
+    const access = await resolveReportAccess(user, report, athleteId);
+    if (!access) return res.status(404).json(REPORT_NOT_FOUND);
+    if ("error" in access) return res.status(400).json({ message: access.error });
+
+    // Generate report data
+    let reportData: unknown;
+    if (report.reportType === 'team') {
+      reportData = await reportService.generateTeamReport(reportId, user.id, true);
+    } else {
+      if (!access.athleteId) {
+        return res
+          .status(400)
+          .json({ message: "Athlete ID required for individual reports" });
+      }
+      reportData = await reportService.generateIndividualReport(
+        reportId,
+        user.id,
+        access.athleteId,
+        true
+      );
+    }
+
+    // Fetch organization branding
+    const org = await fetchOrgForBranding(report.organizationId);
+
+    // Generate PDF
+    const pdf = await generatePDF(report, reportData, (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
+
+    sendPdfAttachment(res, report.name, pdf);
+  } catch (error) {
+    console.error("Error generating PDF:", {
+      reportId,
+      reportType: report?.reportType || 'unknown',
+      athleteId,
+      format,
+      error: error instanceof Error ? error.message : error,
+    });
+    res.status(500).json({
+      message:
+        error instanceof Error ? error.message : "Failed to generate PDF",
+    });
+  }
+}
+
+/** PDF of a public snapshot (GET and POST /api/public/reports/:token/pdf). NO AUTH. */
+async function sendPublicReportPdf(
+  req: express.Request,
+  res: express.Response,
+  { format, chartImages, timeZone }: { format: string; chartImages?: ChartImage[]; timeZone?: string },
+) {
+  try {
+    const snapshot = await reportService.getPublicSnapshot(req.params.token);
+
+    if (!snapshot) {
+      return res.status(404).json({ message: "Snapshot not found" });
+    }
+
+    // COPPA: PDF export must honor the same restriction as the snapshot
+    // route — a token alone cannot unlock minor data via the PDF path.
+    if (!(await enforcePublicSnapshotAccess(req, res, snapshot))) return;
+
+    // Get report details
+    const report = await db
+      .select()
+      .from(reports)
+      .where(eq(reports.id, snapshot.reportId))
+      .limit(1)
+      .then((rows) => rows[0]);
+
+    if (!report) {
+      return res.status(404).json({ message: "Report not found" });
+    }
+
+    // Fetch organization branding
+    const org = await fetchOrgForBranding(report.organizationId);
+
+    // AM-FEAT-019: a corrupt frozen eval model is a server fault
+    if ((snapshot.snapshotData as any)?.reportType === EVAL_REPORT_TYPE && !isRenderableEvalModel((snapshot.snapshotData as any).model)) {
+      return sendEvalModelUnavailable(res, report.id);
+    }
+
+    // Generate PDF from snapshot data
+    const pdf = await generatePDF(report, withLiveResultNotes(snapshot.snapshotData, report.resultNotes), (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
+
+    sendPdfAttachment(res, report.name, pdf);
+  } catch (error) {
+    console.error("Error generating public PDF:", error);
+    res.status(500).json({
+      message:
+        error instanceof Error ? error.message : "Failed to generate PDF",
+    });
+  }
+}
+
+function sendPdfAttachment(res: express.Response, reportName: string, pdf: jsPDF): void {
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="${sanitizeFilename(reportName)}.pdf"`);
+  res.send(Buffer.from(pdf.output("arraybuffer")));
 }
 
 export function registerReportRoutes(app: Express) {
@@ -657,42 +859,11 @@ export function registerReportRoutes(app: Express) {
    */
   app.put("/api/reports/:id", reportLimiter, requireAuth, async (req, res) => {
     try {
-      const user = req.session.user;
-      if (!user?.id) {
-        return res.status(401).json({ message: "User not authenticated" });
-      }
-
-      const reportId = req.params.id;
-
-      const report = await db
-        .select()
-        .from(reports)
-        .where(eq(reports.id, reportId))
-        .limit(1)
-        .then((rows) => rows[0]);
-
-      if (!report) {
-        return res.status(404).json({ message: "Report not found" });
-      }
-
-      // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-      if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-      // Validate organization access
-      const hasAccess = await reportService["validateOrganizationAccess"](
-        user.id,
-        report.organizationId
-      );
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied to this report" });
-      }
-
-      // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-      // primary one), or being the creator of an individual report about themselves (the POST create rule)
-      const writer = await isReportWriter(user, report);
-      if (!writer && !isOwnSelfReport(user.id, report)) {
-        return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-      }
+      // A writer, or the creator of an individual report about themselves (the POST create rule)
+      const loaded = await loadReportForWriter(req, res, CHANGE_DENIED, { allowSelf: true });
+      if (!loaded) return;
+      const { user, report, writer } = loaded;
+      const reportId = report.id;
 
       // Whitelist of writable fields (name, description, config, isTemplate). Unknown TOP-LEVEL keys
       // such as coachingInsights* or organizationId are rejected; nested config keys are not checked.
@@ -773,43 +944,10 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Changing a report needs a writer role in the report's own organization (requireRole only sees the
-        // primary one), or being the creator of an individual report about themselves (the POST create rule)
-        if (!(await isReportWriter(user, report)) && !isOwnSelfReport(user.id, report)) {
-          return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-        }
+        // A writer, or the creator of an individual report about themselves (the POST create rule)
+        const loaded = await loadReportForWriter(req, res, CHANGE_DENIED, { allowSelf: true });
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Delete report (cascades to snapshots and benchmarks)
         await db.delete(reports).where(eq(reports.id, reportId));
@@ -832,43 +970,10 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Check if report exists and user has access
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isReportWriter(user, report))) {
-          return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-        }
+        const loaded = await loadReportForWriter(req, res, CHANGE_DENIED);
+        if (!loaded) return;
+        const { report } = loaded;
+        const reportId = report.id;
 
         // Check pinned reports count (limit to 10)
         const pinnedCount = await db
@@ -912,43 +1017,9 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Check if report exists and user has access
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isReportWriter(user, report))) {
-          return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-        }
+        const loaded = await loadReportForWriter(req, res, CHANGE_DENIED);
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Unpin the report
         await db
@@ -974,43 +1045,9 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Check if report exists and user has access
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isReportWriter(user, report))) {
-          return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-        }
+        const loaded = await loadReportForWriter(req, res, CHANGE_DENIED);
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Archive the report
         await db
@@ -1036,43 +1073,9 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Check if report exists and user has access
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isReportWriter(user, report))) {
-          return res.status(403).json({ message: "Only coaches and administrators can change this report" });
-        }
+        const loaded = await loadReportForWriter(req, res, CHANGE_DENIED);
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Unarchive the report
         await db
@@ -1209,42 +1212,9 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Validate report access
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports need coach / org_admin / site admin of the report's own org; 404 otherwise
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isOrgWriter(user, report.organizationId))) {
-          return res.status(403).json({ message: "Only coaches and administrators can do this for a report" });
-        }
+        const loaded = await loadReportForWriter(req, res, READ_DENIED);
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Get snapshots
         const snapshots = await db
@@ -1253,7 +1223,7 @@ export function registerReportRoutes(app: Express) {
           .where(eq(reportSnapshots.reportId, reportId))
           .orderBy(desc(reportSnapshots.createdAt));
 
-        const ordered = await reportService.orderManyForResponse(snapshots.map((s) => s.snapshotData), report.organizationId);
+        const ordered = await reportService.orderManyForResponse(snapshots.map((s) => s.snapshotData), loaded.report.organizationId);
         res.json(snapshots.map((s, i) => ({ ...s, snapshotData: ordered[i] })));
       } catch (error) {
         console.error("Error fetching snapshots:", error);
@@ -1366,80 +1336,10 @@ export function registerReportRoutes(app: Express) {
     reportGenerationLimiter,
     requireAuth,
     async (req, res) => {
-      const reportId = req.params.id;
-      const athleteId = req.query.athleteId as string | undefined;
-      const format = (req.query.format as string) || 'simplified';
-      let report: Report | undefined;
-
-      try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports render from their frozen model, after their own org + role check
-        if (report.reportType === EVAL_REPORT_TYPE) return await sendEvalReportPdf(user, report, res);
-
-        // Same access and athlete pinning as /generate
-        const access = await resolveReportAccess(user, report, athleteId);
-        if (!access) return res.status(404).json(REPORT_NOT_FOUND);
-        if ("error" in access) return res.status(400).json({ message: access.error });
-
-        // Generate report data
-        let reportData: unknown;
-        if (report.reportType === 'team') {
-          reportData = await reportService.generateTeamReport(reportId, user.id, true);
-        } else {
-          if (!access.athleteId) {
-            return res
-              .status(400)
-              .json({ message: "Athlete ID required for individual reports" });
-          }
-          reportData = await reportService.generateIndividualReport(
-            reportId,
-            user.id,
-            access.athleteId,
-            true
-          );
-        }
-
-        // Fetch organization branding
-        const org = await fetchOrgForBranding(report.organizationId);
-
-        // Generate PDF
-        const pdf = await generatePDF(report, reportData, (format === 'visual' ? 'visual' : 'simplified'), org);
-
-        // Send PDF
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${sanitizeFilename(report.name)}.pdf"`
-        );
-        res.send(Buffer.from(pdf.output("arraybuffer")));
-      } catch (error) {
-        console.error("Error generating PDF:", {
-          reportId,
-          reportType: report?.reportType || 'unknown',
-          athleteId,
-          format,
-          error: error instanceof Error ? error.message : error,
-        });
-        res.status(500).json({
-          message:
-            error instanceof Error ? error.message : "Failed to generate PDF",
-        });
-      }
+      await sendReportPdf(req, res, {
+        athleteId: req.query.athleteId as string | undefined,
+        format: (req.query.format as string) || 'simplified',
+      });
     }
   );
 
@@ -1451,57 +1351,7 @@ export function registerReportRoutes(app: Express) {
     "/api/public/reports/:token/pdf",
     publicSnapshotLimiter,
     async (req, res) => {
-      try {
-        const token = req.params.token;
-        const format = (req.query.format as string) || 'simplified';
-
-        const snapshot = await reportService.getPublicSnapshot(token);
-
-        if (!snapshot) {
-          return res.status(404).json({ message: "Snapshot not found" });
-        }
-
-        // COPPA: PDF export must honor the same restriction as the snapshot
-        // route — a token alone cannot unlock minor data via the PDF path.
-        if (!(await enforcePublicSnapshotAccess(req, res, snapshot))) return;
-
-        // Get report details
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, snapshot.reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // Fetch organization branding
-        const org = await fetchOrgForBranding(report.organizationId);
-
-        // AM-FEAT-019: a corrupt frozen eval model is a server fault
-        if ((snapshot.snapshotData as any)?.reportType === EVAL_REPORT_TYPE && !isRenderableEvalModel((snapshot.snapshotData as any).model)) {
-          return sendEvalModelUnavailable(res, report.id);
-        }
-
-        // Generate PDF from snapshot data
-        const pdf = await generatePDF(report, withLiveResultNotes(snapshot.snapshotData, report.resultNotes), (format === 'visual' ? 'visual' : 'simplified'), org);
-
-        // Send PDF
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${sanitizeFilename(report.name)}.pdf"`
-        );
-        res.send(Buffer.from(pdf.output("arraybuffer")));
-      } catch (error) {
-        console.error("Error generating public PDF:", error);
-        res.status(500).json({
-          message:
-            error instanceof Error ? error.message : "Failed to generate PDF",
-        });
-      }
+      await sendPublicReportPdf(req, res, { format: (req.query.format as string) || 'simplified' });
     }
   );
 
@@ -1518,81 +1368,10 @@ export function registerReportRoutes(app: Express) {
     requireAuth,
     express.json({ limit: '15mb' }),
     async (req, res) => {
-      const reportId = req.params.id;
       const { athleteId, format = 'simplified' } = req.body || {};
       const chartImages = normalizeChartImages(req.body?.chartImages);
       const timeZone = pdfTimeZone(req.body?.timeZone);
-      let report: Report | undefined;
-
-      try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: eval reports render from their frozen model, after their own org + role check
-        if (report.reportType === EVAL_REPORT_TYPE) return await sendEvalReportPdf(user, report, res);
-
-        // Same access and athlete pinning as /generate
-        const access = await resolveReportAccess(user, report, athleteId);
-        if (!access) return res.status(404).json(REPORT_NOT_FOUND);
-        if ("error" in access) return res.status(400).json({ message: access.error });
-
-        // Generate report data
-        let reportData: unknown;
-        if (report.reportType === 'team') {
-          reportData = await reportService.generateTeamReport(reportId, user.id, true);
-        } else {
-          if (!access.athleteId) {
-            return res
-              .status(400)
-              .json({ message: "Athlete ID required for individual reports" });
-          }
-          reportData = await reportService.generateIndividualReport(
-            reportId,
-            user.id,
-            access.athleteId,
-            true
-          );
-        }
-
-        // Fetch organization branding
-        const org = await fetchOrgForBranding(report.organizationId);
-
-        // Generate PDF
-        const pdf = await generatePDF(report, reportData, (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
-
-        // Send PDF
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${sanitizeFilename(report.name)}.pdf"`
-        );
-        res.send(Buffer.from(pdf.output("arraybuffer")));
-      } catch (error) {
-        console.error("Error generating PDF:", {
-          reportId,
-          reportType: report?.reportType || 'unknown',
-          athleteId,
-          format,
-          error: error instanceof Error ? error.message : error,
-        });
-        res.status(500).json({
-          message:
-            error instanceof Error ? error.message : "Failed to generate PDF",
-        });
-      }
+      await sendReportPdf(req, res, { athleteId, format, chartImages, timeZone });
     }
   );
 
@@ -1607,59 +1386,10 @@ export function registerReportRoutes(app: Express) {
     publicSnapshotLimiter,
     express.json({ limit: '15mb' }),
     async (req, res) => {
-      try {
-        const token = req.params.token;
-        const { format = 'simplified' } = req.body || {};
-        const chartImages = normalizeChartImages(req.body?.chartImages);
-        const timeZone = pdfTimeZone(req.body?.timeZone);
-
-        const snapshot = await reportService.getPublicSnapshot(token);
-
-        if (!snapshot) {
-          return res.status(404).json({ message: "Snapshot not found" });
-        }
-
-        // COPPA: PDF export must honor the same restriction as the snapshot
-        // route — a token alone cannot unlock minor data via the PDF path.
-        if (!(await enforcePublicSnapshotAccess(req, res, snapshot))) return;
-
-        // Get report details
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, snapshot.reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // Fetch organization branding
-        const org = await fetchOrgForBranding(report.organizationId);
-
-        // AM-FEAT-019: a corrupt frozen eval model is a server fault
-        if ((snapshot.snapshotData as any)?.reportType === EVAL_REPORT_TYPE && !isRenderableEvalModel((snapshot.snapshotData as any).model)) {
-          return sendEvalModelUnavailable(res, report.id);
-        }
-
-        // Generate PDF from snapshot data
-        const pdf = await generatePDF(report, withLiveResultNotes(snapshot.snapshotData, report.resultNotes), (format === 'visual' ? 'visual' : 'simplified'), org, chartImages, timeZone);
-
-        // Send PDF
-        res.setHeader("Content-Type", "application/pdf");
-        res.setHeader(
-          "Content-Disposition",
-          `attachment; filename="${sanitizeFilename(report.name)}.pdf"`
-        );
-        res.send(Buffer.from(pdf.output("arraybuffer")));
-      } catch (error) {
-        console.error("Error generating public PDF:", error);
-        res.status(500).json({
-          message:
-            error instanceof Error ? error.message : "Failed to generate PDF",
-        });
-      }
+      const { format = 'simplified' } = req.body || {};
+      const chartImages = normalizeChartImages(req.body?.chartImages);
+      const timeZone = pdfTimeZone(req.body?.timeZone);
+      await sendPublicReportPdf(req, res, { format, chartImages, timeZone });
     }
   );
 
@@ -1669,7 +1399,7 @@ export function registerReportRoutes(app: Express) {
    *
    * Requires: Coach or above role, AI enabled for organization (both flags)
    */
-  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireRole('coach'), requireAIEnabled, async (req: AuthenticatedRequest, res) => {
+  app.post("/api/reports/:id/generate-insights", aiGenerationLimiter, requireAuth, requireAIEnabled, async (req: AuthenticatedRequest, res) => {
     try {
       const reportId = req.params.id;
       const user = req.session?.user || req.user;
@@ -2230,7 +1960,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2276,6 +2005,10 @@ export function registerReportRoutes(app: Express) {
         // Writer role in the report's own organization (requireRole only sees the primary one)
         if (!(await isOrgWriter(user, report.organizationId))) {
           return res.status(403).json({ message: "Only coaches and administrators can do this for a report" });
+        }
+
+        if (!isShareableWith(report, athleteId)) {
+          return res.status(400).json({ message: "An individual report can only be shared with its own athlete" });
         }
 
         // Verify athlete exists and is in same organization
@@ -2380,14 +2113,13 @@ export function registerReportRoutes(app: Express) {
             // Send email notification if enabled
             if (emailEnabled && emailReportShared && athlete.emails && athlete.emails.length > 0) {
               try {
-                const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
                 emailSent = await emailService.sendReportSharedNotification(athlete.emails[0], {
                   athleteName: athlete.fullName || `${athlete.firstName} ${athlete.lastName}`,
                   coachName: coach?.fullName || 'Your coach',
                   organizationName: organization?.name || 'Your organization',
                   reportName: report.name,
                   message: message || undefined,
-                  viewUrl: `${appUrl}/my-reports`,
+                  viewUrl: `${appUrl()}/my-reports`,
                 });
               } catch (emailError) {
                 console.error(
@@ -2467,7 +2199,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to report's organization
    * - Athlete access: Validates all athletes belong to the same organization as report
    *
@@ -2501,7 +2233,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/share-bulk",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -2656,6 +2387,12 @@ export function registerReportRoutes(app: Express) {
         for (const athleteId of targetAthleteIds) {
           const athleteName = athleteMap.get(athleteId) || 'Unknown Athlete';
 
+          if (!isShareableWith(report, athleteId)) {
+            results.push({ athleteId, athleteName, status: 'skipped', reason: "Another athlete's individual report" });
+            skipped++;
+            continue;
+          }
+
           // Skip if already shared
           if (alreadySharedSet.has(athleteId)) {
             results.push({
@@ -2740,7 +2477,6 @@ export function registerReportRoutes(app: Express) {
                 .limit(1)
                 .then((rows) => rows[0]);
 
-              const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
               // Batch fetch notification preferences for all athletes to avoid N+1 query
               const uniqueAthleteIds = sharesToInsert.map((s) => s.athleteId);
@@ -2777,7 +2513,7 @@ export function registerReportRoutes(app: Express) {
                           organizationName: organization?.name || 'Your organization',
                           reportName: report.name,
                           message: share.message || undefined,
-                          viewUrl: `${appUrl}/my-reports`,
+                          viewUrl: `${appUrl()}/my-reports`,
                         });
                       } catch (emailError) {
                         console.error(
@@ -2873,7 +2609,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    * - Report validation: Only sends reports with valid athleteId (IndividualReportConfig)
    *
@@ -2906,7 +2642,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-distribute",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3015,6 +2750,13 @@ export function registerReportRoutes(app: Express) {
 
         const athleteMap = new Map(athletes.map((a) => [a.id, a]));
 
+        // "athleteId:organizationId" of every current athlete membership
+        const memberships = await db
+          .select({ userId: userOrganizations.userId, organizationId: userOrganizations.organizationId })
+          .from(userOrganizations)
+          .where(and(inArray(userOrganizations.userId, athleteIds), eq(userOrganizations.role, 'athlete')));
+        const athleteMemberSet = new Set(memberships.map((m) => `${m.userId}:${m.organizationId}`));
+
         // Check which report-athlete pairs already have shares
         const reportIdsToCheck = [...reportAthleteMap.keys()];
         const existingShares = await db
@@ -3074,6 +2816,18 @@ export function registerReportRoutes(app: Express) {
               athleteName,
               status: 'skipped',
               reason: 'Athlete not found',
+            });
+            continue;
+          }
+
+          if (!athleteMemberSet.has(`${reportInfo.athleteId}:${reportInfo.organizationId}`)) {
+            results.push({
+              reportId,
+              reportName: reportInfo.reportName,
+              athleteId: reportInfo.athleteId,
+              athleteName,
+              status: 'skipped',
+              reason: 'No longer an athlete of this organization',
             });
             continue;
           }
@@ -3152,7 +2906,6 @@ export function registerReportRoutes(app: Express) {
               .where(inArray(notificationPreferences.userId, uniqueAthleteIds));
             const prefsMap = new Map(prefsRecords.map(p => [p.userId, p]));
 
-            const appUrl = process.env.APP_URL || 'https://athletemetrics.app';
 
             Promise.all(
               sharesToInsert.map(async (share) => {
@@ -3180,7 +2933,7 @@ export function registerReportRoutes(app: Express) {
                         organizationName,
                         reportName: reportInfo.reportName,
                         message: share.message || undefined,
-                        viewUrl: `${appUrl}/my-reports`,
+                        viewUrl: `${appUrl()}/my-reports`,
                       });
                     } catch (emailError) {
                       console.error(
@@ -3290,7 +3043,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3307,7 +3060,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-archive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3332,30 +3084,7 @@ export function registerReportRoutes(app: Express) {
           });
         }
 
-        // AM-FEAT-019: an eval the caller may not touch refuses the whole request, with the same body as "not found"
-        if (await hasInaccessibleEval(user, targetReports)) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Get unique organization IDs to validate access
-        const orgIds = [...new Set(targetReports.map((r) => r.organizationId))];
-
-        // Validate user has access to all organizations
-        for (const orgId of orgIds) {
-          const hasAccess = await reportService["validateOrganizationAccess"](
-            user.id,
-            orgId
-          );
-          if (!hasAccess) {
-            return res.status(403).json({
-              message: "Access denied to one or more report organizations",
-            });
-          }
-          // Writer role in every involved organization (requireRole only sees the primary one)
-          if (!(await isOrgWriter(user, orgId))) {
-            return res.status(403).json({
-              message: "Only coaches and administrators can change reports in one or more organizations",
-            });
-          }
-        }
+        if (await refuseBulkWrite(user, targetReports, res)) return;
 
         // Archive all reports in a transaction for consistency
         const archivedAt = new Date();
@@ -3396,7 +3125,7 @@ export function registerReportRoutes(app: Express) {
    * @security
    * - Rate limited: 15 requests per 15 minutes (bulkOperationLimiter)
    * - Authentication: requireAuth
-   * - Authorization: requireRole('coach')
+   * - Authorization: coach / org_admin / site admin of the report's own organization
    * - Organization access: Validates coach has access to all reports' organizations
    *
    * @input
@@ -3412,7 +3141,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-unarchive",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3437,30 +3165,7 @@ export function registerReportRoutes(app: Express) {
           });
         }
 
-        // AM-FEAT-019: an eval the caller may not touch refuses the whole request, with the same body as "not found"
-        if (await hasInaccessibleEval(user, targetReports)) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Get unique organization IDs to validate access
-        const orgIds = [...new Set(targetReports.map((r) => r.organizationId))];
-
-        // Validate user has access to all organizations
-        for (const orgId of orgIds) {
-          const hasAccess = await reportService["validateOrganizationAccess"](
-            user.id,
-            orgId
-          );
-          if (!hasAccess) {
-            return res.status(403).json({
-              message: "Access denied to one or more report organizations",
-            });
-          }
-          // Writer role in every involved organization (requireRole only sees the primary one)
-          if (!(await isOrgWriter(user, orgId))) {
-            return res.status(403).json({
-              message: "Only coaches and administrators can change reports in one or more organizations",
-            });
-          }
-        }
+        if (await refuseBulkWrite(user, targetReports, res)) return;
 
         // Unarchive all reports in a transaction for consistency
         await db.transaction(async (tx) => {
@@ -3495,7 +3200,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/bulk-delete",
     bulkOperationLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3517,30 +3221,7 @@ export function registerReportRoutes(app: Express) {
           return res.status(404).json({ message: "No reports found" });
         }
 
-        // AM-FEAT-019: an eval the caller may not touch refuses the whole request, with the same body as "not found"
-        if (await hasInaccessibleEval(user, targetReports)) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Get unique organization IDs to validate access
-        const orgIds = [...new Set(targetReports.map((r) => r.organizationId))];
-
-        // Validate user has access to all organizations
-        for (const orgId of orgIds) {
-          const hasAccess = await reportService["validateOrganizationAccess"](
-            user.id,
-            orgId
-          );
-          if (!hasAccess) {
-            return res.status(403).json({
-              message: "Access denied to one or more report organizations",
-            });
-          }
-          // Writer role in every involved organization (requireRole only sees the primary one)
-          if (!(await isOrgWriter(user, orgId))) {
-            return res.status(403).json({
-              message: "Only coaches and administrators can change reports in one or more organizations",
-            });
-          }
-        }
+        if (await refuseBulkWrite(user, targetReports, res)) return;
 
         // Delete all reports (cascades to snapshots, benchmarks, and shares)
         await db.delete(reports).where(inArray(reports.id, reportIds));
@@ -3597,7 +3278,8 @@ export function registerReportRoutes(app: Express) {
             eq(reportShares.athleteId, user.id),
             isNull(reportShares.dismissedAt),
             // Only while the athlete is still a member of the report's organization (opening it needs that too)
-            shareAthleteIsMember
+            shareAthleteIsMember,
+            shareIsForItsAthlete
           )
         )
         .orderBy(desc(reportShares.createdAt));
@@ -3656,7 +3338,8 @@ export function registerReportRoutes(app: Express) {
               eq(reportShares.athleteId, user.id),
               isNull(reportShares.viewedAt),
               isNull(reportShares.dismissedAt),
-              shareAthleteIsMember
+              shareAthleteIsMember,
+              shareIsForItsAthlete
             )
           );
 
@@ -3721,7 +3404,9 @@ export function registerReportRoutes(app: Express) {
           .where(
             and(
               eq(reportShares.id, shareId),
-              eq(reportShares.athleteId, user.id)
+              eq(reportShares.athleteId, user.id),
+              shareAthleteIsMember,
+              shareIsForItsAthlete
             )
           );
 
@@ -3913,7 +3598,6 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares/:shareId",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
         const user = req.session.user;
@@ -3988,46 +3672,11 @@ export function registerReportRoutes(app: Express) {
     "/api/reports/:id/shares",
     reportLimiter,
     requireAuth,
-    requireRole('coach'),
     async (req, res) => {
       try {
-        const user = req.session.user;
-        if (!user?.id) {
-          return res.status(401).json({ message: "User not authenticated" });
-        }
-
-        const reportId = req.params.id;
-
-        // Get report
-        const report = await db
-          .select()
-          .from(reports)
-          .where(eq(reports.id, reportId))
-          .limit(1)
-          .then((rows) => rows[0]);
-
-        if (!report) {
-          return res.status(404).json({ message: "Report not found" });
-        }
-
-        // AM-FEAT-019: who an eval was shared with is writer-only
-        if (!(await canAccessEvalRow(user, report))) return res.status(404).json(REPORT_NOT_FOUND);
-
-        // Validate organization access
-        const hasAccess = await reportService["validateOrganizationAccess"](
-          user.id,
-          report.organizationId
-        );
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this report" });
-        }
-
-        // Writer role in the report's own organization (requireRole only sees the primary one)
-        if (!(await isOrgWriter(user, report.organizationId))) {
-          return res.status(403).json({ message: "Only coaches and administrators can do this for a report" });
-        }
+        const loaded = await loadReportForWriter(req, res, READ_DENIED);
+        if (!loaded) return;
+        const reportId = loaded.report.id;
 
         // Get shares with athlete and sharedBy info
         const shares = await db
@@ -4555,6 +4204,25 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
     return yPos;
   };
 
+  // What the verified-only rule left out. Older snapshots lack both fields: nothing is drawn.
+  const drawMetricsWithoutResults = (startY: number): number => {
+    const missing: string[] = reportData.metricsWithoutResults ?? [];
+    const notes: string[] = [];
+    if (missing.length > 0) {
+      notes.push(`No verified results for: ${missing.map((code) => reportData.metricLabels?.[code] || code).join(', ')}`);
+    }
+    if (reportData.fvProfileUnverified) notes.push('No force-velocity profile from verified results');
+    if (notes.length === 0) return startY;
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    const lines = notes.flatMap((note) => doc.splitTextToSize(note, 182));
+    const y = startY + lines.length * 4 > 280 ? (doc.addPage(), 20) : startY;
+    doc.text(lines, 14, y);
+    doc.setTextColor(colors.text[0], colors.text[1], colors.text[2]);
+    doc.setFontSize(10);
+    return y + lines.length * 4 + 6;
+  };
+
   // --- Cover page for individual reports ---
   if (reportData.reportType === 'individual') {
     const athlete = reportData.athlete;
@@ -4741,7 +4409,37 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
       });
 
       yPos = (doc as any).lastAutoTable.finalY + 15;
+
+      const targetTables = buildSnapshotTargetTables({
+        stats: reportData.teamStatistics,
+        labels: reportData.metricLabels || {},
+        durationText,
+        metricGroups: reportData.metricGroups,
+      });
+      if (targetTables.length > 0) {
+        yPos -= 8;
+        if (yPos > 250) {
+          doc.addPage();
+          yPos = 20;
+        }
+        doc.setFontSize(12);
+        doc.text("Benchmark Targets", 14, yPos);
+        yPos += 4;
+        for (const { head, body } of targetTables) {
+          autoTable(doc, {
+            startY: yPos,
+            head: [head],
+            body,
+            theme: isVisual ? "striped" : "grid",
+            headStyles: { fillColor: colors.primary },
+            styles: { fontSize: 8 },
+          });
+          yPos = (doc as any).lastAutoTable.finalY + 6;
+        }
+        yPos += 9;
+      }
     }
+    yPos = drawMetricsWithoutResults(yPos);
 
     // Check if we need a new page
     if (yPos > 250) {
@@ -4751,28 +4449,18 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
 
     // 3. Benchmark Achievement Summary
     if (reportData.athleteRankings && reportData.athleteRankings.length > 0) {
-      const benchmarkAchievements = calculateBenchmarkAchievements(
-        reportData.athleteRankings,
-        reportData.teamStatistics
-      );
+      const benchmarkRows = buildAchievementRows(reportData.athleteRankings);
 
-      if (benchmarkAchievements.length > 0) {
+      if (benchmarkRows.length > 0) {
         doc.setFontSize(16);
         if (isVisual) doc.setTextColor(colors.primary[0], colors.primary[1], colors.primary[2]);
         doc.text("Benchmark Achievement Summary", 14, yPos);
         doc.setTextColor(colors.text[0], colors.text[1], colors.text[2]);
         yPos += 10;
 
-        const benchmarkRows = buildAchievementRows({
-          achievements: benchmarkAchievements,
-          labels: reportData.metricLabels || {},
-          durationText,
-          metricGroups: reportData.metricGroups,
-        });
-
         autoTable(doc, {
           startY: yPos,
-          head: [["Metric", "Benchmark", "Value", "Athletes", "Percentage"]],
+          head: [["Benchmark", "Athletes", "Percentage"]],
           body: benchmarkRows,
           theme: isVisual ? "striped" : "grid",
           headStyles: { fillColor: colors.secondary },
@@ -5071,6 +4759,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
         doc.setFontSize(10);
       }
     }
+    yPos = drawMetricsWithoutResults(yPos);
 
     // Benchmark comparisons
     if (athlete.benchmarkComparisons) {
@@ -5356,88 +5045,6 @@ function stripMarkdown(markdown: string): string {
     // Clean up extra whitespace
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-}
-
-/**
- * Helper function: Calculate benchmark achievements for PDF
- * Groups by metric + benchmark to show values for each metric
- */
-function calculateBenchmarkAchievements(athleteRankings: any[], teamStatistics?: any[]) {
-  if (!athleteRankings || athleteRankings.length === 0) {
-    return [];
-  }
-
-  // Build a map of metric -> benchmark -> { value, units } from teamStatistics
-  const benchmarkValuesMap = new Map<string, Map<string, { value: number; units: string }>>();
-  if (teamStatistics) {
-    teamStatistics.forEach((stat: any) => {
-      if (stat.benchmarks && Array.isArray(stat.benchmarks)) {
-        const metricBenchmarks = new Map<string, { value: number; units: string }>();
-        stat.benchmarks.forEach((benchmark: any) => {
-          metricBenchmarks.set(benchmark.name, {
-            value: benchmark.value,
-            units: stat.units || ''
-          });
-        });
-        benchmarkValuesMap.set(stat.metric, metricBenchmarks);
-      }
-    });
-  }
-
-  // Track achievements by metric + benchmark
-  const achievementMap = new Map<string, {
-    metric: string;
-    benchmarkName: string;
-    benchmarkValue: number;
-    units: string;
-    count: number;
-  }>();
-
-  // Count how many athletes meet each metric-benchmark combination
-  athleteRankings.forEach((athlete: any) => {
-    if (athlete.benchmarkComparisons) {
-      Object.entries(athlete.benchmarkComparisons).forEach(([metric, comparisons]: [string, any]) => {
-        comparisons.forEach((comp: any) => {
-          if (comp.meetsOrExceeds) {
-            const key = `${metric}:${comp.benchmarkName}`;
-
-            if (!achievementMap.has(key)) {
-              // Get benchmark value from teamStatistics if available
-              const metricBenchmarks = benchmarkValuesMap.get(metric);
-              const benchmarkInfo = metricBenchmarks?.get(comp.benchmarkName);
-
-              achievementMap.set(key, {
-                metric,
-                benchmarkName: comp.benchmarkName,
-                benchmarkValue: benchmarkInfo?.value ?? comp.benchmarkValue,
-                units: benchmarkInfo?.units ?? '',
-                count: 0
-              });
-            }
-
-            achievementMap.get(key)!.count++;
-          }
-        });
-      });
-    }
-  });
-
-  // Convert to array and calculate percentages
-  const achievements = Array.from(achievementMap.values())
-    .map((achievement) => ({
-      ...achievement,
-      percentage: (achievement.count / athleteRankings.length) * 100,
-    }))
-    .filter((achievement) => achievement.count > 0)
-    // Sort by metric first, then by count descending
-    .sort((a, b) => {
-      if (a.metric !== b.metric) {
-        return a.metric.localeCompare(b.metric);
-      }
-      return b.count - a.count;
-    });
-
-  return achievements;
 }
 
 /**

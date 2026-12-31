@@ -29,7 +29,7 @@ import { AuthService } from "../services/auth-service";
 import crypto from "crypto";
 import { hashToken } from "../lib/token-hash";
 import { deleteUserSessions } from "../lib/session-helpers";
-import { canManageInvitation } from "../lib/safe-user";
+import { canManageInvitation, withoutToken } from "../lib/safe-user";
 import { assertMayAcceptFor, canClaimThroughInvitation, InvitationAccountError } from "../lib/invitation-account";
 import { verifyLiveSession } from '../auth/live-session';
 import { sendNewEmailVerification } from "./profile-routes";
@@ -64,6 +64,12 @@ const authLimiter = rateLimit({
   skip: (req) => shouldSkipRateLimiting(req, 'auth'),
 });
 
+// INVITATION_EXPIRY_DAYS, clamped to 1-90; 7 when unset or not a number
+function invitationExpiryDays(): number {
+  const days = parseInt(process.env.INVITATION_EXPIRY_DAYS ?? '', 10);
+  return Number.isNaN(days) ? 7 : Math.max(1, Math.min(90, days));
+}
+
 // Helper function to send invitation email and track status
 async function sendInvitationEmailWithTracking(
   invitation: Invitation,
@@ -71,8 +77,7 @@ async function sendInvitationEmailWithTracking(
   req: Request
 ): Promise<boolean> {
   try {
-    // Validate and clamp expiry days between 1 and 90 days
-    const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+    const expiryDays = invitationExpiryDays();
     const inviter = await storage.getUser(invitedById);
     const organization = await storage.getOrganization(invitation.organizationId);
 
@@ -131,6 +136,35 @@ async function sendInvitationEmailWithTracking(
 async function linkIsWithheld(invitation: Pick<Invitation, 'playerId' | 'role' | 'email' | 'organizationId'>): Promise<boolean> {
   const account = await storage.getInvitationAccount(invitation);
   return !!account && !(await canClaimThroughInvitation(account.user, account.organizationIds, invitation));
+}
+
+/**
+ * The invitation a new link may be issued for (resend, copy link): still open, and the caller is a site admin, an
+ * org admin of its organization, or a coach there when it invites an athlete. Otherwise answers and returns undefined.
+ */
+async function findInvitationToReissue(req: Request, res: Response): Promise<Invitation | undefined> {
+  const refuse = (status: number, message: string) => {
+    res.status(status).json({ message });
+    return undefined;
+  };
+  const user = req.session.user;
+  if (!user?.id) return refuse(401, "Not authenticated");
+
+  const invitation = await storage.getInvitationById(req.params.invitationId as string);
+  if (!invitation) return refuse(404, "Invitation not found");
+
+  const userIsSiteAdmin = isSiteAdmin(user);
+  const role = (await storage.getUserOrganizations(user.id)).find(org => org.organizationId === invitation.organizationId)?.role;
+  if (!role && !userIsSiteAdmin) {
+    return refuse(403, "Insufficient permissions - you are not a member of this organization");
+  }
+  if (!canManageInvitation(role, userIsSiteAdmin, invitation.role)) {
+    return refuse(403, "Insufficient permissions to resend this invitation");
+  }
+
+  if (invitation.isUsed) return refuse(400, "Invitation has already been accepted");
+  if (invitation.status === 'cancelled') return refuse(400, "Invitation has been cancelled");
+  return invitation;
 }
 
 // Unified invitation permission checker
@@ -298,6 +332,7 @@ export function registerInvitationRoutes(app: Express) {
         // Fetch invitations for this organization to avoid N+1 query
         const existingInvitations = await storage.getInvitationsByOrganization(organizationId);
 
+        const expiryDays = invitationExpiryDays();
         for (const athleteEmail of athleteEmails) {
           try {
             // Check for existing pending invitations to prevent duplicates
@@ -326,7 +361,7 @@ export function registerInvitationRoutes(app: Express) {
               playerId: athlete.id,
               birthDate: recordBirthDate,
               parentEmail: recordParentEmail,
-              expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // Expires in 7 days
+              expiresAt: new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000)
             });
             invitations.push(invitation);
           } catch (error) {
@@ -434,8 +469,7 @@ export function registerInvitationRoutes(app: Express) {
         return res.status(400).json({ message: coppaError });
       }
 
-      // Validate and clamp expiry days between 1 and 90 days
-      const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+      const expiryDays = invitationExpiryDays();
       const invitation = await storage.createInvitation({
         email,
         firstName: firstName || null,
@@ -511,53 +545,10 @@ export function registerInvitationRoutes(app: Express) {
    */
   app.post("/api/invitations/:invitationId/resend", invitationLimiter, requireAuth, async (req, res) => {
     try {
-      const { invitationId } = req.params;
-      const userId = req.session.user?.id;
-
-      if (!userId) {
-        return res.status(401).json({ message: "Not authenticated" });
-      }
-
-      // Get the invitation
-      const invitation = await storage.getInvitationById(invitationId);
-
-      if (!invitation) {
-        return res.status(404).json({ message: "Invitation not found" });
-      }
-
-      // Check if user has permission (must be in the same organization with appropriate role)
-      const userOrgs = await storage.getUserOrganizations(userId);
-      const currentUser = req.session.user;
-      const userIsSiteAdmin = isSiteAdmin(currentUser);
-
-      // Find user's role in the invitation's organization
-      const userOrgRole = userOrgs.find(org => org.organizationId === invitation.organizationId);
-
-      if (!userOrgRole && !userIsSiteAdmin) {
-        return res.status(403).json({ message: "Insufficient permissions - you are not a member of this organization" });
-      }
-
-      // Check role-based permissions
-      const isOrgAdmin = userOrgRole?.role === "org_admin";
-      const isCoach = userOrgRole?.role === "coach";
-
-      // Site admins can resend any invitation
-      // Org admins can resend any invitation in their org
-      // Coaches can only resend athlete invitations
-      if (!userIsSiteAdmin && !isOrgAdmin) {
-        if (!isCoach || invitation.role !== 'athlete') {
-          return res.status(403).json({ message: "Insufficient permissions to resend this invitation" });
-        }
-      }
-
-      // Check if invitation is still pending
-      if (invitation.isUsed) {
-        return res.status(400).json({ message: "Invitation has already been accepted" });
-      }
-
-      if (invitation.status === 'cancelled') {
-        return res.status(400).json({ message: "Invitation has been cancelled" });
-      }
+      const invitation = await findInvitationToReissue(req, res);
+      if (!invitation) return;
+      const invitationId = invitation.id;
+      const userId = req.session.user!.id;
 
       // Rotate the token on resend: the stored token is only a hash and cannot
       // be reversed to build a working link, so issue a fresh token, store its
@@ -565,8 +556,7 @@ export function registerInvitationRoutes(app: Express) {
       const newRawToken = crypto.randomUUID();
 
       // Extend expiration regardless of current state (atomic update)
-      // Validate and clamp expiry days between 1 and 90 days
-      const expiryDays = Math.max(1, Math.min(90, parseInt(process.env.INVITATION_EXPIRY_DAYS || '7', 10)));
+      const expiryDays = invitationExpiryDays();
       const newExpiration = new Date(Date.now() + expiryDays * 24 * 60 * 60 * 1000);
       await storage.updateInvitation(invitationId, {
         token: hashToken(newRawToken),
@@ -605,6 +595,44 @@ export function registerInvitationRoutes(app: Express) {
     } catch (error) {
       console.error("Error resending invitation:", error);
       res.status(500).json({ message: "Failed to resend invitation" });
+    }
+  });
+
+  /**
+   * A new link to copy. Only a hash of the token is stored, so an existing link cannot be shown again: this
+   * replaces it, and every earlier link stops working.
+   */
+  app.post("/api/invitations/:invitationId/link", invitationLimiter, requireAuth, async (req, res) => {
+    try {
+      const invitation = await findInvitationToReissue(req, res);
+      if (!invitation) return;
+
+      // As on create, these links go to the mailbox only. Every parent invitation: redeeming one that was emailed
+      // proves the address, and an email may be on its way right now.
+      if (invitation.role === 'parent' || await linkIsWithheld(invitation)) {
+        return res.status(409).json({ message: "The link of this invitation is sent by email only and cannot be copied." });
+      }
+
+      const token = crypto.randomUUID();
+      const expiresAt = new Date(Date.now() + invitationExpiryDays() * 24 * 60 * 60 * 1000);
+      if (!(await storage.replaceInvitationToken(invitation, hashToken(token), expiresAt))) {
+        return res.status(409).json({ message: "This invitation has just changed. Reload the page and try again." });
+      }
+
+      await storage.createAuditLog({
+        userId: req.session.user!.id,
+        action: 'invitation_resent',
+        resourceType: 'invitation',
+        resourceId: invitation.id,
+        details: JSON.stringify({ email: invitation.email, copiedLink: true }),
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent')
+      });
+
+      res.json({ inviteLink: generateInvitationLink(req, token) });
+    } catch (error) {
+      console.error("Error creating invitation link:", error);
+      res.status(500).json({ message: "Failed to create invitation link" });
     }
   });
 
@@ -728,7 +756,7 @@ export function registerInvitationRoutes(app: Express) {
       );
 
       // Filter invitations by the caller's role in EACH invitation's own organization: being an org admin
-      // in one organization must not expose another organization's invitations (or their bearer tokens).
+      // in one organization must not expose another organization's invitations.
       const filteredInvitations = userInvitations.filter(invitation =>
         canManageInvitation(
           userOrgs.find(userOrg => userOrg.organizationId === invitation.organizationId)?.role,
@@ -752,7 +780,7 @@ export function registerInvitationRoutes(app: Express) {
         const organization = orgsMap.get(invitation.organizationId);
 
         return {
-          ...invitation,
+          ...withoutToken(invitation),
           inviterName: inviter ? `${inviter.firstName} ${inviter.lastName}` : 'Unknown',
           organizationName: organization?.name || 'Unknown'
         };
@@ -787,8 +815,8 @@ export function registerInvitationRoutes(app: Express) {
         return res.json([]);
       }
 
-      // Invitation links are bearer credentials: only people who manage athlete invitations in an
-      // organization (its coaches and admins, site admins) may list them. Plain members may not.
+      // Only people who manage athlete invitations in an organization (its coaches and admins, site admins)
+      // may list them. Plain members may not.
       const userIsSiteAdmin = isSiteAdmin(user);
       if (!userIsSiteAdmin && !userOrgs.some(org => org.role === 'org_admin' || org.role === 'coach')) {
         return res.status(403).json({ message: "Insufficient permissions to view invitations" });
@@ -806,7 +834,7 @@ export function registerInvitationRoutes(app: Express) {
 
       // Enrich with athlete data - handle errors gracefully
       const enrichedInvitations = await Promise.all(
-        athleteInvitations.map(async (invitation) => {
+        athleteInvitations.map(withoutToken).map(async (invitation) => {
           try {
             if (invitation.playerId) {
               const athlete = await storage.getAthlete(invitation.playerId);
@@ -840,6 +868,10 @@ export function registerInvitationRoutes(app: Express) {
       const invitation = await storage.getInvitation(token);
 
       if (!invitation) {
+        // getInvitation hides cancelled ones; answer for them like the accept path does
+        if ((await storage.getInvitationByToken(token))?.status === 'cancelled') {
+          return res.status(400).json({ message: "This invitation has been cancelled" });
+        }
         return res.status(404).json({ message: "Invitation not found" });
       }
 
@@ -896,15 +928,11 @@ export function registerInvitationRoutes(app: Express) {
       const currentUser = req.session.user;
       const userIsSiteAdmin = isSiteAdmin(currentUser);
 
-      // Check if user has permission (Site Admin, Org Admin, or Coach)
+      // Same rule as resend and cancel: coaches manage athlete invitations only
       const userOrgs = await storage.getUserOrganizations(userId);
-      const userOrgRole = userOrgs.find(org => org.organizationId === invitation.organizationId);
-      const isOrgAdmin = userOrgRole?.role === "org_admin";
-      const isCoach = userOrgRole?.role === "coach";
-
-      // Allow Site Admins, Org Admins, and Coaches to delete invitations
-      if (!userIsSiteAdmin && !isOrgAdmin && !isCoach) {
-        return res.status(403).json({ message: "Insufficient permissions - only site admins, organization admins, and coaches can delete invitations" });
+      const role = userOrgs.find(org => org.organizationId === invitation.organizationId)?.role;
+      if (!canManageInvitation(role, userIsSiteAdmin, invitation.role)) {
+        return res.status(403).json({ message: "Insufficient permissions to delete this invitation" });
       }
 
       // Delete the invitation only - do not remove user from organization
@@ -912,12 +940,7 @@ export function registerInvitationRoutes(app: Express) {
       res.json({ success: true });
     } catch (error) {
       console.error("Error deleting invitation:", error);
-      const errorMessage = error instanceof Error ? error.message : "Failed to delete invitation";
-      res.status(500).json({
-        error: "Failed to delete invitation",
-        message: errorMessage,
-        details: error instanceof Error ? error.stack : String(error)
-      });
+      res.status(500).json({ message: "Failed to delete invitation" });
     }
   });
 

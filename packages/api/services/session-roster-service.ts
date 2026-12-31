@@ -7,7 +7,7 @@ import { and, desc, eq, inArray, isNotNull, like, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
 import { athleteSafetyInfo, sessionBookings, sessionEmailOutbox, sessionHistory, sessionLocations, trainingSessions, users } from "@shared/schema";
-import { attendanceOutcome, bookingBlock, checkInOpensAt, fitsLevels, levelsOn, type AttendanceEntry, type RosterFlag, type SessionMessageResult, type SessionRoster } from "@shared/session-bookings";
+import { attendanceOutcome, bookingBlock, checkInOpensAt, currentReply, fitsLevels, levelsOn, type AttendanceEntry, type RosterFlag, type SessionMessageResult, type SessionRoster } from "@shared/session-bookings";
 import { getSessionAthlete, mayWriteAbout, settingsOf, waiversOnFile } from "./session-athlete-service";
 import { activeBookings, lockAthletesOf } from "./session-booking-service";
 import { lockSession, notFound, record, sessionCancelled, SessionRuleError, type SessionRow, type Transaction } from "./session-changes";
@@ -44,7 +44,7 @@ export async function getRoster(sessionId: string, viewerId: string): Promise<Se
         member && block !== "needs_age_group" && !fitsLevels(b, session) && "wrong_level", !member && "not_a_member",
       ];
       return {
-        bookingId: b.bookingId, athleteId: b.id, name: b.name, checkedInAt: b.checkedInAt?.toISOString() ?? null, levels: levelsOn(b, session.sessionDate),
+        bookingId: b.bookingId, athleteId: b.id, name: b.name, checkedInAt: b.checkedInAt?.toISOString() ?? null, reply: currentReply(b, row.startsAt), levels: levelsOn(b, session.sessionDate),
         flags: flags.filter((flag): flag is RosterFlag => !!flag), canMarkWaiver: member && mayWriteAbout(b, viewerId),
       };
     }),
@@ -177,7 +177,7 @@ export async function getAttendance(organizationId: string, athleteId: string): 
   return rows.map(({ booking: b, session: s, anyoneCheckedIn, ...names }) => ({
     bookingId: b.id, sessionId: s.id, sessionName: s.name, sessionDate: s.sessionDate, startTime: s.startTime.slice(0, 5), timeZone: s.timeZone,
     outcome: attendanceOutcome({
-      endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= new Date(), attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt,
+      endReason: b.endReason, checkedIn: !!b.checkedInAt, sessionEnded: s.endsAt <= new Date(), attendanceTaken: anyoneCheckedIn || !!s.attendanceDoneAt, reply: currentReply(b, s.startsAt),
     }),
     bookedAt: b.bookedAt.toISOString(), checkedInAt: b.checkedInAt?.toISOString() ?? null, endedAt: b.endedAt?.toISOString() ?? null, ...names,
   }));

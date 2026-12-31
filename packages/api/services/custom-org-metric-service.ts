@@ -41,7 +41,9 @@ export interface InsertCustomOrgMetric {
   icon?: string;
 }
 
-export interface UpdateCustomOrgMetric extends Partial<InsertCustomOrgMetric> {}
+// null clears an explanation
+type Explanation = 'shortDescription' | 'whatItMeasures' | 'whyItMatters';
+export type UpdateCustomOrgMetric = Partial<Omit<InsertCustomOrgMetric, Explanation> & Record<Explanation, string | null>>;
 
 export interface CustomOrgMetricFilters {
   includeArchived?: boolean;
@@ -234,10 +236,12 @@ export class CustomOrgMetricService extends BaseService {
           throw new Error(`Invalid formula: ${formulaValidation.errors.join(', ')}`);
         }
 
-        // Set dependentMetrics from formula validation if not explicitly provided
-        if (!data.dependentMetrics || data.dependentMetrics.length === 0) {
-          data.dependentMetrics = formulaValidation.referencedMetrics;
-        }
+        // Set dependentMetrics from formula validation if not explicitly provided.
+        // validateFormula and the form give lowercase codes: store each code as it is really spelled
+        const given = data.dependentMetrics?.length ? data.dependentMetrics : formulaValidation.referencedMetrics;
+        data.dependentMetrics = given.map(
+          (dep) => availableCodes.find((code) => code.toLowerCase() === dep.toLowerCase()) ?? dep
+        );
 
         // Validate that all dependent metrics are available to this org
         for (const depCode of data.dependentMetrics || []) {

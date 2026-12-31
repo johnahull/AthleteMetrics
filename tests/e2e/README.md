@@ -116,7 +116,7 @@ E2E_ATHLETE_PASSWORD=your-athlete-password
 3. Verify the staging environment is healthy by running validation tests:
 
 ```bash
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 ```
 
 **Note**: RBAC tests (16 tests in `permissions.spec.ts`) will be skipped if the role-based environment variables are not set. This allows running the other 63 tests without RBAC test accounts.
@@ -141,10 +141,10 @@ Quick validation tests to verify environment is working:
 
 ```bash
 # Staging
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 
 # Testing
-npm run test:testing:validate
+npm run test:testing -- auth-flows.spec.ts
 ```
 
 ### Specific Test Suite
@@ -199,17 +199,7 @@ tests/e2e/
 │   └── csv-files/        # CSV test files
 ├── helpers/               # Reusable helper functions
 │   ├── auth.ts           # Login, logout, session helpers
-│   ├── athlete.ts        # Create, edit, delete athletes
-│   ├── measurement.ts    # Add, verify measurements
-│   ├── csv.ts            # CSV upload and import helpers
-│   ├── navigation.ts     # Navigation utilities
-│   └── assertions.ts     # Custom assertions
-├── pages/                 # Page Object Models
-│   ├── LoginPage.ts      # Login page interactions
-│   ├── DashboardPage.ts  # Dashboard page
-│   ├── AthletesPage.ts   # Athletes list/management
-│   ├── MeasurementPage.ts # Measurement entry
-│   └── ImportPage.ts     # CSV import page
+│   └── navigation.ts     # Navigation utilities
 ├── global-setup.ts        # Test environment setup
 ├── global-teardown.ts     # Test environment cleanup
 ├── auth-flows.spec.ts     # Authentication tests (8 tests)
@@ -217,9 +207,7 @@ tests/e2e/
 ├── measurement-entry.spec.ts # Measurement tests (8 tests)
 ├── csv-import.spec.ts     # CSV import tests (10 tests)
 ├── permissions.spec.ts    # RBAC/permissions tests (10 tests)
-├── analytics-time-series-violin.spec.ts # Time-series violin chart tests (9 tests)
-├── staging-full-flow.spec.ts # Full flow validation tests
-└── visual-regression.spec.ts # Visual regression tests
+└── analytics-time-series-violin.spec.ts # Time-series violin chart tests (9 tests)
 ```
 
 ## Test Coverage
@@ -393,7 +381,7 @@ After deploying to staging, verify the deployment with:
 
 ```bash
 # Quick health check
-npm run test:staging:validate
+npm run test:staging -- auth-flows.spec.ts
 
 # Full E2E test suite
 npm run test:staging

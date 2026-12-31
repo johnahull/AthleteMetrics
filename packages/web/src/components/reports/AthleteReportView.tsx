@@ -2,7 +2,7 @@
  * AthleteReportView - Read-only report view for athletes
  *
  * This component displays reports shared with athletes, showing all report data
- * but EXCLUDING coach-only actions:
+ * (an individual report is IndividualReportView with readOnly) but EXCLUDING coach-only actions:
  * - NO Share button
  * - NO Send to Athlete button
  * - NO Generate/Edit/Regenerate Coaching Insights buttons
@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { ReportLoadingState } from "./ReportLoadingState";
 import { ReportErrorState } from "./ReportErrorState";
 import { EvalReportView } from "./EvalReportView";
+import { IndividualReportView } from "./IndividualReportView";
 import {
   Table,
   TableBody,
@@ -41,14 +42,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { ResultNote, ResultGrowthLine, hasResultNote } from "@/components/reports/ResultNote";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { FileDown, Users, Calendar, TrendingUp, Activity, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
 import { formatMeasurement } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
-import { MetricGroupRowHeading } from "./MetricGroupHeading";
-import { groupedCodes } from "@/lib/metric-groups";
 import { isLowerBetter, sortAthletesByMetric, sortAthletesByName, getBenchmarkLabel } from "@/lib/report-utils";
 import {
   getPerformanceColor,
@@ -58,17 +57,11 @@ import {
   getMetricsList,
   getCompositeIndexDescription,
   calculateBenchmarkAchievements,
-  extractAthleteId,
   calculateDeviationStats,
 } from "./report-utils";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { useTeams } from "@/hooks/use-teams";
-import type { Report, TeamReportData, TeamStatistic, AthleteRanking, PdfFormat, IndividualReportData, BenchmarkComparison, TeamReportConfig } from "@/types/report-types";
-import { isGroupComparisonOn, resolveChartSelection, resolveRunDetail } from "@shared/report-charts";
-import { SprintRunsCard } from "@/components/athlete/SprintRunsCard";
-import { hasFlyRunInTiles } from "@/utils/fly-runs";
-import { FlyingRunsCard } from "@/components/athlete/FlyingRunsCard";
-import { RunMediaReportCard } from '@/components/reports/RunMediaReportCard';
+import type { Report, TeamReportData, TeamStatistic, AthleteRanking, PdfFormat, TeamReportConfig } from "@/types/report-types";
 import { ReadOnlyCoachingInsights } from "./ReadOnlyCoachingInsights";
 
 interface AthleteReportViewProps {
@@ -84,250 +77,7 @@ export function AthleteReportView({ report }: AthleteReportViewProps) {
   if (report.reportType === "eval") {
     return <EvalReportView report={report} showDownload={false} />;
   }
-  return <AthleteIndividualReportView report={report} />;
-}
-
-// ============================================================================
-// Individual Report View (Read-Only)
-// ============================================================================
-
-function AthleteIndividualReportView({ report }: { report: Report }) {
-  const generateReport = useGenerateReport(report.id);
-  // Note: useGenerateReport returns GeneratedReport with data: any
-  // The actual athlete data structure is inside the response
-  const [reportData, setReportData] = useState<IndividualReportData | null>(null);
-  const { toast } = useToast();
-
-  // Extract athleteId using shared utility
-  const athleteId = extractAthleteId(report.config as { athleteId?: string; athleteIds?: string[] });
-
-  // Error handler for PDF download
-  const handlePdfError = useCallback((error: Error) => {
-    toast({
-      variant: "destructive",
-      title: "Download Failed",
-      description: error.message || "Failed to download PDF. Please try again.",
-    });
-  }, [toast]);
-
-  // PDF download hook
-  const { downloadPdf, isDownloading: isPdfDownloading } = useReportPdf({
-    reportId: report.id,
-    reportName: report.name,
-    onError: handlePdfError,
-  });
-
-  useEffect(() => {
-    if (!athleteId) {
-      return;
-    }
-
-    generateReport.mutate({ athleteId }, {
-      onSuccess: (data) => {
-        // Cast the response data to our expected structure
-        setReportData(data as unknown as IndividualReportData);
-      },
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report.id, athleteId]);
-
-  const handleDownloadPDF = () => {
-    if (athleteId) {
-      downloadPdf({ athleteId });
-    }
-  };
-
-  // Backstop label resolution with the org's currently-active metric labels —
-  // see the matching block in AthleteTeamReportView below for rationale.
-  // A hook, so it must run before the early returns below.
-  const { getLabel } = useMetricLabels();
-
-  if (generateReport.isPending || !reportData) {
-    return <ReportLoadingState message="Loading report..." />;
-  }
-
-  if (generateReport.isError) {
-    return (
-      <ReportErrorState
-        message="Failed to load report. Please try again."
-        errorDetails={generateReport.error?.message || "Unknown error"}
-      />
-    );
-  }
-
-  const { athlete, metricLabels, metricUnits, metricFormats } = reportData;
-  const showComparison = isGroupComparisonOn(reportData.reportConfig);
-  const sel = resolveChartSelection(reportData.reportConfig);
-  const runDetail = resolveRunDetail(reportData.reportConfig);
-  const resolveLabel = (code: string) => metricLabels?.[code] ?? getLabel(code);
-
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <Card>
-        <CardHeader>
-          <div className="flex justify-between items-start">
-            <div>
-              <CardTitle className="text-2xl">{report.name}</CardTitle>
-              {report.description && (
-                <p className="text-muted-foreground mt-2">{report.description}</p>
-              )}
-              {athlete && (
-                <div className="mt-4">
-                  <h3 className="text-lg font-semibold">
-                    {athlete.userName}
-                  </h3>
-                  {athlete.age && (
-                    <p className="text-muted-foreground">Age: {athlete.age}</p>
-                  )}
-                  {athlete.gender && (
-                    <p className="text-muted-foreground">Gender: {athlete.gender}</p>
-                  )}
-                  {athlete.sports && athlete.sports.length > 0 && (
-                    <p className="text-muted-foreground">
-                      Sport{athlete.sports.length > 1 ? "s" : ""}: {athlete.sports.join(", ")}
-                    </p>
-                  )}
-                  {athlete.teams && athlete.teams.length > 0 && (
-                    <p className="text-muted-foreground">
-                      Team{athlete.teams.length > 1 ? "s" : ""}: {athlete.teams.join(", ")}
-                    </p>
-                  )}
-                </div>
-              )}
-              <p className="text-sm text-muted-foreground mt-2">
-                Generated on {format(new Date(reportData.generatedAt), "PPP")}
-              </p>
-            </div>
-            {/* Only Export PDF button - NO Share or Send to Athlete */}
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={handleDownloadPDF} disabled={isPdfDownloading}>
-                <FileDown className="h-4 w-4 mr-2" />
-                {isPdfDownloading ? "Downloading..." : "Export PDF"}
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-      </Card>
-
-      {/* Read-Only Coaching Insights (if they exist) */}
-      {report.coachingInsights && (
-        <ReadOnlyCoachingInsights
-          insights={report.coachingInsights}
-          generatedAt={report.coachingInsightsGeneratedAt}
-        />
-      )}
-
-      {/* Performance Table */}
-      {athlete.measurements && Object.keys(athlete.measurements).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance Summary</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Metric</TableHead>
-                  <TableHead>Best Result</TableHead>
-                  {showComparison && <TableHead>Group Average</TableHead>}
-                  {showComparison && <TableHead>Percentile</TableHead>}
-                  <TableHead>Benchmarks and notes</TableHead>
-                </TableRow>
-              </TableHeader>
-              {groupedCodes(Object.keys(athlete.measurements), reportData.metricGroups).map((g) => (
-                <TableBody key={g.group ?? 'all'}>
-                  <MetricGroupRowHeading label={g.label} colSpan={3 + (showComparison ? 2 : 0)} />
-                  {g.codes.map((metricCode) => {
-                    const value = athlete.measurements[metricCode];
-                  const percentile = athlete.percentiles[metricCode];
-                  const teamAverage = athlete.teamAverages?.[metricCode];
-                  const benchmarks = athlete.benchmarkComparisons[metricCode] || [];
-                  const resultNote = athlete.resultNotes?.[metricCode];
-                  const unratedNote = athlete.unratedNotes?.[metricCode];
-                  const metricLabel = resolveLabel(metricCode);
-                  const unit = metricUnits?.[metricCode] || "";
-
-                  return (
-                    <TableRow key={metricCode}>
-                      <TableCell className="font-medium">{metricLabel}</TableCell>
-                      <TableCell>
-                        {typeof value === "number"
-                          ? (isFly10Metric(metricCode)
-                              ? formatFly10Dual(value)
-                              : (metricFormats?.[metricCode] ? formatMeasurement(value, metricFormats[metricCode]) : `${value.toFixed(2)}${unit ? ` ${unit}` : ""}`))
-                          : "N/A"}
-                      </TableCell>
-                      {showComparison && (
-                        <TableCell>
-                          {teamAverage !== undefined
-                            ? (isFly10Metric(metricCode)
-                                ? formatFly10Dual(teamAverage)
-                                : (metricFormats?.[metricCode] ? formatMeasurement(teamAverage, metricFormats[metricCode]) : `${teamAverage.toFixed(2)}${unit ? ` ${unit}` : ""}`))
-                            : "N/A"}
-                        </TableCell>
-                      )}
-                      {showComparison && (
-                        <TableCell>
-                          {percentile !== undefined ? (
-                            <Badge>{percentile.toFixed(1)}th percentile</Badge>
-                          ) : (
-                            "N/A"
-                          )}
-                        </TableCell>
-                      )}
-                      <TableCell>
-                        <div className="space-y-1">
-                          <ResultNote result={resultNote} unrated={unratedNote} />
-                          {benchmarks.map((b: BenchmarkComparison, idx: number) => (
-                            <div key={idx} className="text-sm">
-                              <span className="font-medium">{b.benchmarkName}:</span>{" "}
-                              {isFly10Metric(metricCode)
-                                ? formatFly10Dual(b.benchmarkValue)
-                                : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ""}`)}
-                              {!resultNote && !unratedNote?.hidden && (
-                                <Badge
-                                  variant={b.meetsOrExceeds ? "default" : "secondary"}
-                                  className="ml-2"
-                                >
-                                  {b.meetsOrExceeds ? "✓ Meets" : "✗ Below"}
-                                </Badge>
-                              )}
-                            </div>
-                          ))}
-                          {benchmarks.length === 0 && !hasResultNote({ result: resultNote, unrated: unratedNote }) && "-"}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                  })}
-                </TableBody>
-              ))}
-            </Table>
-            <ResultGrowthLine athlete={athlete} />
-          </CardContent>
-        </Card>
-      )}
-
-      {runDetail.sprintRuns !== 'off' && reportData.sprintRunMeasurements && reportData.sprintRunMeasurements.length > 0 && (
-        <SprintRunsCard
-          measurements={reportData.sprintRunMeasurements}
-          reportMode
-          detail={runDetail.sprintRuns}
-          cappedFrom={reportData.sprintRunsFrom}
-          showBestFlies={!hasFlyRunInTiles(reportData.flyRunMeasurements)}
-        />
-      )}
-
-      {runDetail.flyRuns !== 'off' && reportData.flyRunMeasurements && reportData.flyRunMeasurements.length > 0 && (
-        <FlyingRunsCard flyRows={reportData.flyRunMeasurements} reportMode cappedFrom={reportData.flyRunsFrom} />
-      )}
-
-      {(sel.sprintRuns || sel.flyRuns) && reportData.runMedia && reportData.runMedia.length > 0 && (
-        <RunMediaReportCard items={reportData.runMedia} />
-      )}
-    </div>
-  );
+  return <IndividualReportView report={report} readOnly />;
 }
 
 // ============================================================================
@@ -418,7 +168,7 @@ function AthleteTeamReportView({ report }: { report: Report }) {
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
@@ -429,7 +179,7 @@ function AthleteTeamReportView({ report }: { report: Report }) {
               </p>
             </div>
             {/* Only Export PDF - NO Share button */}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" disabled={isPdfDownloading}>
@@ -513,6 +263,8 @@ function AthleteTeamReportView({ report }: { report: Report }) {
           generatedAt={report.coachingInsightsGeneratedAt}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={resolveLabel} />
 
       {/* Team Statistics */}
       {Array.isArray(teamStatistics) && teamStatistics.length > 0 && (

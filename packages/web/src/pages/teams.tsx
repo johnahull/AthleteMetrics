@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,7 @@ export default function Teams() {
   const [managingAthletes, setManagingAthletes] = useState<{ team: Team; defaultTab?: 'current' | 'add' } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [, setLocation] = useLocation();
+  const search = useSearch();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { organizationContext, userOrganizations, user } = useAuth();
@@ -44,6 +45,14 @@ export default function Teams() {
   };
 
   const effectiveOrganizationId = getEffectiveOrganizationId();
+
+  // "Add Team" in the command palette
+  useEffect(() => {
+    if (new URLSearchParams(search).get('action') === 'add') {
+      setShowAddModal(true);
+      setLocation('/teams', { replace: true });
+    }
+  }, [search, setLocation]);
 
   const { data: teams, isLoading } = useQuery({
     queryKey: ["/api/teams", effectiveOrganizationId],
@@ -63,7 +72,8 @@ export default function Teams() {
         ? `/api/analytics/teams/stats?organizationId=${effectiveOrganizationId}`
         : `/api/analytics/teams/stats`;
       const response = await fetch(url);
-      return response.json();
+      // Athletes get 403: the page then shows teams without statistics
+      return response.ok ? response.json() : null;
     }
   });
 
@@ -331,10 +341,12 @@ export default function Teams() {
                 )}
 
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600">{labels.athletes}</span>
-                    <span className="text-sm font-medium">{stats.athleteCount}</span>
-                  </div>
+                  {Array.isArray(teamStats) && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">{labels.athletes}</span>
+                      <span className="text-sm font-medium">{stats.athleteCount}</span>
+                    </div>
+                  )}
                   {stats.latestTest && (
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Latest Test</span>

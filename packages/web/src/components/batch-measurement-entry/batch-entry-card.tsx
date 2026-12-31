@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
+import { useEntryOrganization, athletesKey } from '@/hooks/use-entry-organization';
 import { DurationInput } from '@/components/duration-input';
 
 interface BatchEntryCardProps {
@@ -17,13 +18,16 @@ export function BatchEntryCard({ fields, deleteRow }: BatchEntryCardProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const { register, control, watch } = useFormContext();
 
-  const { data: athletes = [] } = useQuery<any[]>({
-    queryKey: ['/api/athletes'],
+  const { organizationId, required } = useEntryOrganization();
+  const { data: athletes = [], isLoading: athletesLoading } = useQuery<any[]>({
+    queryKey: athletesKey(organizationId),
+    ...(required && !organizationId && { enabled: false }),
   });
 
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics(organizationId);
 
-  if (fields.length === 0) {
+  // A select filled before its options exist stays empty, so a restored draft waits for them
+  if (fields.length === 0 || athletesLoading || metricsLoading) {
     return null;
   }
 
@@ -72,6 +76,8 @@ export function BatchEntryCard({ fields, deleteRow }: BatchEntryCardProps) {
           </div>
 
           <div
+            // New inputs per entry: reused ones keep showing the previous entry's values
+            key={currentField.id}
             className="space-y-4"
             data-testid={`batch-card-${currentIndex}`}
           >

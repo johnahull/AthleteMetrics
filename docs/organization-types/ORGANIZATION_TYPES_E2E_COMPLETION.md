@@ -77,7 +77,6 @@ All 6 organization types with proper labels and characteristics:
 
 **Documentation Created:**
 - `tests/e2e/README-ORGANIZATION-TYPES.md` - Comprehensive test documentation
-- `scripts/list-organization-types-tests.js` - Test summary script
 - Inline test documentation and comments
 
 #### ✅ 5. Integration with Existing Test Framework
@@ -132,9 +131,6 @@ npm run test:staging tests/e2e/organization-types-workflow.spec.ts
 
 # Run with UI mode for debugging
 npx playwright test tests/e2e/organization-types-workflow.spec.ts --ui --config=playwright.staging.config.ts
-
-# List test structure without running
-node scripts/list-organization-types-tests.js
 ```
 
 ### ✅ Requirements Verification

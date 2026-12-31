@@ -23,13 +23,13 @@ export const auditLogs = pgTable("audit_logs", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
   // Index for efficient querying by user and time
-  userTimeIdx: sql`CREATE INDEX IF NOT EXISTS audit_logs_user_time_idx ON ${table} (${table.userId}, ${table.createdAt} DESC)`,
+  userTimeIdx: index("audit_logs_user_time_idx").on(table.userId, table.createdAt.desc().nullsFirst()),
   // Index for querying by action type
-  actionIdx: sql`CREATE INDEX IF NOT EXISTS audit_logs_action_idx ON ${table} (${table.action}, ${table.createdAt} DESC)`,
+  actionIdx: index("audit_logs_action_idx").on(table.action, table.createdAt.desc().nullsFirst()),
   // Index for querying by resource type and ID (compliance queries)
-  resourceIdx: sql`CREATE INDEX IF NOT EXISTS audit_logs_resource_idx ON ${table} (${table.resourceType}, ${table.resourceId}, ${table.createdAt} DESC)`,
+  resourceIdx: index("audit_logs_resource_idx").on(table.resourceType, table.resourceId, table.createdAt.desc().nullsFirst()),
   // Index for time-based queries (data retention policies)
-  createdAtIdx: sql`CREATE INDEX IF NOT EXISTS audit_logs_created_at_idx ON ${table} (${table.createdAt} DESC)`,
+  createdAtIdx: index("audit_logs_created_at_idx").on(table.createdAt.desc().nullsFirst()),
 }));
 
 export const sessions = pgTable("session", {

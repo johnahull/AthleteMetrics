@@ -27,6 +27,7 @@ const SAFE_ERROR_PATTERNS = [
   'Cannot import to a frozen event',
   'Batch has no parsed data',
   'Import batch not found',
+  'Event not found',
   'Can only rollback completed batches',
   'Batch is completed',
   'Batch is rolled_back',
@@ -37,6 +38,8 @@ const SAFE_ERROR_PATTERNS = [
   'No importable rows found',
   'The selected session date is not in this file',
   'This import has no session date',
+  'Only athletes can enter results for themselves',
+  'does not belong to organization',
 ];
 
 function isSafeError(message: string): boolean {
@@ -49,6 +52,7 @@ function handleRouteError(res: Response, error: any, defaultStatus = 500): Respo
     const status = message.includes('not found') ? 404
       : message.includes('Import session has expired') ? 410
       : message.includes('Cannot import to a frozen event') ? 409
+      : message.includes('Only athletes can enter') ? 403
       : 400;
     return res.status(status).json({ message });
   }
@@ -57,6 +61,13 @@ function handleRouteError(res: Response, error: any, defaultStatus = 500): Respo
 }
 
 const importService = new DeviceImportService();
+
+/** Site admin, or coach / org admin of this organization. */
+async function canImport(user: NonNullable<Request['session']['user']>, organizationId: string): Promise<boolean> {
+  if (isSiteAdmin(user)) return true;
+  const roles = await storage.getUserRoles(user.id, organizationId);
+  return roles.includes('org_admin') || roles.includes('coach');
+}
 
 // Rate limiter for device imports
 const deviceImportLimiter = rateLimit({
@@ -144,13 +155,8 @@ export function registerDeviceImportRoutes(app: Express) {
         const { source, organizationId, eventId, sessionDate } = body.data;
 
         // Permission check: must be coach or admin in the org
-        if (!isSiteAdmin(user)) {
-          const roles = await storage.getUserRoles(user.id, organizationId);
-          if (!roles.includes('org_admin') && !roles.includes('coach')) {
-            return res.status(403).json({
-              message: "Access denied. Coach or admin role required for device imports.",
-            });
-          }
+        if (!(await canImport(user, organizationId))) {
+          return res.status(403).json({ message: "Access denied. Coach or admin role required for device imports." });
         }
 
         const result = await importService.parseAndMatch(
@@ -161,6 +167,7 @@ export function registerDeviceImportRoutes(app: Express) {
           user.id,
           eventId,
           sessionDate,
+          isSiteAdmin(user),
         );
 
         return res.json(result);
@@ -193,13 +200,8 @@ export function registerDeviceImportRoutes(app: Express) {
         const { batchId, organizationId, duplicateStrategy, addMissingEventMetrics, athletes } = body.data;
 
         // Permission check: must be coach or admin in the org
-        if (!isSiteAdmin(user)) {
-          const roles = await storage.getUserRoles(user.id, organizationId);
-          if (!roles.includes('org_admin') && !roles.includes('coach')) {
-            return res.status(403).json({
-              message: "Access denied. Coach or admin role required.",
-            });
-          }
+        if (!(await canImport(user, organizationId))) {
+          return res.status(403).json({ message: "Access denied. Coach or admin role required." });
         }
 
         const result = await importService.commitBatch({
@@ -209,6 +211,7 @@ export function registerDeviceImportRoutes(app: Express) {
           athletes,
           committedBy: user.id,
           organizationId,
+          isSiteAdmin: isSiteAdmin(user),
         });
 
         return res.json(result);
@@ -236,13 +239,8 @@ export function registerDeviceImportRoutes(app: Express) {
         const { organizationId } = query.data;
 
         // Permission check: must be coach or admin in the org
-        if (!isSiteAdmin(user)) {
-          const roles = await storage.getUserRoles(user.id, organizationId);
-          if (!roles.includes('org_admin') && !roles.includes('coach')) {
-            return res.status(403).json({
-              message: "Access denied. Coach or admin role required.",
-            });
-          }
+        if (!(await canImport(user, organizationId))) {
+          return res.status(403).json({ message: "Access denied. Coach or admin role required." });
         }
 
         const batches = await importService.getBatches(organizationId);
@@ -271,13 +269,8 @@ export function registerDeviceImportRoutes(app: Express) {
         const { organizationId } = query.data;
 
         // Permission check: must be coach or admin in the org
-        if (!isSiteAdmin(user)) {
-          const roles = await storage.getUserRoles(user.id, organizationId);
-          if (!roles.includes('org_admin') && !roles.includes('coach')) {
-            return res.status(403).json({
-              message: "Access denied. Coach or admin role required.",
-            });
-          }
+        if (!(await canImport(user, organizationId))) {
+          return res.status(403).json({ message: "Access denied. Coach or admin role required." });
         }
 
         const batchIdResult = batchIdSchema.safeParse(req.params.batchId);
@@ -316,13 +309,8 @@ export function registerDeviceImportRoutes(app: Express) {
         const { organizationId } = body.data;
 
         // Permission check: must be coach or admin in the org
-        if (!isSiteAdmin(user)) {
-          const roles = await storage.getUserRoles(user.id, organizationId);
-          if (!roles.includes('org_admin') && !roles.includes('coach')) {
-            return res.status(403).json({
-              message: "Access denied. Coach or admin role required.",
-            });
-          }
+        if (!(await canImport(user, organizationId))) {
+          return res.status(403).json({ message: "Access denied. Coach or admin role required." });
         }
 
         const batchIdResult = batchIdSchema.safeParse(req.params.batchId);

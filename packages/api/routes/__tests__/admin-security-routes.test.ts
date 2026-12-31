@@ -4,7 +4,7 @@ import express from 'express';
 import session from 'express-session';
 import { registerAdminSecurityRoutes } from '../admin-security-routes';
 import { db } from '../../db';
-import { users, organizations } from '@shared/schema';
+import { users } from '@shared/schema';
 import { securityEvents } from '@shared/schema';
 import { eq, gte, sql } from 'drizzle-orm';
 
@@ -20,7 +20,7 @@ async function securityEventsTableExists(): Promise<boolean> {
         WHERE table_name = 'security_events'
       ) as exists
     `);
-    return result.rows[0]?.exists === true;
+    return result[0]?.exists === true;
   } catch {
     return false;
   }
@@ -76,12 +76,6 @@ describe('Admin Security Routes', () => {
 
     // Create test users
     const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).substring(7)}`;
-
-    // Create test organization
-    await db.insert(organizations).values({
-      name: `Test Admin Security Org ${uniqueSuffix}`,
-      description: 'Test organization for admin security routes tests',
-    });
 
     // Create site admin user
     const [siteAdmin] = await db.insert(users).values({

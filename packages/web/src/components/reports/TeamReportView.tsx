@@ -53,6 +53,7 @@ import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { resolveTeamChartSelection } from "@shared/report-charts";
 import { MetricGroupRowHeading, MetricGroupHeading } from "./MetricGroupHeading";
 import { groupedCodes } from "@/lib/metric-groups";
+import { MetricsWithoutResults } from "@/components/reports/MetricsWithoutResults";
 import { TeamTrendSection } from "./TeamTrendSection";
 import { TeamBenchmarkStandingSection } from "./TeamBenchmarkStandingSection";
 import { TeamBoxSwarmSection } from "./TeamBoxSwarmSection";
@@ -182,7 +183,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
       {/* Header */}
       <Card>
         <CardHeader>
-          <div className="flex justify-between items-start">
+          <div className="flex flex-wrap justify-between items-start gap-4">
             <div>
               <CardTitle className="text-2xl">{report.name}</CardTitle>
               {report.description && (
@@ -192,7 +193,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                 Generated on {format(new Date(generatedAt), "PPP")}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" disabled={isPdfDownloading}>
@@ -285,7 +286,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
       {!hasMeasurements && (
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">
-            No measurements recorded for this {labels.team.toLowerCase()} in this report yet.
+            No verified results for this {labels.team.toLowerCase()} in this report yet.
           </CardContent>
         </Card>
       )}
@@ -298,6 +299,8 @@ export function TeamReportView({ report }: TeamReportViewProps) {
           aiEnabled={aiEnabled || false}
         />
       )}
+
+      <MetricsWithoutResults codes={reportData.metricsWithoutResults} getLabel={resolveLabel} />
 
       {/* Team Statistics */}
       {Array.isArray(teamStatistics) && teamStatistics.length > 0 && (

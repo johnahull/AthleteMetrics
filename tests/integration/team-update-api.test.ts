@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
 import { storage } from '../../packages/api/storage';
+import { purgeTestRows } from '../helpers/purge-test-rows';
 import type { Organization, Team, User } from '@shared/schema';
 
 // Mock vite module before importing registerRoutes
@@ -26,7 +27,13 @@ vi.mock('../../packages/api/vite.js', () => ({
 
 import { registerRoutes } from '../../packages/api/routes';
 
-describe.skip('Team Update API Integration Tests', () => {
+// The team mutation limiter (20 per hour) is smaller than the number of writes in this file
+vi.mock('express-rate-limit', async (importOriginal) => {
+  const passthrough = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return { ...(await importOriginal<Record<string, unknown>>()), default: passthrough, rateLimit: passthrough };
+});
+
+describe('Team Update API Integration Tests', () => {
   let app: Express;
   let testOrg: Organization;
   let otherOrg: Organization;
@@ -97,7 +104,7 @@ describe.skip('Team Update API Integration Tests', () => {
     createdUsers.push(siteAdminUser.id);
 
     const siteAdminLogin = await request(app)
-      .post('/api/login')
+      .post('/api/auth/login')
       .send({ username: siteAdminUser.username, password: 'password123' });
     siteAdminCookie = siteAdminLogin.headers['set-cookie'];
 
@@ -114,7 +121,7 @@ describe.skip('Team Update API Integration Tests', () => {
     await storage.addUserToOrganization(orgAdminUser.id, testOrg.id, 'org_admin');
 
     const orgAdminLogin = await request(app)
-      .post('/api/login')
+      .post('/api/auth/login')
       .send({ username: orgAdminUser.username, password: 'password123' });
     orgAdminCookie = orgAdminLogin.headers['set-cookie'];
 
@@ -131,7 +138,7 @@ describe.skip('Team Update API Integration Tests', () => {
     await storage.addUserToOrganization(coachUser.id, testOrg.id, 'coach');
 
     const coachLogin = await request(app)
-      .post('/api/login')
+      .post('/api/auth/login')
       .send({ username: coachUser.username, password: 'password123' });
     coachCookie = coachLogin.headers['set-cookie'];
 
@@ -150,35 +157,13 @@ describe.skip('Team Update API Integration Tests', () => {
 
   afterAll(async () => {
     // Cleanup in reverse order of dependencies
-    for (const userId of createdUsers) {
-      try {
-        await storage.deleteUser(userId);
-      } catch (error) {
-        console.error(`Failed to delete user ${userId}:`, error);
-      }
-    }
-
-    for (const teamId of createdTeams) {
-      try {
-        await storage.deleteTeam(teamId);
-      } catch (error) {
-        console.error(`Failed to delete team ${teamId}:`, error);
-      }
-    }
-
-    for (const orgId of createdOrgs) {
-      try {
-        await storage.deleteOrganization(orgId);
-      } catch (error) {
-        console.error(`Failed to delete organization ${orgId}:`, error);
-      }
-    }
+    await purgeTestRows({ userIds: createdUsers, teamIds: createdTeams, orgIds: createdOrgs });
   }, 30000);
 
   describe('Authentication & Authorization', () => {
     it('should require authentication', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .send({ notes: 'Updated notes' });
 
       expect([401, 403]).toContain(response.status);
@@ -186,32 +171,32 @@ describe.skip('Team Update API Integration Tests', () => {
 
     it('should allow site admin to update any team', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', siteAdminCookie)
         .send({ notes: 'Updated by site admin' });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.notes).toBe('Updated by site admin');
+      expect(response.body.notes).toBe('Updated by site admin');
     });
 
     it('should allow org admin to update teams in their organization', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ notes: 'Updated by org admin' });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.notes).toBe('Updated by org admin');
+      expect(response.body.notes).toBe('Updated by org admin');
     });
 
     it('should allow coach to update teams in their organization', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', coachCookie)
         .send({ notes: 'Updated by coach' });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.notes).toBe('Updated by coach');
+      expect(response.body.notes).toBe('Updated by coach');
     });
 
     it('should prevent updating team from different organization', async () => {
@@ -225,7 +210,7 @@ describe.skip('Team Update API Integration Tests', () => {
 
       // Org admin from testOrg tries to update team in otherOrg
       const response = await request(app)
-        .patch(`/api/teams/${otherOrgTeam.id}`)
+        .put(`/api/teams/${otherOrgTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ notes: 'Unauthorized update attempt' });
 
@@ -236,12 +221,22 @@ describe.skip('Team Update API Integration Tests', () => {
   describe('Unique Constraint Handling', () => {
     it('should return 409 Conflict for duplicate team name', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${otherTeam.id}`)
+        .put(`/api/teams/${otherTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ name: testTeam.name });
 
-      expect(response.status).toBe(409);
+expect(response.status).toBe(409);
       expect(response.body.message).toContain('already exists');
+      expect(response.body.errorCode).toBe('DUPLICATE_TEAM_NAME');
+    });
+
+    it('should return 409 with an errorCode when creating a duplicate team name', async () => {
+      const response = await request(app)
+        .post('/api/teams')
+        .set('Cookie', orgAdminCookie)
+        .send({ name: testTeam.name, organizationId: testOrg.id });
+
+      expect(response.status).toBe(409);
       expect(response.body.errorCode).toBe('DUPLICATE_TEAM_NAME');
     });
 
@@ -265,12 +260,12 @@ describe.skip('Team Update API Integration Tests', () => {
 
       // Update team2 to have same name - should succeed (different org)
       const response = await request(app)
-        .patch(`/api/teams/${team2.id}`)
+        .put(`/api/teams/${team2.id}`)
         .set('Cookie', siteAdminCookie)
         .send({ name: sameName });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.name).toBe(sameName);
+      expect(response.body.name).toBe(sameName);
     });
   });
 
@@ -279,18 +274,18 @@ describe.skip('Team Update API Integration Tests', () => {
       const nameWithWhitespace = `  Whitespace Test ${Date.now()}  `;
 
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ name: nameWithWhitespace });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.name).toBe(nameWithWhitespace.trim());
-      expect(response.body.team.name).not.toMatch(/^\s|\s$/);
+      expect(response.body.name).toBe(nameWithWhitespace.trim());
+      expect(response.body.name).not.toMatch(/^\s|\s$/);
     });
 
     it('should validate level enum', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ level: 'InvalidLevel' });
 
@@ -302,12 +297,12 @@ describe.skip('Team Update API Integration Tests', () => {
 
       for (const level of validLevels) {
         const response = await request(app)
-          .patch(`/api/teams/${testTeam.id}`)
+          .put(`/api/teams/${testTeam.id}`)
           .set('Cookie', orgAdminCookie)
           .send({ level });
 
         expect(response.status).toBe(200);
-        expect(response.body.team.level).toBe(level);
+        expect(response.body.level).toBe(level);
       }
     });
   });
@@ -315,41 +310,55 @@ describe.skip('Team Update API Integration Tests', () => {
   describe('Organization Immutability', () => {
     it('should prevent organizationId updates', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', siteAdminCookie)
         .send({ organizationId: otherOrg.id });
 
-      // Should succeed but organizationId should remain unchanged
+      // organizationId is stripped, so a body with nothing else has no fields to update
+      expect(response.status).toBe(400);
+      expect((await storage.getTeam(testTeam.id))?.organization.id).toBe(testOrg.id);
+    });
+  });
+
+  describe('Organization Immutability with other fields', () => {
+    it('should apply the other fields and keep the organization', async () => {
+      const name = `Kept Org ${Date.now()}`;
+      const response = await request(app)
+        .put(`/api/teams/${testTeam.id}`)
+        .set('Cookie', siteAdminCookie)
+        .send({ name, organizationId: otherOrg.id });
+
       expect(response.status).toBe(200);
-      expect(response.body.team.organizationId).toBe(testOrg.id);
-      expect(response.body.team.organizationId).not.toBe(otherOrg.id);
+      expect(response.body.name).toBe(name);
+      expect((await storage.getTeam(testTeam.id))?.organization.id).toBe(testOrg.id);
     });
   });
 
   describe('Partial Updates', () => {
     it('should update only name', async () => {
       const newName = `Updated Name ${Date.now()}`;
+      const before = await storage.getTeam(testTeam.id);
 
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ name: newName });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.name).toBe(newName);
-      expect(response.body.team.level).toBe(testTeam.level); // Unchanged
+      expect(response.body.name).toBe(newName);
+      expect(response.body.level).toBe(before?.level); // Unchanged
     });
 
     it('should update only notes', async () => {
       const newNotes = 'New notes only';
 
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ notes: newNotes });
 
       expect(response.status).toBe(200);
-      expect(response.body.team.notes).toBe(newNotes);
+      expect(response.body.notes).toBe(newNotes);
     });
 
     it('should update multiple fields', async () => {
@@ -361,36 +370,36 @@ describe.skip('Team Update API Integration Tests', () => {
       };
 
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send(updates);
 
       expect(response.status).toBe(200);
-      expect(response.body.team.name).toBe(updates.name);
-      expect(response.body.team.level).toBe(updates.level);
-      expect(response.body.team.notes).toBe(updates.notes);
-      expect(response.body.team.season).toBe(updates.season);
+      expect(response.body.name).toBe(updates.name);
+      expect(response.body.level).toBe(updates.level);
+      expect(response.body.notes).toBe(updates.notes);
+      expect(response.body.season).toBe(updates.season);
     });
   });
 
   describe('HTTP Response Formats', () => {
     it('should return 200 with updated team on success', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ notes: 'Success test' });
 
       expect(response.status).toBe(200);
-      expect(response.body).toHaveProperty('team');
-      expect(response.body.team.id).toBe(testTeam.id);
-      expect(response.body.team.notes).toBe('Success test');
+      expect(response.body).toHaveProperty('name');
+      expect(response.body.id).toBe(testTeam.id);
+      expect(response.body.notes).toBe('Success test');
     });
 
     it('should return 404 for non-existent team', async () => {
       const fakeTeamId = '00000000-0000-0000-0000-000000000000';
 
       const response = await request(app)
-        .patch(`/api/teams/${fakeTeamId}`)
+        .put(`/api/teams/${fakeTeamId}`)
         .set('Cookie', siteAdminCookie)
         .send({ notes: 'Should fail' });
 
@@ -400,7 +409,7 @@ describe.skip('Team Update API Integration Tests', () => {
 
     it('should return 400 for invalid request body', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ invalidField: 'should be rejected' });
 
@@ -410,7 +419,7 @@ describe.skip('Team Update API Integration Tests', () => {
 
     it('should return JSON content-type', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ notes: 'Content type test' });
 
@@ -421,7 +430,7 @@ describe.skip('Team Update API Integration Tests', () => {
   describe('Error Handling', () => {
     it('should handle malformed JSON gracefully', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .set('Content-Type', 'application/json')
         .send('{ invalid json }');
@@ -431,7 +440,7 @@ describe.skip('Team Update API Integration Tests', () => {
 
     it('should not leak sensitive information in error messages', async () => {
       const response = await request(app)
-        .patch(`/api/teams/${testTeam.id}`)
+        .put(`/api/teams/${testTeam.id}`)
         .set('Cookie', orgAdminCookie)
         .send({ level: 'InvalidLevel' });
 

@@ -1,3 +1,4 @@
+import { currentAge } from '@shared/age';
 import type { ReactNode } from 'react';
 import { User, Calendar, School, Mail, Phone, ChevronRight } from 'lucide-react';
 import { Link } from 'wouter';
@@ -16,6 +17,7 @@ interface Athlete {
   firstName: string;
   lastName: string;
   fullName: string;
+  birthDate?: string | null;
   birthYear: number | null;
   gender: 'M' | 'F' | null;
   graduationYear: number | null;
@@ -23,8 +25,6 @@ interface Athlete {
   emails?: string[];
   phones?: string[];
   sports?: string[];
-  lastMeasurementDate?: string | null;
-  measurementCount?: number;
 }
 
 interface AthletesCardViewProps {
@@ -35,27 +35,6 @@ interface AthletesCardViewProps {
 }
 
 export function AthletesCardView({ athletes, onAthleteClick, getSportName, renderStatus }: AthletesCardViewProps) {
-  const calculateAge = (birthYear: number | null) => {
-    if (!birthYear) return null;
-    const currentYear = new Date().getFullYear();
-    return currentYear - birthYear;
-  };
-
-  const formatDate = (dateStr: string | null | undefined) => {
-    if (!dateStr) return 'Never';
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffTime = Math.abs(now.getTime() - date.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays === 0) return 'Today';
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays}d ago`;
-    if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`;
-    if (diffDays < 365) return `${Math.floor(diffDays / 30)}mo ago`;
-    return `${Math.floor(diffDays / 365)}y ago`;
-  };
-
   if (athletes.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-center">
@@ -74,8 +53,7 @@ export function AthletesCardView({ athletes, onAthleteClick, getSportName, rende
       className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4"
     >
       {athletes.map((athlete) => {
-        const age = calculateAge(athlete.birthYear);
-        const lastMeasured = formatDate(athlete.lastMeasurementDate);
+        const age = currentAge(athlete.birthDate, athlete.birthYear);
 
         return (
           <Card
@@ -164,20 +142,6 @@ export function AthletesCardView({ athletes, onAthleteClick, getSportName, rende
                       {getSportName ? getSportName(sport) : sport}
                     </Badge>
                   ))}
-                </div>
-              )}
-
-              {/* Last Measurement */}
-              <div className="pt-2 border-t flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Last measured:</span>
-                <span className="font-medium">{lastMeasured}</span>
-              </div>
-
-              {/* Measurement Count */}
-              {athlete.measurementCount !== undefined && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Total tests:</span>
-                  <span className="font-medium">{athlete.measurementCount}</span>
                 </div>
               )}
 

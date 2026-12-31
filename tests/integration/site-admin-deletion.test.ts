@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
+import { AuthService } from '../../packages/api/services/auth-service';
 import {
   users,
   organizations,
@@ -927,6 +928,7 @@ describe('Site Admin Deletion with Foreign Key Cleanup', () => {
 });
 
 describe('User Soft Delete (Level 2 Immutability)', () => {
+  const authService = new AuthService();
   let testOrg: Organization;
   let testTeam: Team;
   let athlete: User;
@@ -1071,15 +1073,15 @@ describe('User Soft Delete (Level 2 Immutability)', () => {
       .where(eq(users.id, athlete.id));
 
     // Verify authentication works before deletion
-    const authBefore = await storage.authenticateUser(athlete.username, 'password123');
-    expect(authBefore).toBeTruthy();
+    const authBefore = await authService.login({ username: athlete.username, password: 'password123' });
+    expect(authBefore.success).toBe(true);
 
     // Delete athlete
     await storage.deleteUser(athlete.id);
 
     // Authentication should fail for soft-deleted user
-    const authAfter = await storage.authenticateUser(athlete.username, 'password123');
-    expect(authAfter).toBeNull();
+    const authAfter = await authService.login({ username: athlete.username, password: 'password123' });
+    expect(authAfter.success).toBe(false);
   });
 
   it('should exclude soft-deleted users from getUserByUsername()', async () => {
@@ -1161,6 +1163,7 @@ describe('User Soft Delete (Level 2 Immutability)', () => {
     const [measurement] = await db.insert(measurements).values({
       userId: athlete.id,
       teamId: testTeam.id,
+      organizationId: testOrg.id,
       metric: 'VERTICAL_JUMP',
       value: '30',
       units: 'in',
