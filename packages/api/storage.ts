@@ -142,9 +142,9 @@ export interface IStorage {
   updateUser(id: string, user: Partial<InsertUser>, executor?: any): Promise<User>;
   deleteUser(id: string): Promise<void>;
   hardDeleteUser(id: string): Promise<void>;
-  getUserOrganizations(userId: string): Promise<(UserOrganization & { organization: Organization })[]>;
+  getUserOrganizations(userId: string, executor?: any): Promise<(UserOrganization & { organization: Organization })[]>;
   getUnaffiliatedUsers(): Promise<UnaffiliatedUser[]>;
-  isParentAccount(userId: string): Promise<boolean>;
+  isParentAccount(userId: string, executor?: any): Promise<boolean>;
   markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void>;
   assignUnaffiliatedUser(userId: string, organizationId: string, role: string, auditLog: InsertAuditLog): Promise<UserOrganization | null>;
   getUserTeams(userId: string): Promise<(UserTeam & { team: Team & { organization: Organization } })[]>;
@@ -965,20 +965,20 @@ export class DatabaseStorage implements IStorage {
    * Has an active link to a child, or is unverified and has one waiting for its address. This only decides what the
    * account is shown (parent pages, "verify your email"); access to a child needs an attached link.
    */
-  async isParentAccount(userId: string): Promise<boolean> {
-    const [link] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+  async isParentAccount(userId: string, executor: any = db): Promise<boolean> {
+    const [link] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(eq(parentAthleteLinks.parentUserId, userId), eq(parentAthleteLinks.isActive, true))).limit(1);
     if (link) return true;
-    const [user] = await db.select().from(users).where(eq(users.id, userId));
-    const addresses = (user?.emails ?? []).map((e) => e.toLowerCase());
+    const [user] = await executor.select().from(users).where(eq(users.id, userId));
+    const addresses = (user?.emails ?? []).map((e: string) => e.toLowerCase());
     if (!user || user.isEmailVerified || addresses.length === 0) return false;
-    const [waiting] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+    const [waiting] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(
         isNull(parentAthleteLinks.parentUserId),
         eq(parentAthleteLinks.isActive, true),
         inArray(sql`lower(${parentAthleteLinks.parentEmail})`, addresses),
       )).limit(1);
-    return !!waiting && await this.canHoldParentLinks(user, db);
+    return !!waiting && await this.canHoldParentLinks(user, executor);
   }
 
   /** A child can share the family address, so proving it does not make every account a parent. Unknown age: no. */
@@ -1092,8 +1092,8 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getUserOrganizations(userId: string): Promise<any[]> {
-    const result: any = await db.select()
+  async getUserOrganizations(userId: string, executor: any = db): Promise<any[]> {
+    const result: any = await executor.select()
       .from(userOrganizations)
       .innerJoin(organizations, eq(userOrganizations.organizationId, organizations.id))
       .where(eq(userOrganizations.userId, userId))

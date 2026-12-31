@@ -553,7 +553,7 @@ function AthletesManagement() {
       toast({
         title: "Bulk Delete Complete",
         description: failureCount > 0
-          ? `${successCount} athlete(s) deleted successfully. ${failureCount} failed.`
+          ? result.message
           : `${successCount} athlete(s) deleted successfully`,
         variant: failureCount > 0 ? "destructive" : "default",
       });
