@@ -40,7 +40,7 @@ export function RunLines({ label, columns, entries, values, format, axis, revers
           }}
         />
       </div>
-      <Table aria-label={label}>
+      <Table aria-label={label} scrollLabel={label}>
         <TableHeader>
           <TableRow>
             <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>

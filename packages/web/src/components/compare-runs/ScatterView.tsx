@@ -101,7 +101,7 @@ export function ScatterView({ organizationId, measure }: { organizationId: strin
                   }}
                 />
               </div>
-              <Table aria-label="Acceleration and top speed by athlete">
+              <Table aria-label="Acceleration and top speed by athlete" scrollLabel="Acceleration and top speed by athlete">
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>

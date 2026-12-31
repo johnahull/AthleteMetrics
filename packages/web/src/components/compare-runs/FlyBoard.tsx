@@ -52,7 +52,7 @@ export function FlyBoard({ organizationId, measure }: { organizationId: string; 
             {'Spread is slowest against best rep (3 or more reps). Reps without a time of day are listed fastest first. '}
             {'Some dash-derived flies imported before December 2026 may appear as real flies. Growth stage is not recorded.'}
           </p>
-          <Table aria-label="Fly session board">
+          <Table aria-label="Fly session board" scrollLabel="Fly session board">
             <TableHeader>
               <TableRow>
                 <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>

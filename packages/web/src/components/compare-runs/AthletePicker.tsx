@@ -58,7 +58,7 @@ export function AthletePicker({ organizationId, picked, onChange }: { organizati
                 const name = a.name ?? a.fullName ?? a.id;
                 const chosen = picked.some(p => p.id === a.id);
                 return (
-                  <CommandItem key={a.id} value={`${name}|${a.id}`} onSelect={() => {
+                  <CommandItem key={a.id} value={`${name}|${a.id}`} className="data-[selected=true]:text-foreground" onSelect={() => {
                     if (chosen) remove(a.id);
                     else if (!full) { setSaid(`${name} added`); onChange([...picked, { id: a.id, name }]); }
                     setOpen(false);

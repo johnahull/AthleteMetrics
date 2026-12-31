@@ -40,7 +40,7 @@ export function SplitTable({ entries, unit, measure }: { entries: Entry[]; unit:
       <p className="mb-2 text-sm text-muted-foreground">
         {`★ fastest · ≈ time within ${TOO_CLOSE_S.toFixed(2)} s of the best, too close to call · ${speed ? 'gates are elapsed seconds, segments are average mph' : 'times in seconds'}`}
       </p>
-      <Table aria-label="Split times by athlete">
+      <Table aria-label="Split times by athlete" scrollLabel="Split times by athlete">
         <TableHeader>
           <TableRow>
             <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>

@@ -106,3 +106,13 @@ describe('HeadToHead seconds or mph', () => {
     expect(chart.props.options.scales.y.reverse).toBe(false);
   });
 });
+
+describe('HeadToHead keyboard scrolling', () => {
+  it('lets the keyboard reach the scrolling area of each table', () => {
+    for (const [view, name] of [['splits', 'Split times by athlete'], ['speed', 'Speed by segment, mph']] as const) {
+      const { unmount } = render(<HeadToHead organizationId="o" measure="speed" view={view} picked={picked.slice(0, 2)} onPick={() => {}} />);
+      expect(screen.getByRole('region', { name })).toHaveAttribute('tabindex', '0');
+      unmount();
+    }
+  });
+});
