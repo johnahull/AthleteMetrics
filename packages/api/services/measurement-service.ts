@@ -1034,7 +1034,6 @@ export class MeasurementService {
 
         const updateData: Partial<typeof measurements.$inferInsert> = {};
 
-        if (measurement.userId) updateData.userId = measurement.userId;
         // submittedBy cannot be updated after creation (intentionally excluded)
         if (measurement.date) updateData.date = measurement.date;
         if (measurement.metric) updateData.metric = measurement.metric;
