@@ -63,7 +63,7 @@ describe('HeadToHead charts', () => {
     expect(screen.getByText(/Seconds against Ann/)).toBeInTheDocument();
     const bea = within(screen.getByRole('table', { name: 'Gap at each gate' })).getByRole('row', { name: /Bea/ });
     expect(bea).toHaveTextContent('-0.20');
-    expect(bea).toHaveTextContent('-0.03 ≈');
+    expect(bea).toHaveTextContent('-0.03 ≈, too close to call');
   });
 });
 

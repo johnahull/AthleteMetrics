@@ -4,7 +4,7 @@ import { SERIES, Swatch } from './series';
 import type { Entry } from './SplitTable';
 
 /** One line per athlete, with the same numbers in a table: a chart canvas cannot be read by a screen reader */
-export function RunLines({ label, columns, entries, values, format, axis, reverse = false }: {
+export function RunLines({ label, columns, entries, values, format, axis, reverse = false, tooClose }: {
   label: string;
   columns: string[];
   entries: Entry[];
@@ -13,6 +13,8 @@ export function RunLines({ label, columns, entries, values, format, axis, revers
   axis: string;
   /** Lower values at the top, for times */
   reverse?: boolean;
+  /** Table cells for which this is true get ≈, spoken as words; the axis ticks do not */
+  tooClose?: (value: number) => boolean;
 }) {
   const rows = entries.map(entry => ({ entry, values: values(entry) }));
   return (
@@ -54,7 +56,12 @@ export function RunLines({ label, columns, entries, values, format, axis, revers
                 <Swatch index={entry.index} />{entry.name}
               </TableHead>
               {v.map((x, i) => (
-                <TableCell key={columns[i]} className="whitespace-nowrap text-right tabular-nums">{x === undefined ? <><span aria-hidden>—</span><span className="sr-only">no time</span></> : format(x)}</TableCell>
+                <TableCell key={columns[i]} className="whitespace-nowrap text-right tabular-nums">{x === undefined ? <><span aria-hidden>—</span><span className="sr-only">no time</span></> : (
+                  <>
+                    {format(x)}
+                    {tooClose?.(x) && <><span aria-hidden> ≈</span><span className="sr-only">, too close to call</span></>}
+                  </>
+                )}</TableCell>
               ))}
             </TableRow>
           ))}

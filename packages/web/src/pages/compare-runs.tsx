@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth';
 import type { Measure } from '@/utils/run-comparison';
 import { request } from '@/lib/request';
 
+const SELECTED = 'data-[state=on]:bg-foreground data-[state=on]:text-background';
 const VIEWS: [string, string][] = [
   ['splits', 'Split table'],
   ['fly', 'Fly session board'],
@@ -67,8 +68,9 @@ export default function CompareRunsPage() {
           {view !== 'gap' && view !== 'race' && (
             <ToggleGroup type="single" size="sm" variant="outline" aria-label="Show results in" className="mb-3 justify-start"
               value={measure} onValueChange={v => v && setMeasure(v as Measure)}>
-              <ToggleGroupItem value="time">Seconds</ToggleGroupItem>
-              <ToggleGroupItem value="speed">mph</ToggleGroupItem>
+              {/* A solid fill: the default selected colours are 3.5:1 */}
+              <ToggleGroupItem value="time" className={SELECTED}>Seconds</ToggleGroupItem>
+              <ToggleGroupItem value="speed" className={SELECTED}>mph</ToggleGroupItem>
             </ToggleGroup>
           )}
           {view === 'fly' && <FlyBoard key={organizationId} measure={measure} organizationId={organizationId} />}

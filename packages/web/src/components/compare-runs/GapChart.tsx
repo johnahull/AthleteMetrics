@@ -29,9 +29,9 @@ export function GapChart({ entries, unit }: { entries: Entry[]; unit: SprintUnit
   const [chosen, setChosen] = useState<string>();
   const { start, control, gates } = useLateStart(entries, suffix);
   const reference = entries.find(e => e.id === chosen) ?? entries.reduce((a, b) => (finalTime(b.run) < finalTime(a.run) ? b : a));
+  const signed = (v: number) => (Math.abs(v) < 0.005 ? 'even' : `${v > 0 ? '+' : ''}${v.toFixed(2)}`);
   // Rounded first, so a gap shown as 0.05 is always marked
-  const signed = (v: number) => (Math.abs(v) < 0.005 ? 'even'
-    : `${v > 0 ? '+' : ''}${v.toFixed(2)}${Math.abs(Number(v.toFixed(2))) <= TOO_CLOSE_S ? ' ≈' : ''}`);
+  const tooClose = (v: number) => Math.abs(v) >= 0.005 && Math.abs(Number(v.toFixed(2))) <= TOO_CLOSE_S;
 
   return (
     <div className="space-y-3">
@@ -48,6 +48,7 @@ export function GapChart({ entries, unit }: { entries: Entry[]; unit: SprintUnit
         entries={entries}
         values={e => [0, ...gates.map(g => gapAt(e.run, reference.run, g, start))]}
         format={signed}
+        tooClose={tooClose}
         axis="seconds"
       />
     </div>
