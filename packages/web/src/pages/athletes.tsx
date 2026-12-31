@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { SortableTh } from "@/components/ui/sortable-head";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { COPY_INVITATION_LINK_LABEL, copyNewInvitationLink } from "@/lib/invitation-helpers";
 import AthleteModal from "@/components/athlete-modal";
 import { InvitationModal } from "@/components/invitation-modal";
 import { Badge } from "@/components/ui/badge";
@@ -483,13 +484,9 @@ function AthletesManagement() {
     }
   };
 
-  const copyInviteLink = (token: string) => {
-    const inviteLink = `${window.location.origin}/accept-invitation?token=${token}`;
-    navigator.clipboard.writeText(inviteLink);
-    toast({
-      title: "Success",
-      description: "Invitation link copied to clipboard",
-    });
+  const copyInviteLink = async (invitation: { id: string; email: string }) => {
+    toast(await copyNewInvitationLink(invitation));
+    queryClient.invalidateQueries({ queryKey: ["/api/invitations/athletes"] }); // the expiry moved
   };
 
   const clearFilters = () => {
@@ -1017,8 +1014,8 @@ function AthletesManagement() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => copyInviteLink(invitation.token)}
-                          title="Copy invitation link"
+                          onClick={() => copyInviteLink(invitation)}
+                          title={COPY_INVITATION_LINK_LABEL}
                           data-testid={`button-copy-link-${invitation.id}`}
                         >
                           <Copy className="h-3 w-3" />

@@ -79,13 +79,12 @@ test('the column preview can be cancelled without importing anything', async ({ 
   expect(await athleteNames(page)).not.toContain(`Kit Prev${world.tag}`);
 });
 
-// App bug: the chosen mapping never reaches the server (no code reads it), so a renamed column is not imported
-test.fixme('columns with other names are imported as mapped', async ({ page }) => {
+test('columns with other names are imported as mapped', async ({ page }) => {
   await page.getByRole('checkbox', { name: /Preview & Map Columns/ }).check();
-  await upload(page, csv('renamed.csv', ['Given,Family,birthDate', `Lee,Map${world.tag},2007-01-01`]));
+  await upload(page, csv('renamed.csv', ['Given,Family,Squad,birthDate', `Lee,Map${world.tag},${world.team.name},2007-01-01`]));
   await page.getByTestId('csv-confirm-import').click();
   const mapping = page.getByRole('dialog', { name: 'Map CSV Columns to Fields' });
-  for (const [column, field] of [['Given', 'First Name'], ['Family', 'Last Name']]) {
+  for (const [column, field] of [['Given', /^First Name/], ['Family', /^Last Name/], ['Squad', /^Team Name/]] as const) {
     await mapping.getByText(column, { exact: true }).locator('xpath=ancestor::div[contains(@class,"grid")][1]').getByRole('combobox').click();
     await page.getByRole('option', { name: field }).click();
   }

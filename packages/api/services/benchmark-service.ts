@@ -411,6 +411,7 @@ export class BenchmarkService extends BaseService {
             gender: validatedData.gender,
             ageMin: validatedData.ageMin,
             ageMax: validatedData.ageMax,
+            sport: validatedData.sport,
             position: validatedData.position,
             level: validatedData.level,
             applicableOrgTypes: validatedData.applicableOrgTypes,

@@ -1301,7 +1301,8 @@ export const insertTierGroupSchema = z.object({
   gender: z.enum(['Male', 'Female', 'Not Specified']).optional(),
   ageMin: z.number().int().min(0).optional(),
   ageMax: z.number().int().max(100).optional(),
-  position: z.string().max(50).optional(),
+  sport: z.string().trim().max(50).optional(),
+  position: z.string().trim().max(50).optional(),
   level: z.string().max(50).optional(),
   applicableOrgTypes: z.array(z.enum(organizationTypeEnum)).optional(),
 }).refine(data => {
@@ -1320,7 +1321,8 @@ export const insertTierGroupSchema = z.object({
     return data.ageMin <= data.ageMax;
   }
   return true;
-}, { message: "Age minimum must be less than or equal to age maximum", path: ["ageMin"] });
+}, { message: "Age minimum must be less than or equal to age maximum", path: ["ageMin"] })
+.refine(data => !data.position || !!data.sport, { message: "Position requires sport to be set", path: ["position"] });
 
 export type InsertTierGroup = z.infer<typeof insertTierGroupSchema>;
 

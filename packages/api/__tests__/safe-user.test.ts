@@ -102,8 +102,8 @@ describe("invitation visibility", () => {
     expect(canManageInvitation(undefined, false, "athlete")).toBe(false);
   });
 
-  it("filters a list by the same rule", () => {
-    const list = [{ role: "org_admin" }, { role: "coach" }, { role: "athlete" }];
+  it("filters a list by the same rule and leaves out the token", () => {
+    const list = ["org_admin", "coach", "athlete"].map((role) => ({ role, token: "stored-hash" }));
     expect(invitationsVisibleTo(list, "org_admin", false)).toHaveLength(3);
     expect(invitationsVisibleTo(list, "coach", false)).toEqual([{ role: "athlete" }]);
     expect(invitationsVisibleTo(list, "athlete", false)).toEqual([]);

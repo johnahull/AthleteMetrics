@@ -1,5 +1,5 @@
 /**
- * Invitation cancel / resend / accept rules: who may do it, which states refuse it, failed-attempt
+ * Invitation cancel / resend / new link / accept rules: who may do it, which states refuse it, failed-attempt
  * counting and lockout, and the audit trail. Account takeover: invitation-existing-account.test.ts.
  * Age rules: invitation-coppa-accept.test.ts. List visibility: credential-exposure.test.ts.
  */
@@ -23,6 +23,7 @@ vi.mock('../../packages/api/vite.js', () => ({
   serveStatic: vi.fn(),
 }));
 
+import { storage } from '../../packages/api/storage';
 import { registerRoutes } from '../../packages/api/routes';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
@@ -32,7 +33,7 @@ const PREFIX = 'invlife_';
 describe('invitation lifecycle security', () => {
   let app: Express;
   let orgId: string, otherOrgId: string;
-  let coach: any, outsider: any;
+  let coach: any, admin: any, outsider: any;
   const cookies: Record<string, string> = {};
   const id = () => crypto.randomUUID().slice(0, 8);
 
@@ -61,7 +62,7 @@ describe('invitation lifecycle security', () => {
     (await db.select().from(auditLogs)
       .where(and(eq(auditLogs.resourceId, invitationId), eq(auditLogs.action, action))))[0];
 
-  const act = (who: string, invitationId: string, action: 'cancel' | 'resend') =>
+  const act = (who: string, invitationId: string, action: 'cancel' | 'resend' | 'link') =>
     request(app).post(`/api/invitations/${invitationId}/${action}`).set('Cookie', cookies[who]).send({});
   const accept = (token: string, body: Record<string, unknown> = {}) => {
     const username = `${PREFIX}new${id()}`;
@@ -80,8 +81,9 @@ describe('invitation lifecycle security', () => {
     otherOrgId = (await db.insert(organizations).values({ name: `${PREFIX}b_${id()}` }).returning())[0].id;
     const hashed = await bcrypt.hash(PASSWORD, BCRYPT_SALT_ROUNDS);
     coach = await mk(orgId, 'coach', hashed);
+    admin = await mk(orgId, 'org_admin', hashed);
     outsider = await mk(otherOrgId, 'org_admin', hashed);
-    for (const [name, u] of Object.entries({ coach, outsider })) {
+    for (const [name, u] of Object.entries({ coach, admin, outsider })) {
       const login = await request(app).post('/api/auth/login').send({ username: u.username, password: PASSWORD });
       expect(login.status, `${name} login`).toBe(200);
       cookies[name] = login.headers['set-cookie'][0];
@@ -92,31 +94,31 @@ describe('invitation lifecycle security', () => {
     await purgeTestRows({ usernameLike: [`${PREFIX}%`], orgIds: [orgId, otherOrgId] });
   });
 
-  describe('cancel and resend', () => {
-    it.each(['cancel', 'resend'] as const)('%s needs a session', async (action) => {
+  describe('cancel, resend and link', () => {
+    it.each(['cancel', 'resend', 'link'] as const)('%s needs a session', async (action) => {
       const inv = await seed();
       expect((await request(app).post(`/api/invitations/${inv.id}/${action}`).send({})).status).toBe(401);
     });
 
-    it.each(['cancel', 'resend'] as const)('%s is refused to an admin of another organization', async (action) => {
+    it.each(['cancel', 'resend', 'link'] as const)('%s is refused to an admin of another organization', async (action) => {
       const inv = await seed();
       expect((await act('outsider', inv.id, action)).status).toBe(403);
       expect((await row(inv.id)).status).toBe('pending');
     });
 
-    it.each(['cancel', 'resend'] as const)('%s of a coach invitation is refused to a coach', async (action) => {
+    it.each(['cancel', 'resend', 'link'] as const)('%s of a coach invitation is refused to a coach', async (action) => {
       const inv = await seed({ role: 'coach' });
       expect((await act('coach', inv.id, action)).status).toBe(403);
       expect((await row(inv.id)).status).toBe('pending');
     });
 
-    it.each(['cancel', 'resend'] as const)('%s refuses an accepted invitation', async (action) => {
+    it.each(['cancel', 'resend', 'link'] as const)('%s refuses an accepted invitation', async (action) => {
       const inv = await seed({ isUsed: true, status: 'accepted' });
       expect((await act('coach', inv.id, action)).status).toBe(400);
       expect((await row(inv.id)).status).toBe('accepted');
     });
 
-    it.each(['cancel', 'resend'] as const)('%s refuses a cancelled invitation', async (action) => {
+    it.each(['cancel', 'resend', 'link'] as const)('%s refuses a cancelled invitation', async (action) => {
       const inv = await seed({ status: 'cancelled' });
       expect((await act('coach', inv.id, action)).status).toBe(400);
       expect((await row(inv.id)).status).toBe('cancelled');
@@ -127,6 +129,45 @@ describe('invitation lifecycle security', () => {
       expect((await act('coach', inv.id, 'cancel')).status).toBe(200);
       expect(await row(inv.id)).toMatchObject({ status: 'cancelled', cancelledBy: coach.id });
       expect((await audit(inv.id, 'invitation_cancelled'))?.userId).toBe(coach.id);
+    });
+
+    const tokenIn = (link: string) => new URL(link).searchParams.get('token')!;
+
+    it('link returns a new working link, ends the earlier one and writes an audit row without the token', async () => {
+      const inv = await seed({ expiresAt: new Date(Date.now() - 1000) });
+      const res = await act('coach', inv.id, 'link');
+      expect(res.status).toBe(200);
+      const token = tokenIn(res.body.inviteLink);
+      expect((await request(app).get(`/api/invitations/${token}`)).status).toBe(200);
+      expect((await request(app).get(`/api/invitations/${inv.token}`)).status).toBe(404);
+      const log = await audit(inv.id, 'invitation_resent');
+      expect(log?.details).toContain('"copiedLink":true');
+      expect(log?.userId).toBe(coach.id);
+      expect(JSON.stringify(log)).not.toContain(token);
+    });
+
+    it.each([
+      ['an account that must sign in to accept', () => ({ email: outsider.emails[0] })],
+      ['a parent invitation', () => ({ role: 'parent', playerId: coach.id })],
+    ])('link is not given for %s, and the emailed link keeps working', async (_label, values) => {
+      const inv = await seed(values());
+      const res = await act('admin', inv.id, 'link');
+      expect(res.status).toBe(409);
+      expect(res.body).not.toHaveProperty('inviteLink');
+      expect((await row(inv.id)).token).toBe(hashToken(inv.token));
+    });
+
+    it('link gives nothing when the invitation changed in the meantime', async () => {
+      const inv = await seed({ role: 'coach' });
+      const read = vi.spyOn(storage, 'getInvitationAccount').mockImplementationOnce(async () => {
+        // A resend at this moment
+        await db.update(invitations).set({ token: hashToken(`resent-${inv.id}`) }).where(eq(invitations.id, inv.id));
+        return undefined;
+      });
+      const res = await act('admin', inv.id, 'link');
+      read.mockRestore();
+      expect(res.status).toBe(409);
+      expect((await row(inv.id)).token).toBe(hashToken(`resent-${inv.id}`));
     });
 
     it('resend revives an expired invitation and writes an audit row', async () => {

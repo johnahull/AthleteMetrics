@@ -41,6 +41,7 @@ export function ColumnMappingDialog({
         { value: 'emails', label: 'Email(s)', required: false },
         { value: 'phoneNumbers', label: 'Phone Number(s)', required: false },
         { value: 'sports', label: 'Sport(s)', required: false },
+        { value: 'position', label: 'Position', required: false },
         { value: 'height', label: 'Height (inches)', required: false },
         { value: 'weight', label: 'Weight (lbs)', required: false },
         { value: 'school', label: 'School', required: false },
