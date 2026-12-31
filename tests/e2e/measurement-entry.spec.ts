@@ -7,7 +7,7 @@ import { connect } from './helpers/organization';
 let world: World;
 
 test.beforeAll(async () => {
-  world = await createWorld('Entry', { athletes: 3, measurements: false });
+  world = await createWorld('Entry', { athletes: 4, measurements: false });
   // A CI database has no 10/5 metrics; an existing row is left as it is
   const sql = connect();
   await sql`
@@ -78,7 +78,7 @@ test('single entry is saved, then edited and deleted on the athlete profile', as
 test('a 10/5 set is saved together and shown together in the history panel', async ({ page }) => {
   await page.goto('/data-entry');
   await page.getByTestId('athlete-select').click();
-  await page.getByTestId(`athlete-select-option-${world.athletes[2].id}`).click();
+  await page.getByTestId(`athlete-select-option-${world.athletes[3].id}`).click();
   await page.getByTestId('metric-select').click();
   await page.getByRole('option', { name: /^RSI.*(10\/5 Repeat Hop\)|10\/5)$/ }).first().click();
   await page.getByTestId('measurement-value').fill('1.74');
@@ -89,13 +89,31 @@ test('a 10/5 set is saved together and shown together in the history panel', asy
   await expect(page.getByTestId('hop-height')).toHaveValue('');
 
   const rows = await api<Array<{ metric: string; calculationMetadata: { runId?: string } }>>(
-    page, 'get', `/api/measurements?athleteId=${world.athletes[2].id}&organizationId=${world.org.id}`);
+    page, 'get', `/api/measurements?athleteId=${world.athletes[3].id}&organizationId=${world.org.id}`);
   expect(rows.map((r) => r.metric).sort()).toEqual(['RSI_105', 'RSI_105_GCT', 'RSI_105_HEIGHT']);
   expect(new Set(rows.map((r) => r.calculationMetadata.runId)).size).toBe(1);
 
-  await page.goto(`/athletes/${world.athletes[2].id}`);
+  await page.goto(`/athletes/${world.athletes[3].id}`);
   await page.getByRole('button', { name: /^View RSI.*history$/ }).first().click();
   await expect(page.getByRole('list', { name: 'Attempts' })).toContainText(/1\.74.*(height|contact|RSI)/);
+});
+
+test('a third decimal is saved and shown', async ({ page }) => {
+  for (const [metric, value] of [['10-Yard Fly, 20 yd run-in', '0.183'], ['Vertical Jump', '28.125']]) {
+    await page.goto('/data-entry');
+    await page.getByTestId('athlete-select').click();
+    await page.getByTestId(`athlete-select-option-${world.athletes[2].id}`).click();
+    await page.getByTestId('metric-select').click();
+    await page.getByRole('option', { name: metric, exact: true }).click();
+    await page.getByTestId('measurement-value').fill(value);
+    await page.getByTestId('submit-measurement').click();
+    await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
+  }
+  expect((await stored(page, 2)).map((m) => Number(m.value)).sort()).toEqual([0.183, 28.125]);
+
+  await page.goto(`/athletes/${world.athletes[2].id}`);
+  await expect(page.getByText(/0\.183/).first()).toBeVisible();
+  await expect(page.getByText(/28\.125/).first()).toBeVisible();
 });
 
 test('batch grid adds, copies, deletes and saves rows', async ({ page }) => {

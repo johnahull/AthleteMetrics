@@ -1,6 +1,7 @@
 import type { MetricGroup } from '@shared/metric-order';
 import { calculateBenchmarkAchievements, type RankedAthlete } from '@shared/benchmark-achievements';
 import { BAND_LABEL, type MetricResultNote, type UnratedNote } from '../services/result-note';
+import { formatRecorded } from '@shared/duration-format';
 
 export type PdfCell = string | { content: string; colSpan: number; styles: { fontStyle: 'bold'; fillColor: [number, number, number] } };
 export type PdfRow = PdfCell[];
@@ -59,7 +60,7 @@ export function buildMeasurementRows(args: {
     const unratedText = unrated && !unrated.hidden && unrated.note ? `\n${unrated.note}` : '';
     const label = (labels[metric] || metric) + (result ? `\n${BAND_LABEL[result.band]}${result.note ? `: ${result.note}` : ''}` : unratedText);
     const unit = units[metric] || '';
-    const formatted = durationText(metric, value) ?? `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`;
+    const formatted = durationText(metric, value) ?? `${formatRecorded(value)}${unit ? ` ${unit}` : ''}`;
     const percentile = unranked?.includes(metric) ? '-' : percentiles?.[metric]?.toFixed(1) || 'N/A';
     return [showPercentile ? [label, formatted, percentile] : [label, formatted]];
   }, (rows, heading) => out.push(...(heading ? [heading] : []), ...rows));
@@ -82,7 +83,7 @@ export function buildBenchmarkRows(args: {
   const singleRows: PdfRow[] = [];
 
   const fmt = (metric: string, value: number, unit: string) =>
-    durationText(metric, value) ?? `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`;
+    durationText(metric, value) ?? `${formatRecorded(value)}${unit ? ` ${unit}` : ''}`;
 
   const tierItems = (metric: string, comparisons: any[]): Array<{ row: PdfRow; color: string }> => {
     const label = labels[metric] || metric;
@@ -94,7 +95,7 @@ export function buildBenchmarkRows(args: {
       if (comp.isBestTier) {
         tierLabel += ' [Best]';
       } else if (comp.distanceToNextTier != null && comp.nextTierName) {
-        const dist = comp.distanceToNextTier.toFixed(2); // fixed 2 decimals (the web caption drops trailing zeros)
+        const dist = formatRecorded(comp.distanceToNextTier); // at least 2 decimals (the web caption drops trailing zeros)
         tierLabel += ` (${durationText(metric, comp.distanceToNextTier) ?? `${dist}${unit ? ` ${unit}` : ''}`} to ${comp.nextTierName})`;
       }
       const rankPrefix = comp.tierOrder ? `#${comp.tierOrder} ` : '';
@@ -147,11 +148,12 @@ export function buildStatsRows(args: {
   unranked?: string[];
 }): PdfRow[] {
   const { stats, labels, durationText, metricGroups, unranked } = args;
-  const fmt = (metric: string, v: number | null) => (v !== null ? (durationText(metric, v) ?? v.toFixed(2)) : 'N/A');
+  const fmt = (metric: string, v: number | null, text = (n: number) => n.toFixed(2)) =>
+    (v !== null ? (durationText(metric, v) ?? text(v)) : 'N/A');
   const out: PdfRow[] = [];
   groupedRows(Object.fromEntries(stats.map((s) => [s.metric, s])), metricGroups, 6, (metric, s) => [[
     labels[metric] || metric,
-    fmt(metric, s.average), fmt(metric, s.median), fmt(metric, s.min), fmt(metric, s.max),
+    fmt(metric, s.average), fmt(metric, s.median), fmt(metric, s.min, formatRecorded), fmt(metric, s.max, formatRecorded),
     s.topPerformer?.userName || (unranked?.includes(metric) ? '-' : 'N/A'),
   ]], (rows, heading) => out.push(...(heading ? [heading] : []), ...rows));
   return out;
@@ -175,7 +177,7 @@ export function buildSnapshotTargetTables(args: {
     const chunk = names.slice(i, i + 6);
     const body: PdfRow[] = [];
     groupedRows(data, metricGroups, chunk.length + 1, (metric, s) => {
-      const fmt = (v: number) => durationText(metric, v) ?? `${v.toFixed(2)}${s.units ? ` ${s.units}` : ''}`;
+      const fmt = (v: number) => durationText(metric, v) ?? `${formatRecorded(v)}${s.units ? ` ${s.units}` : ''}`;
       const cells = chunk.map((name) => {
         const b = s.benchmarks?.find((x) => x.name === name);
         if (b?.minValue != null && b.maxValue != null) return `${fmt(b.minValue)} - ${fmt(b.maxValue)}`;

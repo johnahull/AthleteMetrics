@@ -274,6 +274,18 @@ describe('goal-utils', () => {
       expect(valueGoals.every(s => /\d s\b/.test(s.description))).toBe(true);
     });
 
+    it('names the saved target in the description', () => {
+      for (const [metric, value] of [['FLY10_TIME', 1.183], ['VERTICAL_JUMP', 28.125]] as const) {
+        const suggestions = suggestGoals([{ ...measurements[0], metric, value } as any], metric)
+          .filter(s => s.goalType === GoalType.TARGET_VALUE);
+        expect(suggestions.length).toBeGreaterThan(0);
+        for (const s of suggestions) {
+          const named = s.description.match(/\d+\.\d+/g)!.map(Number);
+          expect(named).toContain(s.targetValue);
+        }
+      }
+    });
+
     it('should suggest appropriate targets for lower-is-better metrics', () => {
       const suggestions = suggestGoals(measurements, 'FLY10_TIME');
       // For a time metric, suggested target should be lower than current

@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { ChevronUpIcon, ChevronDownIcon } from 'lucide-react';
 import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { durationAxis } from './utils/durationAxis';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { isLowerBetterType } from '@shared/analytics-types';
 
 // Chart.js components are registered globally in lib/chart-setup.ts
@@ -399,12 +399,13 @@ export function LineChart({
             const value = context.parsed.y;
             if (value === null) return '';
 
+            const isAverage = context.dataset.label === 'Group Average';
             // Format value with dual display for FLY10_TIME
             const formattedValue = lineData?.durationConfig
               ? formatMeasurement(value, lineData.durationConfig)
               : lineData?.metric && isFly10Metric(lineData.metric)
-                ? formatFly10Dual(value, 'time-first')
-                : `${value.toFixed(2)}${lineData?.unit}`;
+                ? formatFly10Dual(value, 'time-first', isAverage)
+                : `${isAverage ? value.toFixed(2) : formatRecorded(value)}${lineData?.unit}`;
 
             return `${context.dataset.label}: ${formattedValue}`;
           },
@@ -650,7 +651,7 @@ export function LineChart({
             <div className="text-lg font-bold text-green-600">
               {lineData.durationConfig
                 ? formatMeasurement(personalBests[0].value, lineData.durationConfig)
-                : `${personalBests[0].value.toFixed(2)}${lineData.unit}`}
+                : `${formatRecorded(personalBests[0].value)}${lineData.unit}`}
             </div>
             <div className="text-xs text-muted-foreground">
               {(() => {

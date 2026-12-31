@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { exportEventReportPDF } from "@/lib/events-api";
+import { formatRecorded } from "@shared/duration-format";
 import { LOAD_LABELS, RESULTS_TITLE, balanceText, formatValue as formatValueWithUnit, EVAL_BAND_LABEL } from "@shared/eval-report-copy";
 import { UNDER_16_LINE, showGrowthLine } from "@shared/result-note-copy";
 import type { EvalReportModelView, EvalMetricResultView, Report } from "@/types/report-types";
@@ -27,7 +28,7 @@ export function formatEvalEventDate(eventDate: string | undefined | null): strin
 
 function formatValue(m: EvalMetricResultView): string {
   if (typeof m.value !== "number" || Number.isNaN(m.value)) return "";
-  return m.unit ? formatValueWithUnit(m.value, m.unit, m.displayFormat) : String(Math.round(m.value * 100) / 100);
+  return m.unit ? formatValueWithUnit(m.value, m.unit, m.displayFormat) : formatRecorded(m.value, 0);
 }
 
 /** Percent of the way to the best tier for a tier comparison; null when there is nothing to draw */

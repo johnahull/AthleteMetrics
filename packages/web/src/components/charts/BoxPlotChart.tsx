@@ -38,7 +38,7 @@ import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { percentileOf } from './chart-stats-utils';
 import { percentile } from '@shared/utils/statistics';
 import { durationAxis } from './utils/durationAxis';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 
 // Chart.js components are registered globally in lib/chart-setup.ts
 
@@ -1262,13 +1262,15 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
             const metricConfig = getMetricConfig(metric);
             const unit = metricConfig?.unit || '';
             const value = context.parsed.y;
+            // Athlete points, the highlighted athlete (star) and outliers are recorded results; the box, whiskers and mean are statistics
+            const isRecorded = !!rawData?.athleteName || context.dataset.pointStyle === 'star' || !!context.dataset.label?.endsWith('Outliers');
 
             // Format value with dual display for FLY10_TIME
             const formattedValue = metricConfig?.displayFormat === 'duration'
               ? formatMeasurement(value, metricConfig)
               : isFly10Metric(metric)
-                ? formatFly10Dual(value, 'time-first')
-                : `${value.toFixed(2)}${unit}`;
+                ? formatFly10Dual(value, 'time-first', !isRecorded)
+                : `${isRecorded ? formatRecorded(value) : value.toFixed(2)}${unit}`;
 
             // Enhanced label for individual athlete points
             if (rawData && rawData.athleteName) {
@@ -1399,7 +1401,7 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
             if (metrics.length === 1) {
               const metric = metrics[0];
               if (isFly10Metric(metric)) {
-                return formatFly10Dual(Number(value), 'time-first');
+                return formatFly10Dual(Number(value), 'time-first', true);
               }
               const unit = getMetricConfig(metric)?.unit || '';
               return `${Number(value).toFixed(2)}${unit}`;
@@ -1498,12 +1500,13 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
     }).filter((item): item is NonNullable<typeof item> => item !== null && item.stats !== undefined);
 
     // Format values based on metric type
-    const formatValue = (value: number) => {
+    const formatValue = (value: number, recorded = false) => {
       if (typeof value !== 'number' || isNaN(value)) return '-';
       if (metricConfig?.displayFormat === 'duration') return formatMeasurement(value, metricConfig);
       const isTimeMetric = currentMetric?.includes('TIME') || currentMetric?.includes('AGILITY') ||
                           currentMetric?.includes('TEST') || currentMetric?.includes('DASH');
-      return isTimeMetric ? value.toFixed(2) : value.toFixed(1);
+      const decimals = isTimeMetric ? 2 : 1;
+      return recorded ? formatRecorded(value, decimals) : value.toFixed(decimals);
     };
 
     return {
@@ -1645,7 +1648,7 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
               <div className="font-medium text-right pr-4">Min</div>
               {multiGroupStats.groupsWithStats.map((item, index) => (
                 <div key={index} className="text-lg font-bold text-muted-foreground text-center">
-                  {multiGroupStats.formatValue(item.stats.min)}{multiGroupStats.unit}
+                  {multiGroupStats.formatValue(item.stats.min, true)}{multiGroupStats.unit}
                 </div>
               ))}
 
@@ -1653,7 +1656,7 @@ export const BoxPlotChart = React.memo(function BoxPlotChart({
               <div className="font-medium text-right pr-4">Max</div>
               {multiGroupStats.groupsWithStats.map((item, index) => (
                 <div key={index} className="text-lg font-bold text-muted-foreground text-center">
-                  {multiGroupStats.formatValue(item.stats.max)}{multiGroupStats.unit}
+                  {multiGroupStats.formatValue(item.stats.max, true)}{multiGroupStats.unit}
                 </div>
               ))}
 
