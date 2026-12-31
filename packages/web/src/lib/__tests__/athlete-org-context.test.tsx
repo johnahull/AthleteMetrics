@@ -14,6 +14,7 @@ import {
 import {
   AthleteOrgProvider,
   useAthleteOrg,
+  useAthleteViewOrganization,
   type FilterMode,
 } from '../athlete-org-context';
 import type { UserOrganization } from '../types/user';
@@ -581,6 +582,86 @@ describe('AthleteOrgContext', () => {
       expect(result.current.organizations).toEqual([]);
       // Default is 'all' regardless of organization count
       expect(result.current.filterMode).toBe('all');
+    });
+  });
+
+  describe('While the organizations load (userOrganizations is null)', () => {
+    const key = 'athlete-org-filter-user-123';
+    const load = (userOrganizations: UserOrganization[] | null) =>
+      mockUseAuth.mockReturnValue({ user: { id: 'user-123' }, userOrganizations });
+
+    it('keeps the stored organization and applies it once the organizations are there', () => {
+      localStorage.setItem(key, JSON.stringify('org-2'));
+      load(null);
+      const { result, rerender } = renderHook(() => useAthleteOrg(), { wrapper: createWrapper() });
+      expect(result.current.filterMode).toBe('all');
+      expect(localStorage.getItem(key)).toBe(JSON.stringify('org-2'));
+
+      load(mockOrganizations);
+      rerender();
+      expect(result.current.filterMode).toBe('org-2');
+      expect(localStorage.getItem(key)).toBe(JSON.stringify('org-2'));
+    });
+
+    it('comes back to the chosen organization after a failed refetch', () => {
+      localStorage.setItem(key, JSON.stringify('org-2'));
+      load(mockOrganizations);
+      const { result, rerender } = renderHook(() => useAthleteOrg(), { wrapper: createWrapper() });
+      load(null);
+      rerender();
+      load(mockOrganizations);
+      rerender();
+      expect(result.current.filterMode).toBe('org-2');
+    });
+
+    it('still resets a stored organization the user is no longer in', () => {
+      localStorage.setItem(key, JSON.stringify('org-999'));
+      load(null);
+      const { result, rerender } = renderHook(() => useAthleteOrg(), { wrapper: createWrapper() });
+      load(mockOrganizations);
+      rerender();
+      expect(result.current.filterMode).toBe('all');
+      expect(localStorage.getItem(key)).toBe(JSON.stringify('all'));
+    });
+
+    it('lets the athlete choose "Self-entered", which needs no organization', () => {
+      load(null);
+      const { result } = renderHook(() => useAthleteOrg(), { wrapper: createWrapper() });
+      act(() => result.current.setFilterMode('personal'));
+      expect(result.current.filterMode).toBe('personal');
+    });
+  });
+
+  describe('useAthleteViewOrganization', () => {
+    const view = (stored: string, userOrganizations: UserOrganization[] | null, organizationContext: string | null) => {
+      localStorage.setItem('athlete-org-filter-user-123', JSON.stringify(stored));
+      mockUseAuth.mockReturnValue({ user: { id: 'user-123' }, userOrganizations, organizationContext });
+      return renderHook(() => useAthleteViewOrganization(), { wrapper: createWrapper() }).result.current;
+    };
+
+    it('is the selected organization', () => {
+      expect(view('org-2', mockOrganizations, null)).toEqual({ organizationId: 'org-2', organizationName: 'Org Two', needsChoice: false });
+    });
+
+    it.each(['all', 'personal'])('asks for a choice under "%s" with two organizations', (stored) => {
+      expect(view(stored, mockOrganizations, null)).toEqual({ organizationId: null, organizationName: undefined, needsChoice: true });
+    });
+
+    it('asks for a choice when a second organization was joined after sign-in (organizationContext is still the first)', () => {
+      expect(view('all', mockOrganizations, 'org-1')).toMatchObject({ organizationId: null, needsChoice: true });
+    });
+
+    it.each(['all', 'personal'])('is the only organization under "%s" for a single-organization athlete', (stored) => {
+      expect(view(stored, [mockOrganizations[0]], 'org-1')).toEqual({ organizationId: 'org-1', organizationName: 'Org One', needsChoice: false });
+    });
+
+    it('asks for nothing while the organizations load', () => {
+      expect(view('org-2', null, null)).toMatchObject({ organizationId: null, needsChoice: false });
+    });
+
+    it('falls back to organizationContext without a provider', () => {
+      mockUseAuth.mockReturnValue({ organizationContext: 'org-1' });
+      expect(renderHook(() => useAthleteViewOrganization()).result.current).toMatchObject({ organizationId: 'org-1', needsChoice: false });
     });
   });
 });
