@@ -627,6 +627,7 @@ export class CoppaService extends BaseService {
     revokeAiOnly: boolean,
     actorId: string,
     ip?: string,
+    impersonatedBy?: string,
   ): Promise<ConfirmConsentResult> {
     try {
       if (revokeAiOnly) {
@@ -652,7 +653,7 @@ export class CoppaService extends BaseService {
             athleteUserId,
             actorUserId: actorId,
             ip,
-            details: { revokeAiOnly: true },
+            details: { revokeAiOnly: true, impersonatedBy },
           });
         });
 
@@ -707,7 +708,7 @@ export class CoppaService extends BaseService {
           athleteUserId,
           actorUserId: actorId,
           ip,
-          details: { revokeAiOnly: false },
+          details: { revokeAiOnly: false, impersonatedBy },
         });
       }
 

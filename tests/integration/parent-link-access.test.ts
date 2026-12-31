@@ -660,6 +660,30 @@ describe('a parent revokes the consent for their own child', () => {
     expect(await auditOf(kid.id)).toContainEqual({ action: COPPA_ACTIONS.AI_CONSENT_DENIED, actorUserId: parent.id });
   });
 
+  it.each([true, false])('names the site admin who does it while impersonating the parent (AI only: %s)', async (revokeAiOnly) => {
+    const kid = await consentedChild();
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    const siteAdmin = await makeUser();
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, siteAdmin.id));
+    const agent = await signedIn(siteAdmin);
+    expect((await agent.post(`/api/admin/impersonate/${parent.id}`)).status).toBe(200);
+
+    expect((await agent.post('/api/coppa/consent/revoke').send({ athleteUserId: kid.id, revokeAiOnly })).status).toBe(200);
+
+    const [row] = await db.select().from(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, kid.id));
+    expect(row.actorUserId).toBe(parent.id);
+    expect(JSON.parse(row.details!)).toEqual({ revokeAiOnly, impersonatedBy: siteAdmin.id });
+  });
+
+  it.each(['false', 1, null])('refuses revokeAiOnly: %j instead of guessing which part is meant', async (revokeAiOnly) => {
+    const kid = await consentedChild();
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    expect((await revoke(parent, { athleteUserId: kid.id, revokeAiOnly })).status).toBe(400);
+    await expectUntouched(kid.id);
+  });
+
   it.each([false, true])('not for another child, over an ended link, or with an unverified email (AI only: %s)', async (revokeAiOnly) => {
     const kid = await consentedChild();
     const otherParent = await makeUser();

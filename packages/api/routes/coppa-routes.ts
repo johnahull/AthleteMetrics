@@ -52,6 +52,11 @@ const verifyTokenSchema = z.object({
   joinRequests: z.array(z.object({ organizationName: z.string(), autoApprove: z.boolean() })).max(100).default([]),
 });
 
+const revokeSchema = z.object({
+  athleteUserId: z.string().min(1),
+  revokeAiOnly: z.boolean().default(false),
+});
+
 export function registerCoppaRoutes(app: Express) {
   /**
    * POST /api/coppa/consent/initiate
@@ -260,11 +265,11 @@ export function registerCoppaRoutes(app: Express) {
   app.post("/api/coppa/consent/revoke", requireAuth, consentMutateLimiter, async (req, res) => {
     try {
       const actor = req.session.user!;
-      const { athleteUserId, revokeAiOnly = false } = req.body;
-
-      if (!athleteUserId || typeof athleteUserId !== 'string') {
-        return res.status(400).json({ message: "athleteUserId is required" });
+      const bodyResult = revokeSchema.safeParse(req.body);
+      if (!bodyResult.success) {
+        return res.status(400).json({ message: "Invalid request body", errors: bodyResult.error.issues });
       }
+      const { athleteUserId, revokeAiOnly } = bodyResult.data;
 
       // Site admin, the athlete's parent (active link, verified email) or org_admin sharing an org with the athlete.
       // Checked by link, not by session role: a parent may also be a coach or athlete
@@ -277,7 +282,7 @@ export function registerCoppaRoutes(app: Express) {
         }
       }
 
-      const result = await coppaService.revokeConsent(athleteUserId, revokeAiOnly, actor.id, req.ip);
+      const result = await coppaService.revokeConsent(athleteUserId, revokeAiOnly, actor.id, req.ip, req.session.originalUser?.id);
 
       if (!result.success) {
         return res.status(400).json({ message: result.error });
