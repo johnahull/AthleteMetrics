@@ -1,0 +1,48 @@
+import React from 'react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import type { ComparisonRow } from '@shared/run-comparison';
+import { localDateString } from '@/utils/sprint-runs';
+import { HeadToHead } from '../HeadToHead';
+
+const today = localDateString();
+const row = (metric: string, value: string, runId: string, source: ComparisonRow['source'] = 'device'): ComparisonRow => ({
+  metric, value, date: today, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
+  calculationMetadata: { runId, ...(metric === 'DASH_40YD' ? {} : { formula: 'direct_import_split', parentMetric: 'DASH_40YD' }) },
+  source, runIndex: null, runAt: null, age: 15,
+});
+
+vi.mock('../AthletePicker', () => ({ AthletePicker: () => null }));
+vi.mock('@/lib/run-comparison-api', () => ({
+  useHeadToHead: () => ({
+    data: {
+      athletes: [
+        { id: 'a', name: 'Ann', gender: 'Female', rows: [row('DASH_10YD', '1.700', 'a1'), row('DASH_40YD', '5.000', 'a1')] },
+        { id: 'b', name: 'Bea', gender: 'Female', rows: [row('DASH_10YD', '1.900', 'b1'), row('DASH_40YD', '5.030', 'b1')] },
+        { id: 'c', name: 'Cam', gender: 'Female', rows: [] },
+      ],
+    },
+    isLoading: false,
+    isError: false,
+  }),
+}));
+
+const picked = [{ id: 'a', name: 'Ann' }, { id: 'b', name: 'Bea' }, { id: 'c', name: 'Cam' }];
+
+describe('HeadToHead split table', () => {
+  it('marks a clear winner, calls close finals too close, and names who has no run', () => {
+    render(<HeadToHead organizationId="o" view="splits" picked={picked} onPick={() => {}} />);
+    const ann = within(screen.getByRole('row', { name: /Ann/ }));
+    const cells = ann.getAllByRole('cell').map(c => c.textContent);
+    expect(cells).toContain('1.70 ★, fastest');
+    expect(cells).toContain('5.00 ≈, too close to call');
+    expect(screen.getByText('No comparable run at this distance and range: Cam.')).toBeInTheDocument();
+    expect(screen.getByText(/Start stance and distance/)).toBeInTheDocument();
+  });
+
+  it('asks for two athletes', () => {
+    render(<HeadToHead organizationId="o" view="splits" picked={picked.slice(0, 1)} onPick={() => {}} />);
+    expect(screen.getByText('Add at least two athletes to compare.')).toBeInTheDocument();
+  });
+});
