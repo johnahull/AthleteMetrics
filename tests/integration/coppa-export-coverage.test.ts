@@ -14,8 +14,8 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import {
   achievementDefinitions, athleteFormReviews, athleteProfiles, auditLogs, coppaAuditLog, evaluationRefundChecks, eventInvitations, eventRegistrations, events,
-  globalAthleteAuditLog, globalAthleteClaims, globalAthletes, goals, invitations, measurements, parentalConsents, parentAthleteLinks, parentLinkRequests, reports, reportShares,
-  sprintFvProfiles, teams, userAchievements, userGlobalAthleteLinks, users, userTeams, waiverSubmissions,
+  evaluationRequests, globalAthleteAuditLog, globalAthleteClaims, globalAthletes, goals, invitations, measurements, parentalConsents, parentAthleteLinks, parentLinkRequests, reports, reportShares,
+  sessionLocations, sprintFvProfiles, teams, trainingSessions, userAchievements, userGlobalAthleteLinks, userOrganizations, users, userTeams, waiverSubmissions,
 } from '@shared/schema';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { testFixtures, uid } from '../helpers/fixtures';
@@ -95,7 +95,7 @@ const seed = async (athlete: any) => {
     { email: `friend_${uid()}@example.com`, invitedBy: userId, firstName: 'Friend' },
     { email: athlete.emails[0], acceptedBy: userId, role: 'coach', firstName: 'AsCoach' },
   ].map((row) => ({ organizationId: org, role: 'athlete', token: `SECRET-${uid()}`, expiresAt: tomorrow, ...row })));
-  await waiver({ athleteUserId: userId, athleteFirstName: tag });
+  await waiver({ athleteUserId: userId, athleteFirstName: athlete.firstName, athleteLastName: tag });
   await waiver({ athleteFirstName: ` ${athlete.firstName.toUpperCase()}`, athleteLastName: tag }); // not matched to an account
   await mkReport('team', {}, { name: `Team of ${tag}` }).then((reportId) => db.insert(reportShares).values({ reportId, athleteId: userId, sharedBy: coach.id, organizationId: org, message: `well done ${tag}` }));
   await mkReport('individual', { athleteId: userId }, { name: `Report ${tag}`, coachingInsights: `${tag} insight` });
@@ -109,8 +109,8 @@ const askExport = (athlete: any, who: any, accountIds?: string[]) =>
   fx.send(who, 'post', '/api/coppa/data-export/request', { athleteUserId: athlete.id, requestedByEmail: 'x@example.com', accountIds });
 const lastLink = () => new URL((mails.sendExportReadyNotification.mock.calls.at(-1) as any)[1].downloadUrl).pathname;
 const download = () => fx.send(siteAdmin, 'get', lastLink());
-const exported = async (athlete: any, who: any) => {
-  const asked = await askExport(athlete, who);
+const exported = async (athlete: any, who: any, accountIds?: string[]) => {
+  const asked = await askExport(athlete, who, accountIds);
   expect(asked.status, asked.body.message).toBe(200);
   const res = await download();
   expect(res.status, res.body.message).toBe(200);
@@ -189,7 +189,7 @@ describe('the export of one child', () => {
   });
 
   it('has the waivers, also one that was not matched to an account, and none of the twin', () => {
-    expect(bundle.waiverSubmissions.map((w: any) => w.athleteFirstName).sort()).toEqual([' KIRA', 'Kid']);
+    expect(bundle.waiverSubmissions.map((w: any) => w.athleteFirstName).sort()).toEqual([' KIRA', 'Kira']);
     expect(bundle.waiverSubmissions[0]).toMatchObject({ parentName: 'Mom Name', parentEmail: mom.emails[0], parentPhone: '555-0100', athleteBirthDate: '2015-04-02' });
   });
 
@@ -279,7 +279,9 @@ describe('an athlete with several accounts', () => {
     await joinAccounts(source, target);
     await measure(source.id);
     await storage.hardDeleteUser(source.id);
-    const bundle = await exported(target, siteAdmin);
+    // Nothing says any more that it was the same person
+    expect((await askExport(target, siteAdmin)).status).toBe(409);
+    const bundle = await exported(target, siteAdmin, [source.id, target.id]);
     expect(bundle.measurements).toHaveLength(1);
     expect(bundle.otherAccounts).toEqual([]);
   });
@@ -301,6 +303,31 @@ describe('an athlete with several accounts', () => {
     expect(mails.sendExportReadyNotification).not.toHaveBeenCalled();
     expect((await askExport(source, siteAdmin, [target.id, source.id])).status).toBe(200);
     expect((await download()).status).toBe(200);
+  });
+
+  it.each([
+    ['different birth dates', {}, { birthDate: '2013-01-01' }],
+    ['no birth date and another first name', { firstName: 'Ann' }, { birthDate: null, firstName: 'Beth' }],
+  ])('with %s needs a site admin who names the accounts, also with the same parent', async (_name, one, two) => {
+    const [source, target] = [await child('One', one), await child('Two', two)];
+    await parentLink(mom, source);
+    await parentLink(mom, target);
+    await joinAccounts(source, target);
+    const refused = await askExport(source, mom);
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).not.toContain(target.id);
+    expect((await askExport(source, siteAdmin)).body.message).toContain(target.id);
+    await exported(source, siteAdmin, [source.id, target.id]);
+  });
+
+  it.each([
+    ['the same birth date', { firstName: 'Ann' }, { firstName: 'Annie' }],
+    ['the same first name and one birth date', { firstName: 'Ann' }, { birthDate: null, firstName: ' ANN' }],
+  ])('with %s is one person', async (_name, one, two) => {
+    const [source, target] = [await child('One', one), await child('Two', two)];
+    await parentLink(mom, source);
+    await joinAccounts(source, target);
+    expect((await askExport(source, mom)).status).toBe(200);
   });
 
   it('with one parent in common is one family', async () => {
@@ -332,5 +359,129 @@ describe('an athlete with several accounts', () => {
     expect(refused.body.message).not.toContain(target.id);
     await db.update(users).set({ parentEmail: mom.emails[0] }).where(eq(users.id, target.id));
     expect((await download()).status).toBe(200);
+  });
+});
+
+describe('who else is a parent', () => {
+  it('a parent invitation shows name and address to that parent only', async () => {
+    const kid = await child('Invited', { emails: ['invited.dad@example.com'] });
+    await parentLink(mom, kid);
+    await db.insert(invitations).values({
+      email: 'invited.dad@example.com', playerId: kid.id, role: 'parent', firstName: 'Dadfirst', lastName: 'Dadlast', organizationId: org, token: uid(), expiresAt: tomorrow,
+    });
+    const hers = await exported(kid, mom);
+    expect(hers.invitations).toMatchObject([{ role: 'parent', email: OTHER, firstName: OTHER, lastName: OTHER }]);
+    expect(JSON.stringify(hers)).not.toMatch(/invited\.dad|Dadfirst|Dadlast/);
+    await parentLink({ id: dad.id, emails: ['invited.dad@example.com'] }, kid);
+    expect((await exported(kid, dad)).invitations).toMatchObject([{ email: 'invited.dad@example.com', firstName: 'Dadfirst', lastName: 'Dadlast' }]);
+  });
+
+  it.each<[string, (kid: any) => Promise<unknown>]>([
+    ['an evaluation request', async (kid) => {
+      const [location] = await db.insert(sessionLocations).values({ organizationId: org, publicArea: 'North', address: '1 Main St' }).returning();
+      const [session] = await db.insert(trainingSessions).values({
+        organizationId: org, name: 'Evaluation', sessionDate: '2027-01-05', startTime: '17:00', endTime: '18:00', timeZone: 'America/Chicago', locationId: location.id, spots: 5, levels: ['middle_school'], bookingMode: 'request',
+      } as any).returning();
+      await db.insert(evaluationRequests).values({
+        organizationId: org, sessionId: session.id, athleteId: kid.id, status: 'requested', confirmedAt: new Date(), parentFirstName: 'Dad', parentLastName: 'Dad', contactEmail: dad.emails[0], contactPhone: '1',
+        athleteFirstName: 'Test', athleteLastName: 'Kid', birthDate: '2015-04-02', sport: 'Soccer', injuryAnswer: 'no', confirmTokenHash: uid(),
+      } as any);
+    }],
+    ['a waiver that was not matched', async (kid) => {
+      await db.insert(parentalConsents).values({ athleteUserId: kid.id, parentEmail: mom.emails[0], tokenHash: uid(), status: 'confirmed', confirmedAt: new Date(), expiresAt: tomorrow });
+      await db.insert(waiverSubmissions).values({ submissionId: randomUUID(), rawPayload: {}, athleteFirstName: 'Test', athleteBirthDate: '2015-04-02', athleteEmail: mom.emails[0], parentEmail: dad.emails[0] });
+    }],
+    ['a request to be linked', (kid) => db.insert(parentLinkRequests).values({ parentUserId: dad.id, athleteUserId: kid.id, expiresAt: tomorrow })],
+  ])('the address of %s is a parent address, also on the account of the athlete', async (_name, add) => {
+    const kid = await child('Known', { emails: [dad.emails[0]] });
+    await parentLink(mom, kid);
+    expect((await exported(kid, mom)).athlete.emails).toEqual(dad.emails);
+    await add(kid);
+    const bundle = await exported(kid, mom);
+    expect(bundle.athlete.emails).toEqual([OTHER]);
+    expect(JSON.stringify(bundle)).not.toContain(dad.emails[0]);
+    await db.delete(waiverSubmissions).where(eq(waiverSubmissions.parentEmail, dad.emails[0]));
+  });
+});
+
+describe('a waiver on the wrong account', () => {
+  it.each([{ athleteFirstName: 'Tessa' }, { athleteFirstName: 'Kira', athleteBirthDate: '2012-01-01' }])('of somebody else (%o): only the id and the dates', async (of) => {
+    const kid = await child('Wrong', { firstName: 'Kira' });
+    await parentLink(mom, kid);
+    await waiver({ athleteUserId: kid.id, athleteLastName: 'Elsewho', signedAt: new Date(), ...of });
+    const bundle = await exported(kid, mom);
+    expect(bundle.waiverSubmissions).toHaveLength(1);
+    expect(bundle.waiverSubmissions[0]).toEqual({ id: expect.any(String), signedAt: expect.any(String), processedAt: null, createdAt: expect.any(String) });
+  });
+
+  it('of this athlete on the account of a sibling: exported by address, first name and birth date', async () => {
+    const [kid, sibling] = [await child('Right', { firstName: 'Kora' }), await child('Sibling', { firstName: 'Tara' })];
+    await parentLink(mom, kid);
+    await parentLink(mom, sibling);
+    for (const athlete of [kid, sibling]) {
+      await db.insert(parentalConsents).values({ athleteUserId: athlete.id, parentEmail: mom.emails[0], tokenHash: uid(), status: 'confirmed', confirmedAt: new Date(), expiresAt: tomorrow });
+    }
+    await waiver({ athleteUserId: sibling.id, athleteFirstName: 'Kora' });
+    await waiver({ athleteUserId: sibling.id, athleteFirstName: 'Tara' });
+    const bundle = await exported(kid, mom);
+    expect(bundle.waiverSubmissions).toMatchObject([{ athleteFirstName: 'Kora' }]);
+    expect(JSON.stringify(bundle)).not.toContain(sibling.id);
+  });
+});
+
+describe('the download', () => {
+  it('is not stored by a browser or proxy', async () => {
+    const kid = await child('Cached');
+    await askExport(kid, siteAdmin);
+    expect((await download()).headers['cache-control']).toBe('private, no-store');
+  });
+
+  it.each<[string, () => Promise<{ who: any; kid: any; end: () => Promise<unknown>; restore: () => Promise<unknown> }>]>([
+    ['a parent whose link ended', async () => {
+      const [who, kid] = [await fx.mkUser('exparent'), await child('Unlinked')];
+      await parentLink(who, kid);
+      const set = (isActive: boolean) => db.update(parentAthleteLinks).set({ isActive }).where(eq(parentAthleteLinks.parentUserId, who.id));
+      return { who, kid, end: () => set(false), restore: () => set(true) };
+    }],
+    ['an org admin who lost the role', async () => {
+      const [who, kid] = [await fx.mkUser('exadmin', { [org]: 'org_admin' }), await child('Member')];
+      const set = (role: string) => db.update(userOrganizations).set({ role }).where(eq(userOrganizations.userId, who.id));
+      return { who, kid, end: () => set('coach'), restore: () => set('org_admin') };
+    }],
+    ['a site admin who lost the right', async () => {
+      const [who, kid] = [await fx.mkUser('exsite', {}, { isSiteAdmin: true }), await child('Any')];
+      const set = (isSiteAdmin: boolean) => db.update(users).set({ isSiteAdmin }).where(eq(users.id, who.id));
+      return { who, kid, end: () => set(false), restore: () => set(true) };
+    }],
+    ['a deactivated account', async () => {
+      const [who, kid] = [await fx.mkUser('exuser', {}, { isSiteAdmin: true }), await child('Someone')];
+      const set = (isActive: boolean) => db.update(users).set({ isActive }).where(eq(users.id, who.id));
+      return { who, kid, end: () => set(false), restore: () => set(true) };
+    }],
+  ])('is refused for %s, and does not use up the link', async (_name, make) => {
+    const { who, kid, end, restore } = await make();
+    expect((await askExport(kid, who)).status).toBe(200);
+    await end();
+    expect((await download()).status).toBe(403);
+    await restore();
+    expect((await download()).status).toBe(200);
+  });
+
+  it('works for a parent whose link moved to the surviving account', async () => {
+    const [source, target] = [await child('Moved'), await child('Survivor')];
+    await parentLink(mom, source);
+    expect((await askExport(source, mom)).status).toBe(200);
+    await joinAccounts(source, target);
+    await db.update(parentAthleteLinks).set({ athleteUserId: target.id }).where(eq(parentAthleteLinks.athleteUserId, source.id));
+    expect((await download()).status).toBe(200);
+  });
+
+  it('a site admin who lost the right cannot use an earlier confirmation', async () => {
+    const [source, target] = [await child('One'), await child('Two', { birthDate: '2013-01-01' })];
+    await joinAccounts(source, target);
+    const who = await fx.mkUser('demoted', { [org]: 'org_admin' }, { isSiteAdmin: true });
+    expect((await askExport(source, who, [source.id, target.id])).status).toBe(200);
+    await db.update(users).set({ isSiteAdmin: false }).where(eq(users.id, who.id));
+    expect((await download()).status).toBe(409);
   });
 });

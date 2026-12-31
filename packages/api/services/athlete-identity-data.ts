@@ -10,10 +10,11 @@ import { z } from 'zod';
 import { db } from '../db';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import {
-  accountLinkingTokens, achievementDefinitions, apiTokens, athleteProfiles, auditLogs, coppaAuditLog, emailVerificationTokens, eventInvitations, globalAthleteAuditLog,
+  accountLinkingTokens, achievementDefinitions, apiTokens, athleteProfiles, auditLogs, coppaAuditLog, emailVerificationTokens, evaluationRequests, eventInvitations, globalAthleteAuditLog,
   globalAthleteClaims, globalAthletes, goals, invitations, measurements, organizations, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports,
   reportSnapshots, sprintFvProfiles, teams, userAchievements, userGlobalAthleteLinks, userOrganizations, users, userTeams, waiverSubmissions,
 } from '@shared/schema';
+import { requestsOf } from './athlete-session-data';
 import { provenByFamilyOf } from './verified-address';
 
 const normal = (email: string) => email.trim().toLowerCase();
@@ -96,17 +97,24 @@ export function joinProblem(accounts: Awaited<ReturnType<typeof accountCluster>>
 /** The account ids that a site admin has confirmed are exactly these */
 export const sameIds = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === b.length && b.every((id) => a.includes(id));
 
+const sameName = (a: string, b: string) => normal(a) === normal(b);
+
 /**
- * Two of the joined accounts name parents, by address or by account id, and none in common. A wrong join would show
- * one family the child of another, so only a site admin who has looked at the accounts may export them.
+ * Why a site admin must look at the joined accounts before they are exported: a wrong join would show one family the child of
+ * another. The birth dates of two accounts differ, neither the birth date nor the first name says that they are one person (nothing
+ * does for an account that was permanently deleted), or both name parents, by address or by account id, and none in common.
  */
-export async function haveDifferentParents(accounts: Awaited<ReturnType<typeof accountCluster>>): Promise<boolean> {
-  if (accounts.length < 2) return false;
+export async function exportDoubt(allAccounts: Awaited<ReturnType<typeof accountCluster>>): Promise<string | undefined> {
+  const accounts = allAccounts.filter((account) => !account.alreadyDeleted); // nothing is left of those to compare
+  if (accounts.length < 2) return undefined;
+  const isOnePerson = (a: typeof accounts[number], b: typeof accounts[number]) => (a.birthDate && b.birthDate
+    ? a.birthDate === b.birthDate : !!a.firstName && !!b.firstName && sameName(a.firstName, b.firstName));
+  if (accounts.some((a, i) => accounts.slice(i + 1).some((b) => !isOnePerson(a, b)))) return 'have different birth dates, or neither a birth date nor a first name in common';
   const links = await db.select({ athleteId: parentAthleteLinks.athleteUserId, email: parentAthleteLinks.parentEmail, userId: parentAthleteLinks.parentUserId })
     .from(parentAthleteLinks).where(and(inArray(parentAthleteLinks.athleteUserId, accounts.map((account) => account.id)), eq(parentAthleteLinks.isActive, true)));
   const parents = accounts.map((account) => [account.parentEmail, ...links.filter((link) => link.athleteId === account.id).flatMap((link) => [link.email, link.userId])]
     .filter((parent) => parent !== null).map(normal)).filter((list) => list.length > 0);
-  return parents.some((a, i) => parents.slice(i + 1).some((b) => !a.some((parent) => b.includes(parent))));
+  return parents.some((a, i) => parents.slice(i + 1).some((b) => !a.some((parent) => b.includes(parent)))) ? 'name different parents' : undefined;
 }
 
 /** The accounts that a new privacy request for this athlete covers, or why there can be none. The error is safe to show to the requester. */
@@ -253,6 +261,29 @@ const WITHHELD = 'another parent or guardian';
 export interface ExportRequester { email: string; userId?: string | null }
 
 /**
+ * The waivers of the athlete: on one of the accounts, or anywhere else with a proven address of the family, the first name and the
+ * birth date. The intake matches by address only, which siblings can share, so one on the account can be somebody else's: isOther.
+ */
+async function waiversOf(athleteIds: string[]) {
+  const accounts = await db.select({ firstName: users.firstName, birthDate: users.birthDate }).from(users).where(inArray(users.id, athleteIds));
+  const rows = await db.select().from(waiverSubmissions).where(or(
+    inArray(waiverSubmissions.athleteUserId, athleteIds),
+    and(
+      inArray(waiverSubmissions.athleteBirthDate, accounts.flatMap((account) => account.birthDate ?? [])),
+      or(provenByFamilyOf(athleteIds, waiverSubmissions.athleteEmail), provenByFamilyOf(athleteIds, waiverSubmissions.parentEmail)),
+    ),
+  ));
+  return rows.map((row) => {
+    const { athleteFirstName: name, athleteBirthDate: birthDate } = row;
+    return {
+      ...row,
+      isMatch: accounts.some((account) => name !== null && sameName(account.firstName, name) && birthDate !== null && account.birthDate === birthDate),
+      isOther: accounts.every((account) => (name !== null && !sameName(account.firstName, name)) || (birthDate !== null && account.birthDate !== null && account.birthDate !== birthDate)),
+    };
+  }).filter((row) => row.isMatch || (row.athleteUserId !== null && athleteIds.includes(row.athleteUserId)));
+}
+
+/**
  * What an export may show of an address. One parent must not get the address of the other, so the requester sees their own
  * addresses and those of the athlete, unless one of the athlete's is also a parent's.
  */
@@ -261,15 +292,24 @@ export async function exportAddresses(athleteIds: string[], requester?: ExportRe
   const links = await db.select({ email: parentAthleteLinks.parentEmail, userId: parentAthleteLinks.parentUserId, accountEmails: users.emails })
     .from(parentAthleteLinks).leftJoin(users, eq(users.id, parentAthleteLinks.parentUserId)).where(inArray(parentAthleteLinks.athleteUserId, athleteIds));
   const consents = await db.select({ email: parentalConsents.parentEmail }).from(parentalConsents).where(inArray(parentalConsents.athleteUserId, athleteIds));
-  const invited = await db.select({ email: invitations.parentEmail }).from(invitations).where(invitationsFor(athleteIds));
-  const waivers = await db.select({ email: waiverSubmissions.parentEmail }).from(waiverSubmissions).where(inArray(waiverSubmissions.athleteUserId, athleteIds));
+  const invited = await db.select({ role: invitations.role, email: invitations.email, parentEmail: invitations.parentEmail }).from(invitations).where(invitationsFor(athleteIds));
+  const waivers = await waiversOf(athleteIds);
+  const linkRequests = await db.select({ emails: users.emails }).from(parentLinkRequests).innerJoin(users, eq(users.id, parentLinkRequests.parentUserId))
+    .where(inArray(parentLinkRequests.athleteUserId, athleteIds));
+  const evaluations = await db.select({ email: evaluationRequests.contactEmail }).from(evaluationRequests)
+    .where(and(requestsOf(athleteIds), isNotNull(evaluationRequests.parentFirstName))); // without that name, an adult asked for themself
   // An address that the athlete claimed. A claim does not say who made it, the audit log does.
   const claimed = await db.select({ email: sql<string | null>`${globalAthleteAuditLog.details}->>'claimedEmail'` }).from(globalAthleteAuditLog)
     .where(and(inArray(globalAthleteAuditLog.actorId, athleteIds), eq(globalAthleteAuditLog.action, 'claim_initiated')));
 
   const setOf = (emails: (string | null | undefined)[]) => new Set(emails.filter((email) => !!email).map((email) => normal(email!)));
   const own = setOf([requester?.email, ...links.filter((link) => link.userId !== null && link.userId === requester?.userId).map((link) => link.email)]);
-  const parents = setOf([...accounts.map((account) => account.parentEmail), ...links.flatMap((link) => [link.email, ...(link.accountEmails ?? [])]), ...[...consents, ...invited, ...waivers].map((row) => row.email)]);
+  const parents = setOf([
+    ...[...accounts, ...invited, ...waivers].map((row) => row.parentEmail),
+    ...[...consents, ...evaluations, ...invited.filter((row) => row.role === 'parent')].map((row) => row.email),
+    ...links.flatMap((link) => [link.email, ...(link.accountEmails ?? [])]),
+    ...linkRequests.flatMap((row) => row.emails),
+  ]);
   const athletes = setOf([...accounts.flatMap((account) => [...account.emails, account.oauthEmail]), ...claimed.map((row) => row.email)]);
   const isVisible = (email: string | null) => email !== null && (own.has(normal(email)) || (athletes.has(normal(email)) && !parents.has(normal(email))));
   return {
@@ -291,7 +331,7 @@ export type AthleteIdentityExport = Awaited<ReturnType<typeof exportAthleteIdent
  */
 export async function exportAthleteIdentityData(athleteIds: string[], addresses: ExportAddresses, requester?: ExportRequester) {
   const { isVisible, show, showWith } = addresses;
-  const accounts = await db.select({ firstName: users.firstName, fullName: users.fullName, birthDate: users.birthDate }).from(users).where(inArray(users.id, athleteIds));
+  const accounts = await db.select({ fullName: users.fullName }).from(users).where(inArray(users.id, athleteIds));
 
   // Shared with another account, it can describe that person (a sibling with the same address): then only with the athlete's name
   const identityIds = await db.transaction((tx) => globalAthleteIdsOf(tx, athleteIds));
@@ -299,13 +339,6 @@ export async function exportAthleteIdentityData(athleteIds: string[], addresses:
   const claims = identityIds.length === 0 ? [] : await db.select().from(globalAthleteClaims).where(inArray(globalAthleteClaims.globalAthleteId, identityIds));
   const sharedIds = identityIds.length === 0 ? [] : (await db.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks)
     .where(and(inArray(userGlobalAthleteLinks.globalAthleteId, identityIds), notInArray(userGlobalAthleteLinks.userId, athleteIds)))).map((link) => link.id);
-
-  // One that was not matched to an account counts like an evaluation request: a proven address of the family, the first name and the birth date
-  const waivers = (await db.select().from(waiverSubmissions).where(or(
-    inArray(waiverSubmissions.athleteUserId, athleteIds),
-    and(isNull(waiverSubmissions.athleteUserId), or(provenByFamilyOf(athleteIds, waiverSubmissions.athleteEmail), provenByFamilyOf(athleteIds, waiverSubmissions.parentEmail))),
-  ))).filter((waiver) => waiver.athleteUserId !== null || accounts.some((account) => account.birthDate !== null && account.birthDate === waiver.athleteBirthDate
-    && normal(account.firstName) === normal(waiver.athleteFirstName ?? '')));
 
   const linkRequests = await db.select().from(parentLinkRequests).where(inArray(parentLinkRequests.athleteUserId, athleteIds));
 
@@ -345,7 +378,13 @@ export async function exportAthleteIdentityData(athleteIds: string[], addresses:
       id: invitations.id, organizationId: invitations.organizationId, email: invitations.email, firstName: invitations.firstName, lastName: invitations.lastName,
       birthDate: invitations.birthDate, parentEmail: invitations.parentEmail, teamIds: invitations.teamIds, role: invitations.role, status: invitations.status,
       emailSentAt: invitations.emailSentAt, acceptedAt: invitations.acceptedAt, cancelledAt: invitations.cancelledAt, expiresAt: invitations.expiresAt, createdAt: invitations.createdAt,
-    }).from(invitations).where(invitationsFor(athleteIds))).map((row) => ({ ...row, email: show(row.email), parentEmail: show(row.parentEmail) })),
+    }).from(invitations).where(invitationsFor(athleteIds))).map((row) => ({
+      ...row,
+      email: show(row.email),
+      parentEmail: show(row.parentEmail),
+      // An invitation for a parent has the name of the parent
+      ...(row.role === 'parent' && { firstName: showWith(row.email, row.firstName), lastName: showWith(row.email, row.lastName) }),
+    })),
     parentLinks: (await db.select({
       id: parentAthleteLinks.id, organizationId: parentAthleteLinks.organizationId, parentEmail: parentAthleteLinks.parentEmail, isActive: parentAthleteLinks.isActive, createdAt: parentAthleteLinks.createdAt,
     }).from(parentAthleteLinks).where(inArray(parentAthleteLinks.athleteUserId, athleteIds))).map((row) => ({ ...row, parentEmail: show(row.parentEmail) })),
@@ -360,11 +399,16 @@ export async function exportAthleteIdentityData(athleteIds: string[], addresses:
       id: parentalConsents.id, organizationId: parentalConsents.organizationId, parentEmail: parentalConsents.parentEmail, status: parentalConsents.status, aiConsentGranted: parentalConsents.aiConsentGranted,
       confirmedAt: parentalConsents.confirmedAt, revokedAt: parentalConsents.revokedAt, expiresAt: parentalConsents.expiresAt, createdAt: parentalConsents.createdAt,
     }).from(parentalConsents).where(inArray(parentalConsents.athleteUserId, athleteIds))).map((row) => ({ ...row, parentEmail: show(row.parentEmail) })),
-    /** Waivers from the online form. The signed document itself is not in this file. */
-    waiverSubmissions: waivers.map((row) => ({
-      id: row.id, source: row.source, athleteFirstName: row.athleteFirstName, athleteLastName: row.athleteLastName, athleteBirthDate: row.athleteBirthDate, athleteEmail: show(row.athleteEmail),
-      parentName: showWith(row.parentEmail, row.parentName), parentEmail: show(row.parentEmail), parentPhone: showWith(row.parentEmail, row.parentPhone),
-      signedAt: row.signedAt, status: row.status, processedAt: row.processedAt, createdAt: row.createdAt,
+    /**
+     * Waivers from the online form. The signed document itself is not in this file. One on the account that has another first name or
+     * birth date is probably about somebody else: only its id and dates.
+     */
+    waiverSubmissions: (await waiversOf(athleteIds)).map((row) => ({
+      id: row.id, signedAt: row.signedAt, processedAt: row.processedAt, createdAt: row.createdAt,
+      ...(!row.isOther && {
+        source: row.source, status: row.status, athleteFirstName: row.athleteFirstName, athleteLastName: row.athleteLastName, athleteBirthDate: row.athleteBirthDate,
+        athleteEmail: show(row.athleteEmail), parentName: showWith(row.parentEmail, row.parentName), parentEmail: show(row.parentEmail), parentPhone: showWith(row.parentEmail, row.parentPhone),
+      }),
     })),
     /** Reports of the athlete, without the numbers: those are the measurements above */
     individualReports: await db.select({

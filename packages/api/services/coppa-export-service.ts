@@ -18,7 +18,7 @@
  */
 
 import crypto from 'crypto';
-import { eq, and, inArray, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
@@ -37,13 +37,15 @@ import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { configuredAthlete } from './report-share-scope';
 import {
-  GUIDE, accountsForRequest, exportAddresses, exportAthleteIdentityData, haveDifferentParents, individualReportsOf, joinProblem, sameIds,
+  GUIDE, accountsForRequest, exportAddresses, exportAthleteIdentityData, exportDoubt, individualReportsOf, joinProblem, sameIds,
   type AthleteIdentityExport, type ExportAddresses, type ExportRequester,
 } from './athlete-identity-data';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
 import { appUrl } from '../utils/url-utils';
+import { isOrgAdminOfMember } from '../helpers/org-access';
+import { linkedChildAmong } from '../permissions/parent-middleware';
 
 // ============================================================================
 // Types
@@ -257,6 +259,14 @@ function getExportTokenExpiry(): Date {
   return expiry;
 }
 
+const activeUser = async (id: string) => (await db.select({ id: users.id, isSiteAdmin: users.isSiteAdmin }).from(users)
+  .where(and(eq(users.id, id), eq(users.isActive, true), isNull(users.deletedAt))))[0];
+
+/** Site admin, parent with an active link, or org admin of an organization of the athlete, on any of the accounts */
+const mayExport = async (actor: { id: string; isSiteAdmin: boolean }, accountIds: string[]) => actor.isSiteAdmin
+  || (await linkedChildAmong(actor, accountIds)) !== undefined
+  || (await Promise.all(accountIds.map((accountId) => isOrgAdminOfMember(actor.id, accountId)))).includes(true);
+
 // ============================================================================
 // Service
 // ============================================================================
@@ -281,15 +291,16 @@ export class CoppaExportService extends BaseService {
 
   /**
    * Every account of the athlete, or why there can be no export. Joined accounts that may be different people are never exported;
-   * with different parents (haveDifferentParents) only after a site admin has named the accounts. A site admin is told which
-   * accounts it is about, anybody else is not.
+   * those in doubt (exportDoubt) only after a site admin has named the accounts. A site admin is told which accounts it is
+   * about, anybody else is not.
    */
   private async accountsToExport(athleteUserId: string | null, confirmedIds?: string[], isSiteAdmin = false) {
     const covered = await accountsForRequest(athleteUserId);
     if (covered.error !== undefined) return covered;
     const ids = covered.accounts.map((account) => account.id);
-    const problem = joinProblem(covered.accounts) ?? (!(confirmedIds && sameIds(confirmedIds, ids)) && await haveDifferentParents(covered.accounts)
-      ? `The accounts ${ids.join(', ')} of this athlete name different parents. If they are one person, send these ids as accountIds. ${GUIDE}` : undefined);
+    const doubt = confirmedIds && sameIds(confirmedIds, ids) ? undefined : await exportDoubt(covered.accounts);
+    const problem = joinProblem(covered.accounts)
+      ?? (doubt && `The accounts ${ids.join(', ')} of this athlete ${doubt}. If they are one person, send these ids as accountIds. ${GUIDE}`);
     if (!problem) return covered;
     console.error(`[COPPA Export] Export for athlete ${athleteUserId} needs a review:`, problem);
     return { error: isSiteAdmin ? problem : 'This account needs a review before the data can be exported. Please contact support.', statusCode: 409 };
@@ -414,12 +425,18 @@ export class CoppaExportService extends BaseService {
       const [asked] = await db.select({ actorUserId: coppaAuditLog.actorUserId, details: coppaAuditLog.details }).from(coppaAuditLog)
         .where(and(eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_EXPORT_REQUESTED), sql`strpos(${coppaAuditLog.details}, ${`"exportRequestId":"${exportRequest.id}"`}) > 0`))
         .limit(1);
-      const confirmedIds: string[] | undefined = JSON.parse(asked?.details ?? '{}').confirmedAccountIds;
+      const actor = asked?.actorUserId ? await activeUser(asked.actorUserId) : undefined;
+      const confirmedIds: string[] | undefined = actor?.isSiteAdmin ? JSON.parse(asked.details ?? '{}').confirmedAccountIds : undefined;
 
       // The athlete may have been deleted or merged since the request
       const covered = await this.accountsToExport(exportRequest.athleteUserId, confirmedIds);
       if (covered.error !== undefined) return { success: false, ...covered };
       const accountIds = covered.accounts.map((account) => account.id);
+
+      // The right to the data can have ended since the request. A merge can have moved the parent link or the membership to another account.
+      if (asked?.actorUserId && !(actor && await mayExport(actor, accountIds))) {
+        return { success: false, error: 'You no longer have access to the data of this athlete.', statusCode: 403 };
+      }
 
       // Atomically claim the token BEFORE building the bundle.
       // This prevents a race where two concurrent requests both build

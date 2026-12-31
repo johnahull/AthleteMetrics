@@ -94,6 +94,7 @@ const RETAINED: Record<string, Paths> = {
   'global_athlete_audit_log.global_athlete_id': [AUDIT, AUDIT, AUDIT, AUDIT],
   'parental_consents.athlete_user_id': [no('revoked, kept as proof'), YES, gap('C4'), no('deleted by the foreign key')],
   'security_events.user_id': [AUDIT, AUDIT, AUDIT, AUDIT],
+  // Export: only the id and dates of one with another first name or birth date than the athlete's
   'waiver_submissions.athlete_user_id': [WAIVER, YES, gap('C4'), WAIVER],
 };
 

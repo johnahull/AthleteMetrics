@@ -174,11 +174,14 @@ export function registerCoppaExportRoutes(app: Express) {
    * Status codes:
    *  200 - Export bundle returned, token consumed
    *  400 - Invalid token format
+   *  403 - The person who asked no longer has access to the athlete
    *  404 - Token not found
+   *  409 - The accounts of the athlete need a review first
    *  410 - Token already used or expired
    *  500 - Internal error
    */
   app.get('/api/coppa/data-export/download/:downloadToken', exportDownloadLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const { downloadToken } = req.params;
 

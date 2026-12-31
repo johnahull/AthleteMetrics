@@ -28,7 +28,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * So call this before the memberships, parent links or verification records of the athlete are deleted.
  * With several accounts of one athlete, each condition may hold on another account: a merge moves only some of these records.
  */
-const requestsOf = (athleteIds: string[]) => or(
+export const requestsOf = (athleteIds: string[]) => or(
   inArray(evaluationRequests.athleteId, athleteIds),
   and(
     isNull(evaluationRequests.athleteId),
