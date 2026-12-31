@@ -36,6 +36,8 @@ export interface RunWriteContext {
   submitterRole: string;
   /** See MeasurementWriteOptions.expectedOrganizationId */
   expectedOrganizationId?: string | null;
+  /** See MeasurementWriteOptions.authorizedOrganizationId */
+  authorizedOrganizationId?: string;
   event?: MeasurementEventContext;
   /** Athlete notification and achievements wait (event results not yet published) */
   suppressSideEffects?: boolean;
@@ -143,6 +145,7 @@ export class RunEntryService {
       {
         tx,
         expectedOrganizationId: ctx.expectedOrganizationId,
+        authorizedOrganizationId: ctx.authorizedOrganizationId,
         calculationMetadata: {
           formula: row.formula,
           runId: row.runId,
