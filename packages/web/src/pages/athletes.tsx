@@ -30,6 +30,8 @@ import { ProfileMergeWizard } from "@/components/athletes";
 import { downloadDashrXlsx, sanitizeDashrFilename } from "@/utils/dashr-export";
 import { initials } from '@/utils/initials';
 
+const DELETE_ALSO_REMOVES = 'Their results, the reports about them and all public team report links that show them are deleted too.';
+
 // Athletes are sent to their own profile; the management page (and its queries) only mounts for everyone else
 export default function Athletes() {
   const { user } = useAuth();
@@ -292,7 +294,7 @@ function AthletesManagement() {
   });
 
   const handleDeleteAthlete = async (athleteId: string, athleteName: string) => {
-    if (window.confirm(`Are you sure you want to delete "${athleteName}"? This action cannot be undone.`)) {
+    if (window.confirm(`Are you sure you want to delete "${athleteName}"? ${DELETE_ALSO_REMOVES} This action cannot be undone.`)) {
       deleteAthleteMutation.mutate(athleteId);
     }
   };
@@ -616,7 +618,7 @@ function AthletesManagement() {
       : athleteNames.join(', ');
 
     const confirmed = window.confirm(
-      `Are you sure you want to delete ${selectedAthletes.size} athlete(s)?\n\n${namesList}\n\nThis action cannot be undone.`
+      `Are you sure you want to delete ${selectedAthletes.size} athlete(s)?\n\n${namesList}\n\n${DELETE_ALSO_REMOVES} This action cannot be undone.`
     );
 
     if (confirmed) {

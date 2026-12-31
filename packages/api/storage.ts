@@ -3587,7 +3587,7 @@ export class DatabaseStorage implements IStorage {
       await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
       // Identity, invitations for the athlete, sign-in tokens, sprint profiles and public team links, as in a privacy deletion
-      await deleteAthleteIdentityData(tx, [id], await globalAthleteIdsOf(tx, [id]));
+      await deleteAthleteIdentityData(tx, [id], await globalAthleteIdsOf(tx, [id], { keepSameName: true }));
 
       // These have no foreign key to users
       await tx.delete(wellnessResponses).where(eq(wellnessResponses.userId, id));

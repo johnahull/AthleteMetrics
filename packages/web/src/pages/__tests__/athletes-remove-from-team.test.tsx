@@ -87,4 +87,23 @@ describe('Athletes page - remove from team', () => {
     await waitFor(() => expect(mockApiRequest).toHaveBeenCalledTimes(1));
     expect(mockApiRequest).toHaveBeenCalledWith('DELETE', '/api/teams/team-1/members/athlete-1');
   });
+
+  it('says before a delete, of one athlete or several, that reports and public team links go too', async () => {
+    window.history.pushState({}, '', '/athletes');
+    vi.mocked(window.confirm).mockReturnValue(false);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Athletes />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('delete-athlete'));
+    fireEvent.click(screen.getByTestId('checkbox-athlete-athlete-1'));
+    fireEvent.click(await screen.findByTestId('bulk-delete-button'));
+
+    const texts = vi.mocked(window.confirm).mock.calls.map(([text]) => text);
+    expect(texts).toHaveLength(2);
+    for (const text of texts) expect(text).toMatch(/reports.*public team report links.*cannot be undone/s);
+    expect(mockApiRequest).not.toHaveBeenCalled();
+  });
 });

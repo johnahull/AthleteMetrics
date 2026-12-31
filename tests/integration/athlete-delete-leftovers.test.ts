@@ -113,6 +113,17 @@ describe('storage.deleteAthlete', () => {
     await db.delete(waiverSubmissions).where(eq(waiverSubmissions.id, waiver.id));
   });
 
+  it.each(['pending', 'rejected'] as const)('leaves the identity of another person with the same name alone when the own link was only %s', async (linkStatus) => {
+    const { athlete: owner, identity } = await seed('samename');
+    const namesake = await fx.mkUser('samename', { [org]: 'athlete' });
+    await db.insert(userGlobalAthleteLinks).values({ userId: namesake.id, globalAthleteId: identity, linkStatus, linkType: 'org_proposed' });
+    const before = await identityRow(identity);
+    await storage.deleteAthlete(namesake.id);
+    expect(await identityRow(identity)).toEqual(before);
+    await storage.deleteAthlete(owner.id);
+    expect((await identityRow(identity)).canonicalFullName).toBe('[Deleted]');
+  });
+
   it('works for several athletes of one public link at the same time, as the bulk delete does', async () => {
     const people = await Promise.all(['a', 'b', 'c', 'd'].map((tag) => fx.mkUser(tag, { [org]: 'athlete' })));
     const links = [await teamLink(...people), await teamLink(...[...people].reverse())];
