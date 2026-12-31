@@ -202,12 +202,15 @@ describe('SprintRunsCard', () => {
     expect(document.querySelectorAll('[data-faster="true"]')).toHaveLength(0);
   });
 
-  it('does not mark a difference that rounds to the same displayed time', () => {
+  it('marks and shows a difference in the third decimal', () => {
     const older = dash40('o', '2026-08-29', [1.9, 3.144, 4.4, 5.6]); // 10–20 = 1.244
     const newer = dash40('n', '2026-10-17', [1.9, 3.141, 4.4, 5.6]); // 10–20 = 1.241
     render(<SprintRunsCard measurements={[...older, ...newer]} />);
     const rows = screen.getAllByRole('row').slice(1);
-    expect(rows[0].querySelector('[data-faster="true"]')).toBeNull();
+    const marked = rows[0].querySelector('[data-faster="true"]');
+    expect(marked).toHaveTextContent('1.241');
+    expect(marked).toHaveTextContent('0.003 seconds faster than previous run');
+    expect(within(rows[1]).getByText('1.244')).toBeInTheDocument();
   });
 
   it('gives a tied PR to the older run', () => {

@@ -9,7 +9,7 @@ import type { TrendData, ChartConfiguration, StatisticalSummary } from '@shared/
 import { percentile } from '@shared/utils/statistics';
 import { devLog } from '@/utils/dev-logger';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { Button } from '@/components/ui/button';
 import { ChevronUpIcon, ChevronDownIcon } from 'lucide-react';
@@ -713,7 +713,7 @@ export function TimeSeriesViolinChart({
                     ? formatMeasurement(tooltip.value, durationConfig)
                     : isFly10Metric(metric)
                       ? formatFly10Dual(tooltip.value, 'time-first')
-                      : `${tooltip.value.toFixed(2)}${metricConfig?.unit || ''}`}
+                      : `${formatRecorded(tooltip.value)}${metricConfig?.unit || ''}`}
                 </span>
                 {tooltip.isPersonalBest && <span className="ml-2">⭐</span>}
               </div>

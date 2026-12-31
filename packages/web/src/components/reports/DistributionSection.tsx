@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ReportDistributions, MetricDistribution } from '@shared/report-trends-types';
 import { computeHistogram, percentBetterThanPeers } from './histogram-utils';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import { MetricGroupBlocks } from './MetricGroupHeading';
 import type { MetricGroup } from '@shared/metric-order';
 
@@ -61,7 +61,7 @@ function MetricHistogram({
   const betterSide = dist.direction === 'higher' ? 'farther right = better' : 'farther left = better';
   // m:ss for a duration metric (no unit), otherwise the compact number and unit
   const show = (n: number) => (format ? formatMeasurement(n, format) : fmt(n));
-  const yourValue = format ? show(dist.athleteValue) : `${fmt(dist.athleteValue)}${unit ? ` ${unit}` : ''}`;
+  const yourValue = format ? show(dist.athleteValue) : `${formatRecorded(dist.athleteValue, 0)}${unit ? ` ${unit}` : ''}`;
 
   // SVG layout (viewBox units).
   const W = 600;

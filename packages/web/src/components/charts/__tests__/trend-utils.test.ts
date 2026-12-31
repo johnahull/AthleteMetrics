@@ -190,6 +190,9 @@ describe("tracking metrics (direction 'none')", () => {
     expect(formatChange({ from: 101, to: 96 }, 'lb')).toBe('-5 lb');
     expect(formatChange({ from: 96, to: 96 }, 'lb')).toBe('No change');
     expect(formatChange({ from: 10, to: 12.25 })).toBe('+2.25');
+    expect(formatChange({ from: 1.2, to: 1.197 }, 's')).toBe('-0.003 s');
+    // Team averages stay at two decimals
+    expect(formatChange({ from: 1.2, to: 1.2345 }, 's', undefined, true)).toBe('+0.03 s');
     // a duration-format tracking metric shows the change as mm:ss too, not raw seconds
     expect(formatChange({ from: 60, to: 72 }, 's', { unit: 's', displayFormat: 'duration', decimalPrecision: 0 })).toBe('+0:12');
     expect(formatChange({ from: 72, to: 60 }, 's', { unit: 's', displayFormat: 'duration', decimalPrecision: 0 })).toBe('-0:12');

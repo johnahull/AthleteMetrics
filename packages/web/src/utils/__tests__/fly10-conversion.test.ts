@@ -81,10 +81,15 @@ describe('formatFly10Dual', () => {
     expect(formatFly10Dual(-1)).toContain('0.00 mph');
   });
 
-  it('should format decimals to 2 places', () => {
+  it('shows recorded seconds with their third decimal, mph with 2', () => {
     const result = formatFly10Dual(1.999);
-    expect(result).toContain('2.00 s');
+    expect(result).toContain('1.999 s');
     expect(result).toContain('10.23 mph');
+  });
+
+  it('keeps computed seconds (averages, bin edges) at 2 decimals', () => {
+    expect(formatFly10Dual(1.999, 'time-first', true)).toContain('2.00 s');
+    expect(formatFly10Dual(1.999, 'speed-first', true)).toContain('2.00 s');
   });
 
   it('should handle very fast times', () => {

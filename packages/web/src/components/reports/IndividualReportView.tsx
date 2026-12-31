@@ -48,7 +48,7 @@ import { TierProgressChart } from "@/components/charts/TierProgressChart";
 import { BenchmarkStandingBar } from "@/components/charts/BenchmarkStandingBar";
 import { format } from "date-fns";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
-import { formatMeasurement } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded } from "@shared/duration-format";
 import { extractAthleteId } from "./report-utils";
 import type { Report } from "@/types/report-types";
 
@@ -280,7 +280,7 @@ export function IndividualReportView({ report, readOnly = false }: IndividualRep
                               ? formatMeasurement(value, durationFormat)
                               : isFly10Metric(metricCode)
                               ? formatFly10Dual(value)
-                              : `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`)
+                              : `${formatRecorded(value)}${unit ? ` ${unit}` : ''}`)
                           : "N/A"}
                       </TableCell>
                       {showComparison && (
@@ -289,7 +289,7 @@ export function IndividualReportView({ report, readOnly = false }: IndividualRep
                             ? (durationFormat
                                 ? formatMeasurement(teamAverage, durationFormat)
                                 : isFly10Metric(metricCode)
-                                ? formatFly10Dual(teamAverage)
+                                ? formatFly10Dual(teamAverage, 'time-first', true)
                                 : `${teamAverage.toFixed(2)}${unit ? ` ${unit}` : ''}`)
                             : "N/A"}
                         </TableCell>
@@ -346,7 +346,7 @@ export function IndividualReportView({ report, readOnly = false }: IndividualRep
                                     ? formatMeasurement(b.benchmarkValue, durationFormat)
                                     : isFly10Metric(metricCode)
                                     ? formatFly10Dual(b.benchmarkValue)
-                                    : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`}
+                                    : `${formatRecorded(b.benchmarkValue)}${unit ? ` ${unit}` : ''}`}
                                   {!resultNote && !unratedNote?.hidden && (
                                     <Badge
                                       variant={b.meetsOrExceeds ? "default" : "secondary"}

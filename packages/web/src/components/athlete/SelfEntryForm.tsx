@@ -172,7 +172,7 @@ export function SelfEntryForm({
                   ) : (
                   <Input
                     type="number"
-                    step="0.01"
+                    step="0.001"
                     placeholder={selectedMetric?.unit ? `Enter value in ${selectedMetric.unit}` : 'Enter value'}
                     disabled={isSubmitting}
                     {...field}

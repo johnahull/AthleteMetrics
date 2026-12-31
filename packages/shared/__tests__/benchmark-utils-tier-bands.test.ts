@@ -87,6 +87,12 @@ describe('tierRangeLabels', () => {
     expect(tierRangeLabels(vj, { unit: 'in' })).toEqual(['≥ 30 in', '25–30 in', '< 25 in']);
   });
 
+  it('shows a third decimal, also with a minimum of 2', () => {
+    const tiers = [{ tierName: 'A', tierOrder: 1, minValue: 1.125, maxValue: 1.2 }];
+    expect(tierRangeLabels(tiers, { unit: 's' })).toEqual(['1.125–1.2 s']);
+    expect(tierRangeLabels(tiers, { unit: 's', decimals: 2 })).toEqual(['1.125–1.20 s']);
+  });
+
   it('prints nothing for a tier with no bounds', () => {
     expect(tierRangeLabels(dash40)).toEqual(['', '', '', '', '']);
   });

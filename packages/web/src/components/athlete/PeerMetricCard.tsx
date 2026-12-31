@@ -25,6 +25,7 @@ import {
 } from '@/hooks/usePeerComparison';
 import { DistributionBoxPlot } from '@/components/charts/DistributionBoxPlot';
 import { formatMetricValue, formatValueWithUnit } from '@/lib/metrics';
+import { formatMeasurement } from '@shared/duration-format';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { AthleteMetricExplanation, MetricDirectionLabel } from './AthleteMetricExplanation';
 import type { MetricExplanation } from '@shared/metric-explanations';
@@ -113,6 +114,9 @@ export function PeerMetricCard({
     if (value === undefined || value === null || isNaN(value)) return '—';
     return formatMetricValue(value, '', durationFormat);
   };
+  // Percentiles are statistics, not results: always two decimals
+  const formatPercentile = (value: number | undefined | null): string =>
+    value == null || isNaN(value) ? '—' : durationFormat ? formatMeasurement(value, durationFormat) : value.toFixed(2);
 
   // Handle insufficient data state
   if (result.percentile < 0) {
@@ -259,15 +263,15 @@ export function PeerMetricCard({
                 <div className="grid grid-cols-3 gap-2 mt-3 text-center text-xs">
                   <div>
                     <p className="text-gray-500">25th %ile</p>
-                    <p className="font-medium">{formatValue(result.distribution.p25)}</p>
+                    <p className="font-medium">{formatPercentile(result.distribution.p25)}</p>
                   </div>
                   <div>
                     <p className="text-gray-500">Median</p>
-                    <p className="font-medium">{formatValue(result.distribution.p50)}</p>
+                    <p className="font-medium">{formatPercentile(result.distribution.p50)}</p>
                   </div>
                   <div>
                     <p className="text-gray-500">75th %ile</p>
-                    <p className="font-medium">{formatValue(result.distribution.p75)}</p>
+                    <p className="font-medium">{formatPercentile(result.distribution.p75)}</p>
                   </div>
                 </div>
               )}
