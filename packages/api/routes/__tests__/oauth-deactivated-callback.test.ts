@@ -1,6 +1,6 @@
 /**
  * The Google and Apple callbacks must not log in a deactivated account (redirect to /login?error=account_deactivated)
- * or an account that waits for parental consent, as the password login does. No session is created.
+ * an account whose organizations are all deactivated, or one that waits for parental consent, as the password login does. No session is created.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
@@ -10,6 +10,7 @@ import request from 'supertest';
 const mocks = vi.hoisted(() => ({
   getUserById: vi.fn(),
   writeCoppaAudit: vi.fn(),
+  allOrganizationsDeactivated: vi.fn(),
   oauthResult: { success: true, userId: 'user-1' } as any,
 }));
 
@@ -34,6 +35,7 @@ vi.mock('../../services/oauth-service', () => ({
 }));
 vi.mock('../../services/auth-service', () => ({
   AuthService: vi.fn().mockImplementation(function () { return {
+    allOrganizationsDeactivated: mocks.allOrganizationsDeactivated,
     determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'athlete', primaryOrganizationId: 'org-1' }),
   }; }),
 }));
@@ -65,6 +67,7 @@ const callbacks = [
 describe('OAuth callbacks and deactivated accounts', () => {
   beforeEach(() => {
     mocks.getUserById.mockReset();
+    mocks.allOrganizationsDeactivated.mockReset().mockResolvedValue(false);
     mocks.writeCoppaAudit.mockReset().mockResolvedValue(undefined);
   });
 
@@ -74,6 +77,22 @@ describe('OAuth callbacks and deactivated accounts', () => {
       const res = await call(makeApp());
       expect(res.status).toBe(302);
       expect(res.headers.location).toBe('/login?error=account_deactivated');
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it(`${name}: a user whose organizations are all deactivated goes back to the login page with no session`, async () => {
+      mocks.getUserById.mockResolvedValue(user(true));
+      mocks.allOrganizationsDeactivated.mockResolvedValue(true);
+      const res = await call(makeApp());
+      expect(res.headers.location).toBe('/login?error=organizations_deactivated');
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+
+    it(`${name}: no session when the organizations cannot be checked`, async () => {
+      mocks.getUserById.mockResolvedValue(user(true));
+      mocks.allOrganizationsDeactivated.mockRejectedValue(new Error('db down'));
+      const res = await call(makeApp());
+      expect(res.headers.location).toBe('/login?error=oauth_failed');
       expect(res.headers['set-cookie']).toBeUndefined();
     });
 

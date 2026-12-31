@@ -31,7 +31,8 @@ describe('EnhancedLoginForm OAuth error messages', () => {
   it.each([
     ['coppa_pending_consent', /awaiting parental consent/],
     ['coppa_consent_revoked', /access has been restricted/],
-  ])('explains ?error=%s (OAuth sign-in without parental consent)', (error, text) => {
+    ['organizations_deactivated', /All your organizations have been deactivated/],
+  ])('explains ?error=%s (refused OAuth sign-in)', (error, text) => {
     vi.stubGlobal('location', { search: `?error=${error}`, pathname: '/login', origin: 'http://localhost', href: 'http://localhost/login' });
     render(<EnhancedLoginForm />);
     expect(screen.getByText(text)).toBeInTheDocument();

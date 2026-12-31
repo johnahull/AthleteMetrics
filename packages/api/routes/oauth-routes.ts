@@ -91,6 +91,11 @@ function finishOAuthSignIn(provider: 'google' | 'apple', returnTo: string | unde
         return res.redirect(signInPage('error=account_deactivated', returnTo));
       }
 
+      // A failed check throws: the catch below refuses the sign-in
+      if (await authService.allOrganizationsDeactivated(user)) {
+        return res.redirect(signInPage('error=organizations_deactivated', returnTo));
+      }
+
       // Same rule as the password login: no session without the parental consent the account needs
       if ((COPPA_LOGIN_BLOCKED_STATUSES as readonly string[]).includes(user.coppaStatus)) {
         coppaService.writeCoppaAudit({
