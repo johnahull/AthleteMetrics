@@ -3,6 +3,7 @@
  * The daily value and PR come from filterBestPerDate, the same rule the card uses, so the two cannot disagree.
  */
 import { groupMetricCodes } from '@shared/metric-order';
+import { HOP_SET_LABELS } from '@shared/hop-set';
 import type { MeasurementFormat } from '@shared/duration-format';
 import type { MetricType } from '@shared/analytics-types';
 import {
@@ -29,6 +30,7 @@ export interface HistoryRow {
     derivedFrom?: string;
     runAt?: string;
     runIndex?: number;
+    runId?: string;
     formula?: string;
   } | null;
 }
@@ -81,6 +83,16 @@ export function otherMetricsThatDay<T extends HistoryRow>(
     .filter((g) => !HIDDEN_GROUPS.has(g.group))
     .flatMap((g) => g.codes)
     .map((code) => filterBestPerDate(byCode.get(code)!, isLowerBetter(code, types[code]))[0]);
+}
+
+/** The other results of the same 10/5 attempt (same set and day), RSI first, then height, then contact time. */
+export function hopPartners<T extends HistoryRow>(row: HistoryRow, allRows: T[]): T[] {
+  const runId = row.calculationMetadata?.runId;
+  if (!runId || !row.metric || !(row.metric in HOP_SET_LABELS)) return [];
+  return Object.keys(HOP_SET_LABELS)
+    .filter((code) => code !== row.metric)
+    .flatMap((code) => allRows.find((r) =>
+      r.metric === code && r.calculationMetadata?.runId === runId && dayOf(r.date) === dayOf(row.date)) ?? []);
 }
 
 /** Vertical range of the chart: at least five noise bands tall, so ordinary variation does not look dramatic. */

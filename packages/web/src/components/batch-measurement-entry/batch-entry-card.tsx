@@ -145,7 +145,7 @@ export function BatchEntryCard({ fields, deleteRow }: BatchEntryCardProps) {
               ) : (
               <Input
                 type="number"
-                step="0.01"
+                step="0.001"
                 {...register(`measurements.${currentIndex}.value`, {
                   valueAsNumber: true,
                 })}

@@ -43,7 +43,7 @@ import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { ResponsiveChartWrapper } from './responsive-chart-wrapper';
 import { mergeChartOptions } from '@/utils/responsive-chart-options';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 
 // Chart.js components are registered globally in lib/chart-setup.ts
 
@@ -363,7 +363,7 @@ export function MultiLineChart({
               if (isFly10Metric(metric)) {
                 return [`Actual: ${formatFly10Dual(point.value, 'time-first')}`];
               }
-              return [`Actual: ${point.value.toFixed(2)}${unit}`];
+              return [`Actual: ${formatRecorded(point.value)}${unit}`];
             }
 
             return [];

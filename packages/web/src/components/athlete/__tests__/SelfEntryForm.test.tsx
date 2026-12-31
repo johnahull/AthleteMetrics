@@ -397,7 +397,7 @@ describe('SelfEntryForm', () => {
       const valueInput = screen.getByLabelText(/value/i);
       expect(valueInput).toBeInTheDocument();
       expect(valueInput).toHaveAttribute('type', 'number');
-      expect(valueInput).toHaveAttribute('step', '0.01');
+      expect(valueInput).toHaveAttribute('step', '0.001');
     });
   });
 });

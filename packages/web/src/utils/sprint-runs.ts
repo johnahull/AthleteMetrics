@@ -165,15 +165,13 @@ export interface SprintSummary {
   biggestGain: { from: number; to: number; gain: number } | null;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
 /**
- * Keys of the cells holding the fastest time of their column, compared at the displayed 2 dp. Every tied cell is
+ * Keys of the cells holding the fastest time of their column, compared at the stored 3 dp. Every tied cell is
  * kept (the PR badge and fly tiles keep one run on a tie; this marker does not). A lone value is its column's best.
  */
 export function bestCellKeys(cells: { key: string; column: string; time: number }[]): Set<string> {
   const byColumn = new Map<string, { key: string; time: number }[]>();
-  for (const { key, column, time } of cells) byColumn.set(column, [...(byColumn.get(column) ?? []), { key, time: round2(time) }]);
+  for (const { key, column, time } of cells) byColumn.set(column, [...(byColumn.get(column) ?? []), { key, time: round3(time) }]);
   const keys = new Set<string>();
   for (const group of byColumn.values()) {
     const best = Math.min(...group.map(c => c.time));
@@ -205,7 +203,7 @@ export function bestMphCellKeys(cells: { key: string; mph: number | null }[]): S
 function bestOf<T extends { time: number; date: string }>(group: T[]) {
   const best = group.reduce((a, b) => (b.time < a.time ? b : a));
   const first = group[group.length - 1];
-  return { best, first, delta: best === first ? null : round2(best.time - first.time) };
+  return { best, first, delta: best === first ? null : round3(best.time - first.time) };
 }
 
 /** Final Times (newest first) at the distance with most runs, the longer distance on a tie; pooled and partial runs left out */
@@ -259,7 +257,7 @@ export function summarizeSprintRuns(runs: SprintRun[]): SprintSummary {
   for (const { from, to, times } of byInterval.values()) {
     if (times.length < 2) continue;
     // runs are newest first, so times[0] is the latest and the last entry is the oldest
-    const gain = round2(times[times.length - 1] - times[0]);
+    const gain = round3(times[times.length - 1] - times[0]);
     if (gain > 0 && (!biggestGain || gain > biggestGain.gain)) biggestGain = { from, to, gain };
   }
 

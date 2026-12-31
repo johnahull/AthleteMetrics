@@ -47,7 +47,7 @@ import {
 } from "./report-utils";
 import { isLowerBetter, sortAthletesByMetric, sortAthletesByName, getBenchmarkLabel } from "@/lib/report-utils";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
-import { formatMeasurement } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded } from "@shared/duration-format";
 import type { Report, TeamReportData, TeamStatistic, AthleteRanking, PdfFormat, TeamReportConfig } from "@/types/report-types";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 import { resolveTeamChartSelection } from "@shared/report-charts";
@@ -351,7 +351,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                       <TableCell>
                         {stat.average !== null && stat.average !== undefined
                           ? (isFly10Metric(stat.metric)
-                              ? formatFly10Dual(stat.average)
+                              ? formatFly10Dual(stat.average, 'time-first', true)
                               : (metricFormats?.[stat.metric] ? formatMeasurement(stat.average, metricFormats[stat.metric]) : `${stat.average.toFixed(2)} ${stat.units || ''}`))
                           : "N/A"}
                       </TableCell>
@@ -365,7 +365,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                           return (
                             <TableCell key={benchmarkName}>
                               <span style={benchmarkData.tierColor ? { color: benchmarkData.tierColor } : undefined}>
-                                {(metricFormats?.[stat.metric] ? `${formatMeasurement(benchmarkData.minValue, metricFormats[stat.metric])} - ${formatMeasurement(benchmarkData.maxValue, metricFormats[stat.metric])}` : `${benchmarkData.minValue.toFixed(2)} - ${benchmarkData.maxValue.toFixed(2)} ${stat.units || ''}`)}
+                                {(metricFormats?.[stat.metric] ? `${formatMeasurement(benchmarkData.minValue, metricFormats[stat.metric])} - ${formatMeasurement(benchmarkData.maxValue, metricFormats[stat.metric])}` : `${formatRecorded(benchmarkData.minValue)} - ${formatRecorded(benchmarkData.maxValue)} ${stat.units || ''}`)}
                               </span>
                             </TableCell>
                           );
@@ -374,7 +374,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                         if (benchmarkData.value != null) {
                           return (
                             <TableCell key={benchmarkName}>
-                              {(metricFormats?.[stat.metric] ? formatMeasurement(benchmarkData.value, metricFormats[stat.metric]) : `${benchmarkData.value.toFixed(2)} ${stat.units || ''}`)}
+                              {(metricFormats?.[stat.metric] ? formatMeasurement(benchmarkData.value, metricFormats[stat.metric]) : `${formatRecorded(benchmarkData.value)} ${stat.units || ''}`)}
                             </TableCell>
                           );
                         }
@@ -388,7 +388,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                               {stat.topPerformer.value !== null && stat.topPerformer.value !== undefined
                                 ? (isFly10Metric(stat.metric)
                                     ? formatFly10Dual(stat.topPerformer.value)
-                                    : (metricFormats?.[stat.metric] ? formatMeasurement(stat.topPerformer.value, metricFormats[stat.metric]) : `${stat.topPerformer.value.toFixed(2)} ${stat.units || ''}`))
+                                    : (metricFormats?.[stat.metric] ? formatMeasurement(stat.topPerformer.value, metricFormats[stat.metric]) : `${formatRecorded(stat.topPerformer.value)} ${stat.units || ''}`))
                                 : "N/A"}
                             </div>
                           </div>
@@ -400,7 +400,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                         {stat.min !== null && stat.min !== undefined && stat.max !== null && stat.max !== undefined
                           ? (isFly10Metric(stat.metric)
                               ? `${formatFly10Dual(stat.min)} - ${formatFly10Dual(stat.max)}`
-                              : (metricFormats?.[stat.metric] ? `${formatMeasurement(stat.min, metricFormats[stat.metric])} - ${formatMeasurement(stat.max, metricFormats[stat.metric])}` : `${stat.min.toFixed(2)} - ${stat.max.toFixed(2)} ${stat.units || ''}`))
+                              : (metricFormats?.[stat.metric] ? `${formatMeasurement(stat.min, metricFormats[stat.metric])} - ${formatMeasurement(stat.max, metricFormats[stat.metric])}` : `${formatRecorded(stat.min)} - ${formatRecorded(stat.max)} ${stat.units || ''}`))
                           : "N/A"}
                       </TableCell>
                     </TableRow>
@@ -620,7 +620,7 @@ export function TeamReportView({ report }: TeamReportViewProps) {
                                   {value !== null && value !== undefined
                                     ? (isFly10Metric(stat.metric)
                                         ? formatFly10Dual(value)
-                                        : (metricFormats?.[stat.metric] ? formatMeasurement(value, metricFormats[stat.metric]) : `${value.toFixed(2)} ${stat.units || ''}`))
+                                        : (metricFormats?.[stat.metric] ? formatMeasurement(value, metricFormats[stat.metric]) : `${formatRecorded(value)} ${stat.units || ''}`))
                                     : "N/A"}
                                 </TableCell>
                                 {!unranked && (<TableCell>

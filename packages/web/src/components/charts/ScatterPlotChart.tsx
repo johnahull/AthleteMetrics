@@ -571,13 +571,13 @@ export const ScatterPlotChart = React.memo(function ScatterPlotChart({
             // Format x value with dual display for FLY10_TIME
             let xDisplay = `${point.x}${scatterData?.xUnit}`;
             if (scatterData?.xMetric && isFly10Metric(scatterData.xMetric) && point.x) {
-              xDisplay = formatFly10Dual(point.x, 'time-first');
+              xDisplay = formatFly10Dual(point.x, 'time-first', !point.athleteName);
             }
 
             // Format y value with dual display for FLY10_TIME
             let yDisplay = `${point.y}${scatterData?.yUnit}`;
             if (scatterData?.yMetric && isFly10Metric(scatterData.yMetric) && point.y) {
-              yDisplay = formatFly10Dual(point.y, 'time-first');
+              yDisplay = formatFly10Dual(point.y, 'time-first', !point.athleteName);
             }
             if (xDuration && point.x != null) xDisplay = formatMeasurement(point.x, xDuration);
             if (yDuration && point.y != null) yDisplay = formatMeasurement(point.y, yDuration);

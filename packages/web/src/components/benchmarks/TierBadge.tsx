@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Trophy, Medal, Award, Target, ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatMeasurement, type MeasurementFormat } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from "@shared/duration-format";
 
 interface TierBadgeProps {
   tierName: string;
@@ -59,12 +59,12 @@ export function TierBadge({
   const formatDistance = (distance: number): string => {
     if (format?.displayFormat === "duration") return formatMeasurement(distance, format);
     if (Math.abs(distance) < 0.01) {
-      return distance.toFixed(3);
+      return formatRecorded(distance, 3);
     }
     if (Math.abs(distance) < 1) {
-      return distance.toFixed(2);
+      return formatRecorded(distance);
     }
-    return distance.toFixed(1);
+    return formatRecorded(distance, 1);
   };
 
   // Direction text based on whether lower or higher is better
