@@ -310,6 +310,16 @@ export function isTeenMinor(birthDate: Date | string): boolean {
   return age >= COPPA_AGE_THRESHOLD && age < MINOR_AGE_THRESHOLD;
 }
 
+/**
+ * True when the account is flagged as a minor's, or its birth date (else a birth year that proves it) is under 18.
+ * Athletes created by staff can lack the flag. An unusable birth date counts as a minor's.
+ */
+export function isMinorOnRecord(user: { isMinor?: boolean | null; birthDate?: string | null; birthYear?: number | null }): boolean {
+  if (user.isMinor) return true;
+  if (user.birthDate) return isUnderAgeOrUnknownDob(user.birthDate, MINOR_AGE_THRESHOLD);
+  return user.birthYear != null && new Date().getFullYear() - user.birthYear < MINOR_AGE_THRESHOLD;
+}
+
 export const OWN_BIRTH_DATE_LOCKED_MESSAGE =
   "This account is set up as under 18, so only your coach, organization admin or support can change the birth date";
 
