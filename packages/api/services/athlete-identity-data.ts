@@ -152,6 +152,21 @@ export const individualReportsOf = (athleteIds: string[]) => and(
 
 export const evalReportsOf = (athleteIds: string[]) => and(eq(reports.reportType, EVAL_REPORT_TYPE), sql`${reports.config}->>'athleteId' IN ${athleteIds}`);
 
+/** Invitations for the athlete: not one they sent, and not one they accepted as staff */
+export const invitationsOf = (athleteIds: string[]) => or(
+  inArray(invitations.playerId, athleteIds),
+  and(inArray(invitations.acceptedBy, athleteIds), eq(invitations.role, 'athlete')),
+);
+
+/**
+ * Public links of team reports that show the athlete. The id anywhere in the frozen copy counts, on purpose: it is in the
+ * rankings and in the best result of a metric, and the shape can change.
+ */
+export const teamSnapshotsOf = (athleteIds: string[]) => and(
+  inArray(reportSnapshots.reportId, db.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
+  or(...athleteIds.map((athleteId) => sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`)),
+);
+
 const normal = (email: string) => email.trim().toLowerCase();
 
 /**
@@ -212,20 +227,12 @@ export async function deleteAthleteIdentityData(tx: Tx, athleteIds: string[], gl
   }
   record('parent_link_requests', (await tx.delete(parentLinkRequests).where(inArray(parentLinkRequests.athleteUserId, athleteIds)).returning({ id: parentLinkRequests.id })).length);
 
-  // Only invitations for the athlete: not one they sent, and not one they accepted as staff
-  record('invitations', (await tx.delete(invitations).where(or(
-    inArray(invitations.playerId, athleteIds),
-    and(inArray(invitations.acceptedBy, athleteIds), eq(invitations.role, 'athlete')),
-  )).returning({ id: invitations.id })).length);
+  record('invitations', (await tx.delete(invitations).where(invitationsOf(athleteIds)).returning({ id: invitations.id })).length);
 
   if (globalAthleteIds.length > 0) record('global_athlete_identities_cleared', await clearGlobalAthletes(tx, athleteIds, globalAthleteIds));
 
   // A public link serves a frozen copy, which is never edited. The report itself is computed from live data and stays.
-  // The id anywhere in the copy counts, on purpose: it is in the rankings and in the best result of a metric, and the shape can change.
-  record('team_report_public_links', (await tx.delete(reportSnapshots).where(and(
-    inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
-    or(...athleteIds.map((athleteId) => sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`)),
-  )).returning({ id: reportSnapshots.id })).length);
+  record('team_report_public_links', (await tx.delete(reportSnapshots).where(teamSnapshotsOf(athleteIds)).returning({ id: reportSnapshots.id })).length);
 
   return categories;
 }
