@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { dashDistances, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
+import { dashDistances, gapAt, flyBoardRows, flyRunIns, comparableRuns, compareWarnings, defaultRuns, markColumn, sharedSegments, segmentTime } from '../run-comparison';
 
 const row = (metric: string, value: string, date: string, runId: string | null, extra: Partial<ComparisonRow> = {}): ComparisonRow => ({
   metric, value, date, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -95,6 +95,17 @@ describe('flyBoardRows', () => {
     expect(rows.map(r => r.id)).toEqual(['b', 'a']);
     expect(rows[1]).toMatchObject({ reps: [1.1, 1.05, 1.0], ordered: true });
     expect(rows[1].spread).toBeCloseTo(10);
+  });
+});
+
+describe('gapAt', () => {
+  it('is positive when ahead, and can start at a later gate', () => {
+    const [a] = comparableRuns(athlete('a', run('a', '2026-12-01', { 10: '1.7', 40: '5.1' })), 'YD');
+    const [ref] = comparableRuns(athlete('r', run('r', '2026-12-01', { 10: '1.8', 40: '5.0' })), 'YD');
+    expect(gapAt(a, ref, 10)).toBeCloseTo(0.1);
+    expect(gapAt(a, ref, 40)).toBeCloseTo(-0.1);
+    expect(gapAt(a, ref, 40, 10)).toBeCloseTo(-0.2);
+    expect(gapAt(a, ref, 20)).toBeUndefined();
   });
 });
 

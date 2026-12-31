@@ -6,9 +6,11 @@ import type { SprintUnit } from '@/utils/sprint-runs';
 import { comparableRuns, compareWarnings, dashDistances, daysBefore, defaultRuns, finalTime, type RangeDays } from '@/utils/run-comparison';
 import { Choice } from './Choice';
 import { AthletePicker, type Picked } from './AthletePicker';
+import { GapChart } from './GapChart';
+import { SpeedChart } from './SpeedChart';
 import { SplitTable, shortDate, type Entry } from './SplitTable';
 
-export type HeadToHeadView = 'splits';
+export type HeadToHeadView = 'splits' | 'speed' | 'gap';
 
 export function HeadToHead({ organizationId, view, picked, onPick }: {
   organizationId: string; view: HeadToHeadView; picked: Picked[]; onPick: (next: Picked[]) => void;
@@ -79,6 +81,8 @@ export function HeadToHead({ organizationId, view, picked, onPick }: {
                 {compareWarnings(entries.map(e => e.run), genders).map(w => <li key={w}>{w}</li>)}
               </ul>
               {view === 'splits' && <SplitTable entries={entries} unit={unit} />}
+              {view === 'speed' && <SpeedChart entries={entries} unit={unit} />}
+              {view === 'gap' && <GapChart entries={entries} unit={unit} />}
             </>
           )}
         </>

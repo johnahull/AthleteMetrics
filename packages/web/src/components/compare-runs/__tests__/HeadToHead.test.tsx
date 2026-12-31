@@ -6,6 +6,7 @@ import type { ComparisonRow } from '@shared/run-comparison';
 import { localDateString } from '@/utils/sprint-runs';
 import { HeadToHead } from '../HeadToHead';
 
+vi.mock('react-chartjs-2', () => ({ Line: () => null }));
 const today = localDateString();
 const row = (metric: string, value: string, runId: string, source: ComparisonRow['source'] = 'device'): ComparisonRow => ({
   metric, value, date: today, isVerified: true, organizationId: 'o', importBatchId: null, notes: null,
@@ -44,5 +45,22 @@ describe('HeadToHead split table', () => {
   it('asks for two athletes', () => {
     render(<HeadToHead organizationId="o" view="splits" picked={picked.slice(0, 1)} onPick={() => {}} />);
     expect(screen.getByText('Add at least two athletes to compare.')).toBeInTheDocument();
+  });
+});
+
+describe('HeadToHead charts', () => {
+  const two = picked.slice(0, 2);
+
+  it('shows segment speeds as a table too', () => {
+    render(<HeadToHead organizationId="o" view="speed" picked={two} onPick={() => {}} />);
+    const bea = within(screen.getByRole('table', { name: 'Speed by segment, mph' })).getByRole('row', { name: /Bea/ });
+    expect(bea).toHaveTextContent('10.8');
+  });
+
+  it('shows the gap to the fastest athlete', () => {
+    render(<HeadToHead organizationId="o" view="gap" picked={two} onPick={() => {}} />);
+    expect(screen.getByText(/Seconds against Ann/)).toBeInTheDocument();
+    const bea = within(screen.getByRole('table', { name: 'Gap at each gate' })).getByRole('row', { name: /Bea/ });
+    expect(bea).toHaveTextContent('-0.20');
   });
 });

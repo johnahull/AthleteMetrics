@@ -12,6 +12,8 @@ import { request } from '@/lib/request';
 const VIEWS: [string, string][] = [
   ['splits', 'Split table'],
   ['fly', 'Fly session board'],
+  ['speed', 'Speed by segment'],
+  ['gap', 'Gap chart'],
 ];
 
 export default function CompareRunsPage() {
