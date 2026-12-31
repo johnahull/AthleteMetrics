@@ -50,6 +50,7 @@ beforeAll(async () => {
   orgB = await fx.mkOrg('b');
   u.coach = await fx.mkUser('coach', { [orgA]: 'coach' });
   u.orgAdmin = await fx.mkUser('orgadmin', { [orgA]: 'org_admin' });
+  u.siteAdmin = await fx.mkUser('site', {}, { isSiteAdmin: true });
   u.coachB = await fx.mkUser('coachb', { [orgB]: 'coach' });
   // Athlete in A, coach elsewhere: the session role (first organization by name) says nothing about A
   u.mixed = await fx.mkUser('mixed', { [orgB]: 'coach', [orgA]: 'athlete' });
@@ -79,6 +80,10 @@ beforeAll(async () => {
 afterAll(() => fx.purge());
 
 describe('GET /api/organizations/:organizationId/run-comparison', () => {
+  it('lets a site admin read an organization they do not belong to', async () => {
+    expect((await get(u.siteAdmin, orgA, [u.one.id])).status).toBe(200);
+  });
+
   it('refuses everyone but coaches and org admins of that organization', async () => {
     for (const who of [u.one, u.parent, u.coachB, u.mixed]) {
       expect((await get(who, orgA, [u.one.id])).status).toBe(403);
