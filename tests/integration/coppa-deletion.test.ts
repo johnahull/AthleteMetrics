@@ -344,12 +344,12 @@ describe('POST /api/coppa/data-deletion/request', () => {
     expect(res.status).toBe(400);
   });
 
-  it('missing requestedByEmail → 400', async () => {
+  it('consent token without requestedByEmail → 400', async () => {
     const res = await request(app)
       .post('/api/coppa/data-deletion/request')
-      .set('Cookie', siteAdminCookie)
       .send({
         athleteUserId: minorAthleteId,
+        consentToken: 'a'.repeat(64),
       });
 
     expect(res.status).toBe(400);

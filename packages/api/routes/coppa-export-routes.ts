@@ -46,7 +46,6 @@ const exportDownloadLimiter = rateLimit({
  */
 const authExportRequestSchema = z.object({
   athleteUserId: z.string().min(1, 'athleteUserId is required'),
-  requestedByEmail: z.string().email('requestedByEmail must be a valid email'),
 });
 
 /**
@@ -65,7 +64,7 @@ export function registerCoppaExportRoutes(app: Express) {
    * Two access modes:
    *
    * 1. Authenticated (site_admin or org_admin):
-   *    Body: { athleteUserId, requestedByEmail }
+   *    Body: { athleteUserId }
    *
    * 2. Token-gated (parent, unauthenticated):
    *    Body: { consentId, parentEmail }

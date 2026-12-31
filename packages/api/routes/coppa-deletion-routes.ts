@@ -58,7 +58,8 @@ const deletionReadLimiter = rateLimit({
 
 const initiateRequestSchema = z.object({
   athleteUserId: z.string().min(1, 'athleteUserId is required'),
-  requestedByEmail: z.string().email('requestedByEmail must be a valid email'),
+  // Needed with a consentToken only: with a login, the address of the session is used
+  requestedByEmail: z.string().email('requestedByEmail must be a valid email').optional(),
   consentToken: z.string().max(128).optional(),
   notes: z.string().max(1000).optional(),
 });
@@ -115,6 +116,9 @@ export function registerCoppaDeletionRoutes(app: Express) {
         } else if (consentToken) {
           // Public token-gated path: verify the consent token proves parent identity.
           // Uses verifyConfirmedToken() which returns a typed result — no error string parsing.
+          if (!requestedByEmail) {
+            return res.status(400).json({ message: "requestedByEmail is required" });
+          }
           if (typeof consentToken !== 'string' || consentToken.length > 128) {
             return res.status(400).json({ message: "Invalid consent token format" });
           }
