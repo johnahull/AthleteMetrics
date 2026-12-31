@@ -76,6 +76,7 @@ export function ScatterView({ organizationId }: { organizationId: string }) {
                   plugins={[initialsPlugin]}
                   data={{ datasets: [{ data: points.map(p => ({ x: p.ten, y: mph(p.fly), name: p.name })), backgroundColor: '#1d4ed8', pointRadius: 11, pointHoverRadius: 12 }] }}
                   options={{
+                    animation: false,
                     responsive: true,
                     maintainAspectRatio: false,
                     plugins: {

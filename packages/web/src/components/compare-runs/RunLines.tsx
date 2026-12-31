@@ -30,6 +30,7 @@ export function RunLines({ label, columns, entries, values, format, axis }: {
             })),
           }}
           options={{
+            animation: false,
             responsive: true,
             maintainAspectRatio: false,
             plugins: { legend: { position: 'bottom' }, zoom: { zoom: { wheel: { enabled: false }, pinch: { enabled: false } } } },
