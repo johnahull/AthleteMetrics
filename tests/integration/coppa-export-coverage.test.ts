@@ -597,6 +597,18 @@ describe('the download', () => {
     expect((await download()).status).toBe(200);
   });
 
+  it('is refused for a request by consent id once that consent is revoked, and does not use up the link', async () => {
+    const kid = await child('Consented');
+    const [{ id: consentId }] = await db.insert(parentalConsents)
+      .values({ athleteUserId: kid.id, parentEmail: mom.emails[0], tokenHash: uid(), status: 'confirmed', confirmedAt: new Date(), expiresAt: tomorrow }).returning();
+    expect((await request(app).post('/api/coppa/data-export/request').send({ consentId, parentEmail: mom.emails[0] })).status).toBe(200);
+    const set = (status: 'revoked' | 'confirmed') => db.update(parentalConsents).set({ status }).where(eq(parentalConsents.id, consentId));
+    await set('revoked');
+    expect((await download()).status).toBe(403);
+    await set('confirmed');
+    expect((await download()).status).toBe(200);
+  });
+
   it('works for a parent whose link moved to the surviving account', async () => {
     const [source, target] = [await child('Moved'), await child('Survivor')];
     await parentLink(mom, source);

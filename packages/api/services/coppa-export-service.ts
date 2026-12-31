@@ -489,7 +489,8 @@ export class CoppaExportService extends BaseService {
       const recipient = { email: exportRequest.requestedByEmail, userId: details.toParent ? undefined : asked?.actorUserId };
       const mayDownload = details.toParent ? (await verifiedParentAddresses(accountIds)).includes(recipient.email)
         : actor?.isSiteAdmin || (!(await isOrgAdminOf(accountIds, recipient))
-          && (!recipient.userId || (actor !== undefined && (await linkedChildAmong(actor, accountIds)) !== undefined)));
+          && (recipient.userId ? actor !== undefined && (await linkedChildAmong(actor, accountIds)) !== undefined
+            : !exportRequest.consentId || (await this.verifyConsentOwnership(exportRequest.consentId, recipient.email)).valid));
       if (!mayDownload) {
         return { success: false, error: 'You no longer have access to the data of this athlete.', statusCode: 403 };
       }
