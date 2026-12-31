@@ -136,6 +136,13 @@ describe('a deletion covers every account of the athlete', () => {
     expect(await db.select().from(invitations).where(eq(invitations.acceptedBy, old.id))).toEqual([]);
     expect(await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, report.id))).toEqual([]);
     expect(await retained()).toEqual(before);
+
+    // The email and the audit entry name the kept records, and not as deleted
+    const [, sent] = mails.sendDeletionCompletedNotification.mock.lastCall as any;
+    expect(sent.retained.join('\n')).toMatch(/consent records.* \(1\)\n.*waivers.*: 1\)/);
+    expect(sent.deletedCategories.join()).not.toMatch(/consent|waiver|audit/);
+    const [entry] = await db.select().from(coppaAuditLog).where(and(eq(coppaAuditLog.athleteUserId, old.id), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_COMPLETED)));
+    expect(JSON.parse(entry.details!)).toMatchObject({ retained: sent.retained, deletedCategories: expect.not.arrayContaining([expect.stringContaining('retained')]) });
   });
 
   it('a profile that was merged away can be asked for, and keeps the day it was merged', async () => {

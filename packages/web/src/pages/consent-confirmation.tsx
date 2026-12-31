@@ -14,7 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Shield, CheckCircle2, XCircle, AlertCircle, Loader2, UserPlus, ChevronDown } from 'lucide-react';
-import { CONSENT_TOKEN_EXPIRY_DAYS, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
+import { CONSENT_TOKEN_EXPIRY_DAYS, KEPT_AFTER_PRIVACY_DELETION, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 
 type TokenStatus = 'loading' | 'valid' | 'expired' | 'used' | 'invalid';
 type SubmitStatus = 'idle' | 'submitting' | 'granted' | 'denied';
@@ -329,7 +329,7 @@ export default function ConsentConfirmation() {
             <h3 className="font-semibold text-sm text-foreground">Your Rights as a Parent/Guardian</h3>
             <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
               <li>Review your child's personal information at any time</li>
-              <li>Request deletion of your child's account and data</li>
+              <li>Request deletion of your child's account and data. Some records are kept: {KEPT_AFTER_PRIVACY_DELETION}</li>
               <li>Revoke this consent at any time by contacting support</li>
             </ul>
           </div>

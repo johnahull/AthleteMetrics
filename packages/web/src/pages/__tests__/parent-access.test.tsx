@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@testing-library/jest-dom';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import ParentDashboard from '../parent-dashboard';
 import ParentLinkChild from '../parent-link-child';
 import ParentChildDetail from '../parent-child-detail';
@@ -80,6 +81,16 @@ describe('parent pages', () => {
     expect(await screen.findByText(/verify your email/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /send verification email/i }));
     await waitFor(() => expect(calls('POST').map((c) => c[0])).toEqual(['/api/enhanced-auth/request-email-verification']));
+  });
+
+  it('says what is kept before a parent asks for deletion', async () => {
+    mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
+    responses['/api/parent/children/child-1/measurements'] = { body: [] };
+    responses['/api/parent/children/child-1/reports'] = { body: [] };
+    show(<ParentChildDetail />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /rights/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /request data deletion/i }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(KEPT_AFTER_PRIVACY_DELETION);
   });
 
   it('leaves the organization links and quick add out of the mobile navigation of a parent, and only of a parent', () => {
