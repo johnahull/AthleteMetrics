@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { finalTime, gapAt, sharedGates } from '@/utils/run-comparison';
+import { finalTime, gapAt, sharedGates, TOO_CLOSE_S } from '@/utils/run-comparison';
 import type { SprintUnit } from '@/utils/sprint-runs';
 import { Choice } from './Choice';
 import { RunLines } from './RunLines';
@@ -29,7 +29,9 @@ export function GapChart({ entries, unit }: { entries: Entry[]; unit: SprintUnit
   const [chosen, setChosen] = useState<string>();
   const { start, control, gates } = useLateStart(entries, suffix);
   const reference = entries.find(e => e.id === chosen) ?? entries.reduce((a, b) => (finalTime(b.run) < finalTime(a.run) ? b : a));
-  const signed = (v: number) => (Math.abs(v) < 0.005 ? 'even' : `${v > 0 ? '+' : ''}${v.toFixed(2)}`);
+  // Rounded first, so a gap shown as 0.05 is always marked
+  const signed = (v: number) => (Math.abs(v) < 0.005 ? 'even'
+    : `${v > 0 ? '+' : ''}${v.toFixed(2)}${Math.abs(Number(v.toFixed(2))) <= TOO_CLOSE_S ? ' ≈' : ''}`);
 
   return (
     <div className="space-y-3">
@@ -38,7 +40,7 @@ export function GapChart({ entries, unit }: { entries: Entry[]; unit: SprintUnit
         {control}
       </div>
       <p className="text-sm text-muted-foreground">
-        {`Seconds against ${reference.name} at each gate. Above zero (+) is ahead, below (−) is behind. Within 0.05 s is too close to call.`}
+        {`Seconds against ${reference.name} at each gate. Above zero (+) is ahead, below (−) is behind. ≈ within ${TOO_CLOSE_S.toFixed(2)} s, too close to call.`}
       </p>
       <RunLines
         label="Gap at each gate"
