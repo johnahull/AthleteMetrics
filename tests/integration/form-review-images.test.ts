@@ -26,7 +26,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { athleteFormReviews, coppaAuditLog, dataDeletionRequests } from '@shared/schema';
+import { athleteFormReviews, coppaAuditLog, dataDeletionRequests, membershipRequests } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { CoppaDeletionService } from '../../packages/api/services/coppa-deletion-service';
 import { CoppaExportService } from '../../packages/api/services/coppa-export-service';
@@ -430,16 +430,22 @@ describe('every row-delete path removes the object', () => {
     await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, x.id));
   });
 
-  it('profile merge: a clashing source review loses its object, a transferred one keeps it', async () => {
+  it.each(['profile merge', 'linked join request'])('%s: a clashing source review loses its object, a transferred one keeps it', async (kind) => {
     const src = await mkUser('csrc');
     const dst = await mkUser('cdst');
-    for (const a of [src, dst]) await join(a.id, orgA, 'athlete');
+    await join(src.id, orgA, 'athlete');
     const shared = vid();
     const video = { videoId: shared, videoUrl: `https://www.youtube.com/watch?v=${shared}` };
     const srcDup = await mkImaged(orgA, src.id, video);
     const dstDup = await mkImaged(orgA, dst.id, video);
     const moved = await mkImaged(orgA, src.id, { videoId: null, videoUrl: null });
-    await new ProfileMergeService().mergeProfiles(orgA, src.id, dst.id, u.siteadmin.id);
+    if (kind === 'profile merge') {
+      await join(dst.id, orgA, 'athlete');
+      await new ProfileMergeService().mergeProfiles(orgA, src.id, dst.id, u.siteadmin.id);
+    } else {
+      const [ask] = await db.insert(membershipRequests).values({ userId: dst.id, organizationId: orgA }).returning();
+      await storage.approveMembershipRequest(ask.id, u.siteadmin.id, src.id);
+    }
     expect(await stored(srcDup.id)).toBeUndefined();
     expect(fakeBucket.objects.has(keyOf(srcDup))).toBe(false);
     expect(fakeBucket.objects.has(keyOf(dstDup))).toBe(true);

@@ -11,11 +11,12 @@ import express, { type Express } from 'express';
 import { eq, inArray, like } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import {
-  achievementDefinitions, apiTokens, coppaAuditLog, dataDeletionRequests, dataExportRequests, emailVerificationTokens, evaluationRefundChecks, globalAthleteClaims, globalAthletes, invitations,
-  measurements, notificationHistory, notificationPreferences, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles,
-  userAchievements, users, waiverSubmissions,
+  achievementDefinitions, apiTokens, athleteNotes, coppaAuditLog, dataDeletionRequests, dataExportRequests, emailVerificationTokens, evaluationRefundChecks, globalAthleteClaims, globalAthletes, invitations,
+  measurements, membershipRequests, notificationHistory, notificationPreferences, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports, reportSnapshots, sprintFvProfiles,
+  userAchievements, userOrganizations, users, waiverSubmissions,
 } from '@shared/schema';
 import { coppaService } from '../../packages/api/services/coppa-service';
+import { storage } from '../../packages/api/storage';
 import { profileMergeService } from '../../packages/api/services/profile-merge-service';
 import { exportAthleteSessionData } from '../../packages/api/services/athlete-session-data';
 import { testFixtures, uid } from '../helpers/fixtures';
@@ -341,5 +342,87 @@ describe('parent links', () => {
     await merge(source, target);
     expect(await db.select({ athlete: parentLinkRequests.athleteUserId }).from(parentLinkRequests)
       .where(inArray(parentLinkRequests.athleteUserId, [source.id, target.id]))).toEqual([{ athlete: target.id }]);
+  });
+});
+
+describe('a join request linked to an existing athlete', () => {
+  /** `person` asks to join orgA; the answer links them to `existing` */
+  const ask = async (person: any) => (await add(membershipRequests, { userId: person.id, organizationId: orgA })).id;
+  const membershipsOf = async (person: any) =>
+    (await db.select().from(userOrganizations).where(eq(userOrganizations.userId, person.id))).map((m) => `${m.organizationId} ${m.role}`).sort();
+  const requestStatus = async (id: string) => (await storage.getMembershipRequest(id))!.status;
+
+  it('moves everything a merge moves, with the child status and the other memberships', async () => {
+    const [existing, requester, sibling] = [await athlete('existing'), await fx.mkUser('requester', {}, UNKNOWN), await athlete('sibling')];
+    await fx.join(existing.id, orgB, 'athlete');
+    const [rows, siblingRows] = [await seed(existing), await seed(sibling)];
+    const siblingBefore = await reload(siblingRows);
+    const note = await add(athleteNotes, { organizationId: orgA, athleteId: existing.id, authorId: siteAdmin.id, body: 'note', observedOn: '2026-05-01' });
+
+    await storage.approveMembershipRequest(await ask(requester), siteAdmin.id, existing.id);
+
+    const after = await reload(rows);
+    expect(after.people).toEqual(after.people.map(() => requester.id));
+    expect((await db.select().from(athleteNotes).where(eq(athleteNotes.id, note.id)))[0].athleteId).toBe(requester.id);
+    expect(await reload(siblingRows)).toEqual(siblingBefore);
+    expect(await userRow(requester)).toMatchObject({ ...CHILD, isActive: true, isEmailVerified: true, emails: requester.emails });
+    expect(await userRow(existing)).toMatchObject({ isActive: false });
+    expect(await membershipsOf(requester)).toEqual([`${orgA} athlete`, `${orgB} athlete`].sort());
+    expect(await membershipsOf(existing)).toEqual([]);
+  });
+
+  it('needs the authority of a merge', async () => {
+    const admin = await fx.mkUser('admin', { [orgA]: 'org_admin' });
+    const existing = await athlete('existing');
+    const elsewhere = await add(athleteNotes, { organizationId: orgB, athleteId: existing.id, authorId: siteAdmin.id, body: 'note', observedOn: '2026-05-01' });
+    const requester = await fx.mkUser('requester', {}, UNKNOWN);
+    const staff = await fx.mkUser('staff', { [orgB]: 'coach' }, UNKNOWN);
+    const id = await ask(requester);
+    await expect(storage.approveMembershipRequest(id, admin.id, existing.id)).rejects.toThrow('Unauthorized');
+    expect(await requestStatus(id)).toBe('pending');
+    expect(await userRow(existing)).toMatchObject({ isActive: true });
+    expect(await membershipsOf(requester)).toEqual([]);
+
+    await db.delete(athleteNotes).where(eq(athleteNotes.id, elsewhere.id));
+    await expect(storage.approveMembershipRequest(await ask(staff), admin.id, existing.id)).rejects.toThrow('Unauthorized');
+    await storage.approveMembershipRequest(id, admin.id, existing.id);
+    expect(await membershipsOf(requester)).toEqual([`${orgA} athlete`]);
+  });
+
+  it('is refused when a merge would be blocked, or the athlete is no longer an active athlete of the organization', async () => {
+    const requester = await fx.mkUser('requester', {}, UNKNOWN);
+    const id = await ask(requester);
+    const refused = async (existing: any, message: string) => {
+      await expect(storage.approveMembershipRequest(id, siteAdmin.id, existing.id)).rejects.toThrow(message);
+      expect(await requestStatus(id)).toBe('pending');
+    };
+    await refused(await athlete('pending', { ...CHILD, coppaStatus: 'pending_consent' }), 'Cannot merge');
+    await refused(await athlete('inactive', { ...CHILD, isActive: false }), 'can no longer be approved');
+    await refused(await athlete('deleted', { ...CHILD, deletedAt: new Date() }), 'can no longer be approved');
+    await refused(await fx.mkUser('left', { [orgB]: 'athlete' }, CHILD), 'can no longer be approved');
+    await refused(await fx.mkUser('coach', { [orgA]: 'coach' }, CHILD), 'can no longer be approved');
+    await refused(requester, 'can no longer be approved');
+  });
+
+  it('two approvals at the same moment end in one approval and one clean refusal', async () => {
+    const [existing, requester] = [await athlete('existing'), await fx.mkUser('requester', {}, UNKNOWN)];
+    const id = await ask(requester);
+    const results = await Promise.allSettled([1, 2].map(() => storage.approveMembershipRequest(id, siteAdmin.id, existing.id)));
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { message: 'Only pending requests can be approved' } });
+  });
+
+  it('the route answers a refusal with its reason', async () => {
+    const admin = await fx.mkUser('admin', { [orgA]: 'org_admin' });
+    const existing = await athlete('existing');
+    await fx.join(existing.id, orgB, 'athlete');
+    const pending = await athlete('pending', { ...CHILD, coppaStatus: 'pending_consent' });
+    // Only athletes without a sign-in are offered, and the database may not allow such an account
+    const offered = vi.spyOn(storage, 'getUnlinkedAthletes').mockResolvedValue([existing, pending]);
+    const id = await ask(await fx.mkUser('requester', {}, UNKNOWN));
+    const approve = (linkToAthleteId: string) => fx.send(admin, 'post', `/api/membership-requests/${id}/approve`, { linkToAthleteId });
+    expect(await approve(existing.id)).toMatchObject({ status: 403, body: { message: expect.stringContaining('Only a site administrator') } });
+    expect(await approve(pending.id)).toMatchObject({ status: 400, body: { message: expect.stringContaining('Cannot merge') } });
+    offered.mockRestore();
   });
 });

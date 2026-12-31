@@ -116,14 +116,15 @@ describe('measurements that move', () => {
 
   it.each([
     ['2011-08-11', 15],
-    [null, 51],
+    [null, 14],
   ])('claiming an athlete record (requester born %s) gives %i', async (birthDate, expected) => {
     const org = await makeOrg();
-    const existing = await makeUser(org, '1975-01-01');
+    const admin = await makeUser(org, null, true);
+    const existing = await makeUser(org, '2011-12-01');
     const requester = await makeUser(org, birthDate);
     const m = await makeRow(existing, org, '2026-11-01', 51);
 
-    await (storage as any).linkAthleteAccounts(requester, existing, org);
+    await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester, existing, org, admin, tx));
     expect(await ageOf(m)).toBe(expected);
   });
 

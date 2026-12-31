@@ -740,7 +740,8 @@ describe('leaving and consent (B5, B11)', () => {
   it('an account link moves the enrollment to the surviving account', async () => {
     const { athlete } = await enrolled('imported');
     const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: PARENT });
-    await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester.id, athlete.id, org, tx));
+    const admin = await mkUser('siteadmin', { isSiteAdmin: true });
+    await db.transaction((tx) => (storage as any).linkAthleteAccounts(requester.id, athlete.id, org, admin.id, tx));
     expect(await enrollmentsOf(athlete)).toEqual([]);
     expect(await enrollmentsOf(requester)).toMatchObject([{ endedOn: null }]);
     expect((await spotsOf(requester)).map((s) => s.toDate)).toEqual([null]);

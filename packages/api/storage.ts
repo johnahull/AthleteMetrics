@@ -36,8 +36,8 @@ import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
-import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
-import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { endFutureBookings } from "./services/session-booking-service";
+import { deleteEvaluationRequests } from "./services/athlete-session-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate, RequestRecipient } from "@shared/wellness-compliance";
 import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
@@ -45,7 +45,7 @@ import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
 import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
-import { joinTeam, lockUserForTeams, mergeTeamMemberships } from "./lib/team-membership";
+import { joinTeam, lockUserForTeams } from "./lib/team-membership";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
@@ -2420,8 +2420,8 @@ export class DatabaseStorage implements IStorage {
    * Approve a membership request, optionally linking to an existing athlete.
    *
    * When linkToAthleteId is provided:
-   * 1. Transfer measurements FROM existing athlete TO requester
-   * 2. Transfer team memberships FROM existing athlete TO requester
+   * 1. Everything a profile merge moves goes FROM existing athlete TO requester, under the same authority rule
+   * 2. The same as in a merge blocks it (child status, different accounts linked)
    * 3. Copy profile data FROM existing athlete TO requester (if requester is missing it)
    * 4. Deactivate the existing athlete (they no longer have login access)
    * 5. Add requester to organization as athlete
@@ -2442,8 +2442,15 @@ export class DatabaseStorage implements IStorage {
       throw new Error('Only pending requests can be approved');
     }
 
+    let droppedImageKeys: string[] = [];
     // Use transaction to ensure atomicity of approval operations
-    return await db.transaction(async (tx: any) => {
+    const approved = await db.transaction(async (tx: any) => {
+      // Before the share lock below, which two approvals of one request could otherwise both hold and wait for each other
+      if (linkToAthleteId) {
+        const { profileMergeService } = await import('./services/profile-merge-service');
+        await profileMergeService.lockProfiles(tx, [linkToAthleteId, request.userId]);
+      }
+
       // The same rules the pending list applies, enforced here so a known request id cannot bypass them: an
       // inactive or deleted requester, one without parental consent, or an inactive organization cannot be
       // approved. Read INSIDE the transaction with a share lock: a deactivation committing at the same moment
@@ -2481,10 +2488,11 @@ export class DatabaseStorage implements IStorage {
       // If linking to existing athlete, perform the data transfer. Done only after winning the status flip
       // above, so a losing concurrent approval never moves any data (and a failure here rolls the flip back).
       if (linkToAthleteId) {
-        await this.linkAthleteAccounts(
+        droppedImageKeys = await this.linkAthleteAccounts(
           request.userId,        // requester (with login) - survives
           linkToAthleteId,       // existing athlete (no login) - gets data transferred
           request.organizationId,
+          processedBy,
           tx
         );
       }
@@ -2495,36 +2503,34 @@ export class DatabaseStorage implements IStorage {
 
       return updated;
     });
+    await deleteObjects(droppedImageKeys);
+    return approved;
   }
 
   /**
    * Link an existing athlete's data to a new requester account.
-   * Transfers measurements, team memberships, and profile data from the
+   * Moves what a profile merge moves (linkProfiles) and copies profile data from the
    * existing athlete to the requester, then deactivates the existing athlete.
    *
    * @param requesterId - The user ID of the requester (with login credentials)
    * @param existingAthleteId - The user ID of the existing athlete (no login)
    * @param organizationId - The organization context for the linking
+   * @param processedBy - Who approves; needs the authority to merge the two accounts
    * @param executor - The transaction to run in, so the whole approval commits or rolls back together
+   * @returns stored images to delete after the commit
    */
   private async linkAthleteAccounts(
     requesterId: string,
     existingAthleteId: string,
     organizationId: string,
-    executor: any = db
-  ): Promise<void> {
-    await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
+    processedBy: string,
+    executor: any
+  ): Promise<string[]> {
+    // 1. Everything a merge moves, memberships and child status included. Imported here: that service imports this file
+    const { profileMergeService } = await import('./services/profile-merge-service');
+    const droppedImageKeys = await profileMergeService.linkProfiles(executor, organizationId, existingAthleteId, requesterId, processedBy);
 
-    // 1. Transfer measurements from existing athlete to requester
-    await executor.update(measurements)
-      .set({ userId: requesterId })
-      .where(eq(measurements.userId, existingAthleteId));
-    await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
-
-    // 2. Transfer team memberships, past stints included
-    await mergeTeamMemberships(executor, existingAthleteId, requesterId);
-
-    // 3. Copy profile data from existing athlete to requester (if requester is missing it)
+    // 2. Copy profile data from existing athlete to requester (if requester is missing it)
     const [existingAthlete] = await executor.select()
       .from(users)
       .where(eq(users.id, existingAthleteId));
@@ -2537,9 +2543,6 @@ export class DatabaseStorage implements IStorage {
       const profileUpdates: Partial<typeof users.$inferInsert> = {};
 
       // Copy profile fields if requester is missing them
-      if (!requester.birthYear && existingAthlete.birthYear) {
-        profileUpdates.birthYear = existingAthlete.birthYear;
-      }
       if (!requester.school && existingAthlete.school) {
         profileUpdates.school = existingAthlete.school;
       }
@@ -2566,20 +2569,12 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    // 4. Deactivate the existing athlete (they no longer need login access)
+    // 3. Deactivate the existing athlete (they no longer need login access)
     await executor.update(users)
       .set({ isActive: false })
       .where(eq(users.id, existingAthleteId));
 
-    // 5. Remove existing athlete from organization (requester will be added later)
-    await executor.delete(userOrganizations)
-      .where(and(
-        eq(userOrganizations.userId, existingAthleteId),
-        eq(userOrganizations.organizationId, organizationId)
-      ));
-
-    // 6. Bookings, attendance, waivers, pause and safety info of this organization go to the surviving account (AM-FEAT-038)
-    await mergeAthleteSessionData(executor, existingAthleteId, requesterId, organizationId);
+    return droppedImageKeys;
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {
