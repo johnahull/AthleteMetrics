@@ -1,6 +1,6 @@
 /** Compare runs across athletes (AM-FEAT-040): pure logic. Head-to-head views take 2 to 6 athletes. */
 import type { ComparisonAthlete, ComparisonRow } from '@shared/run-comparison';
-import { FLY10_RUN_IN_YD } from '@shared/fly-run-in';
+import { FLY10_RUN_IN_YD, FLY10_CODE_BY_RUN_IN_YD, type FlyRunInYd } from '@shared/fly-run-in';
 import { segmentMph } from './fly-runs';
 import { groupSprintRuns, type SprintRun, type SprintUnit } from './sprint-runs';
 
@@ -139,8 +139,7 @@ export function flyRunIns(athletes: ComparisonAthlete[], unit: SprintUnit): (num
   return Object.entries(FLY10_RUN_IN_YD).filter(([code]) => metrics.has(code)).map(([, runIn]) => runIn).sort((a, b) => b - a);
 }
 
-const flyCode = (runIn: number | null) =>
-  runIn === null ? 'FLY10M_TIME' : Object.keys(FLY10_RUN_IN_YD).find(code => FLY10_RUN_IN_YD[code] === runIn)!;
+const flyCode = (runIn: number | null) => (runIn === null ? 'FLY10M_TIME' : FLY10_CODE_BY_RUN_IN_YD[runIn as FlyRunInYd]);
 
 export interface FlyBoardRow {
   id: string;

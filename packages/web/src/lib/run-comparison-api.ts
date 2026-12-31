@@ -6,7 +6,7 @@ import { request } from '@/lib/request';
 const base = (organizationId: string) => `/api/organizations/${organizationId}/run-comparison`;
 
 export function useHeadToHead(organizationId: string | undefined, athleteIds: string[]) {
-  const ids = athleteIds.join(',');
+  const ids = [...athleteIds].sort().join(',');
   return useQuery({
     queryKey: ['run-comparison', organizationId, ids],
     queryFn: () => request<HeadToHeadResponse>(`${base(organizationId!)}?athleteIds=${encodeURIComponent(ids)}`),
