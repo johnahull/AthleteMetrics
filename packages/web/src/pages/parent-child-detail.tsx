@@ -502,7 +502,7 @@ export default function ParentChildDetail() {
                     <AlertDialogHeader>
                       <AlertDialogTitle>Request Data Deletion</AlertDialogTitle>
                       <AlertDialogDescription>
-                        This will submit a request to delete {childName}'s data from the platform. Some records are kept: {KEPT_AFTER_PRIVACY_DELETION}. This action requires administrator approval and cannot be undone once processed.
+                        This will submit a request to delete {childName}'s data from the platform. {KEPT_AFTER_PRIVACY_DELETION} This action requires administrator approval and cannot be undone once processed.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

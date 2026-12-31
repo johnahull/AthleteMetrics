@@ -43,8 +43,8 @@ export function consentJoinEffect({ organizationName, autoApprove }: ConsentJoin
     : `Granting permission sends ${organizationName} a request for your child to join. The organization decides.`;
 }
 
-/** What a privacy deletion keeps, for the texts a parent reads. The email after the deletion lists it in detail. */
-export const KEPT_AFTER_PRIVACY_DELETION = 'parental consent records, signed waivers, and logs of privacy requests and account activity';
+/** What a privacy deletion keeps, for the texts a parent reads. Not complete, so it says "for example". The email after the deletion has more detail. */
+export const KEPT_AFTER_PRIVACY_DELETION = 'Some records are kept, for example parental consent records and logs of privacy requests and account activity (with IP address and browser details), signed waivers, and invitations or import previews that are not linked to the account. Videos that a coach posted on YouTube stay online.';
 
 /** 30-day consent token expiry per FTC guidance */
 export const CONSENT_TOKEN_EXPIRY_DAYS = 30;

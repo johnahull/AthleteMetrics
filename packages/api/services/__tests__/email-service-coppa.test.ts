@@ -380,6 +380,8 @@ describe('EmailService — COPPA templates', () => {
 
       const { html, text } = sentEmail();
       for (const body of [html, text]) expect(body).toContain(KEPT_AFTER_PRIVACY_DELETION);
+      // Not a complete list, and it must not read as one
+      expect(KEPT_AFTER_PRIVACY_DELETION).toMatch(/for example .*IP address.*browser.*invitations.*YouTube/);
     });
 
     it('XSS-escapes the athlete name', async () => {
@@ -446,7 +448,7 @@ describe('EmailService — COPPA templates', () => {
 
       const { html, text } = sentEmail();
       for (const [body, waivers] of [[html, 'Any signed &lt;b&gt;waivers&lt;/b&gt;'], [text, 'Any signed <b>waivers</b>']]) {
-        const [deleted, kept] = body.split('records were kept');
+        const [deleted, kept] = body.split('What was kept includes');
         expect(deleted).toContain('measurements (12)');
         expect(deleted).not.toMatch(/consent|waiver/i);
         expect(kept).toContain('Parental consent records (1)');

@@ -510,14 +510,17 @@ export class CoppaDeletionService extends BaseService {
         inArray(parentalConsents.status, ['confirmed', 'pending']),
       ));
 
-    // What stays, in words for the parent. Waivers and logs are always named: one can be there without a link to the account.
+    // What stays, in words for the parent. Waivers, logs, videos and unlinked records are always named: they can be there
+    // without a link to the account.
     const consentCount = await tx.$count(parentalConsents, inArray(parentalConsents.athleteUserId, accountIds));
     const waiverCount = await tx.$count(waiverSubmissions, inArray(waiverSubmissions.athleteUserId, accountIds));
     const retained = [
-      ...(consentCount > 0 ? [`Parental consent records, with the email address of the parent; none is active any more (${consentCount})`] : []),
+      ...(consentCount > 0 ? [`Parental consent records, with the email address, IP address and browser details of the parent; none is active any more (${consentCount})`] : []),
       `Any signed waivers, with the names, birth date and contact details on them${waiverCount > 0 ? ` (${waiverCount} linked to the account)` : ''}`,
-      'Privacy requests and their log, with the email address of the person who asked',
-      'Logs of account activity and security, which can hold names and email addresses',
+      'Privacy requests and their log, with the email address, IP address and browser details of the person who asked',
+      'Logs of account activity and security, which can hold names, email addresses, IP addresses and browser details',
+      'Videos that a coach posted on YouTube: they stay online there',
+      'Invitations and import previews that are not linked to the account, which can name the athlete',
       'The emptied account, without a name, birth date or contact details',
       ...(keptReports.length > 0 ? [`Reports about several athletes, which hold only an internal id (${keptReports.length})`] : []),
     ];

@@ -329,7 +329,7 @@ export default function ConsentConfirmation() {
             <h3 className="font-semibold text-sm text-foreground">Your Rights as a Parent/Guardian</h3>
             <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
               <li>Review your child's personal information at any time</li>
-              <li>Request deletion of your child's account and data. Some records are kept: {KEPT_AFTER_PRIVACY_DELETION}</li>
+              <li>Request deletion of your child's account and data. {KEPT_AFTER_PRIVACY_DELETION}</li>
               <li>Revoke this consent at any time by contacting support</li>
             </ul>
           </div>

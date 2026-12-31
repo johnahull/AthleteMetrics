@@ -2178,7 +2178,7 @@ export class EmailService {
               </p>
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
                 Once the deletion is processed, you will receive a confirmation email that lists what was deleted.
-                Some records are kept: ${KEPT_AFTER_PRIVACY_DELETION}.
+                ${KEPT_AFTER_PRIVACY_DELETION}
               </p>
               <p style="margin:0;color:#718096;font-size:13px;line-height:1.6;">
                 Questions? Contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
@@ -2203,7 +2203,7 @@ export class EmailService {
         to: toEmail,
         subject: `Data Deletion Request Received for ${data.athleteName}`,
         html,
-        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\nSome records are kept: ${KEPT_AFTER_PRIVACY_DELETION}.\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\n${KEPT_AFTER_PRIVACY_DELETION}\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionRequestConfirmation failed:', error);
@@ -2260,7 +2260,7 @@ export class EmailService {
                 ${listItems(data.deletedCategories)}
               </ul>
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                The following records were kept:
+                What was kept includes:
               </p>
               <ul style="margin:0 0 16px;padding-left:20px;">
                 ${listItems(data.retained)}
@@ -2288,7 +2288,7 @@ export class EmailService {
         to: toEmail,
         subject: 'Data Deletion Complete — AthleteMetrics',
         html,
-        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nThe following records were kept:\n${data.retained.map(c => `- ${c}`).join('\n')}\n\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nWhat was kept includes:\n${data.retained.map(c => `- ${c}`).join('\n')}\n\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionCompletedNotification failed:', error);
