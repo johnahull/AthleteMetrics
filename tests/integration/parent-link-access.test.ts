@@ -669,7 +669,7 @@ describe('a parent revokes the consent for their own child', () => {
     const unverified = await makeUser({ verified: false });
     await link(unverified.id, kid.id);
     const emailOnly = await makeUser();
-    await link(null, kid.id, { parentEmail: `${PREFIX}${id()}@example.com` });
+    await link(null, kid.id, { parentEmail: emailOnly.emails[0] });
 
     for (const user of [otherParent, ended, unverified, emailOnly]) {
       expect((await revoke(user, { athleteUserId: kid.id, revokeAiOnly })).status).toBe(403);
