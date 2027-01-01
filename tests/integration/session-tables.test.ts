@@ -478,6 +478,19 @@ describe('evaluation requests from before the account (by proven contact email, 
     expect(await left(session.id)).toEqual(others);
   });
 
+  it('are deleted when a merge left the proof on the old account and moved the membership to the other', async () => {
+    const { child, theirs, others, session } = await seed();
+    const survivor = await mkUser('evsurvivor', { firstName: 'Sam' });
+    await db.update(userOrganizations).set({ userId: survivor }).where(eq(userOrganizations.userId, child));
+    await db.update(users).set({ isActive: false }).where(eq(users.id, child));
+    const [audit] = await db.insert(auditLogs).values({ action: 'profile_merge', details: JSON.stringify({ sourceUserId: child, targetUserId: survivor }) }).returning();
+    const [req] = await db.insert(dataDeletionRequests).values({ athleteUserId: survivor, requestedByEmail: PARENT }).returning();
+    const result = await new CoppaDeletionService().processDeletion(req.id, siteAdmin, undefined, undefined, [child, survivor]);
+    expect(result.deletedCategories).toContain(`evaluation_requests (${theirs.length})`);
+    expect(await left(session.id)).toEqual(others);
+    await db.delete(auditLogs).where(eq(auditLogs.id, audit.id));
+  });
+
   it('an organization that makes a child with the address of a family gets nothing of that family, also when the family has a proven account', async () => {
     const victimEmail = `${PREFIX}victim_${uid()}@example.com`;
     const victim = await provenAccount('victim', victimEmail);

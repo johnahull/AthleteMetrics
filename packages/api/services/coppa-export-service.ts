@@ -32,6 +32,7 @@ import { reportSnapshots, reports, reportShares } from '@shared/schema/tables/re
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { shareIsForItsAthlete } from './report-share-scope';
+import { accountsForRequest } from './athlete-identity-data';
 import { exportAthleteSessionData, type AthleteSessionExport } from './athlete-session-data';
 import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import { COPPA_ACTIONS, getAuditRetentionDate } from '@shared/coppa-utils';
@@ -54,6 +55,7 @@ export interface RequestExportResult {
   success: boolean;
   exportRequestId?: string;
   error?: string;
+  statusCode?: number;
 }
 
 export interface DownloadExportResult {
@@ -232,11 +234,10 @@ export class CoppaExportService extends BaseService {
     const { athleteUserId, requestedByEmail, consentId, ip, userAgent, actorUserId } = params;
 
     try {
-      // Verify athlete exists
-      const athlete = await this.storage.getUser(athleteUserId);
-      if (!athlete) {
-        return { success: false, error: 'Athlete not found' };
-      }
+      // Also an account that staff deleted: its data is still there
+      const covered = await accountsForRequest(athleteUserId);
+      if (covered.error !== undefined) return { success: false, ...covered };
+      const athlete = covered.accounts.find((account) => account.id === athleteUserId);
 
       // Generate download token — raw for email, hash for DB
       const rawDownloadToken = this.generateRawToken();
@@ -271,7 +272,7 @@ export class CoppaExportService extends BaseService {
       const downloadUrl = `${baseUrl}/api/coppa/data-export/download/${rawDownloadToken}`;
 
       await this.emailService.sendExportReadyNotification(requestedByEmail, {
-        athleteName: `${athlete.firstName ?? ''} ${athlete.lastName ?? ''}`.trim() || 'the athlete',
+        athleteName: !athlete || athlete.alreadyDeleted ? 'the athlete' : `${athlete.firstName} ${athlete.lastName}`.trim(),
         downloadUrl,
         expiresAt: downloadExpiresAt,
       });
@@ -328,6 +329,10 @@ export class CoppaExportService extends BaseService {
       if (exportRequest.status !== 'ready') {
         return { success: false, error: 'Export is not ready for download.', statusCode: 400 };
       }
+
+      // The athlete may have been deleted since the request
+      const covered = await accountsForRequest(exportRequest.athleteUserId);
+      if (covered.error !== undefined) return { success: false, ...covered };
 
       // Atomically claim the token BEFORE building the bundle.
       // This prevents a race where two concurrent requests both build
@@ -402,7 +407,7 @@ export class CoppaExportService extends BaseService {
    * - Requests to join an organization
    */
   private async buildExportBundle(athleteUserId: string): Promise<ExportBundle> {
-    const athlete = await this.storage.getUser(athleteUserId);
+    const [athlete] = await db.select().from(users).where(eq(users.id, athleteUserId)); // also one that staff deleted
     if (!athlete) {
       throw new Error(`Athlete not found: ${athleteUserId}`);
     }

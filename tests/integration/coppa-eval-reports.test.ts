@@ -185,10 +185,11 @@ describe('COPPA deletion and export of eval reports', () => {
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.m2.id, requestedByEmail: `parent-m2-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
-    const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
-    expect(result.deletedCategories).toContain('eval_reports (1)');
-    expect(await existing([mEvalA])).toEqual([]);
-    await db.delete(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, u.m2.id));
+    const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id, undefined, undefined, [u.m1.id, u.m2.id]);
+    // Also the row of the other organization, which the merge left on the source account
+    expect(result.deletedCategories).toContain('eval_reports (2)');
+    expect(await existing([mEvalA, mEvalB])).toEqual([]);
+    await db.delete(coppaAuditLog).where(inArray(coppaAuditLog.athleteUserId, [u.m1.id, u.m2.id]));
     await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, u.m2.id));
   });
 

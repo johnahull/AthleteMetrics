@@ -127,7 +127,7 @@ describe('COPPA and coach notes', () => {
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.m2.id, requestedByEmail: `parent-m2-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
-    await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
+    await new CoppaDeletionService().processDeletion(req.id, u.coach.id, undefined, undefined, [u.m1.id, u.m2.id]);
     for (const id of [mNoted, mOrgB, mPlain]) expect(await row(id)).toBeUndefined();
   });
 
