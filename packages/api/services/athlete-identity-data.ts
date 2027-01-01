@@ -5,6 +5,7 @@
  * uses the deletion part too.
  */
 
+import { isDeepStrictEqual } from 'util';
 import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
@@ -207,10 +208,11 @@ export const teamSnapshotsOf = (athleteIds: string[]) => and(
 /**
  * Emptied, never deleted: the audit log would go with the row. If another account is still linked, the row describes that
  * account from now on and keeps only the addresses that account has or proved by a claim. A claim does not say who made it, the audit
- * log does: a claim that the athlete also made, or that nobody linked made, goes.
+ * log does: a claim that the athlete also made, or that nobody linked made, goes. Returns how many rows changed.
  */
 async function clearGlobalAthletes(tx: Tx, athleteIds: string[], ids: string[]): Promise<number> {
   const rows = await tx.select().from(globalAthletes).where(inArray(globalAthletes.id, ids)).orderBy(globalAthletes.id).for('update');
+  let changed = 0;
   for (const row of rows) {
     const others = await tx.select({ id: users.id, firstName: users.firstName, lastName: users.lastName, fullName: users.fullName, birthDate: users.birthDate, emails: users.emails })
       .from(userGlobalAthleteLinks)
@@ -234,19 +236,21 @@ async function clearGlobalAthletes(tx: Tx, athleteIds: string[], ids: string[]):
     const theirs = new Set([...others.flatMap((other) => other.emails.map(normal)), ...proven]);
     const stays = (email: string) => theirs.has(normal(email));
     const [other] = others;
-    await tx.update(globalAthletes).set({
+    const next = {
       canonicalFirstName: other?.firstName ?? '[Deleted]',
       canonicalLastName: other?.lastName ?? '[Deleted]',
       canonicalFullName: other?.fullName ?? '[Deleted]',
       birthDate: other?.birthDate ?? null,
       primaryEmail: row.primaryEmail && stays(row.primaryEmail) ? row.primaryEmail : null,
       verifiedEmails: row.verifiedEmails.filter(stays),
-      updatedAt: new Date(),
-    }).where(eq(globalAthletes.id, row.id));
+    };
     const gone = claims.filter((c) => !byOthers.has(normal(c.email))).map((c) => c.id);
+    if (gone.length === 0 && isDeepStrictEqual({ ...row, ...next }, row)) continue; // emptied before
+    await tx.update(globalAthletes).set({ ...next, updatedAt: new Date() }).where(eq(globalAthletes.id, row.id));
     if (gone.length > 0) await tx.delete(globalAthleteClaims).where(inArray(globalAthleteClaims.id, gone));
+    changed++;
   }
-  return rows.length;
+  return changed;
 }
 
 /**

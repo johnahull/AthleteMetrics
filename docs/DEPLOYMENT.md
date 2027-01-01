@@ -651,6 +651,12 @@ mailbox. The address on the athlete's profile comes first. Every other verified 
 without the link. If there is no verified parent, the request is refused (409) and nothing is sent. Then check who the parent is, and
 make the request as a site admin.
 
+### Checking privacy deletions of older versions
+
+Older versions did not delete everything, and not on every account. `scripts/recheck-past-privacy-deletions.ts` checks the completed
+requests; it changes nothing unless you pass `--apply=<host:port>/<database name>`. The top of the file says what it finds, what it cannot find,
+and how to run it.
+
 ### Monitoring Checklist
 
 **Daily:**
