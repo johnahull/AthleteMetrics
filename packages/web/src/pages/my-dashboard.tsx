@@ -17,6 +17,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
+import { useAthleteViewOrganization } from '@/lib/athlete-org-context';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
 import { useAthleteDashboardData, type DashboardData } from '@/hooks/useAthleteDashboardData';
 import { useAthleteProfile } from '@/hooks/useAthleteProfile';
@@ -35,6 +36,7 @@ import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
 import { AthleteRunCards } from '@/components/athlete/AthleteRunCards';
 import { MetricGroupGrid } from '@/components/athlete/MetricGroupGrid';
 import { AchievementsCard } from '@/components/athlete/AchievementsCard';
+import { ChooseOrganizationHint } from '@/components/athlete/ChooseOrganizationHint';
 import { GoalProgressCard } from '@/components/athlete/GoalProgressCard';
 import { PeerComparisonCard } from '@/components/athlete/PeerComparisonCard';
 import { Card, CardContent } from '@/components/ui/card';
@@ -48,6 +50,7 @@ import type { Goal, SiteSettings, Organization } from '@shared/schema';
 
 export default function MyDashboardPage() {
   const { user, isLoading: authLoading, organizationContext } = useAuth();
+  const viewOrganization = useAthleteViewOrganization();
   const { athleteId, isLoading: contextLoading } = useAthleteContext();
 
   // Verified results only: every comparison, PR, trend and recap uses coach-verified data.
@@ -89,7 +92,7 @@ export default function MyDashboardPage() {
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
   });
 
-  // Fetch organization to check org-level wellness status
+  // Fetch organization to check org-level wellness status. Not the chosen one: wellness requests come from all organizations
   const { data: organization } = useQuery<Organization>({
     queryKey: [`/api/organizations/${organizationContext}`],
     enabled: !!organizationContext,
@@ -260,7 +263,7 @@ export default function MyDashboardPage() {
       <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
         <p className="text-sm font-medium text-blue-900">Ready for your next session?</p>
         <p className="text-xs text-blue-700">
-          Contact {organization?.name ?? 'your coach'} to book your next training session.
+          Contact {viewOrganization.organizationName ?? 'your coach'} to book your next training session.
         </p>
       </div>
 
@@ -364,9 +367,10 @@ export default function MyDashboardPage() {
         )}
 
         {/* Achievements (compact) */}
-        {user?.id && organizationContext && (
-          <AchievementsCard userId={user.id} organizationId={organizationContext} compact />
+        {user?.id && viewOrganization.organizationId && (
+          <AchievementsCard userId={user.id} organizationId={viewOrganization.organizationId} compact />
         )}
+        {viewOrganization.needsChoice && <ChooseOrganizationHint toSee="your achievements" />}
 
         {/* Wellness Status */}
         <WellnessStatusCard

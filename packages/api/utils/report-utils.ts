@@ -8,7 +8,7 @@ import { isLowerBetter } from './metric-type';
 // Re-export from shared package — single source of truth
 export { deriveTierGroupName } from '@shared/benchmark-utils';
 import { tierRangeLabels, type TierBounds } from '@shared/benchmark-utils';
-import type { MeasurementFormat } from '@shared/duration-format';
+import { formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 
 // Direction comes from the metric's own row (site metric, else the organization's custom metric)
 export { isLowerBetter };
@@ -57,8 +57,8 @@ export async function getBenchmarkLabel(
       return `${tierComparison.tierName} [Best]`;
     }
     if (tierComparison.distanceToNextTier != null && tierComparison.nextTierName) {
-      // fixed 2 decimals (the web caption drops trailing zeros)
-      const formatted = tierComparison.distanceToNextTier.toFixed(2);
+      // at least 2 decimals (the web caption drops trailing zeros)
+      const formatted = formatRecorded(tierComparison.distanceToNextTier);
       return `${tierComparison.tierName} (${formatted} to ${tierComparison.nextTierName})`;
     }
     return tierComparison.tierName;

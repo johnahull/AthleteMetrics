@@ -43,7 +43,7 @@ import { coppaService } from "../services/coppa-service";
 import { parentalConsents, parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { COPPA_ACTIONS, isUnder13OrUnknownDob } from "@shared/coppa-utils";
 import { isGroupComparisonOn, resolveChartSelection, resolveTeamChartSelection } from "@shared/report-charts";
-import { formatMeasurement } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded } from "@shared/duration-format";
 import { resolveTierTint } from "@shared/tier-colors";
 import type { MetricExplanation } from "@shared/metric-explanations";
 import { RATE_LIMITS, RATE_LIMIT_WINDOW_MS } from "../constants/rate-limits";
@@ -4603,7 +4603,7 @@ export async function generatePDF(report: any, reportData: any, format: 'visual'
             const tierComp = comps?.find((c: any) => c.tierName);
             rowTierColors.push(tierComp?.tierColor || null);
 
-            const valueText = value !== null && value !== undefined ? (durationText(stat.metric, value) ?? `${value.toFixed(2)} ${stat.units || ''}`) : "N/A";
+            const valueText = value !== null && value !== undefined ? (durationText(stat.metric, value) ?? `${formatRecorded(value)} ${stat.units || ''}`) : "N/A";
             if (unranked) return [athlete.userName, valueText, benchmarkLabel || "-"];
             return [
               (idx + 1).toString(),
@@ -5225,7 +5225,11 @@ export async function buildReportDataForAI(
       const suffix = r % 100 >= 11 && r % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][r % 10] ?? 'th';
       return `${r}${suffix}`;
     };
-    const withUnit = (value: number, unit: string) => (unit ? `${value.toFixed(2)} ${unit}` : value.toFixed(2));
+    // Single results keep the third decimal the report shows; team averages stay at 2
+    const withUnit = (value: number, unit: string, average = false) => {
+      const text = average ? value.toFixed(2) : formatRecorded(value);
+      return unit ? `${text} ${unit}` : text;
+    };
     const tierText = (c: BenchmarkComparison) => `${c.tierName} tier of ${c.tierGroupName || c.benchmarkName}`;
     const tierGapText = (c: BenchmarkComparison, m: (typeof metrics)[number]) =>
       c.nextTierName && c.distanceToNextTier != null
@@ -5416,7 +5420,7 @@ export async function buildReportDataForAI(
       if (!d || !Number.isFinite(d.pct) || Math.abs(d.pct) < 0.05) continue;
       // The team average on each date is over the athletes tested that day, which can differ.
       // Values stay in seconds for durations, like the metric lines above.
-      const text = `${report.reportType === 'team' ? 'team average (athletes tested on each date) ' : ''}${d.pct > 0 ? 'improved' : 'declined'} ${Math.abs(d.pct).toFixed(1)}% (from ${withUnit(d.from, m.unit)} to ${withUnit(d.to, m.unit)})`;
+      const text = `${report.reportType === 'team' ? 'team average (athletes tested on each date) ' : ''}${d.pct > 0 ? 'improved' : 'declined'} ${Math.abs(d.pct).toFixed(1)}% (from ${withUnit(d.from, m.unit, report.reportType === 'team')} to ${withUnit(d.to, m.unit, report.reportType === 'team')})`;
       if (d.pct > 0) improvements.push({ metric: m.label, improvement: text });
       else concerns.push({ metric: m.label, concern: text });
       if (!biggestChange || Math.abs(d.pct) > Math.abs(biggestChange.pct)) {

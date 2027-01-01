@@ -515,10 +515,11 @@ describe('bestIntervalKeys', () => {
     expect(keys.has(keyOf(runs, '2026-09-01', '10-20'))).toBe(true);
   });
 
-  it('compares at the displayed 2 dp', () => {
-    // 1.304 shows as 1.30, the same as 1.30
+  it('compares at the stored 3 dp', () => {
+    // 1.304 is slower than 1.300; float noise in the subtraction is not a difference
     const runs = runsOf(dash40('a', '2026-10-17', [1.85, 3.15, 4.35, 5.49]), dash40('b', '2026-09-01', [1.9, 3.204, 4.5, 5.7]));
-    expect(bestIntervalKeys(runs).has(keyOf(runs, '2026-09-01', '10-20'))).toBe(true);
+    expect(bestIntervalKeys(runs).has(keyOf(runs, '2026-10-17', '10-20'))).toBe(true);
+    expect(bestIntervalKeys(runs).has(keyOf(runs, '2026-09-01', '10-20'))).toBe(false);
   });
 
   it('marks a lone value as its column best', () => {

@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { calculateStatistics } from '@shared/analytics-utils';
 import { formatValueWithUnit } from '@/lib/metrics';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { resolveMetricType, type MetricType } from '@shared/analytics-types';
 
 /**
@@ -59,6 +59,9 @@ export function StatisticsSummaryCard({
   const durationFormat = formats[metric];
   const show = (value: number) =>
     durationFormat ? formatMeasurement(value, durationFormat) : formatValueWithUnit(formatNumber(value, 2), units);
+  // The lowest and highest are recorded results, not statistics
+  const showRecorded = (value: number) =>
+    durationFormat || Number.isInteger(value) ? show(value) : formatValueWithUnit(formatRecorded(value), units);
   const displayTitle = title || `${getLabel(metric)} Statistics`;
 
   // Handle empty state
@@ -163,7 +166,7 @@ export function StatisticsSummaryCard({
           <div className="space-y-1">
             <div className="text-sm text-muted-foreground">Range</div>
             <div className="text-2xl font-bold">
-              {show(stats.min)} - {show(stats.max)}
+              {showRecorded(stats.min)} - {showRecorded(stats.max)}
             </div>
           </div>
 

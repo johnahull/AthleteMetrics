@@ -178,3 +178,28 @@ describe('MetricHistoryDialog', () => {
     expect(within(screen.getByRole('table')).getByText('South')).toBeInTheDocument();
   });
 });
+
+describe('MetricHistoryDialog: 10/5 sets', () => {
+  const hop = (metric: string, value: string, units: string, runId?: string) => ({
+    id: `${metric}-${value}`, metric, value, units, date: '2026-10-12',
+    calculationMetadata: runId ? { runId } : null,
+  });
+  const rows = [
+    hop('RSI_105', '1.74', 'ratio', 'a'), hop('RSI_105', '1.90', 'ratio', 'b'), hop('RSI_105', '1.50', 'ratio'),
+    hop('RSI_105_HEIGHT', '15.4', 'in', 'a'), hop('RSI_105_HEIGHT', '17.1', 'in', 'b'),
+    hop('RSI_105_GCT', '0.22', 's', 'a'),
+  ];
+
+  it('shows each attempt with its own partners only', () => {
+    open({
+      metric: 'RSI_105', displayName: 'RSI 10/5', units: 'ratio', metricType: 'higher_is_better',
+      measurements: rows.filter((r) => r.metric === 'RSI_105'), allMeasurements: rows, currentValue: 1.9, prValue: 1.9,
+    });
+    const items = within(screen.getByRole('list', { name: 'Attempts' })).getAllByRole('listitem').map((li) => li.textContent);
+    const of = (value: string) => items.find((t) => t!.startsWith(value))!;
+    expect(of('1.74')).toMatch(/height 15\.4.* · contact 0\.22/);
+    expect(of('1.90')).toContain('height 17.1');
+    expect(of('1.90')).not.toContain('contact');
+    expect(of('1.50')).not.toContain('height');
+  });
+});

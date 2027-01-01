@@ -330,6 +330,48 @@ export class MeasurementService {
     return { organizationId, ambiguous: !organizationId && activeTeams.length > 0 };
   }
 
+  /** Which of these users are an athlete, coach or org admin of the organization, or on one of its active teams */
+  async athletesIn(athleteIds: string[], organizationId: string, database: DbTransaction | typeof db = db): Promise<Set<string>> {
+    const rows = await database
+      .select({ id: userOrganizations.userId })
+      .from(userOrganizations)
+      .where(and(
+        inArray(userOrganizations.userId, athleteIds),
+        eq(userOrganizations.organizationId, organizationId),
+        inArray(userOrganizations.role, ['athlete', 'coach', 'org_admin'])
+      ))
+      .union(database
+        .select({ id: userTeams.userId })
+        .from(userTeams)
+        .innerJoin(teams, eq(userTeams.teamId, teams.id))
+        .where(and(
+          inArray(userTeams.userId, athleteIds), eq(teams.organizationId, organizationId),
+          eq(userTeams.isActive, true), eq(teams.isArchived, false)
+        )));
+    return new Set(rows.map((r) => r.id));
+  }
+
+  async athleteBelongsTo(athleteId: string, organizationId: string, database: DbTransaction | typeof db = db): Promise<boolean> {
+    return (await this.athletesIn([athleteId], organizationId, database)).has(athleteId);
+  }
+
+  /**
+   * Only an athlete enters results for themselves: an athlete membership somewhere, or no organization at all
+   * (someone who signed up on their own). Coaches, org admins and site admins without an athlete role may not.
+   */
+  async assertMayEnterOwnResult(tx: DbTransaction | typeof db, userId: string): Promise<void> {
+    const memberships = await tx
+      .select({ role: userOrganizations.role })
+      .from(userOrganizations)
+      .where(eq(userOrganizations.userId, userId));
+    if (memberships.some((m) => m.role === 'athlete')) return;
+    if (memberships.length === 0) {
+      const [user] = await tx.select({ isSiteAdmin: users.isSiteAdmin }).from(users).where(eq(users.id, userId));
+      if (!user?.isSiteAdmin) return;
+    }
+    throw new MeasurementAccessDeniedError('Only athletes can enter results for themselves');
+  }
+
   /**
    * The organization of a staff-entered row that no team decides: the one the writer is authorized for, or, for a site
    * admin (authorized for all), the athlete's only one. "Only" counts every membership and every team not left before
@@ -343,18 +385,7 @@ export class MeasurementService {
   ): Promise<string | null> {
     const authorized = options.authorizedOrganizationId;
     if (athleteId === submittedBy || (!authorized && submitterRole !== 'site_admin')) return null;
-    if (authorized) {
-      const rows = await tx
-        .select({ id: userOrganizations.organizationId })
-        .from(userOrganizations)
-        .where(eq(userOrganizations.userId, athleteId))
-        .union(tx
-          .select({ id: teams.organizationId })
-          .from(userTeams)
-          .innerJoin(teams, eq(userTeams.teamId, teams.id))
-          .where(and(eq(userTeams.userId, athleteId), eq(userTeams.isActive, true), eq(teams.isArchived, false))));
-      return rows.some((r) => r.id === authorized) ? authorized : null;
-    }
+    if (authorized) return (await this.athleteBelongsTo(athleteId, authorized, tx)) ? authorized : null;
 
     const day = measurementDate.toISOString().slice(0, 10);
     const ties = await tx
@@ -499,11 +530,11 @@ export class MeasurementService {
       const teamOrganizationId = eventContext?.organizationId || options.authorizedOrganizationId;
 
       // Check if this is athlete self-entry (personal measurement)
-      const isAthleteSelfEntry = submitterRole === 'athlete' && measurement.userId === submittedBy;
+      const isSelfEntry = measurement.userId === submittedBy && !eventContext;
 
       if (!teamId || teamId.trim() === '') {
         // For athlete self-entry without explicit team, keep as personal (no org assignment)
-        if (isAthleteSelfEntry) {
+        if (isSelfEntry) {
           // Personal measurement - no team or organization context
           teamContextAuto = false;
         } else {
@@ -576,7 +607,7 @@ export class MeasurementService {
         }
       }
 
-      if (!eventContext?.organizationId && !organizationId && !isAthleteSelfEntry &&
+      if (!eventContext?.organizationId && !organizationId && !isSelfEntry &&
           (options.authorizedOrganizationId || !options.imported)) {
         organizationId = await this.organizationWithoutTeam(
           tx, measurement.userId, submittedBy, submitterRole, measurementDate, options
@@ -586,6 +617,14 @@ export class MeasurementService {
       // The caller authorized this write against one organization (issue #514): the organization the row
       // really resolves to (explicit team, or the single team active at the measurement date) must be it.
       const resolvedOrganizationId = eventContext?.organizationId || organizationId || null;
+      if (eventContext && !eventContext.organizationId) {
+        throw new MeasurementAccessDeniedError('This event has no organization, so results cannot be entered for it');
+      }
+      if (measurement.userId === submittedBy) {
+        await this.assertMayEnterOwnResult(tx, submittedBy);
+      } else if (!resolvedOrganizationId) {
+        throw new MeasurementAccessDeniedError('A result for another person needs an organization');
+      }
       if (options.expectedOrganizationId !== undefined && resolvedOrganizationId !== options.expectedOrganizationId) {
         throw new MeasurementAccessDeniedError(
           'Access denied - this measurement would belong to a different organization than the one you are authorized for'
@@ -594,7 +633,8 @@ export class MeasurementService {
 
       // Auto-verify measurements from coaches, org admins, and site admins
       // Athletes' self-submitted measurements remain unverified
-      const isVerified = !options.forceUnverified && (
+      // Nobody verifies their own personal result
+      const isVerified = !options.forceUnverified && !(isSelfEntry && !resolvedOrganizationId) && (
                         submitterRole === 'coach' ||
                         submitterRole === 'org_admin' ||
                         submitterRole === 'site_admin');
@@ -844,66 +884,22 @@ export class MeasurementService {
    * SECURITY: Validates organization access for each athlete in batch to prevent cross-org data creation
    * @param measurements Array of measurements to create
    * @param user Session user for authorization
-   * @param isSiteAdmin Whether user is a site admin (bypasses org checks)
    * @returns Result with created count and errors
    */
   async createMeasurementsBatch(
     measurements: InsertMeasurement[],
-    user: { id: string; role: string; primaryOrganizationId?: string },
-    isSiteAdmin: boolean = false
+    user: { id: string; role: string },
+    organizationId: string
   ): Promise<{ created: number; failed: number; errors: Array<{ index: number; message: string }> }> {
     const errors: Array<{ index: number; message: string }> = [];
     let created = 0;
 
-    // SECURITY: Pre-validate all athletes belong to user's organization (non-site-admins only)
-    // This prevents coaches from creating measurements for athletes in other organizations
-    if (!isSiteAdmin && user.primaryOrganizationId) {
-      const uniqueUserIds = [...new Set(measurements.map(m => m.userId))];
-
-      // Query all athletes' team memberships to verify organization access
-      const athleteTeams = await db
-        .select({
-          userId: userTeams.userId,
-          organizationId: teams.organizationId
-        })
-        .from(userTeams)
-        .innerJoin(teams, eq(userTeams.teamId, teams.id))
-        .where(and(
-          inArray(userTeams.userId, uniqueUserIds),
-          eq(userTeams.isActive, true),
-          eq(teams.isArchived, false)
-        ));
-
-      // Build map of userId -> organizations
-      const userOrgsMap = new Map<string, Set<string>>();
-      athleteTeams.forEach(at => {
-        if (!userOrgsMap.has(at.userId)) {
-          userOrgsMap.set(at.userId, new Set());
-        }
-        userOrgsMap.get(at.userId)!.add(at.organizationId);
-      });
-
-      // Check each athlete has access to user's organization
-      for (let i = 0; i < measurements.length; i++) {
-        const userOrgs = userOrgsMap.get(measurements[i].userId);
-        if (!userOrgs || !userOrgs.has(user.primaryOrganizationId)) {
-          errors.push({
-            index: i,
-            message: `Unauthorized: athlete not in your organization`
-          });
-        }
-      }
-
-      // If pre-validation found unauthorized athletes, return early
-      if (errors.length > 0) {
-        return {
-          created: 0,
-          failed: errors.length,
-          errors,
-        };
-      }
-    }
-
+    // SECURITY: every athlete must belong to the organization the batch is for
+    const athleteIds = [...new Set(measurements.map(m => m.userId))];
+    const inside = await this.athletesIn(athleteIds, organizationId);
+    measurements.forEach((m, index) => {
+      if (!inside.has(m.userId)) errors.push({ index, message: 'Athlete does not belong to the selected organization' });
+    });
     // SECURITY: Validate teamIds if provided (all users including site admins)
     // Pre-validate all team IDs exist and are accessible
     const teamIds = measurements
@@ -924,7 +920,7 @@ export class MeasurementService {
 
       // Validate each teamId exists and is accessible
       for (let i = 0; i < measurements.length; i++) {
-        if (measurements[i].teamId && measurements[i].teamId!.trim() !== '') {
+        if (measurements[i].teamId && measurements[i].teamId!.trim() !== '' && !errors.some(e => e.index === i)) {
           const teamOrgId = teamMap.get(measurements[i].teamId!);
 
           if (!teamOrgId) {
@@ -932,23 +928,13 @@ export class MeasurementService {
             continue;
           }
 
-          // Non-site-admins can only assign to teams in their organization
-          if (!isSiteAdmin && teamOrgId !== user.primaryOrganizationId) {
+          if (teamOrgId !== organizationId) {
             errors.push({
               index: i,
               message: 'Cannot assign measurements to teams in different organizations'
             });
           }
         }
-      }
-
-      // If team validation found errors, return early
-      if (errors.length > 0) {
-        return {
-          created: 0,
-          failed: errors.length,
-          errors,
-        };
       }
     }
 
@@ -962,7 +948,9 @@ export class MeasurementService {
 
       try {
         await this.createMeasurement(measurements[i], user.id, user.role, undefined, {
-          authorizedOrganizationId: isSiteAdmin ? undefined : user.primaryOrganizationId,
+          authorizedOrganizationId: organizationId,
+          // The writer's own row stays personal unless it names a team
+          ...(measurements[i].userId !== user.id && { expectedOrganizationId: organizationId }),
         });
         created++;
       } catch (error) {

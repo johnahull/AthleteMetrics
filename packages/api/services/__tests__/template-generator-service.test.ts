@@ -99,14 +99,14 @@ describe('TemplateGeneratorService', () => {
         'Varsity Football'
       );
 
-      // Birth year should be reasonable (2006-2010 range for high school athletes)
+      // Birth year of a high school athlete (16-18 this year)
+      const currentYear = new Date().getFullYear();
       const birthYear = parseInt(row.birthYear);
-      expect(birthYear).toBeGreaterThanOrEqual(2004);
-      expect(birthYear).toBeLessThanOrEqual(2010);
+      expect(birthYear).toBeGreaterThanOrEqual(currentYear - 18);
+      expect(birthYear).toBeLessThanOrEqual(currentYear - 16);
 
       // Graduation year should be future or recent (dynamic based on current year)
       const gradYear = parseInt(row.graduationYear);
-      const currentYear = new Date().getFullYear();
       expect(gradYear).toBeGreaterThanOrEqual(currentYear - 2);
       expect(gradYear).toBeLessThanOrEqual(currentYear + 4);
 

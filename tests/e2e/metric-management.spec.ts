@@ -181,7 +181,7 @@ test('a derived metric is calculated from entered results and not offered to ath
   await page.context().clearCookies();
   await world.signIn(page, 'coach');
   const athleteId = world.athletes[1].id;
-  await api(page, 'post', '/api/measurements', { userId: athleteId, metric: 'VERTICAL_JUMP', value: 21, date: '2025-05-05', teamId: world.team.id });
+  await api(page, 'post', '/api/measurements', { userId: athleteId, metric: 'VERTICAL_JUMP', value: 21, date: '2025-05-05', teamId: world.team.id, organizationId: world.org.id });
   await expect.poll(async () => (await api<Array<{ metric: string; value: string }>>(
     page, 'get', `/api/measurements?athleteId=${athleteId}&organizationId=${world.org.id}&metric=${code}`)).map((m) => Number(m.value)),
   ).toContain(42);

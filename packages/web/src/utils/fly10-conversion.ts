@@ -3,6 +3,8 @@
  * Convert between seconds and mph for 10-yard fly time
  */
 
+import { formatRecorded } from '@shared/duration-format';
+
 export const FLY10_YARDS = 10;
 export const YARDS_TO_MILES = 1 / 1760;
 export const SECONDS_TO_HOURS = 1 / 3600;
@@ -21,17 +23,20 @@ export function fly10ToMph(seconds: number): number {
  * Format FLY10_TIME value to show both representations
  * @param seconds - Time in seconds
  * @param format - Display format preference ('time-first' shows seconds first, 'speed-first' shows mph first)
+ * @param computed - The seconds are an average, bin edge or other computed value, not a recorded result: always 2 decimals
  */
 export function formatFly10Dual(
   seconds: number,
-  format: 'time-first' | 'speed-first' = 'time-first'
+  format: 'time-first' | 'speed-first' = 'time-first',
+  computed = false
 ): string {
   const mph = fly10ToMph(seconds);
+  const secondsText = computed ? seconds.toFixed(2) : formatRecorded(seconds);
 
   if (format === 'speed-first') {
-    return `${mph.toFixed(2)} mph (${seconds.toFixed(2)} s)`;
+    return `${mph.toFixed(2)} mph (${secondsText} s)`;
   }
-  return `${seconds.toFixed(2)} s (${mph.toFixed(2)} mph)`;
+  return `${secondsText} s (${mph.toFixed(2)} mph)`;
 }
 
 /**

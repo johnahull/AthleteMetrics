@@ -7,6 +7,7 @@
 
 import { isLowerBetterType, type MetricType } from '@shared/analytics-types';
 import { formatValueWithUnit } from '@/lib/metrics';
+import { formatRecorded } from '@shared/duration-format';
 
 // ============================================================================
 // Types
@@ -345,7 +346,7 @@ export function isLowerBetterMetric(metric: string, metricType?: MetricType): bo
 }
 
 /**
- * Format a metric value with the metric's precision. The unit comes from the
+ * Format a recorded metric value: the metric's usual decimals, more when the value has them. The unit comes from the
  * caller (metric config or the measurement row), never from this module.
  */
 export function formatMetricValue(value: number, metric: string, unit?: string | null): string {
@@ -358,13 +359,13 @@ export function formatMetricValue(value: number, metric: string, unit?: string |
     case 'AGILITY_5105':
     case 'T_TEST':
     case 'DASH_40YD':
-      return formatValueWithUnit(value.toFixed(2), unit);
+      return formatValueWithUnit(formatRecorded(value), unit);
     case 'RSI':
       // Dimensionless ratio: never print a unit
-      return value.toFixed(2);
+      return formatRecorded(value);
     case 'VERTICAL_JUMP':
     case 'TOP_SPEED':
-      return formatValueWithUnit(value.toFixed(1), unit);
+      return formatValueWithUnit(formatRecorded(value, 1), unit);
     default:
       return formatValueWithUnit(value.toString(), unit);
   }

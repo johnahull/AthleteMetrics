@@ -274,9 +274,10 @@ describe('POST /api/measurements/runs', () => {
   });
 
   it('refuses writing for someone else as an athlete, and into an organization where the coach is only an athlete', async () => {
-    expect((await post('/api/measurements/runs', dash40({ athleteId: coach.id }), athleteCookie)).status).toBe(403);
-    const res = await post('/api/measurements/runs', dash40({ athleteId: other.id }));
-    expect([403, 404]).toContain(res.status);
+    expect((await post('/api/measurements/runs', dash40({ athleteId: coach.id, organizationId: orgA.id }), athleteCookie)).status).toBe(403);
+    expect((await post('/api/measurements/runs', dash40({ athleteId: other.id, organizationId: orgB.id }))).status).toBe(403);
+    // Without the field: the coach's only writer organization (A), which `other` does not belong to
+    expect((await post('/api/measurements/runs', dash40({ athleteId: other.id }))).status).toBe(400);
     expect(await rowsFor(other.id)).toHaveLength(0);
   });
 });

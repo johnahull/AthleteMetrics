@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TierBadge } from "@/components/benchmarks/TierBadge";
 import { isFly10Metric, formatFly10Dual } from "@/utils/fly10-conversion";
-import { formatMeasurement, type MeasurementFormat } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from "@shared/duration-format";
 import { resolveTierText } from "@shared/tier-colors";
 import { format } from "date-fns";
 import { captureTrendCharts } from "@/lib/chartExport";
@@ -311,7 +311,7 @@ export default function PublicReport() {
                             <TableCell>
                               {stat.average !== null && stat.average !== undefined
                                 ? (isFly10Metric(stat.metric)
-                                    ? formatFly10Dual(stat.average)
+                                    ? formatFly10Dual(stat.average, 'time-first', true)
                                     : (metricFormats?.[stat.metric] ? formatMeasurement(stat.average, metricFormats[stat.metric]) : `${stat.average.toFixed(2)} ${units}`))
                                 : "N/A"}
                             </TableCell>
@@ -322,7 +322,7 @@ export default function PublicReport() {
                                 return (
                                   <TableCell key={name}>
                                     <span style={b.tierColor ? { color: resolveTierText(b.tierColor) } : undefined}>
-                                      {(metricFormats?.[stat.metric] ? `${formatMeasurement(b.minValue, metricFormats[stat.metric])} - ${formatMeasurement(b.maxValue, metricFormats[stat.metric])}` : `${b.minValue.toFixed(2)} - ${b.maxValue.toFixed(2)} ${units}`)}
+                                      {(metricFormats?.[stat.metric] ? `${formatMeasurement(b.minValue, metricFormats[stat.metric])} - ${formatMeasurement(b.maxValue, metricFormats[stat.metric])}` : `${formatRecorded(b.minValue)} - ${formatRecorded(b.maxValue)} ${units}`)}
                                     </span>
                                   </TableCell>
                                 );
@@ -330,7 +330,7 @@ export default function PublicReport() {
                               if (b.value != null) {
                                 return (
                                   <TableCell key={name}>
-                                    {(metricFormats?.[stat.metric] ? formatMeasurement(b.value, metricFormats[stat.metric]) : `${b.value.toFixed(2)} ${units}`)}
+                                    {(metricFormats?.[stat.metric] ? formatMeasurement(b.value, metricFormats[stat.metric]) : `${formatRecorded(b.value)} ${units}`)}
                                   </TableCell>
                                 );
                               }
@@ -344,7 +344,7 @@ export default function PublicReport() {
                                     {stat.topPerformer.value !== null && stat.topPerformer.value !== undefined
                                       ? (isFly10Metric(stat.metric)
                                           ? formatFly10Dual(stat.topPerformer.value)
-                                          : (metricFormats?.[stat.metric] ? formatMeasurement(stat.topPerformer.value, metricFormats[stat.metric]) : `${stat.topPerformer.value.toFixed(2)} ${units}`))
+                                          : (metricFormats?.[stat.metric] ? formatMeasurement(stat.topPerformer.value, metricFormats[stat.metric]) : `${formatRecorded(stat.topPerformer.value)} ${units}`))
                                       : "N/A"}
                                   </div>
                                 </div>
@@ -356,7 +356,7 @@ export default function PublicReport() {
                               {stat.min !== null && stat.min !== undefined && stat.max !== null && stat.max !== undefined
                                 ? (isFly10Metric(stat.metric)
                                     ? `${formatFly10Dual(stat.min)} - ${formatFly10Dual(stat.max)}`
-                                    : (metricFormats?.[stat.metric] ? `${formatMeasurement(stat.min, metricFormats[stat.metric])} - ${formatMeasurement(stat.max, metricFormats[stat.metric])}` : `${stat.min.toFixed(2)} - ${stat.max.toFixed(2)} ${units}`))
+                                    : (metricFormats?.[stat.metric] ? `${formatMeasurement(stat.min, metricFormats[stat.metric])} - ${formatMeasurement(stat.max, metricFormats[stat.metric])}` : `${formatRecorded(stat.min)} - ${formatRecorded(stat.max)} ${units}`))
                                 : "N/A"}
                             </TableCell>
                           </TableRow>
@@ -534,14 +534,14 @@ export default function PublicReport() {
                               {typeof value === 'number'
                                 ? (isFly10Metric(metricCode)
                                     ? formatFly10Dual(value)
-                                    : (metricFormats?.[metricCode] ? formatMeasurement(value, metricFormats[metricCode]) : `${value.toFixed(2)}${unit ? ` ${unit}` : ''}`))
+                                    : (metricFormats?.[metricCode] ? formatMeasurement(value, metricFormats[metricCode]) : `${formatRecorded(value)}${unit ? ` ${unit}` : ''}`))
                                 : "N/A"}
                             </TableCell>
                             {showComparison && (
                               <TableCell>
                                 {typeof teamAverage === 'number'
                                   ? (isFly10Metric(metricCode)
-                                      ? formatFly10Dual(teamAverage)
+                                      ? formatFly10Dual(teamAverage, 'time-first', true)
                                       : (metricFormats?.[metricCode] ? formatMeasurement(teamAverage, metricFormats[metricCode]) : `${teamAverage.toFixed(2)}${unit ? ` ${unit}` : ''}`))
                                   : "N/A"}
                               </TableCell>
@@ -579,7 +579,7 @@ export default function PublicReport() {
                                         <span className="font-medium">{b.benchmarkName}:</span>{" "}
                                         {isFly10Metric(metricCode)
                                           ? formatFly10Dual(b.benchmarkValue)
-                                          : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${b.benchmarkValue.toFixed(2)}${unit ? ` ${unit}` : ''}`)}
+                                          : (metricFormats?.[metricCode] ? formatMeasurement(b.benchmarkValue, metricFormats[metricCode]) : `${formatRecorded(b.benchmarkValue)}${unit ? ` ${unit}` : ''}`)}
                                         {!resultNote && !unratedNote?.hidden && (
                                           <Badge
                                             variant={b.meetsOrExceeds ? "default" : "secondary"}

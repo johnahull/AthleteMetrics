@@ -2,7 +2,7 @@ import jsPDF from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { formatValueWithUnit } from "@/lib/metrics";
-import { formatMeasurement, type MeasurementFormat } from "@shared/duration-format";
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from "@shared/duration-format";
 
 export interface GridColumn {
   code: string;
@@ -22,16 +22,17 @@ const teamText = (user: any) =>
 
 export const GRID_LEGEND = "— = no result recorded";
 
-// Values are stored with three decimals; times are read in hundredths, jumps in tenths of an inch.
-// Times under a second (ground contact) keep all three.
+// Fewest decimals per unit: times are read in hundredths, jumps in tenths of an inch. A value stored with more
+// (up to three) shows them.
 const DECIMALS: Record<string, number> = { s: 2, in: 1 };
 
 const cellText = (column: GridColumn, m: any) => {
   if (!m) return "—";
   const value = parseFloat(m.value);
   if (column.format) return formatMeasurement(value, column.format);
+  // Times under a second (ground contact) always show all three.
   const decimals = m.units === "s" && value < 1 ? 3 : DECIMALS[m.units];
-  return formatValueWithUnit(decimals === undefined ? value : value.toFixed(decimals), m.units);
+  return formatValueWithUnit(decimals === undefined ? value : formatRecorded(value, decimals), m.units);
 };
 
 /** One row per athlete, holding the best value of each column's metric (values may come from different runs). */

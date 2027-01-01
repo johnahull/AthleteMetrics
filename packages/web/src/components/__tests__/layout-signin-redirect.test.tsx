@@ -15,7 +15,6 @@ vi.mock('wouter', () => ({ useLocation: () => [mockLocation, mockSetLocation] })
 vi.mock('@/lib/auth', () => ({ useAuth: vi.fn() }));
 vi.mock('@/hooks/useKeyboardShortcuts', () => ({ useKeyboardShortcuts: vi.fn() }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
-vi.mock('@/lib/background-sync', () => ({ backgroundSync: { start: vi.fn(), stop: vi.fn() } }));
 vi.mock('../sidebar', () => ({ default: () => sidebarMock() }));
 vi.mock('../impersonation-banner', () => ({ default: () => null }));
 vi.mock('../keyboard-shortcuts-dialog', () => ({ KeyboardShortcutsDialog: () => null }));

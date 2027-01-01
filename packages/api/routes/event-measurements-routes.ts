@@ -22,6 +22,7 @@ import {
   MediaUrlPermissionError,
   MovementQualityPermissionError,
 } from "../services/measurement-service";
+import { MeasurementCreateDenied } from "../services/measurement-create-auth";
 import { PairedInputValidationError } from "../services/paired-input-compute";
 import { requireAuth } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
@@ -114,6 +115,9 @@ export function sendEventMeasurementError(res: Response, error: unknown) {
   }
   if (error instanceof EventMeasurementInputError) {
     return res.status(400).json({ error: error.message });
+  }
+  if (error instanceof MeasurementCreateDenied) {
+    return res.status(error.status).json({ error: error.message });
   }
   if (error instanceof MeasurementAccessDeniedError) {
     return res.status(403).json({ error: "Access denied" });
