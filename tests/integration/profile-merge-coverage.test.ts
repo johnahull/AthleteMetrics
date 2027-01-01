@@ -189,7 +189,7 @@ describe('what a merge moves', () => {
     for (const table of [emailVerificationTokens, passwordResetTokens, apiTokens]) {
       expect(await db.select({ id: table.id }).from(table).where(inArray(table.userId, [source.id, target.id]))).toEqual([]);
     }
-    expect((await exportAthleteSessionData(target.id)).evaluationRefundChecks.map((r) => r.id)).toEqual([refund.id]);
+    expect((await exportAthleteSessionData([target.id])).evaluationRefundChecks.map((r) => r.id)).toEqual([refund.id]);
   });
 });
 

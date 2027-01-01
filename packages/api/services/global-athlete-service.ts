@@ -1201,22 +1201,30 @@ export class GlobalAthleteService extends BaseService {
       return { success: false, message: invalidTokenMessage };
     }
 
-    // Add the email to the global athlete's verified emails
-    const updatedEmails = [...(globalAthlete.verifiedEmails || []), claim.claimedEmail];
-    await db.update(globalAthletes)
-      .set({
-        verifiedEmails: updatedEmails,
-        updatedAt: new Date(),
-      })
-      .where(eq(globalAthletes.id, claim.globalAthleteId));
-
-    // Update the claim status
-    await db.update(globalAthleteClaims)
-      .set({
-        status: "verified",
-        verifiedAt: new Date(),
-      })
-      .where(eq(globalAthleteClaims.id, claim.id));
+    // Add the email to the global athlete's verified emails, unless a privacy deletion removed the claim meanwhile.
+    // The global athlete is locked first, as the deletion does.
+    const verified = await db.transaction(async (tx) => {
+      const [current] = await tx.select({ verifiedEmails: globalAthletes.verifiedEmails }).from(globalAthletes)
+        .where(eq(globalAthletes.id, claim.globalAthleteId)).for("update");
+      const [updated] = await tx.update(globalAthleteClaims)
+        .set({
+          status: "verified",
+          verifiedAt: new Date(),
+        })
+        .where(eq(globalAthleteClaims.id, claim.id))
+        .returning({ id: globalAthleteClaims.id });
+      if (!current || !updated) return false;
+      await tx.update(globalAthletes)
+        .set({
+          verifiedEmails: [...current.verifiedEmails, claim.claimedEmail],
+          updatedAt: new Date(),
+        })
+        .where(eq(globalAthletes.id, claim.globalAthleteId));
+      return true;
+    });
+    if (!verified) {
+      return { success: false, message: invalidTokenMessage };
+    }
 
     // Audit log
     await this.auditLog(claim.globalAthleteId, "claim_verified", null, "system", {

@@ -4,7 +4,7 @@
  */
 
 import { Resend } from 'resend';
-import { consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
+import { KEPT_AFTER_PRIVACY_DELETION, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 import { appUrl } from '../utils/url-utils';
 
 /**
@@ -1977,7 +1977,7 @@ export class EmailService {
               <p style="margin:0 0 16px;color:#1a202c;font-size:16px;">Dear Parent or Guardian,</p>
 
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                Your data export request for <strong>${athleteName}</strong> is ready to download.
+                The data export for <strong>${athleteName}</strong> is ready to download.
                 This file contains all personal information AthleteMetrics holds for this account,
                 including profile data, performance measurements, wellness responses, and event participation.
               </p>
@@ -1999,7 +1999,7 @@ export class EmailService {
               </table>
 
               <p style="margin:16px 0 0;color:#4a5568;font-size:14px;line-height:1.6;">
-                The export file is in JSON format. If you requested this export by mistake or have questions,
+                The export file is in JSON format. If you did not expect this export or have questions,
                 contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
               </p>
             </td>
@@ -2022,7 +2022,7 @@ export class EmailService {
 </html>`.trim();
 
       const text = `Data Export Ready for ${data.athleteName}\n\n` +
-        `Your data export is ready. Download it at: ${data.downloadUrl}\n\n` +
+        `The data export is ready. Download it at: ${data.downloadUrl}\n\n` +
         `This is a one-time download link. It expires on ${expiryStr}.\n\n` +
         `Questions? Contact privacy@athletemetrics.app`;
 
@@ -2034,6 +2034,36 @@ export class EmailService {
       });
     } catch (error) {
       console.error('[COPPA Email] sendExportReadyNotification failed:', error);
+      return false;
+    }
+  }
+
+  /** To the verified parents who do not get the link when an org admin asks for a data export. Never the link or the address that got it. */
+  async sendExportNoticeToOtherParent(parentEmail: string, data: { athleteName: string }): Promise<boolean> {
+    if (!isValidEmail(parentEmail)) {
+      console.error('[COPPA Email] Invalid parent email for export notice');
+      return false;
+    }
+    const paragraphs = (athleteName: string) => [
+      'Dear Parent or Guardian,',
+      `An organization admin requested an export of the data that AthleteMetrics holds about ${athleteName}. The download link goes only to another verified parent or guardian, not to the organization.`,
+      'You do not need to do anything. To get your own copy, sign in and request it on the page of your child. If you did not expect this or have questions, contact privacy@athletemetrics.app.',
+    ];
+    try {
+      return await this.sendEmail({
+        to: parentEmail,
+        subject: `Data export requested for ${data.athleteName}`,
+        html: `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Data Export Requested</title></head>
+<body style="margin:0;padding:32px;font-family:Arial,sans-serif;color:#1a202c;font-size:15px;line-height:1.6;">
+${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 16px;">${text}</p>`).join('\n')}
+</body>
+</html>`,
+        text: paragraphs(data.athleteName).join('\n\n'),
+      });
+    } catch (error) {
+      console.error('[COPPA Email] sendExportNoticeToOtherParent failed:', error);
       return false;
     }
   }
@@ -2177,8 +2207,8 @@ export class EmailService {
                 <strong>Request ID:</strong> <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:13px;">${requestId}</code>
               </p>
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                Once the deletion is processed, you will receive a confirmation email. Per COPPA requirements,
-                a minimal audit record will be retained for compliance purposes.
+                Once the deletion is processed, you will receive a confirmation email that lists what was deleted.
+                ${KEPT_AFTER_PRIVACY_DELETION}
               </p>
               <p style="margin:0;color:#718096;font-size:13px;line-height:1.6;">
                 Questions? Contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
@@ -2203,7 +2233,7 @@ export class EmailService {
         to: toEmail,
         subject: `Data Deletion Request Received for ${data.athleteName}`,
         html,
-        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\n${KEPT_AFTER_PRIVACY_DELETION}\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionRequestConfirmation failed:', error);
@@ -2213,13 +2243,14 @@ export class EmailService {
 
   /**
    * Notify the parent/requester that data deletion has been completed.
-   * Includes a summary of what was deleted and the audit trail note.
+   * Lists what was deleted and, apart from it, what was kept.
    */
   async sendDeletionCompletedNotification(
     toEmail: string,
     data: {
       requestId: string;
       deletedCategories: string[];
+      retained: string[];
     }
   ): Promise<boolean> {
     if (!isValidEmail(toEmail)) {
@@ -2228,7 +2259,7 @@ export class EmailService {
     }
 
     const requestId = escapeHtml(data.requestId);
-    const categoryList = data.deletedCategories
+    const listItems = (items: string[]) => items
       .map(c => `<li style="color:#4a5568;font-size:14px;line-height:1.8;">${escapeHtml(c)}</li>`)
       .join('');
 
@@ -2256,13 +2287,14 @@ export class EmailService {
                 has been completed. The following data categories were deleted:
               </p>
               <ul style="margin:0 0 16px;padding-left:20px;">
-                ${categoryList}
+                ${listItems(data.deletedCategories)}
               </ul>
-              <p style="margin:0 0 16px;color:#4a5568;font-size:14px;line-height:1.6;">
-                Per COPPA requirements and FTC guidelines, a minimal audit record has been retained for
-                5 years for compliance purposes. This record contains only the fact that a deletion occurred,
-                not any performance data.
+              <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
+                What was kept includes:
               </p>
+              <ul style="margin:0 0 16px;padding-left:20px;">
+                ${listItems(data.retained)}
+              </ul>
               <p style="margin:0;color:#718096;font-size:13px;line-height:1.6;">
                 Questions? Contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
               </p>
@@ -2286,7 +2318,7 @@ export class EmailService {
         to: toEmail,
         subject: 'Data Deletion Complete — AthleteMetrics',
         html,
-        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nA minimal audit record is retained for 5 years per COPPA requirements.\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nWhat was kept includes:\n${data.retained.map(c => `- ${c}`).join('\n')}\n\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionCompletedNotification failed:', error);

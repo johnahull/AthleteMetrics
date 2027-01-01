@@ -44,6 +44,13 @@ export async function loadMeasurementWriterMemberships(user: SessionUser): Promi
   return memberships;
 }
 
+/** Refuses a deactivated organization, whoever the writer is (site admins too) */
+export async function assertOrganizationActive(organizationId: string): Promise<void> {
+  const [organization] = await db.select({ isActive: organizations.isActive })
+    .from(organizations).where(eq(organizations.id, organizationId));
+  if (!organization?.isActive) throw new MeasurementCreateDenied(400, "That organization is not active");
+}
+
 /**
  * The organization a staff write goes to, and the writer's role there. A request without one (a page opened before
  * the picker existed) uses the writer's only organization; a site admin, or a writer of several, must name it.
@@ -65,9 +72,7 @@ export async function requireWriterOrganization(
   if (!isMeasurementWriterRole(writerRole)) {
     throw new MeasurementCreateDenied(403, "Your role cannot create measurements in this organization");
   }
-  const [organization] = await db.select({ isActive: organizations.isActive })
-    .from(organizations).where(eq(organizations.id, organizationId));
-  if (!organization?.isActive) throw new MeasurementCreateDenied(400, "That organization is not active");
+  await assertOrganizationActive(organizationId);
   return { organizationId, writerRole: writerRole! };
 }
 
@@ -128,7 +133,10 @@ export async function authorizeMeasurementCreate(
   // Self-entry on a chosen team: the team's organization
   const expectedOrganizationId = (await measurementService.resolveMeasurementOrganization(data)).organizationId;
   const orgRole = await getOrgRole(user, expectedOrganizationId);
-  if (orgRole === 'athlete') return { writerRole: 'athlete', expectedOrganizationId };
-  if (isMeasurementWriterRole(orgRole)) return { writerRole: orgRole!, expectedOrganizationId };
-  throw new MeasurementCreateDenied(403, "Your role cannot create measurements in this organization");
+  if (orgRole !== 'athlete' && !isMeasurementWriterRole(orgRole)) {
+    throw new MeasurementCreateDenied(403, "Your role cannot create measurements in this organization");
+  }
+  // A role in it means there is an organization
+  await assertOrganizationActive(expectedOrganizationId!);
+  return { writerRole: orgRole!, expectedOrganizationId };
 }

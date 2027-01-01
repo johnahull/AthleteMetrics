@@ -26,14 +26,15 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * - it has the athlete's first name AND birth date (siblings share the address, twins the birth date too),
  * - it went to an organization of the athlete.
  * So call this before the memberships, parent links or verification records of the athlete are deleted.
+ * With several accounts of one athlete, each condition may hold on another account: a merge moves only some of these records.
  */
-const requestsOf = (athleteId: string) => or(
-  eq(evaluationRequests.athleteId, athleteId),
+export const requestsOf = (athleteIds: string[]) => or(
+  inArray(evaluationRequests.athleteId, athleteIds),
   and(
     isNull(evaluationRequests.athleteId),
-    inArray(evaluationRequests.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(eq(userOrganizations.userId, athleteId))),
-    provenByFamilyOf(athleteId, evaluationRequests.contactEmail),
-    sql`EXISTS (SELECT 1 FROM users a WHERE a.id = ${athleteId}
+    inArray(evaluationRequests.organizationId, db.select({ id: userOrganizations.organizationId }).from(userOrganizations).where(inArray(userOrganizations.userId, athleteIds))),
+    provenByFamilyOf(athleteIds, evaluationRequests.contactEmail),
+    sql`EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds}
       AND lower(trim(a.first_name)) = lower(trim(${evaluationRequests.athleteFirstName})) AND a.birth_date = ${evaluationRequests.birthDate})`,
   ),
 );
@@ -42,32 +43,35 @@ const requestsOf = (athleteId: string) => or(
  * The refund notes of the family, in every organization: they hold only the address, which must be proven like above. For
  * a data request only; a coach who deletes an athlete keeps the note about a sibling.
  */
-const refundChecksOf = (athleteId: string) => provenByFamilyOf(athleteId, evaluationRefundChecks.contactEmail);
+const refundChecksOf = (athleteIds: string[]) => provenByFamilyOf(athleteIds, evaluationRefundChecks.contactEmail);
 
 /** Also before deleting the user row: the foreign key reaches only requests that name the athlete */
-export const deleteEvaluationRequests = (tx: Tx, athleteId: string) =>
-  tx.delete(evaluationRequests).where(requestsOf(athleteId)).returning({ id: evaluationRequests.id });
+export const deleteEvaluationRequests = (tx: Tx, athleteIds: string[]) =>
+  tx.delete(evaluationRequests).where(requestsOf(athleteIds)).returning({ id: evaluationRequests.id });
 
 /**
  * Requirement V5, provisional: a deletion request deletes everything, attendance and waiver records included. Whether
  * the organization's retention policy may keep some of it is an open attorney question; the answer changes this function
  * only (deleteAthlete and hardDeleteUser remove the user row, so there the foreign keys cascade, after
  * deleteEvaluationRequests).
+ * refundNotes false keeps the refund notes: they hold only the address, so long after the deletion they can be about a sibling.
  * Returns the deleted categories for the audit log.
  */
-export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promise<string[]> {
+export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[], { refundNotes = true } = {}): Promise<string[]> {
+  // The parent reads the list, and the signed waivers themselves (waiver_submissions) are kept
+  const NAMES = new Map<unknown, string>([[waiverRecords, 'coach_marks_that_a_waiver_was_signed']]);
   const categories: string[] = [];
   for (const table of [
     sessionEmailOutbox, sessionHistory, sessionBookings, sessionStandingSpots, programEnrollments,
     sessionAthleteSettings, athleteSafetyInfo, waiverRecords,
   ]) {
-    const deleted = await tx.delete(table).where(eq(table.athleteId, athleteId)).returning({ id: table.id });
-    if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
+    const deleted = await tx.delete(table).where(inArray(table.athleteId, athleteIds)).returning({ id: table.id });
+    if (deleted.length > 0) categories.push(`${NAMES.get(table) ?? getTableName(table)} (${deleted.length})`);
   }
   // Before the requests: a confirmed one proves the address
-  const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteId)).returning({ id: evaluationRefundChecks.id });
+  const refunds = !refundNotes ? [] : await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteIds)).returning({ id: evaluationRefundChecks.id });
   if (refunds.length > 0) categories.push(`${getTableName(evaluationRefundChecks)} (${refunds.length})`);
-  const requests = await deleteEvaluationRequests(tx, athleteId);
+  const requests = await deleteEvaluationRequests(tx, athleteIds);
   if (requests.length > 0) categories.push(`${getTableName(evaluationRequests)} (${requests.length})`);
   return categories;
 }
@@ -75,7 +79,7 @@ export async function deleteAthleteSessionData(tx: Tx, athleteId: string): Promi
 export type AthleteSessionExport = Awaited<ReturnType<typeof exportAthleteSessionData>>;
 
 /** Everything held about the athlete in every organization. Only the athlete's own rows: no roster, no counts, no other names. */
-export async function exportAthleteSessionData(athleteId: string) {
+export async function exportAthleteSessionData(athleteIds: string[]) {
   const bookings = await db.select({
     id: sessionBookings.id,
     organizationId: sessionBookings.organizationId,
@@ -103,7 +107,7 @@ export async function exportAthleteSessionData(athleteId: string) {
   })
     .from(sessionBookings)
     .innerJoin(trainingSessions, eq(trainingSessions.id, sessionBookings.sessionId))
-    .where(eq(sessionBookings.athleteId, athleteId));
+    .where(inArray(sessionBookings.athleteId, athleteIds));
 
   const enrollments = await db.select({
     id: programEnrollments.id,
@@ -119,7 +123,7 @@ export async function exportAthleteSessionData(athleteId: string) {
   })
     .from(programEnrollments)
     .innerJoin(trainingPrograms, eq(trainingPrograms.id, programEnrollments.programId))
-    .where(eq(programEnrollments.athleteId, athleteId));
+    .where(inArray(programEnrollments.athleteId, athleteIds));
 
   const weeklyTimes = await db.select({
     id: sessionStandingSpots.id,
@@ -132,7 +136,7 @@ export async function exportAthleteSessionData(athleteId: string) {
   })
     .from(sessionStandingSpots)
     .innerJoin(sessionSeries, eq(sessionSeries.id, sessionStandingSpots.seriesId))
-    .where(eq(sessionStandingSpots.athleteId, athleteId));
+    .where(inArray(sessionStandingSpots.athleteId, athleteIds));
 
   // The payload may hold a live cancel link and coach emails name the coach, so neither payload nor recipient is exported.
   // Only the text of a coach's message (E10): nothing else holds it.
@@ -147,7 +151,7 @@ export async function exportAthleteSessionData(athleteId: string) {
     message: sql<string | null>`CASE WHEN ${sessionEmailOutbox.kind} = 'message' THEN ${sessionEmailOutbox.payload}->>'note' END`,
   })
     .from(sessionEmailOutbox)
-    .where(eq(sessionEmailOutbox.athleteId, athleteId));
+    .where(inArray(sessionEmailOutbox.athleteId, athleteIds));
 
   const requests = await db.select({
     id: evaluationRequests.id,
@@ -172,20 +176,20 @@ export async function exportAthleteSessionData(athleteId: string) {
   })
     .from(evaluationRequests)
     .innerJoin(trainingSessions, eq(trainingSessions.id, evaluationRequests.sessionId))
-    .where(requestsOf(athleteId));
+    .where(requestsOf(athleteIds));
 
   return {
     bookings,
     evaluationRequests: requests,
-    evaluationRefundChecks: await db.select().from(evaluationRefundChecks).where(refundChecksOf(athleteId)),
+    evaluationRefundChecks: await db.select().from(evaluationRefundChecks).where(refundChecksOf(athleteIds)),
     enrollments,
     weeklyTimes,
-    history: await db.select().from(sessionHistory).where(eq(sessionHistory.athleteId, athleteId)),
-    settings: await db.select().from(sessionAthleteSettings).where(eq(sessionAthleteSettings.athleteId, athleteId)),
-    safetyInfo: await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.athleteId, athleteId)),
+    history: await db.select().from(sessionHistory).where(inArray(sessionHistory.athleteId, athleteIds)),
+    settings: await db.select().from(sessionAthleteSettings).where(inArray(sessionAthleteSettings.athleteId, athleteIds)),
+    safetyInfo: await db.select().from(athleteSafetyInfo).where(inArray(athleteSafetyInfo.athleteId, athleteIds)),
     // The family reads this, and signedOn and signedByGuardian look like facts about the signature
     waiversNote: 'In a record without a signer name, signedOn is the day a coach marked the signed waiver as on file, not the day it was signed, and signedByGuardian comes from the athlete\'s age known on that day, not from who signed.',
-    waivers: await db.select().from(waiverRecords).where(eq(waiverRecords.athleteId, athleteId)),
+    waivers: await db.select().from(waiverRecords).where(inArray(waiverRecords.athleteId, athleteIds)),
     emails,
   };
 }

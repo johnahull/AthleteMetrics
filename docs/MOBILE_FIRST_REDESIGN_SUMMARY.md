@@ -91,6 +91,8 @@
 
 **Features Implemented**:
 
+The offline queue described below was later removed: no form used it. Only the online/offline indicator remains.
+
 **Offline Storage**:
 - Dexie.js + IndexedDB for persistent storage
 - Background sync service (syncs every 30s when online)
@@ -267,17 +269,7 @@ import { MobileOptimizedInput } from '@/components/ui/mobile-optimized-input';
 <MobileOptimizedInput type="email" mobileType="email" />
 ```
 
-2. **Offline Support**:
-```typescript
-// Automatic offline handling
-import { useAddMeasurementOffline } from '@/hooks/use-offline-storage';
-
-const { addMeasurement } = useAddMeasurementOffline();
-await addMeasurement({ athleteId, metricType, value, date });
-// Automatically queues offline, syncs when online
-```
-
-3. **Responsive Charts**:
+2. **Responsive Charts**:
 ```typescript
 import { ResponsiveChartWrapper } from '@/components/charts/responsive-chart-wrapper';
 import { mergeChartOptions } from '@/utils/responsive-chart-options';
@@ -295,7 +287,6 @@ const options = mergeChartOptions(baseOptions, isMobile);
 
 **Immediate Benefits**:
 - Install as app on mobile devices (PWA)
-- Use offline, measurements sync automatically
 - Better touch targets (no more mis-taps)
 - Faster navigation on mobile (bottom nav)
 - Card views easier to read than tables

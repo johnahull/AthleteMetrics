@@ -69,7 +69,8 @@ export async function requireAthleteManagementPermission(
  * - Such an organization is a "managed" organization. One is enough for ordinary profile edits.
  * - Account-level actions (status toggle, delete, email change, birth date change) affect the whole account in
  *   every organization, so they need every organization of the target to be managed. Delete additionally
- *   requires an athlete-only account (isAthleteOnlyAccount). Resubmitting an unchanged
+ *   requires an athlete-only account (isAthleteOnlyAccount) with no records in an organization the caller does not
+ *   manage, former ones included (services/athlete-delete-check.ts). Resubmitting an unchanged
  *   email or birth date is not a change.
  */
 export interface AthleteAuthority {
@@ -88,13 +89,14 @@ const MANAGED_ROLES: Record<string, readonly string[]> = {
 
 export async function getAthleteAuthority(
   caller: Pick<UserForPermission, 'id' | 'isSiteAdmin' | 'role'>,
-  targetId: string
+  targetId: string,
+  executor?: any
 ): Promise<AthleteAuthority> {
   // The caller's memberships are loaded once; a lookup by organization id is what getOrgRole does per call.
   const [target, targetOrgs, callerOrgs] = await Promise.all([
-    storage.getUser(targetId),
-    storage.getUserOrganizations(targetId),
-    caller.isSiteAdmin ? Promise.resolve([]) : storage.getUserOrganizations(caller.id),
+    storage.getUser(targetId, executor),
+    storage.getUserOrganizations(targetId, executor),
+    caller.isSiteAdmin ? Promise.resolve([]) : storage.getUserOrganizations(caller.id, executor),
   ]);
   const callerRoleIn = new Map(callerOrgs.map((org) => [org.organizationId, org.role]));
   const managedOrgIds = targetOrgs
@@ -120,11 +122,11 @@ export function managesWholeAccount(authority: AthleteAuthority): boolean {
  * no site admin, no coach, admin or guest membership anywhere, and not a parent (parents have no membership,
  * only parent links). Applies to site admins too. An athlete with no organization is still an athlete.
  */
-export async function isAthleteOnlyAccount(userId: string): Promise<boolean> {
+export async function isAthleteOnlyAccount(userId: string, executor?: any): Promise<boolean> {
   const [user, orgs, isParent] = await Promise.all([
-    storage.getUser(userId),
-    storage.getUserOrganizations(userId),
-    storage.isParentAccount(userId),
+    storage.getUser(userId, executor),
+    storage.getUserOrganizations(userId, executor),
+    storage.isParentAccount(userId, executor),
   ]);
   return !!user && !user.isSiteAdmin && !isParent && orgs.every((org) => org.role === 'athlete');
 }

@@ -290,21 +290,9 @@ export function registerMembershipRequestRoutes(app: Express) {
         }
       }
 
-      const updated = await storage.approveMembershipRequest(id, userId, linkToAthleteId);
-
-      // Audit log
-      await storage.createAuditLog({
-        userId,
-        action: 'membership_request_approved',
-        resourceType: 'membership_request',
-        resourceId: id,
-        details: JSON.stringify({
-          requesterId: request.userId,
-          organizationId: request.organizationId,
-          linkedAthleteId: linkToAthleteId || null,
-        }),
+      const updated = await storage.approveMembershipRequest(id, userId, linkToAthleteId, {
         ipAddress: req.ip,
-        userAgent: req.get('user-agent')
+        userAgent: req.get('user-agent')?.slice(0, 500) // the column's limit: too long would undo the approval
       });
 
       res.json({
