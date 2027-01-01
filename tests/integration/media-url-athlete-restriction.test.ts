@@ -161,7 +161,7 @@ describe('Athletes cannot attach clips (R1)', () => {
       }
     });
 
-    // The batch route admits only coaches and admins (canUseBatchEndpoint), so the
+    // The batch route admits only coaches and admins of the organization, so the
     // service is called directly to prove R1 holds for every other role too.
     it.each([
       ['athlete', () => athlete],
@@ -171,7 +171,7 @@ describe('Athletes cannot attach clips (R1)', () => {
       const result = await service.createMeasurementsBatch(
         [{ userId: athlete.id, metric: 'VERTICAL_JUMP', value: 30, date: '2026-01-15', mediaUrl: CLIP } as any],
         { id: who().id, role },
-        false
+        orgId
       );
       expect(result.created).toBe(0);
       expect(result.errors).toEqual([{ index: 0, message: expect.stringMatching(ATHLETE_CLIP_DENIED) }]);
@@ -299,9 +299,9 @@ describe('Athletes cannot attach clips (R1)', () => {
       const res = await request(app)
         .post('/api/measurements/batch')
         .set('Cookie', athleteCookie)
-        .send({ measurements: [{ userId: athlete.id, metric: 'VERTICAL_JUMP', value: 30, date: '2026-01-15', mediaUrl: CLIP }] });
+        .send({ organizationId: orgId, measurements: [{ userId: athlete.id, metric: 'VERTICAL_JUMP', value: 30, date: '2026-01-15', mediaUrl: CLIP }] });
       expect(res.status).toBe(403);
-      expect(res.body.message).toBe('Athletes cannot use batch measurement entry');
+      expect(res.body.message).toBe('Your role cannot create measurements in this organization');
       expect(await athleteRows()).toHaveLength(0);
     });
 

@@ -121,6 +121,35 @@ describe('parent pages', () => {
   });
 });
 
+describe('the data export of a child', () => {
+  const ask = async (response: { status?: number; body: unknown }) => {
+    mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
+    responses['/api/parent/children/child-1/profile'] = { body: { id: 'child-1', firstName: 'Kid', lastName: 'One' } };
+    for (const list of ['measurements', 'reports']) responses[`/api/parent/children/child-1/${list}`] = { body: [] };
+    responses['/api/coppa/data-export/request'] = response;
+    show(<ParentChildDetail />);
+    const tab = await screen.findByRole('tab', { name: /data rights/i });
+    fireEvent.mouseDown(tab, { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: /download my child's data/i }));
+  };
+
+  it('says that the link comes to the parent who asked', async () => {
+    await ask({ body: { success: true, sentToParent: false } });
+    expect(await screen.findByText(/you will receive an email with a download link/i)).toBeInTheDocument();
+  });
+
+  it('says that the link goes to another parent when the parent is an org admin', async () => {
+    await ask({ body: { success: true, sentToParent: true } });
+    expect(await screen.findByText(/sent to the verified email address of another parent/i)).toBeInTheDocument();
+    expect(screen.queryByText(/you will receive/i)).not.toBeInTheDocument();
+  });
+
+  it('shows why it was refused', async () => {
+    await ask({ status: 409, body: { message: 'No parent has a verified email address.' } });
+    expect(await screen.findByText('No parent has a verified email address.')).toBeInTheDocument();
+  });
+});
+
 describe('profile page parent email', () => {
   const save = async () => {
     fireEvent.click(await screen.findByTestId('button-update-profile'));

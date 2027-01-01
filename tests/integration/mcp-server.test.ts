@@ -385,6 +385,15 @@ describe('create_measurement', () => {
     expect(await db.select().from(measurements).where(and(eq(measurements.userId, u.athlete.id), eq(measurements.date, '2026-12-04')))).toHaveLength(0);
   });
 
+  it('needs no team: the row gets the chosen organization', async () => {
+    const res = await push(await connect(tokens['mixed:rw']), {
+      athleteId: u.athleteTwo.id, organizationId: orgOn2, teamId: undefined, date: '2026-12-06',
+    });
+    expect(res.isError, res.text).toBe(false);
+    const [row] = await db.select().from(measurements).where(eq(measurements.id, res.json.id));
+    expect(row).toMatchObject({ organizationId: orgOn2, teamId: null, isVerified: false });
+  });
+
   it('is attributed to the org admin who owns the token, and the athlete is told only after a coach verifies', async () => {
     const res = await push(await connect(tokens['orgadmin:rw']), { date: '2026-12-05', value: 32 });
     expect(res.isError).toBe(false);

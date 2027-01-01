@@ -6,7 +6,7 @@ import { metricFallbackLabel } from '@shared/metric-fallback-label';
 import { format } from 'date-fns';
 import { formatValueWithUnit } from '@/lib/metrics';
 import { isLowerBetterType, type MetricType } from '@shared/analytics-types';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import { toCalendarDate } from '@/utils/date-utils';
 
 interface Measurement {
@@ -105,9 +105,7 @@ export function calculatePersonalRecords(
       const units = durationFormat ? '' : bestMeasurement.units || '';
       const formattedImprovement = durationFormat
         ? formatMeasurement(improvement, durationFormat)
-        : isLowerBetter
-          ? improvement.toFixed(2)
-          : improvement.toFixed(1);
+        : formatRecorded(improvement, isLowerBetter ? 2 : 1);
 
       improvementText = `↑ ${formatValueWithUnit(formattedImprovement, units)} better than last best`;
     }
@@ -297,7 +295,7 @@ export function describeChange(
   const amount = Math.abs(change);
   const text = durationFormat
     ? formatMeasurement(amount, durationFormat)
-    : formatValueWithUnit(String(Number(amount.toFixed(2))), units);
+    : formatValueWithUnit(formatRecorded(amount, 0), units);
   // "faster/slower" only for timed lower-is-better metrics (seconds or m:ss). A lower-is-better metric in
   // other units reads "lower/higher", which sounds like the wrong direction: revisit if one is ever added.
   const timed = lowerIsBetter && (units === 's' || durationFormat?.displayFormat === 'duration');

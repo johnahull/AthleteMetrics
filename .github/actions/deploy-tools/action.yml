@@ -6,7 +6,7 @@ runs:
   steps:
     - name: Install Railway CLI
       shell: bash -e {0}
-      run: npm install -g @railway/cli
+      run: npm install -g @railway/cli@5.71.0
 
     - name: Install PostgreSQL 17 client tools
       # `bash -e {0}` (no pipefail) matches a workflow step's default shell

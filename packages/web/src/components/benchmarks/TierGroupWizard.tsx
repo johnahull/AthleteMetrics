@@ -586,7 +586,7 @@ function StepDefineTiers({
                           <Input
                             id={`tier-min-${index}`}
                             type="number"
-                            step="0.01"
+                            step="0.001"
                             value={tier.minValue ?? ''}
                             onChange={(e) => onUpdateTier(index, 'minValue', e.target.value ? parseFloat(e.target.value) : undefined)}
                             placeholder="0.95"
@@ -603,7 +603,7 @@ function StepDefineTiers({
                           <Input
                             id={`tier-max-${index}`}
                             type="number"
-                            step="0.01"
+                            step="0.001"
                             value={tier.maxValue ?? ''}
                             onChange={(e) => onUpdateTier(index, 'maxValue', e.target.value ? parseFloat(e.target.value) : undefined)}
                             placeholder="1.05"
@@ -622,7 +622,7 @@ function StepDefineTiers({
                         <Input
                           id={`tier-value-${index}`}
                           type="number"
-                          step="0.01"
+                          step="0.001"
                           value={tier.benchmarkValue ?? ''}
                           onChange={(e) => onUpdateTier(index, 'benchmarkValue', e.target.value ? parseFloat(e.target.value) : undefined)}
                           placeholder="1.00"

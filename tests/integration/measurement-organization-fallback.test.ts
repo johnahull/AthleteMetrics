@@ -1,14 +1,14 @@
 /**
  * A row staff write for an athlete of their organization must carry that organization, also when no single team
  * gives it (no team, or several teams). Only an organization the writer is authorized for and the athlete belongs to
- * is used; otherwise, and for the submitter's own row without a named organization, the row stays without one.
+ * is used; otherwise a row for someone else is refused. An athlete's own row without a named team stays personal.
  */
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-secret-key-for-integration-tests-only';
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import crypto from 'crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { MeasurementService } from '../../packages/api/services/measurement-service';
 import { measurements, organizations, teams, userOrganizations, userTeams, users } from '@shared/schema';
@@ -62,6 +62,21 @@ describe('organization of a measurement no single team decides', () => {
     await purgeTestRows({ usernameLike: [`${PREFIX}%`], orgIds: [orgA, orgB] });
   });
 
+  const refused = async (write: Promise<unknown>) => {
+    await expect(write).rejects.toThrow('A result for another person needs an organization');
+    expect(await saved()).toHaveLength(0);
+  };
+  /** Runs `check` while coachA is also an athlete (of organization B), then removes that role and their rows */
+  const asAthleteToo = async (check: () => Promise<void>) => {
+    await member(coachA, orgB);
+    try {
+      await check();
+    } finally {
+      await db.delete(measurements).where(eq(measurements.userId, coachA));
+      await db.delete(userOrganizations).where(and(eq(userOrganizations.userId, coachA), eq(userOrganizations.organizationId, orgB)));
+    }
+  };
+
   describe('imported rows (CSV and photo)', () => {
     const importInto = (organizationId: string, data = row()) =>
       service.createMeasurement(data, coachA, 'coach', undefined, {
@@ -82,12 +97,15 @@ describe('organization of a measurement no single team decides', () => {
 
     it('does not use it for an athlete who is not a member', async () => {
       await member(athlete, orgB);
-      expect((await importInto(orgA)).organizationId).toBeNull();
+      await refused(importInto(orgA));
     });
 
-    it("keeps the writer's own row personal", async () => {
-      const own = await importInto(orgA, row(coachA));
-      expect(own.organizationId).toBeNull();
+    it("refuses a coach's own row, and keeps it personal for a coach who is also an athlete", async () => {
+      await expect(importInto(orgA, row(coachA))).rejects.toThrow('Only athletes can enter results for themselves');
+      expect(await saved(coachA)).toHaveLength(0);
+      await asAthleteToo(async () => {
+        expect((await importInto(orgA, row(coachA))).organizationId).toBeNull();
+      });
     });
 
     it('refuses a named team of another organization', async () => {
@@ -98,7 +116,7 @@ describe('organization of a measurement no single team decides', () => {
   });
 
   describe('createMeasurementsBatch', () => {
-    const batchAsCoach = () => service.createMeasurementsBatch([row()], { id: coachA, role: 'coach', primaryOrganizationId: orgA });
+    const batchAsCoach = () => service.createMeasurementsBatch([row()], { id: coachA, role: 'coach' }, orgA);
 
     it("uses the coach's organization for an athlete on several teams", async () => {
       await onTeam(teamA1);
@@ -114,9 +132,16 @@ describe('organization of a measurement no single team decides', () => {
       expect(await saved()).toMatchObject([{ organizationId: orgA, teamId: null }]);
     });
 
-    it("keeps the coach's own row personal", async () => {
-      await service.createMeasurementsBatch([row(coachA)], { id: coachA, role: 'coach', primaryOrganizationId: orgA });
-      expect((await saved(coachA)).map((m) => m.organizationId)).not.toContain(orgA);
+    it("refuses a coach's own row, and keeps it personal for a coach who is also an athlete", async () => {
+      const ownBatch = () => service.createMeasurementsBatch([row(coachA)], { id: coachA, role: 'coach' }, orgA);
+      expect(await ownBatch()).toEqual({
+        created: 0, failed: 1, errors: [{ index: 0, message: 'Only athletes can enter results for themselves' }],
+      });
+      expect(await saved(coachA)).toHaveLength(0);
+      await asAthleteToo(async () => {
+        expect(await ownBatch()).toMatchObject({ created: 1, failed: 0 });
+        expect(await saved(coachA)).toMatchObject([{ organizationId: null, teamId: null }]);
+      });
     });
   });
 
@@ -130,38 +155,38 @@ describe('organization of a measurement no single team decides', () => {
       expect((await create()).organizationId).toBe(orgA);
     });
 
-    it('leaves it empty for an athlete of two organizations', async () => {
+    it('refuses an athlete of two organizations', async () => {
       await member(athlete, orgA);
       await member(athlete, orgB);
-      expect((await create()).organizationId).toBeNull();
+      await refused(create());
     });
 
-    it('leaves it empty for an athlete of none', async () => {
-      expect((await create()).organizationId).toBeNull();
+    it('refuses an athlete of none', async () => {
+      await refused(create());
     });
 
-    it('ignores a membership that started after the measurement date', async () => {
+    it('refuses when the only membership started after the measurement date', async () => {
       await member(athlete, orgA, 'athlete', new Date('2026-12-01T00:00:00Z'));
-      expect((await create()).organizationId).toBeNull();
+      await refused(create());
     });
 
-    it('ignores a team joined after the measurement date', async () => {
+    it('refuses when the only team was joined after the measurement date', async () => {
       await onTeam(teamA1, new Date('2026-12-01T00:00:00Z'));
-      expect((await create()).organizationId).toBeNull();
+      await refused(create());
     });
 
     // Removing and re-adding restarts the start date, so a later one does not prove the tie was absent
-    it('leaves it empty when another organization is recorded as starting later', async () => {
+    it('refuses when another organization is recorded as starting later', async () => {
       await member(athlete, orgA);
       await member(athlete, orgB, 'athlete', new Date('2026-12-01T00:00:00Z'));
-      expect((await create()).organizationId).toBeNull();
+      await refused(create());
     });
 
-    it('leaves it empty when a team of another organization was left after the measurement date', async () => {
+    it('refuses when a team of another organization was left after the measurement date', async () => {
       await member(athlete, orgA);
       await onTeam(teamB);
       await db.update(userTeams).set({ isActive: false, leftAt: new Date('2026-08-01T00:00:00Z') }).where(eq(userTeams.userId, athlete));
-      expect((await create()).organizationId).toBeNull();
+      await refused(create());
     });
 
     it('ignores a team left before the measurement date', async () => {
@@ -177,7 +202,8 @@ describe('organization of a measurement no single team decides', () => {
       expect((await create()).organizationId).toBe(orgA);
     });
 
-    it("keeps the site admin's own row personal", async () => {
+    it("refuses the site admin's own row, and keeps it personal when they are also an athlete", async () => {
+      await expect(create(siteAdmin)).rejects.toThrow('Only athletes can enter results for themselves');
       await member(siteAdmin, orgA);
       expect((await create(siteAdmin)).organizationId).toBeNull();
       await db.delete(userOrganizations).where(inArray(userOrganizations.userId, [siteAdmin]));

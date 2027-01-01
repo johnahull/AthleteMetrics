@@ -11,9 +11,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Wand2, Calendar, Hash, Users, Target, CheckCircle, AlertTriangle, Minus, Plus } from 'lucide-react';
-import { useAuth } from '@/lib/auth';
 import { TeamAthleteSelector } from '@/components/ui/team-athlete-selector';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
+import { useEntryOrganization } from '@/hooks/use-entry-organization';
 
 export interface BatchWizardConfig {
   athleteIds: string[];
@@ -196,10 +196,7 @@ interface StepAthletesProps {
 }
 
 function StepAthletes({ selectedAthleteIds, onSelectionChange }: StepAthletesProps) {
-  const { organizationContext, userOrganizations } = useAuth();
-
-  // Get organization ID - prefer context, fallback to user's first org
-  const organizationId = organizationContext || userOrganizations?.[0]?.organizationId || '';
+  const organizationId = useEntryOrganization().organizationId ?? '';
 
   if (!organizationId) {
     return (
@@ -240,7 +237,7 @@ interface StepMetricsProps {
 }
 
 function StepMetrics({ selectedMetrics, onSelectionChange }: StepMetricsProps) {
-  const { metrics: availableMetrics, isLoading } = useAvailableMetrics();
+  const { metrics: availableMetrics, isLoading } = useAvailableMetrics(useEntryOrganization().organizationId);
 
   const handleToggle = (metricCode: string) => {
     const newSelection = selectedMetrics.includes(metricCode)
@@ -451,7 +448,7 @@ interface StepReviewProps {
 }
 
 function StepReview({ athleteIds, metrics, date, measurementsPerAthlete }: StepReviewProps) {
-  const { metrics: availableMetrics } = useAvailableMetrics();
+  const { metrics: availableMetrics } = useAvailableMetrics(useEntryOrganization().organizationId);
   const totalRows = athleteIds.length * metrics.length * measurementsPerAthlete;
   // MAX_ROWS is a UX limit for wizard-generated grid rows to prevent browser performance issues
   // This is separate from the backend API's 100 measurements per batch request limit

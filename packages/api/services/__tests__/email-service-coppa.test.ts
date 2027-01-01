@@ -484,6 +484,24 @@ describe('EmailService — COPPA templates', () => {
   // sendParentNotification (under-18 non-consent notification)
   // -------------------------------------------------------------------------
 
+  describe('sendExportNoticeToOtherParent', () => {
+    it('says that an export was requested, with no download link', async () => {
+      expect(await emailService.sendExportNoticeToOtherParent('dad@example.com', { athleteName: '<b>Jordan</b> Lee' })).toBe(true);
+      const email = sentEmail();
+      expect(email.to).toBe('dad@example.com');
+      expect(email.html).toContain('&lt;b&gt;Jordan&lt;/b&gt; Lee');
+      for (const body of [email.html, email.text]) {
+        expect(body).toMatch(/organization admin/);
+        expect(body).not.toMatch(/https?:|download\//);
+      }
+    });
+
+    it('returns false for an invalid address', async () => {
+      expect(await emailService.sendExportNoticeToOtherParent('not-an-email', { athleteName: 'Jordan' })).toBe(false);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+  });
+
   describe('sendParentNotification', () => {
     const validParams = {
       parentEmail: 'guardian@example.com',

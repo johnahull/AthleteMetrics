@@ -48,7 +48,7 @@ export const measurements = pgTable("measurements", {
     calculatedAt: string;
     calculationVersion?: string;  // Version of the calculator (e.g., "1.0.0")
     parentMetric?: string;  // For splits: the parent drill metric this split belongs to (e.g., "DASH_30YD")
-    runId?: string;         // Device import and manual run entry: shared by a drill row and its split rows (see derivedCalculationConfig.sameRunInputs)
+    runId?: string;         // Device import and manual run entry: shared by a drill row and its split rows (see derivedCalculationConfig.sameRunInputs), and by the rows of one 10/5 hop set
     runIndex?: number;      // Device import: order of the run within athlete + drill metric on the day (0 = first)
     runAt?: string;         // Device import: the run's device timestamp, 'YYYY-MM-DDTHH:mm:ss'
     derivedFrom?: string;   // Device import and manual run entry: set on a fly derived from dash gates (one per day, not a run)

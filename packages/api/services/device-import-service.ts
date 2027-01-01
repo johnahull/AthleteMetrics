@@ -302,18 +302,15 @@ export class DeviceImportService {
     // This prevents a coach from assigning measurements to athletes from a different org
     // by supplying a foreign athleteId in the override map.
     if (allAthleteIds.size > 0) {
-      const orgMembers = await db
-        .select({ userId: userOrganizations.userId })
-        .from(userOrganizations)
-        .where(and(
-          eq(userOrganizations.organizationId, organizationId),
-          inArray(userOrganizations.userId, [...allAthleteIds]),
-        ));
-      const orgMemberIds = new Set(orgMembers.map(m => m.userId));
+      const inOrganization = await new MeasurementService().athletesIn([...allAthleteIds], organizationId);
       for (const id of allAthleteIds) {
-        if (!orgMemberIds.has(id)) {
+        if (!inOrganization.has(id)) {
           throw new Error(`Athlete ${id} does not belong to organization ${organizationId}`);
         }
+      }
+      // Results for yourself need an athlete role, as on every other path
+      if (allAthleteIds.has(committedBy)) {
+        await new MeasurementService().assertMayEnterOwnResult(db, committedBy);
       }
     }
 

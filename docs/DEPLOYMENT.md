@@ -637,6 +637,20 @@ COMMIT;
 Before you process the request, get it again with `GET /api/coppa/data-deletion/:requestId`. It must show no `accountsError`, and after
 a wrong join only the accounts of the right athlete. If another account is still there, a record that joins it is left.
 
+**Export.** A data export also covers all accounts, and stops for the same reasons. It also stops when the joined accounts have
+different birth dates or years, names that do not match (also when one was permanently deleted), or different parents and none in
+common. The parent then gets a message to contact support. Known limit: twins with the same last name and birth date are not
+noticed, unless their parents differ. Make the request as a site admin
+(`POST /api/coppa/data-export/request` with `athleteUserId`): the answer names the accounts. If they are one
+person, send the same request with these ids as `accountIds`. The download link goes to your own address. The file has none of the
+parents' addresses, because it is made for you. If they are two people, correct the join as above.
+
+An organization admin of the athlete can also make the request, but never gets the link, also when they are a parent of the athlete.
+It goes to a parent with a verified address: an active parent link or a confirmed consent, and proof that the parent controls the
+mailbox. The address on the athlete's profile comes first. Every other verified parent gets a notice
+without the link. If there is no verified parent, the request is refused (409) and nothing is sent. Then check who the parent is, and
+make the request as a site admin.
+
 ### Monitoring Checklist
 
 **Daily:**

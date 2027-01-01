@@ -167,7 +167,7 @@ describe('measurement write role gaps (#515, #516)', () => {
         .set('Cookie', cookies.athlete)
         .send({ ...body(), userId: athlete.id });
       expect(own.status, JSON.stringify(own.body)).toBe(201);
-      const other = await request(app).post('/api/measurements').set('Cookie', cookies.athlete).send(body());
+      const other = await request(app).post('/api/measurements').set('Cookie', cookies.athlete).send({ ...body(), organizationId: orgId });
       expect(other.status).toBe(403);
       expect(await victimRows()).toHaveLength(0);
     });

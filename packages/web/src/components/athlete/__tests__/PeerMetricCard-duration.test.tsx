@@ -33,9 +33,9 @@ describe('PeerMetricCard: duration (mm:ss) metrics', () => {
     expect(screen.getByText(/Target: 6:30\.0/)).toBeInTheDocument();
   });
 
-  it('keeps a decimal metric at two decimals', () => {
+  it("shows a decimal metric's third decimal", () => {
     render(<PeerMetricCard result={result('FLY10_TIME', 1.234)} />);
-    expect(screen.getByText(/1\.23/)).toBeInTheDocument();
+    expect(screen.getByText(/1\.234/)).toBeInTheDocument();
   });
 });
 

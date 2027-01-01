@@ -38,6 +38,7 @@ import {
   TEAM_HANDLING_DESCRIPTIONS
 } from "@shared/import-types";
 import { useAuth } from "@/lib/auth";
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
 import { useContextualLabels } from "@/hooks/useContextualLabels";
 
 /**
@@ -80,6 +81,7 @@ export default function ImportExportPanel() {
   const [previewData, setPreviewData] = useState<ImportPreview | null>(null);
   const [showTeamConfirmDialog, setShowTeamConfirmDialog] = useState(false);
   const [selectedOrgForTeams, setSelectedOrgForTeams] = useState("");
+  const { organizationId: entryOrganizationId, required: needsOrganization } = useEntryOrganization();
   const [useColumnMapping, setUseColumnMapping] = useState(false);
   const [csvParseResult, setCsvParseResult] = useState<CSVParseResult | null>(null);
   const [columnMappings, setColumnMappings] = useState<Record<string, string>>({});
@@ -393,8 +395,11 @@ export default function ImportExportPanel() {
     };
 
     // Add organization ID if available
-    if (selectedOrgForTeams) {
-      options.organizationId = selectedOrgForTeams;
+    if (importType === 'measurements') {
+      // The same choice as the entry forms, shown above the page
+      options.organizationId = entryOrganizationId;
+    } else if (selectedOrgForTeams || entryOrganizationId) {
+      options.organizationId = selectedOrgForTeams || entryOrganizationId;
     } else if (organizationContext) {
       // The organization being viewed (a site admin may belong to none)
       options.organizationId = organizationContext;
@@ -824,7 +829,7 @@ export default function ImportExportPanel() {
   const handleExport = async (exportType: string) => {
     try {
       // Get effective organization ID
-      const effectiveOrgId = organizationContext || userOrganizations?.[0]?.organizationId;
+      const effectiveOrgId = entryOrganizationId || organizationContext || userOrganizations?.[0]?.organizationId;
 
       // Build URL with organizationId parameter if available
       let url = `/api/export/${exportType}`;
@@ -1331,7 +1336,7 @@ Jordan,Williams,2009-01-10,2009,2027,Male,"jordan.williams@email.com,j.williams@
                 <div className="flex gap-2">
                   <Button
                     onClick={handleImport}
-                    disabled={uploadFiles.length === 0 || importMutation.isPending || processingProgress !== null || batchProgress !== null}
+                    disabled={uploadFiles.length === 0 || importMutation.isPending || processingProgress !== null || batchProgress !== null || (importType === 'measurements' && needsOrganization && !entryOrganizationId)}
                     className="flex-1"
                     data-testid="csv-confirm-import"
                   >

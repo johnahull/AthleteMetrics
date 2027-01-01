@@ -66,13 +66,13 @@ describe('rows stored by the CSV and photo imports', () => {
 
   const HEADER = ['firstName', 'lastName', 'teamName', 'date', 'metric', 'value', 'units', 'flyInDistance', 'notes'] as const;
   type Row = Partial<Record<(typeof HEADER)[number], string>>;
-  const importCsv = (rows: Row[], cookie = coachCookie) => {
+  const importCsv = (rows: Row[], cookie = coachCookie, organizationId?: string) => {
     const lines = rows.map((row) => {
       const full: Row = { firstName: 'Row', lastName, teamName, date: '2026-03-10', metric: 'VERTICAL_JUMP', value: '30', ...row };
       return HEADER.map((h) => full[h] ?? '').join(',');
     });
     return request(app).post('/api/import/measurements').set('Cookie', cookie)
-      .field('options', JSON.stringify({ measurementMode: 'match_only' }))
+      .field('options', JSON.stringify({ measurementMode: 'match_only', organizationId }))
       .attach('file', Buffer.from([HEADER.join(','), ...lines].join('\n')), 'm.csv');
   };
   const importPhoto = (metric: string, value: string, date = '2026-03-10') => {
@@ -85,8 +85,8 @@ describe('rows stored by the CSV and photo imports', () => {
       .attach('file', PNG, 'scores.png');
   };
   const saved = () => db.select().from(measurements).where(eq(measurements.userId, athleteId));
-  const importOne = async (row: Row, cookie = coachCookie) => {
-    const res = await importCsv([row], cookie);
+  const importOne = async (row: Row, cookie = coachCookie, organizationId?: string) => {
+    const res = await importCsv([row], cookie, organizationId);
     expect(res.body.errors, JSON.stringify(res.body)).toEqual([]);
     // The database may have derived metrics of its own (top speed)
     const rows = (await saved()).filter((m) => !m.isCalculated);
@@ -165,9 +165,13 @@ describe('rows stored by the CSV and photo imports', () => {
       });
     });
 
-    it('guesses no organization for a site admin without one', async () => {
-      expect(await importOne({ teamName: 'No such team' }, siteAdminCookie)).toMatchObject({
-        teamId: null, organizationId: null, isVerified: true, verifiedBy: siteAdminId,
+    it('guesses no organization for a site admin: refused without one, stored in the selected one', async () => {
+      const res = await importCsv([{ teamName: 'No such team' }], siteAdminCookie);
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(res.body.message).toMatch(/select an organization/i);
+      expect(await saved()).toHaveLength(0);
+      expect(await importOne({ teamName: 'No such team' }, siteAdminCookie, orgId)).toMatchObject({
+        teamId: null, organizationId: orgId, isVerified: true, verifiedBy: siteAdminId,
       });
     });
 

@@ -478,6 +478,17 @@ describe('evaluation requests from before the account (by proven contact email, 
     expect(await left(session.id)).toEqual(others);
   });
 
+  it('show the contact details to the parent who asked only', async () => {
+    const { child } = await seed();
+    const rows = async (email: string) => (await (new CoppaExportService() as any).buildExportBundle(child, [child], { email })).sessionData.evaluationRequests;
+    const contact = { parentFirstName: 'Pat', contactPhone: '555-0100', contactEmail: PARENT };
+    expect((await rows(PARENT)).filter((r: any) => r.contactEmail === PARENT)).toMatchObject([contact, contact]);
+    const others = await rows('other.parent@example.com');
+    expect(others).toHaveLength(3);
+    expect(JSON.stringify(others)).not.toMatch(new RegExp(`${PARENT}|Pat|555-0100`));
+    await processDeletion(child); // the next tests use the same family
+  });
+
   it('are deleted when a merge left the proof on the old account and moved the membership to the other', async () => {
     const { child, theirs, others, session } = await seed();
     const survivor = await mkUser('evsurvivor', { firstName: 'Sam' });
@@ -513,7 +524,7 @@ describe('evaluation requests from before the account (by proven contact email, 
     const theirs = [await note(orgA, PARENT), await note(orgB, PARENT)].sort();
     const others = [await note(orgA, 'someone.else@example.com'), await note(orgA, 'pending@example.com'), await note(orgA, 'invited@example.com')].sort();
     const all = async () => (await db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, [orgA, orgB]))).map((r) => r.id).sort();
-    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child);
+    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child, [child], { email: PARENT });
     expect(sessionData.evaluationRefundChecks.map((r: any) => r.id).sort()).toEqual(theirs);
     expect(sessionData.evaluationRefundChecks[0]).toMatchObject({ contactEmail: PARENT, payment: 'paid', markedAt: expect.any(Date) });
     const sibling = await mkUser('evsibling', { parentEmail: PARENT });
@@ -600,7 +611,7 @@ describe('profile merge', () => {
       await book(orgA, session.id, dst, ofTarget);
       await merge();
       expect((await rows(sessionBookings, dst)).map((r) => r.reply)).toEqual([expected]);
-      expect((await exportAthleteSessionData(dst)).bookings).toMatchObject([expected ? { reply: expected, repliedAt: expect.any(Date), replyStartsAt: expect.any(Date) } : { reply: null, repliedAt: null, replyStartsAt: null }]);
+      expect((await exportAthleteSessionData([dst])).bookings).toMatchObject([expected ? { reply: expected, repliedAt: expect.any(Date), replyStartsAt: expect.any(Date) } : { reply: null, repliedAt: null, replyStartsAt: null }]);
     }
   });
 

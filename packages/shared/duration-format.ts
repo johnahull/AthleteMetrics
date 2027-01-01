@@ -56,6 +56,16 @@ export function formatDurationExact(seconds: number): string {
   return formatDuration(seconds, 3).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 }
 
+/**
+ * A recorded result (or best, target, split, difference) as text: at least `minDecimals`, and up to the 3 stored ones when
+ * the value has them: 1.2 -> "1.20", 0.183 -> "0.183". Averages and other statistics keep a fixed toFixed().
+ */
+export function formatRecorded(value: number, minDecimals = 2): string {
+  const rounded = round3(value);
+  const decimals = String(rounded).split('.')[1]?.length ?? 0;
+  return rounded.toFixed(Math.max(minDecimals, decimals));
+}
+
 export interface MeasurementFormat {
   unit?: string | null;
   displayFormat?: DisplayFormat | null;

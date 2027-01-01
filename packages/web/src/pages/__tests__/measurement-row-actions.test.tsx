@@ -68,7 +68,7 @@ describe.each(pages)('measurement row actions: %s', (_name, Page, authValue) => 
 
   it('shows the value with its unit, or in its duration format', () => {
     const valueOf = (id: string) => screen.getByTestId(`button-edit-measurement-${id}`).closest('tr')!.textContent;
-    expect(valueOf('m1')).toContain('28.50 in');
+    expect(valueOf('m1')).toContain('28.5 in');
     expect(valueOf('m2')).toContain('6:42.5');
   });
 
