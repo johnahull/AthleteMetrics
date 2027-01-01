@@ -552,7 +552,6 @@ describe('per-request re-check of the session user', () => {
     expect(start.status).toBe(200);
     // the target changing their password does not end the admin's session
     await db.update(users).set({ passwordChangedAt: new Date(Date.now() + 1000) }).where(eq(users.id, target.id));
-    // (not /api/auth/me: it fails on impersonated sessions for an unrelated reason, impersonationStartTime is a string)
     const profile = await authed(cookie, target.id);
     expect(profile.status).toBe(200);
     expect(profile.body.id).toBe(target.id);
@@ -560,6 +559,21 @@ describe('per-request re-check of the session user', () => {
     const stop = await request(app).post('/api/admin/stop-impersonation').set('Cookie', cookie);
     expect(stop.status).toBe(200);
     expect(stop.body.user.id).toBe(admin2.id);
+  });
+
+  it('impersonation survives a reload and gives the banner both users', async () => {
+    const admin2 = await mkUser('impbanner', { isSiteAdmin: true });
+    const target = await mkUser('impbannertarget');
+    const cookie = await login(admin2);
+    const start = await request(app).post(`/api/admin/impersonate/${target.id}`).set('Cookie', cookie);
+    expect(start.status).toBe(200);
+    // both are read back from the session store, where startTime is a string
+    const reload = await request(app).get('/api/auth/me').set('Cookie', cookie);
+    expect(reload.status).toBe(200);
+    expect(reload.body.impersonating.startedAt).toMatch(/^\d{4}-/);
+    const status = await request(app).get('/api/admin/impersonation-status').set('Cookie', cookie);
+    expect(status.status).toBe(200);
+    expect(status.body).toMatchObject({ isImpersonating: true, originalUser: { id: admin2.id }, targetUser: { id: target.id } });
   });
 
   it('impersonation ends when the impersonating admin is deactivated', async () => {

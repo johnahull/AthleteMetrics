@@ -43,7 +43,23 @@ const Probe = () => {
 
 afterEach(() => {
   cleanup();
+  session.userId = 'admin';
   vi.unstubAllGlobals();
+});
+
+describe('impersonation status', () => {
+  it('is loaded for the impersonated user, who is not a site admin, so the banner can show', async () => {
+    session.userId = 'target';
+    const status = { isImpersonating: true, originalUser: users.admin, targetUser: users.target };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/auth/me') return Response.json({ user: users.target });
+      if (url === '/api/admin/impersonation-status') return Response.json(status);
+      return Response.json([]);
+    }));
+    const Status = () => <output>{String(useAuth().impersonationStatus?.isImpersonating)}</output>;
+    render(<AuthProvider><Status /></AuthProvider>);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true'));
+  });
 });
 
 describe('impersonation organization state', () => {

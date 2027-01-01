@@ -77,19 +77,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    if (user && user.isSiteAdmin) {
-      checkImpersonationStatus();
+    // Also for non-admins: while impersonating, the signed-in user is the target and needs the banner
+    let active = true; // false once the user changes: a late answer must not apply to the next one
+    const cleanup = () => {
+      active = false;
+    };
+    if (user) {
+      checkImpersonationStatus(() => active);
     }
-    if (!user || user.isSiteAdmin) return;
-    let active = true; // false once the user changes: a late answer must not pick their organization
+    if (!user || user.isSiteAdmin) return cleanup;
     fetchUserOrganizations().then((organizations) => {
       if (active && organizations?.length === 1) {
         setOrganizationContext((current) => current ?? organizations[0].organizationId);
       }
     });
-    return () => {
-      active = false;
-    };
+    return cleanup;
   }, [user]);
 
   const fetchUserOrganizations = async (): Promise<UserOrganization[] | undefined> => {
@@ -159,14 +161,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const checkImpersonationStatus = async () => {
+  const checkImpersonationStatus = async (isCurrent: () => boolean = () => true) => {
     try {
       const response = await fetch('/api/admin/impersonation-status', {
         credentials: 'include'
       });
       if (response.ok) {
         const data = await response.json();
-        setImpersonationStatus(data);
+        if (isCurrent()) setImpersonationStatus(data);
       }
     } catch (error) {
       console.error('Failed to check impersonation status:', error);

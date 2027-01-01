@@ -42,15 +42,15 @@ export default function ImpersonationBanner() {
 
   return (
     <div className="bg-orange-50 border-b border-orange-200 px-4 py-3 sticky top-0 z-20">
-      <div className="flex items-center justify-between max-w-7xl mx-auto">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 max-w-7xl mx-auto">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="flex items-center gap-2 text-orange-800">
             <AlertTriangle className="h-4 w-4" />
             <span className="font-medium">Admin Mode</span>
           </div>
-          <div className="flex items-center gap-2 text-orange-700">
+          <div className="flex items-center gap-2 text-orange-700 min-w-0">
             <UserCheck className="h-4 w-4" />
-            <span className="text-sm">
+            <span className="text-sm min-w-0 break-words [overflow-wrap:anywhere]">
               You are impersonating{" "}
               <span className="font-medium">
                 {impersonationStatus.targetUser.firstName} {impersonationStatus.targetUser.lastName}
@@ -64,7 +64,7 @@ export default function ImpersonationBanner() {
           size="sm"
           onClick={handleStopImpersonation}
           disabled={isLoading}
-          className="bg-white border-orange-300 text-orange-800 hover:bg-orange-100 hover:border-orange-400"
+          className="shrink-0 bg-white border-orange-300 text-orange-800 hover:bg-orange-100 hover:border-orange-400"
           data-testid="stop-impersonation-button"
         >
           {isLoading ? "Stopping..." : "Stop Impersonating"}
