@@ -85,8 +85,8 @@ describe('metric-education-utils', () => {
     });
 
     it('formats both 5-0-5 protocols as seconds', () => {
-      expect(formatMetricValue(2.456, 'AGILITY_505_M', 's')).toBe('2.46 s');
-      expect(formatMetricValue(2.244, 'AGILITY_505_YD', 's')).toBe('2.24 s');
+      expect(formatMetricValue(2.456, 'AGILITY_505_M', 's')).toBe('2.456 s');
+      expect(formatMetricValue(2.244, 'AGILITY_505_YD', 's')).toBe('2.244 s');
     });
 
     it('keeps percentile thresholds for AGILITY_505_M and omits them for AGILITY_505_YD until calibrated', () => {
@@ -146,8 +146,8 @@ describe('metric-education-utils', () => {
   });
 
   describe('formatMetricValue', () => {
-    it('should format time metrics with 2 decimal places and the supplied unit', () => {
-      expect(formatMetricValue(1.234, 'FLY10_TIME', 's')).toBe('1.23 s');
+    it('should format time metrics with their recorded decimals and the supplied unit', () => {
+      expect(formatMetricValue(1.234, 'FLY10_TIME', 's')).toBe('1.234 s');
       expect(formatMetricValue(4.5, 'DASH_40YD', 's')).toBe('4.50 s');
     });
 
@@ -169,7 +169,7 @@ describe('metric-education-utils', () => {
     });
 
     it('should not invent a unit when none is supplied', () => {
-      expect(formatMetricValue(1.234, 'FLY10_TIME')).toBe('1.23');
+      expect(formatMetricValue(1.234, 'FLY10_TIME')).toBe('1.234');
     });
 
     it('should use whatever unit the metric config supplies', () => {

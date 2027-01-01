@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@testing-library/jest-dom';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import ParentDashboard from '../parent-dashboard';
 import ParentLinkChild from '../parent-link-child';
 import ParentChildDetail from '../parent-child-detail';
@@ -82,6 +83,16 @@ describe('parent pages', () => {
     await waitFor(() => expect(calls('POST').map((c) => c[0])).toEqual(['/api/enhanced-auth/request-email-verification']));
   });
 
+  it('says what is kept before a parent asks for deletion', async () => {
+    mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
+    responses['/api/parent/children/child-1/measurements'] = { body: [] };
+    responses['/api/parent/children/child-1/reports'] = { body: [] };
+    show(<ParentChildDetail />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /rights/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /request data deletion/i }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(KEPT_AFTER_PRIVACY_DELETION);
+  });
+
   it('leaves the organization links and quick add out of the mobile navigation of a parent, and only of a parent', () => {
     mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
     const { rerender } = render(<MobileBottomNav />);
@@ -107,6 +118,35 @@ describe('parent pages', () => {
     mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
     show(<Dashboard />);
     await waitFor(() => expect(setLocation).toHaveBeenCalledWith('/parent-dashboard'));
+  });
+});
+
+describe('the data export of a child', () => {
+  const ask = async (response: { status?: number; body: unknown }) => {
+    mockUser = { id: 'u1', role: 'parent', hasLinkedChildren: true };
+    responses['/api/parent/children/child-1/profile'] = { body: { id: 'child-1', firstName: 'Kid', lastName: 'One' } };
+    for (const list of ['measurements', 'reports']) responses[`/api/parent/children/child-1/${list}`] = { body: [] };
+    responses['/api/coppa/data-export/request'] = response;
+    show(<ParentChildDetail />);
+    const tab = await screen.findByRole('tab', { name: /data rights/i });
+    fireEvent.mouseDown(tab, { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: /download my child's data/i }));
+  };
+
+  it('says that the link comes to the parent who asked', async () => {
+    await ask({ body: { success: true, sentToParent: false } });
+    expect(await screen.findByText(/you will receive an email with a download link/i)).toBeInTheDocument();
+  });
+
+  it('says that the link goes to another parent when the parent is an org admin', async () => {
+    await ask({ body: { success: true, sentToParent: true } });
+    expect(await screen.findByText(/sent to the verified email address of another parent/i)).toBeInTheDocument();
+    expect(screen.queryByText(/you will receive/i)).not.toBeInTheDocument();
+  });
+
+  it('shows why it was refused', async () => {
+    await ask({ status: 409, body: { message: 'No parent has a verified email address.' } });
+    expect(await screen.findByText('No parent has a verified email address.')).toBeInTheDocument();
   });
 });
 

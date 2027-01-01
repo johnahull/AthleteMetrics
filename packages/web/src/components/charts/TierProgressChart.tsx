@@ -1,6 +1,6 @@
 // packages/web/src/components/charts/TierProgressChart.tsx
 import type { BenchmarkComparison } from '@shared/benchmark-types';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import { tierSegments, athletePositionPct, athletePositionPctForValue, nextTierCaption } from './tier-progress-utils';
 import { generateDeterministicJitter } from './utils/boxPlotStatistics';
 import { resolveTierFill } from '@shared/tier-colors';
@@ -36,15 +36,17 @@ export function TierProgressChart({ label, metricCode, comparison, unit, format,
   const segs = tierSegments(comparison);
   if (segs.length === 0) return null;
   const pos = athletePositionPct(comparison);
-  const caption = nextTierCaption(comparison, unit, format);
   const rangeLabels = tierRangeLabels(segs, { unit, format });
   const durationFormat = format?.displayFormat === 'duration' ? format : undefined;
   // m:ss values carry no unit
   const unitSuffix = unit && !durationFormat ? ` ${unit}` : '';
-  const showValue = (v: number) => (durationFormat ? formatMeasurement(v, durationFormat) : Math.round(v * 100) / 100);
+  const showValue = (v: number) => (durationFormat ? formatMeasurement(v, durationFormat) : formatRecorded(v, 0));
   const hasAthleteValues = !!athleteValues && athleteValues.length > 0;
+  const caption = nextTierCaption(comparison, unit, format, hasAthleteValues);
+  // A team average is not a recorded result: at most two decimals
+  const showPrimary = (v: number) => (hasAthleteValues && !durationFormat ? Math.round(v * 100) / 100 : showValue(v));
   const primaryLabel = hasAthleteValues ? 'Team Average' : 'You';
-  const primaryVal = showValue(comparison.athleteValue);
+  const primaryVal = showPrimary(comparison.athleteValue);
   const bestInRangeSuffix = rangeLabel ? ` (best within ${rangeLabel})` : '';
 
   return (

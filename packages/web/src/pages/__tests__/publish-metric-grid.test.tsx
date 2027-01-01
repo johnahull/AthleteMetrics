@@ -295,12 +295,15 @@ describe('Publish page multi-metric grid', () => {
     expect(screen.queryByText('Could not load teams')).not.toBeInTheDocument();
   });
 
-  it('keeps three decimals for times under a second', async () => {
-    data = [{ ...row('a', 'Alice', 'DASH_30YD', '0.178') }, row('a', 'Alice', 'JUMP_BROAD', '84.000')];
+  it('shows a third decimal when the value has one, and always under a second', async () => {
+    data = [{ ...row('a', 'Alice', 'DASH_30YD', '0.178') }, row('a', 'Alice', 'JUMP_BROAD', '84.125'), row('b', 'Bob', 'DASH_30YD', '0.180'), row('b', 'Bob', 'JUMP_BROAD', '84.000')];
     renderPage();
     await pick('select-metric', '30-Yard Dash');
     await pick('select-add-metric', 'Broad Jump');
     await waitFor(() => expect(bodyRows()[0]).toContain('0.178 s'));
+    expect(bodyRows()[0]).toContain('84.125 in');
+    expect(bodyRows()[1]).toContain('0.180 s');
+    expect(bodyRows()[1]).toContain('84.0 in');
   });
 
   it('drops the row selection when a filter changes', async () => {

@@ -245,16 +245,14 @@ describe('MeasurementService notification integration', () => {
       };
     });
 
-    // Mock the batch pre-validation queries
+    // Mock the batch pre-validation query: memberships UNION active teams of the organization
     const mockDb = (await import('../../db')).db as any;
     mockDb.select = vi.fn().mockReturnValue({
       from: vi.fn().mockReturnValue({
-        innerJoin: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([
-            { userId: 'athlete-1', organizationId: 'org-1' },
-            { userId: 'athlete-2', organizationId: 'org-1' },
-          ]),
+        where: vi.fn().mockReturnValue({
+          union: vi.fn().mockResolvedValue([{ id: 'athlete-1' }, { id: 'athlete-2' }]),
         }),
+        innerJoin: vi.fn().mockReturnValue({ where: vi.fn() }),
       }),
     });
 
@@ -263,8 +261,8 @@ describe('MeasurementService notification integration', () => {
         { userId: 'athlete-1', date: '2025-01-15', metric: 'FLY10_TIME', value: '1.25' },
         { userId: 'athlete-2', date: '2025-01-15', metric: 'FLY10_TIME', value: '1.30' },
       ],
-      { id: 'coach-1', role: 'coach', primaryOrganizationId: 'org-1' },
-      false
+      { id: 'coach-1', role: 'coach' },
+      'org-1'
     );
 
     // Wait for fire-and-forget notifications

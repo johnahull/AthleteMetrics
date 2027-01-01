@@ -14,6 +14,7 @@ import multer from "multer";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth } from "../middleware";
+import { assertOrganizationActive, MeasurementCreateDenied } from "../services/measurement-create-auth";
 import { DeviceImportService } from "../services/device-import-service";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { isSiteAdmin } from "../utils/auth-helpers";
@@ -38,6 +39,8 @@ const SAFE_ERROR_PATTERNS = [
   'No importable rows found',
   'The selected session date is not in this file',
   'This import has no session date',
+  'Only athletes can enter results for themselves',
+  'does not belong to organization',
 ];
 
 function isSafeError(message: string): boolean {
@@ -45,11 +48,15 @@ function isSafeError(message: string): boolean {
 }
 
 function handleRouteError(res: Response, error: any, defaultStatus = 500): Response {
+  if (error instanceof MeasurementCreateDenied) {
+    return res.status(error.status).json({ message: error.message });
+  }
   const message: string = error?.message ?? 'Unknown error';
   if (isSafeError(message)) {
     const status = message.includes('not found') ? 404
       : message.includes('Import session has expired') ? 410
       : message.includes('Cannot import to a frozen event') ? 409
+      : message.includes('Only athletes can enter') ? 403
       : 400;
     return res.status(status).json({ message });
   }
@@ -156,6 +163,8 @@ export function registerDeviceImportRoutes(app: Express) {
           return res.status(403).json({ message: "Access denied. Coach or admin role required for device imports." });
         }
 
+        await assertOrganizationActive(organizationId);
+
         const result = await importService.parseAndMatch(
           file.buffer,
           file.originalname,
@@ -200,6 +209,8 @@ export function registerDeviceImportRoutes(app: Express) {
         if (!(await canImport(user, organizationId))) {
           return res.status(403).json({ message: "Access denied. Coach or admin role required." });
         }
+
+        await assertOrganizationActive(organizationId);
 
         const result = await importService.commitBatch({
           batchId,

@@ -109,8 +109,11 @@ export default function AthleteProfile() {
   const canEditMeasurements = user?.role === "coach" || user?.role === "org_admin" || user?.isSiteAdmin;
 
   // Run entry follows the role in the athlete's organization, not the session role (the server checks the same)
-  const canAddRun = user?.isSiteAdmin || (athlete as any)?.teams?.some((team: any) =>
-    canManageEvent(user, userOrganizations, { organizationId: team.organization?.id ?? team.organizationId }));
+  // Your own results only with an athlete role (or no organization at all)
+  const mayEnterOwn = athleteId !== user?.id ||
+    (!user?.isSiteAdmin && !userOrganizations?.length) || !!userOrganizations?.some((m) => m.role === 'athlete');
+  const canAddRun = mayEnterOwn && (user?.isSiteAdmin || (athlete as any)?.teams?.some((team: any) =>
+    canManageEvent(user, userOrganizations, { organizationId: team.organization?.id ?? team.organizationId })));
 
   // LLM export is a coaching tool — only coaches, org admins, and site admins.
   // Athletes (including self-view) do not see the button.
@@ -281,7 +284,7 @@ export default function AthleteProfile() {
             />
           )}
           {canAddRun && athleteId && <AddRunButton athleteId={athleteId} />}
-          {canEditMeasurements && (
+          {canEditMeasurements && mayEnterOwn && (
             <Button
               onClick={() => setShowAddMeasurementModal(true)}
               data-testid="button-add-measurement"

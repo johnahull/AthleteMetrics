@@ -206,56 +206,56 @@ export function suggestGoals(measurements: Measurement[], metric: string, metric
 
   const suggestions: GoalSuggestion[] = [];
 
-  // Suggest target value goal
+  // Suggest target value goal. Targets are rounded first, so the text names the value that is saved.
   if (lowerIsBetter) {
     // For time metrics, suggest 3-5% improvement
-    const easyTarget = currentBest * 0.97; // 3% faster
-    const moderateTarget = currentBest * 0.95; // 5% faster
-    const challengingTarget = currentBest * 0.92; // 8% faster
+    const easyTarget = parseFloat((currentBest * 0.97).toFixed(2)); // 3% faster
+    const moderateTarget = parseFloat((currentBest * 0.95).toFixed(2)); // 5% faster
+    const challengingTarget = parseFloat((currentBest * 0.92).toFixed(2)); // 8% faster
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(moderateTarget.toFixed(2)),
+      targetValue: moderateTarget,
       description: `Improve ${education.name} to ${formatMetricValue(moderateTarget, metric, unit)}`,
       difficulty: 'moderate',
     });
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(easyTarget.toFixed(2)),
+      targetValue: easyTarget,
       description: `Reach ${formatMetricValue(easyTarget, metric, unit)} (3% improvement)`,
       difficulty: 'easy',
     });
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(challengingTarget.toFixed(2)),
+      targetValue: challengingTarget,
       description: `Push for ${formatMetricValue(challengingTarget, metric, unit)} (8% improvement)`,
       difficulty: 'challenging',
     });
   } else {
     // For height/distance metrics, suggest 3-8% improvement
-    const easyTarget = currentBest * 1.03; // 3% higher
-    const moderateTarget = currentBest * 1.05; // 5% higher
-    const challengingTarget = currentBest * 1.08; // 8% higher
+    const easyTarget = parseFloat((currentBest * 1.03).toFixed(1)); // 3% higher
+    const moderateTarget = parseFloat((currentBest * 1.05).toFixed(1)); // 5% higher
+    const challengingTarget = parseFloat((currentBest * 1.08).toFixed(1)); // 8% higher
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(moderateTarget.toFixed(1)),
+      targetValue: moderateTarget,
       description: `Improve ${education.name} to ${formatMetricValue(moderateTarget, metric, unit)}`,
       difficulty: 'moderate',
     });
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(easyTarget.toFixed(1)),
+      targetValue: easyTarget,
       description: `Reach ${formatMetricValue(easyTarget, metric, unit)} (3% improvement)`,
       difficulty: 'easy',
     });
 
     suggestions.push({
       goalType: GoalType.TARGET_VALUE,
-      targetValue: parseFloat(challengingTarget.toFixed(1)),
+      targetValue: challengingTarget,
       description: `Push for ${formatMetricValue(challengingTarget, metric, unit)} (8% improvement)`,
       difficulty: 'challenging',
     });

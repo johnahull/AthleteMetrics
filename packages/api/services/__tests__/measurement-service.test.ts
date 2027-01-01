@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
 import { MeasurementService } from '../measurement-service';
 import { db } from '../../db';
 import { getPgErrorCode } from '../../lib/pg-error';
-import { measurements, teams, organizations, users, userTeams, siteMetrics } from '@shared/schema';
+import { measurements, teams, organizations, users, userOrganizations, userTeams, siteMetrics } from '@shared/schema';
 import { eq, and } from 'drizzle-orm';
 
 describe('MeasurementService', () => {
@@ -82,6 +82,7 @@ describe('MeasurementService', () => {
       await db.delete(measurements).where(eq(measurements.userId, testUserId));
       await db.delete(userTeams).where(eq(userTeams.userId, testUserId));
       await db.delete(teams).where(eq(teams.organizationId, testOrgId));
+      await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, testOrgId));
       await db.delete(users).where(eq(users.id, testUserId));
       await db.delete(users).where(eq(users.id, testSubmitterId));
       await db.delete(organizations).where(eq(organizations.id, testOrgId));
@@ -126,7 +127,10 @@ describe('MeasurementService', () => {
 
       const result = await measurementService.createMeasurement(
         measurementData,
-        testSubmitterId
+        testSubmitterId,
+        undefined,
+        undefined,
+        { authorizedOrganizationId: testOrgId }
       );
 
       expect(result).toBeDefined();
@@ -143,7 +147,10 @@ describe('MeasurementService', () => {
       const error = await measurementService.createMeasurement(
         // PostgreSQL text cannot hold a NUL byte (22021)
         { userId: testUserId, date: '2024-01-15', metric: 'FLY10_TIME', value: '1.45', notes: 'a\u0000b' },
-        testSubmitterId
+        testSubmitterId,
+        undefined,
+        undefined,
+        { authorizedOrganizationId: testOrgId }
       ).catch((e: unknown) => e);
 
       expect((error as Error).message).toMatch(/^Failed to create measurement: /);
@@ -169,7 +176,10 @@ describe('MeasurementService', () => {
             metric,
             value: '10.0',
           },
-          testSubmitterId
+          testSubmitterId,
+          undefined,
+          undefined,
+          { authorizedOrganizationId: testOrgId }
         );
 
         expect(result.units).toBe(expectedUnits);
@@ -279,16 +289,26 @@ describe('MeasurementService', () => {
         and(eq(userTeams.userId, testUserId), eq(userTeams.teamId, testTeamId))
       );
 
-      const result = await measurementService.createMeasurement(
+      const create = (authorizedOrganizationId?: string) => measurementService.createMeasurement(
         {
           userId: testUserId,
           date: new Date().toISOString(),
           metric: 'FLY10_TIME',
           value: '1.50',
         },
-        testSubmitterId
+        testSubmitterId,
+        undefined,
+        undefined,
+        { authorizedOrganizationId }
       );
 
+      // Nothing gives the row an organization
+      await expect(create()).rejects.toThrow('needs an organization');
+
+      await db.insert(userOrganizations).values({ userId: testUserId, organizationId: testOrgId, role: 'athlete' });
+      const result = await create(testOrgId);
+
+      expect(result.organizationId).toBe(testOrgId);
       expect(result.teamId).toBeNull();
       expect(result.teamNameSnapshot).toBeNull();
       expect(result.teamContextAuto).toBe(false);

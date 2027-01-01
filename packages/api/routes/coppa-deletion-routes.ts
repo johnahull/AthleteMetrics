@@ -248,6 +248,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
         res.json({
           success: true,
           deletedCategories: result.deletedCategories,
+          retained: result.retained,
         });
       } catch (error) {
         console.error("[COPPA Deletion] POST /data-deletion/:requestId/process error:", error);

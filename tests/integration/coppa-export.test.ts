@@ -92,6 +92,7 @@ async function insertConsentRecord(params: {
     parentEmail: params.parentEmail,
     tokenHash,
     status: params.status ?? 'pending',
+    confirmedAt: params.status === 'confirmed' ? new Date() : null,
     expiresAt,
   }).returning({ id: parentalConsents.id });
 

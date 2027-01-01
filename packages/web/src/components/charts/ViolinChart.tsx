@@ -9,7 +9,7 @@ import type { ChartDataPoint, ChartConfiguration, StatisticalSummary, GroupDefin
 import { percentile } from '@shared/utils/statistics';
 import { devLog } from '@/utils/dev-logger';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { getDateKey } from '@/utils/date-utils';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { Button } from '@/components/ui/button';
@@ -1029,7 +1029,7 @@ export function ViolinChart({
                   ? formatMeasurement(tooltip.value, durationConfig)
                   : tooltip.metric && isFly10Metric(tooltip.metric)
                     ? formatFly10Dual(tooltip.value, 'time-first')
-                    : `${tooltip.value.toFixed(2)}${tooltip.metric && getMetricConfig(tooltip.metric)?.unit || ''}`}
+                    : `${formatRecorded(tooltip.value)}${tooltip.metric && getMetricConfig(tooltip.metric)?.unit || ''}`}
               </span>
             </div>
           </div>

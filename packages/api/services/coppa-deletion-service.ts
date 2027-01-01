@@ -35,6 +35,9 @@
  * The COPPA audit log is NEVER deleted — it is retained for 5 years per
  * FTC guidance. The deletion completion is recorded as an audit entry.
  *
+ * Kept, and listed under `retained` in that entry and in the completion email: consents, waiver submissions, the emptied account,
+ * privacy requests and logs. A new kind of kept record must be added there and to KEPT_AFTER_PRIVACY_DELETION.
+ *
  * Security invariants:
  * - Only site_admin can process deletions
  * - The dataDeletionRequest record is updated BEFORE the cascade so it is
@@ -62,6 +65,7 @@ import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
 import { pushSubscriptions, notificationPreferences, notificationHistory } from '@shared/schema/tables/notifications';
 import { userAchievements, goals } from '@shared/schema/tables/gamification';
+import { waiverSubmissions } from '@shared/schema/tables/waivers';
 import { sessionBookings } from '@shared/schema/tables/training-sessions';
 import { sprintFvProfiles } from '@shared/schema/tables/sprint-fv-profiles';
 import {
@@ -74,13 +78,11 @@ import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './me
 import { deleteAthleteSessionData } from './athlete-session-data';
 import {
   AccountReviewError, PRIVACY_DELETED_PASSWORD, accountCluster, accountsForRequest, deleteAthleteIdentityData, evalReportsOf, globalAthleteIdsOf,
-  individualReportsOf, joinProblem,
+  individualReportsOf, joinProblem, sameIds,
 } from './athlete-identity-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-const sameIds = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === b.length && b.every((id) => a.includes(id));
 
 // ============================================================================
 // Types
@@ -106,6 +108,7 @@ export interface InitiateDeletionResult {
 export interface ProcessDeletionResult {
   success: boolean;
   deletedCategories?: string[];
+  retained?: string[];
   error?: string;
   statusCode?: number;
 }
@@ -285,7 +288,7 @@ export class CoppaDeletionService extends BaseService {
     tx: Tx,
     accountIds: string[],
     { requestId, processedBy, ip }: { requestId: string; processedBy: string; ip?: string },
-  ): Promise<{ deletedCategories: string[]; imageKeys: string[] }> {
+  ): Promise<{ deletedCategories: string[]; retained: string[]; imageKeys: string[] }> {
     const deletedCategories: string[] = [];
     const globalAthleteIds = await globalAthleteIdsOf(tx, accountIds); // for STEP 5d, before its sources are deleted
 
@@ -399,7 +402,7 @@ export class CoppaDeletionService extends BaseService {
     if (deletedIndividualReports.length > 0) {
       deletedCategories.push(`individual_reports (${deletedIndividualReports.length})`);
     }
-    // Older rows about several athletes stay: they hold the id only. Counted in the audit entry, not in the email.
+    // Older rows about several athletes stay: they hold the id only.
     const keptReports = await tx.select({ id: reports.id }).from(reports)
       .where(and(eq(reports.reportType, 'individual'), or(...accountIds.map((id) => sql`${reports.config}->'athleteIds' @> jsonb_build_array(${id}::text)`))));
 
@@ -490,16 +493,27 @@ export class CoppaDeletionService extends BaseService {
     // STEP 8: Revoke parental consent records (NOT deleted — retained for audit)
     // Update both 'confirmed' AND 'pending' consents so no record stays in an
     // open state after the athlete's data is deleted.
-    const updatedConsents = await tx.update(parentalConsents)
+    await tx.update(parentalConsents)
       .set({ status: 'revoked', revokedAt: new Date() })
       .where(and(
         inArray(parentalConsents.athleteUserId, accountIds),
         inArray(parentalConsents.status, ['confirmed', 'pending']),
-      ))
-      .returning({ id: parentalConsents.id });
-    if (updatedConsents.length > 0) {
-      deletedCategories.push(`parental_consent_revoked (${updatedConsents.length}, retained for audit)`);
-    }
+      ));
+
+    // What stays, in words for the parent. Waivers, logs, videos and unlinked records are always named: they can be there
+    // without a link to the account.
+    const consentCount = await tx.$count(parentalConsents, inArray(parentalConsents.athleteUserId, accountIds));
+    const waiverCount = await tx.$count(waiverSubmissions, inArray(waiverSubmissions.athleteUserId, accountIds));
+    const retained = [
+      ...(consentCount > 0 ? [`Parental consent records, with the email address, IP address and browser details of the parent; none is active any more (${consentCount})`] : []),
+      `Any signed waivers, with the names, birth date and contact details on them${waiverCount > 0 ? ` (${waiverCount} linked to the account)` : ''}`,
+      'Privacy requests and their log, with the email address, IP address and browser details of the person who asked',
+      'Logs of account activity and security, which can hold names, email addresses, IP addresses and browser details',
+      'Videos that a coach posted on YouTube: they stay online there',
+      'Invitations and import previews that are not linked to the account, which can name the athlete',
+      'The emptied account, without a name, birth date or contact details',
+      ...(keptReports.length > 0 ? [`Reports about several athletes, which hold only an internal id (${keptReports.length})`] : []),
+    ];
 
     // STEP 9: Write completion audit log BEFORE soft-deleting user.
     // coppaAuditLog has no FK on athleteUserId — it's a plain varchar.
@@ -509,10 +523,9 @@ export class CoppaDeletionService extends BaseService {
       athleteUserId,
       actorUserId: processedBy,
       actorIp: ip ?? null,
-      details: JSON.stringify({ requestId, accountIds, deletedCategories, keptReportsAboutSeveralAthletes: keptReports.length }),
+      details: JSON.stringify({ requestId, accountIds, deletedCategories, retained, keptReportsAboutSeveralAthletes: keptReports.length }),
       retainUntil,
     })));
-    deletedCategories.push('coppa_audit_log (retained)');
 
     // STEP 10: Soft-delete user — retain minimal record for compliance, and sign out every session.
     for (const id of accountIds) await deleteUserSessions(id, tx);
@@ -551,7 +564,7 @@ export class CoppaDeletionService extends BaseService {
       .where(inArray(users.id, accountIds));
     deletedCategories.push('user_pii_cleared');
 
-    return { deletedCategories, imageKeys };
+    return { deletedCategories, retained, imageKeys };
   }
 
   /**
@@ -609,7 +622,7 @@ export class CoppaDeletionService extends BaseService {
 
       // Run the entire cascade in a single transaction so partial deletes
       // are impossible. If any step fails, the whole thing rolls back.
-      const { deletedCategories, imageKeys, otherRequests } = await db.transaction(async (tx) => {
+      const { deletedCategories, retained, imageKeys, otherRequests } = await db.transaction(async (tx) => {
         await this.lockAccounts(tx, expectedIds);
         // A merge that finished while this waited is visible now
         const lockedIds = (await checkedAccounts(tx)).map((account) => account.id);
@@ -659,13 +672,13 @@ export class CoppaDeletionService extends BaseService {
       // email failures should not roll back the deletion or report failure)
       for (const { id, requestedByEmail } of [request, ...otherRequests]) {
         try {
-          await this.emailService.sendDeletionCompletedNotification(requestedByEmail, { requestId: id, deletedCategories });
+          await this.emailService.sendDeletionCompletedNotification(requestedByEmail, { requestId: id, deletedCategories, retained });
         } catch (emailErr) {
           console.error('[COPPA Deletion] Deletion succeeded but notification email failed:', emailErr);
         }
       }
 
-      return { success: true, deletedCategories };
+      return { success: true, deletedCategories, retained };
     } catch (error) {
       // Transaction rolled back — request stays in prior state
       if (error instanceof Error && error.message.startsWith('CONCURRENT_DELETION')) {

@@ -81,16 +81,11 @@ jobs:
       - name: Backup production database
         run: node scripts/backup-database.js
         env:
-          USE_RAILWAY_BACKUPS: false
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_PRODUCTION_TOKEN }}
-          RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_PRODUCTION_SERVICE_ID }}
-          PUBLIC_DATABASE_URL: ${{ secrets.RAILWAY_PRODUCTION_PUBLIC_DATABASE_URL }}
-          BACKUP_RETENTION_DAYS: 30
-
-      # NOTE: Backup artifacts are NOT uploaded to GitHub Actions for security reasons.
-      # Production backups contain sensitive data and should not be stored in GitHub.
-      # Access backups via Railway CLI: railway run --service <SERVICE_ID> ls backups/
-      # See docs/database-migration-rollback.md for backup access procedures
+          RAILWAY_PROJECT_ID: 57eae6a6-d436-460e-a265-2b8efb970629
+          RAILWAY_ENVIRONMENT: production
+          RAILWAY_DB_SERVICE: production-db
+          BACKUP_NAME: deploy-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Validate database migrations
         run: |
