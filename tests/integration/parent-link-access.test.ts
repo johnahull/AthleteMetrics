@@ -20,7 +20,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations, teams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
+import { dataDeletionRequests, dataExportRequests, parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
 import { invitations, reports, reportShares, userTeams } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -397,6 +397,17 @@ describe('parent rights come from an active link, whatever role the account hold
       expect((await agent.post(path).send({ athleteUserId: other.id, requestedByEmail: 'x@example.com' })).status).toBe(403);
       expect((await agent.post(path).send({ athleteUserId: child.id, requestedByEmail: 'x@example.com' })).status).toBeLessThan(300);
     }
+  });
+
+  it.each(['export', 'deletion'])('the parent page sends only the athlete for the data %s, and the request is for the address of the parent', async (kind) => {
+    const kid = await makeUser({ role: 'athlete', birthDate: exactlyAge(14) });
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    const res = await (await signedIn(parent)).post(`/api/coppa/data-${kind}/request`).send({ athleteUserId: kid.id });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    const table = kind === 'export' ? dataExportRequests : dataDeletionRequests;
+    const rows = await db.select({ email: table.requestedByEmail }).from(table).where(eq(table.athleteUserId, kid.id));
+    expect(rows).toEqual([{ email: parent.emails[0] }]);
   });
 
   it('a linked coach may open a report shared with their child, and an unlinked coach may not', async () => {
