@@ -95,42 +95,29 @@ export class AuthService extends BaseService {
         }
       }
 
-      // Check organization status for non-site-admin users
+      // Check organization status (site admins are exempt)
       // Note: Organization check happens after password verification, which already
       // provides timing attack mitigation via bcrypt's constant-time comparison.
       // The org check timing difference is negligible compared to bcrypt (~100ms),
       // and fail-closed behavior prevents access even on error.
-      if (user.isSiteAdmin !== true) {
-        try {
-          const userOrganizations = await this.storage.getUserOrganizations(user.id);
+      try {
+        if (await this.allOrganizationsDeactivated(user)) {
+          await AuthSecurity.releaseLoginAttempt(user);
 
-          // If user has organizations, check if at least one is active
-          if (userOrganizations && userOrganizations.length > 0) {
-            const hasActiveOrganization = userOrganizations.some(
-              (uo) => uo.organization?.isActive === true
-            );
-
-            if (!hasActiveOrganization) {
-              // Log security event
-              console.warn(`Login denied: User ${user.id} has no active organizations`);
-              await AuthSecurity.releaseLoginAttempt(user);
-
-              return {
-                success: false,
-                error: "All your organizations have been deactivated. Please contact your administrator."
-              };
-            }
-          }
-        } catch (orgCheckError) {
-          console.error("AuthService.login: Error checking org status:", orgCheckError);
-
-          // Fail-closed for security: deny access on any org check error
-          await AuthSecurity.releaseLoginAttempt(user).catch(() => undefined);
           return {
             success: false,
-            error: "Unable to verify access. Please try again."
+            error: "All your organizations have been deactivated. Please contact your administrator."
           };
         }
+      } catch (orgCheckError) {
+        console.error("AuthService.login: Error checking org status:", orgCheckError);
+
+        // Fail-closed for security: deny access on any org check error
+        await AuthSecurity.releaseLoginAttempt(user).catch(() => undefined);
+        return {
+          success: false,
+          error: "Unable to verify access. Please try again."
+        };
       }
 
       // Reset failed-attempt counter and record the successful login.
@@ -141,6 +128,18 @@ export class AuthService extends BaseService {
       console.error("AuthService.login:", error);
       return { success: false, error: "Login failed" };
     }
+  }
+
+  /**
+   * Sign-in rule for every login method: true when the user has organizations and none is active. Site admins are
+   * exempt. Throws when the check fails; callers must then refuse the sign-in.
+   */
+  async allOrganizationsDeactivated(user: Pick<User, 'id' | 'isSiteAdmin'>): Promise<boolean> {
+    if (user.isSiteAdmin === true) return false;
+    const memberships = await this.storage.getUserOrganizations(user.id);
+    if (!memberships?.length || memberships.some((m) => m.organization?.isActive === true)) return false;
+    console.warn(`Login denied: User ${user.id} has no active organizations`);
+    return true;
   }
 
   /**

@@ -22,6 +22,7 @@ vi.mock('../../services/oauth-service', () => ({
 }));
 vi.mock('../../services/auth-service', () => ({
   AuthService: vi.fn().mockImplementation(function () { return {
+    allOrganizationsDeactivated: vi.fn().mockResolvedValue(false),
     determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'athlete', primaryOrganizationId: 'org-1' }),
   }; }),
 }));
