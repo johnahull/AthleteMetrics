@@ -70,6 +70,14 @@ export function AthleteOrgProvider({ children }: { children: React.ReactNode }) 
       return;
     }
 
+    if (!userOrganizations) {
+      // Memberships are still loading, or failed to load: a stored organization cannot be checked yet, so show 'all'
+      // without saving it, and read the stored choice again once they are there. 'personal' needs no organization.
+      isInitializedRef.current = null;
+      setFilterModeState(getAthleteOrgFilter(user.id) === 'personal' ? 'personal' : 'all');
+      return;
+    }
+
     // Check if organizations actually changed (deep equality by comparing IDs)
     const prevOrgIds = prevOrgsRef.current.map(org => org.id).sort().join(',');
     const currentOrgIds = organizations.map(org => org.id).sort().join(',');
@@ -117,7 +125,7 @@ export function AthleteOrgProvider({ children }: { children: React.ReactNode }) 
         }
       }
     }
-  }, [user?.id, organizations, filterMode]);
+  }, [user?.id, userOrganizations, organizations, filterMode]);
 
   /**
    * Set filter mode with validation and persistence
@@ -192,4 +200,22 @@ export function useAthleteOrg() {
     throw new Error('useAthleteOrg must be used within an AthleteOrgProvider');
   }
   return context;
+}
+
+/**
+ * The one organization an athlete's page is about: the organization chosen in the switcher, otherwise the only one they
+ * belong to. An athlete of several organizations who has not chosen one gets none, and `needsChoice` is true.
+ */
+export function useAthleteViewOrganization() {
+  const { organizationContext } = useAuth();
+  const context = useContext(AthleteOrgContext);
+  const organizations = context?.organizations ?? [];
+  const selected = organizations.find(org => org.id === context?.filterMode);
+  const needsChoice = !selected && organizations.length > 1;
+  const organizationId = selected?.id ?? (needsChoice ? null : organizationContext);
+  return {
+    organizationId,
+    organizationName: organizations.find(org => org.id === organizationId)?.name,
+    needsChoice,
+  };
 }

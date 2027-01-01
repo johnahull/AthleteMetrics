@@ -7,7 +7,7 @@
 
 import { groupedCodes } from '@/lib/metric-groups';
 import { isGroupComparisonOn, resolveChartSelection } from '@shared/report-charts';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { slugify, todayIsoUtc, type LlmExportContent, type LlmExportFormat } from '@/hooks/use-llm-export';
 import type { IndividualReportData, Report } from '@/types/report-types';
@@ -31,10 +31,10 @@ export function buildReportLlmExport(
   const formats = data.metricFormats ?? {};
   const codes = Object.keys(athlete.measurements ?? {});
 
-  const display = (code: string, v: number): string => {
+  const display = (code: string, v: number, average = false): string => {
     if (formats[code]) return formatMeasurement(v, formats[code]);
-    if (isFly10Metric(code)) return formatFly10Dual(v);
-    return `${v.toFixed(2)}${units[code] ? ` ${units[code]}` : ''}`;
+    if (isFly10Metric(code)) return formatFly10Dual(v, 'time-first', average);
+    return `${average ? v.toFixed(2) : formatRecorded(v)}${units[code] ? ` ${units[code]}` : ''}`;
   };
 
   const groups = groupedCodes(codes, data.metricGroups);
@@ -126,7 +126,7 @@ export function buildReportLlmExport(
       const parts = [`best ${display(code, athlete.measurements[code])}`];
       const avg = athlete.teamAverages?.[code];
       const pct = athlete.percentiles?.[code];
-      if (comparison && avg !== undefined) parts.push(`group average ${display(code, avg)}`);
+      if (comparison && avg !== undefined) parts.push(`group average ${display(code, avg, true)}`);
       if (comparison && pct !== undefined) parts.push(`${pct.toFixed(1)}th percentile`);
       L.push(`- ${labels[code] || code}: ${parts.join('; ')}`);
       for (const b of athlete.benchmarkComparisons?.[code] ?? []) {

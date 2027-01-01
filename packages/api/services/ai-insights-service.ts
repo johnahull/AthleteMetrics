@@ -6,6 +6,7 @@
  * lives in packages/shared/ai-models.ts.
  */
 
+import { formatRecorded } from "@shared/duration-format";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -1196,10 +1197,12 @@ export function buildPrompt(reportData: ReportData, overrides?: AIPromptOverride
       const avgValue = metric.values.length > 0
         ? (metric.values.reduce((a, b) => a + b, 0) / metric.values.length).toFixed(2)
         : "N/A";
+      // One value is a recorded result (third decimal kept); the mean of several is a statistic
+      const shownValue = metric.values.length === 1 ? formatRecorded(metric.values[0]) : avgValue;
 
       let metricLine = metric.average !== undefined
-        ? `- ${label}: average ${metric.average.toFixed(2)}${unit}, median ${metric.median?.toFixed(2) ?? 'N/A'}, range ${metric.min?.toFixed(2) ?? 'N/A'}-${metric.max?.toFixed(2) ?? 'N/A'}, SD ${metric.standardDeviation?.toFixed(2) ?? 'N/A'} (${direction})`
-        : `- ${label}: ${avgValue}${unit} (${direction})`;
+        ? `- ${label}: average ${metric.average.toFixed(2)}${unit}, median ${metric.median?.toFixed(2) ?? 'N/A'}, range ${metric.min != null ? formatRecorded(metric.min) : 'N/A'}-${metric.max != null ? formatRecorded(metric.max) : 'N/A'}, SD ${metric.standardDeviation?.toFixed(2) ?? 'N/A'} (${direction})`
+        : `- ${label}: ${shownValue}${unit} (${direction})`;
 
       // Add peer-group average comparison for individual reports
       if (metric.teamAverage !== undefined && metric.percentile !== undefined) {
@@ -1222,9 +1225,11 @@ export function buildPrompt(reportData: ReportData, overrides?: AIPromptOverride
   // Dated values behind the trend chart
   if (reportData.history && reportData.history.length > 0) {
     prompt += `## History\n`;
+    // Team history points are averages; individual ones are recorded results
+    const teamHistory = reportData.metrics.some((m) => m.average !== undefined);
     reportData.history.forEach((h) => {
       const unit = sanitizeForPrompt(reportData.metrics.find((m) => m.code === h.code)?.unit ?? '');
-      const points = h.points.map((p) => `${sanitizeForPrompt(p.date, 10)} ${p.value.toFixed(2)}`).join(', ');
+      const points = h.points.map((p) => `${sanitizeForPrompt(p.date, 10)} ${teamHistory ? p.value.toFixed(2) : formatRecorded(p.value)}`).join(', ');
       prompt += `- ${sanitizeForPrompt(h.label)}${unit ? ` (${unit})` : ''}: ${points}\n`;
     });
     prompt += `\n`;

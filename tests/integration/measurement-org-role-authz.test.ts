@@ -183,13 +183,13 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
 
   describe('POST /api/measurements', () => {
     it('coach in A / athlete in B cannot create a row for an athlete of org B (teamId given)', async () => {
-      const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aB.id, { teamId: teamB }));
+      const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aB.id, { teamId: teamB, organizationId: orgB }));
       expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(await rowsOf(aB.id)).toHaveLength(0);
     });
 
-    it('coach in A / athlete in B cannot create a row for an athlete of org B (organization resolved from the athlete\'s team)', async () => {
-      const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aB.id));
+    it('coach in A / athlete in B cannot create a row for an athlete of org B (no team given)', async () => {
+      const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aB.id, { organizationId: orgB }));
       expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(await rowsOf(aB.id)).toHaveLength(0);
     });
@@ -226,7 +226,7 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
     });
 
     it('athlete in A / coach in B still cannot write for another athlete in org A', async () => {
-      const res = await request(app).post('/api/measurements').set('Cookie', cookies.athleteAcoachB).send(body(aA.id, { teamId: teamA }));
+      const res = await request(app).post('/api/measurements').set('Cookie', cookies.athleteAcoachB).send(body(aA.id, { teamId: teamA, organizationId: orgA }));
       expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(await rowsOf(aA.id)).toHaveLength(0);
     });
@@ -241,18 +241,17 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
     });
 
     it('refuses a coach of another organization for that athlete', async () => {
-      const res = await request(app).post('/api/measurements').set('Cookie', cookies.athleteAcoachB).send(body(aTwo.id));
+      const res = await request(app).post('/api/measurements').set('Cookie', cookies.athleteAcoachB).send(body(aTwo.id, { organizationId: orgA }));
       expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(await rowsOf(aTwo.id)).toHaveLength(0);
     });
 
-    it('asks for a teamId when the teams are of several organizations', async () => {
+    it('needs no teamId when the teams are of several organizations: the writer\'s organization is used', async () => {
       await db.insert(userTeams).values({ userId: aTwo.id, teamId: teamB, joinedAt: new Date('2020-01-01'), isActive: true });
       try {
         const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aTwo.id));
-        expect(res.status, JSON.stringify(res.body)).toBe(400);
-        expect(res.body.message).toMatch(/team/i);
-        expect(await rowsOf(aTwo.id)).toHaveLength(0);
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        expect(await rowsOf(aTwo.id)).toMatchObject([{ organizationId: orgA, teamId: null }]);
       } finally {
         await db.delete(userTeams).where(and(eq(userTeams.userId, aTwo.id), eq(userTeams.teamId, teamB)));
       }
@@ -272,12 +271,11 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
       expect((await rowsOf(aNoOrg.id))[0].organizationId).toBeNull();
     });
 
-    it('asks for a teamId when the athlete had no team on the measurement date', async () => {
+    it('needs no teamId when the athlete had no team on the measurement date: the writer\'s organization, no team', async () => {
       // aA joined team A in 2020, so 2019 has no team
       const res = await request(app).post('/api/measurements').set('Cookie', cookies.coachAathleteB).send(body(aA.id, { date: '2019-01-01' }));
-      expect(res.status, JSON.stringify(res.body)).toBe(400);
-      expect(res.body.message).toMatch(/team/i);
-      expect(await rowsOf(aA.id)).toHaveLength(0);
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(await rowsOf(aA.id)).toMatchObject([{ organizationId: orgA, teamId: null }]);
     });
 
     it('a coach\'s own measurement without a team is a personal, unverified row (self-entry is not team work)', async () => {
@@ -289,8 +287,8 @@ describe('measurement writes use the role in the row\'s organization (#514)', ()
     });
 
     it('does not reveal who is on a team to a user without a coach role: the answer is the same 403 for any target', async () => {
-      const real = await request(app).post('/api/measurements').set('Cookie', cookies.aA).send(body(aB.id));
-      const none = await request(app).post('/api/measurements').set('Cookie', cookies.aA).send(body('00000000-0000-4000-8000-000000000000'));
+      const real = await request(app).post('/api/measurements').set('Cookie', cookies.aA).send(body(aB.id, { organizationId: orgA }));
+      const none = await request(app).post('/api/measurements').set('Cookie', cookies.aA).send(body('00000000-0000-4000-8000-000000000000', { organizationId: orgA }));
       expect(real.status).toBe(403);
       expect(none.status).toBe(403);
       expect(none.body.message).toBe(real.body.message);

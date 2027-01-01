@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { formatValueWithUnit } from '@/lib/metrics';
 import { isLowerBetterType } from '@shared/analytics-types';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import {
   describeChange,
   formatTestDay,
@@ -55,7 +55,7 @@ export function LastSessionCard({ measurements, isYouth = false, ageConfirmed = 
       default: {
         const value = formats[item.metric]
           ? formatMeasurement(item.value, formats[item.metric])
-          : formatValueWithUnit(String(Number(item.value.toFixed(2))), units);
+          : formatValueWithUnit(formatRecorded(item.value, 0), units);
         return `${label}: ${value}.`;
       }
     }

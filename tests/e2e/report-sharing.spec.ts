@@ -193,7 +193,7 @@ test('a public link shows the report as it was, counts views and stops working w
 
   // A better result recorded afterwards is not in the frozen report
   await api(page, 'post', '/api/measurements', {
-    userId: athlete.id, metric: 'VERTICAL_JUMP', value: 39.5, date: new Date().toISOString().slice(0, 10), teamId: world.team.id,
+    userId: athlete.id, metric: 'VERTICAL_JUMP', value: 39.5, date: new Date().toISOString().slice(0, 10), teamId: world.team.id, organizationId: world.org.id,
   });
   await visitor.reload();
   await expect(visitor.getByText(athlete.name).first()).toBeVisible({ timeout: 20_000 });

@@ -22,6 +22,7 @@ import {
 } from "@shared/schema";
 import { MeasurementValueValidationError } from "@shared/measurement-value-validation";
 import { db as defaultDb } from "../db";
+import { assertOrganizationActive } from "./measurement-create-auth";
 import { MeasurementService } from "./measurement-service";
 import { DerivedMetricCalculator } from "./derived-metric-calculator";
 import type { RunEntryInput } from "@shared/run-entry";
@@ -159,6 +160,10 @@ export class EventMeasurementsService {
     if (!event.startDate) {
       throw new EventMeasurementInputError("Event must have a start date");
     }
+    if (!event.organizationId) {
+      throw new EventMeasurementInputError("This event has no organization, so results cannot be entered for it");
+    }
+    await assertOrganizationActive(event.organizationId);
     return event;
   }
 

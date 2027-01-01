@@ -289,3 +289,14 @@ describe('captions for duration (mm:ss) metrics', () => {
     expect(benchmarkStandingCaption({ meetsOrExceeds: false, athleteValue: 402.5, benchmarkValue: 390 } as BenchmarkComparison, 's', format)).toBe('✗ Misses by 0:12.5');
   });
 });
+
+describe('gap captions from a team average', () => {
+  const cmp = { athleteValue: 1.7174, benchmarkValue: 1.67, meetsOrExceeds: false, nextTierName: 'Elite', distanceToNextTier: 0.047 } as any;
+
+  it('rounds to 2 decimals for averages and keeps 3 for a recorded result', () => {
+    expect(nextTierCaption(cmp, 's', undefined, true)).toBe('0.05 s to Elite');
+    expect(nextTierCaption(cmp, 's')).toBe('0.047 s to Elite');
+    expect(benchmarkStandingCaption(cmp, 's', undefined, true)).toBe('✗ Misses by 0.05 s');
+    expect(benchmarkStandingCaption(cmp, 's')).toBe('✗ Misses by 0.047 s');
+  });
+});

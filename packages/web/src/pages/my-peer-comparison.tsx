@@ -14,6 +14,7 @@
 import { currentAge } from '@shared/age';
 import { useState, useMemo, useCallback } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useAthleteViewOrganization } from '@/lib/athlete-org-context';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
 import { useAthleteDashboardData } from '@/hooks/useAthleteDashboardData';
 import { useAthleteProfile } from '@/hooks/useAthleteProfile';
@@ -28,6 +29,7 @@ import {
 } from '@/components/athlete/PeerComparisonFilters';
 import { isLowerBetterType } from '@shared/analytics-types';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
+import { ChooseOrganizationHint } from '@/components/athlete/ChooseOrganizationHint';
 import { PeerMetricCard, type BenchmarkStatus } from '@/components/athlete/PeerMetricCard';
 import { useAthleteMetricExplanations } from '@/hooks/useAthleteMetricExplanations';
 import { Card, CardContent } from '@/components/ui/card';
@@ -46,7 +48,8 @@ import { Link, Redirect } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 
 export default function MyPeerComparisonPage() {
-  const { user, isLoading: authLoading, organizationContext } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  const { organizationId, needsChoice } = useAthleteViewOrganization();
   const { athleteId, isLoading: contextLoading } = useAthleteContext();
   const { types: metricTypes } = useMetricLabels();
 
@@ -95,11 +98,11 @@ export default function MyPeerComparisonPage() {
 
   // Fetch benchmark status for the athlete
   const { data: benchmarkData } = useQuery<BenchmarkStatus[]>({
-    queryKey: ['/api/organizations/:orgId/athletes/:athleteId/benchmark-status', organizationContext, athleteId],
+    queryKey: ['/api/organizations/:orgId/athletes/:athleteId/benchmark-status', organizationId, athleteId],
     queryFn: async () => {
-      if (!organizationContext || !athleteId) return [];
+      if (!organizationId || !athleteId) return [];
       const response = await fetch(
-        `/api/organizations/${organizationContext}/athletes/${athleteId}/benchmark-status`,
+        `/api/organizations/${organizationId}/athletes/${athleteId}/benchmark-status`,
         { credentials: 'include' }
       );
       if (!response.ok) return [];
@@ -115,7 +118,7 @@ export default function MyPeerComparisonPage() {
         source: b.source || 'Global',   // "Global" for site benchmarks, org name for custom
       }));
     },
-    enabled: !!organizationContext && !!athleteId,
+    enabled: !!organizationId && !!athleteId,
   });
 
   // Create a map of metric to benchmark status
@@ -291,7 +294,8 @@ export default function MyPeerComparisonPage() {
         </div>
 
         {/* Metrics list */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-3 space-y-4">
+          {needsChoice && <ChooseOrganizationHint toSee="your benchmark status" />}
           {percentilesLoading ? (
             <div className="space-y-4">
               {[1, 2, 3].map((i) => (

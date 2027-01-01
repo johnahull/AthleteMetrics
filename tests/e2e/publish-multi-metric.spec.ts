@@ -45,7 +45,7 @@ test.describe('Publish Page - multi-metric grid', () => {
       [bob.id, 'DASH_40YD', 5.05],
       [alice.id, 'VERTICAL_JUMP', 24],
     ] as const) {
-      await post('/api/measurements', { userId, metric, value, date: day, teamId: team.id });
+      await post('/api/measurements', { userId, metric, value, date: day, teamId: team.id, organizationId: org.id });
     }
 
     await page.goto(`${BASE_URL}/publish`);
