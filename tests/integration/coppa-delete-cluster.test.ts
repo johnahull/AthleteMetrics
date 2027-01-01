@@ -162,7 +162,7 @@ describe('a deletion covers every account of the athlete', () => {
     const [source, target] = [await child('minor'), await child('unflagged', { isMinor: false, coppaStatus: 'not_applicable' })];
     await merged(source, target);
     await asked(target);
-    const adult = await child('adult', { isMinor: false });
+    const adult = await child('adult', { birthDate: '1990-04-02', isMinor: false });
     expect((await ask(adult)).status).toBe(400);
   });
 

@@ -71,6 +71,7 @@ import { sprintFvProfiles } from '@shared/schema/tables/sprint-fv-profiles';
 import {
   COPPA_ACTIONS,
   getAuditRetentionDate,
+  isMinorOnRecord,
   type CoppaAction,
 } from '@shared/coppa-utils';
 import type { AuditParams } from './coppa-service';
@@ -150,7 +151,7 @@ export class CoppaDeletionService extends BaseService {
       const covered = await accountsForRequest(athleteUserId);
       if (covered.error !== undefined) return { success: false, ...covered };
       const { accounts } = covered;
-      if (!accounts.some((account) => account.isMinor)) {
+      if (!accounts.some((account) => isMinorOnRecord(account))) {
         return { success: false, error: 'COPPA data deletion requests can only be submitted for minor athletes', statusCode: 400 };
       }
 
