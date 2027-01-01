@@ -10,7 +10,7 @@
  *   - no foreign key: kept, for the reason in NO_FOREIGN_KEY. A column without one stops the script.
  *   - RETAINED: kept, whatever the foreign key says (waivers, consents, audit trails).
  * Reports name their athlete in config.athleteId: eval reports are deleted; an individual report stays and loses its
- * notes, AI insights and public copies (as coppa-deletion-service.ts does, steps 4b-2 and 4c).
+ * notes, AI insights and public copies (coppa-deletion-service.ts, steps 4b-2 and 4c, deletes both).
  * An id that is not a UUID is a placeholder (a public wellness form stores 'magic-link-submission'): counted apart.
  *
  * Not covered: lists of athlete ids (wellness_requests and wellness_schedules target_athlete_ids, reports config.athleteIds)
