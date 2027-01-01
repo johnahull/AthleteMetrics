@@ -14,12 +14,15 @@
  * 2f. Goals
  * 3.  Event registrations / invitations
  * 4.  Report shares (removes athlete from shared reports)
- * 5.  AI coaching insights (nulled on report snapshots — not hard-deleted)
+ * 5.  AI coaching insights (nulled on team reports shared with the athlete — the report stays)
+ * 5a. Individual reports of the athlete (code STEP 4b-2; shares/snapshots cascade)
  * 5b. Eval reports (code STEP 4c; reports.report_type = 'eval' with config.athleteId = athlete; shares/snapshots cascade)
  * 6.  Global athlete links (unlink from cross-org profile)
  * 6d. Athlete coaching notes (code STEP 6d, next to the athlete profile; notes in EVERY organization)
  * 6f. Session and program data (code STEP 5c): bookings, attendance, history, enrollments, pause settings, safety info,
  *     waiver records, queued emails; EVERY organization; see athlete-session-data.ts (retention question V5)
+ * 6g. Identity data (code STEP 5d): the global athlete is emptied, not deleted; invitations, sign-in tokens, parent link
+ *     requests, sprint profiles and public links of team reports that show the athlete; see athlete-identity-data.ts
  * 7.  Organization memberships + membership requests (code STEP 6a) + team memberships
  * 8.  Parent-athlete links
  * 9.  Parental consent records (marked revoked — NOT deleted; retained for audit)
@@ -50,7 +53,7 @@ import { userOrganizations, membershipRequests } from '@shared/schema/tables/mem
 import { measurements } from '@shared/schema/tables/measurements';
 import { wellnessResponses } from '@shared/schema/tables/wellness';
 import { eventRegistrations, eventInvitations } from '@shared/schema/tables/events';
-import { reportShares, reportSnapshots, reports } from '@shared/schema/tables/reports';
+import { reportShares, reports } from '@shared/schema/tables/reports';
 import { athleteNotes } from '@shared/schema/tables/athlete-notes';
 import { athleteFormReviews } from '@shared/schema/tables/athlete-form-reviews';
 import { userGlobalAthleteLinks } from '@shared/schema/tables/global-athletes';
@@ -65,6 +68,7 @@ import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import type { AuditParams } from './coppa-service';
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from './media-storage';
 import { deleteAthleteSessionData } from './athlete-session-data';
+import { deleteAthleteIdentityData, globalAthleteIdsOf } from './athlete-identity-data';
 import { deleteUserSessions } from '../lib/session-helpers';
 
 // ============================================================================
@@ -274,6 +278,8 @@ export class CoppaDeletionService extends BaseService {
         // transaction clears them or wait and then see the athlete deleted
         await tx.select({ id: users.id }).from(users).where(eq(users.id, athleteUserId)).for('update');
 
+        const globalAthleteIds = await globalAthleteIdsOf(tx, athleteUserId); // for STEP 5d, before its sources are deleted
+
         // STEP 1: Delete measurements
         const deletedMeasurements = await tx.delete(measurements)
           .where(eq(measurements.userId, athleteUserId))
@@ -376,27 +382,22 @@ export class CoppaDeletionService extends BaseService {
           deletedCategories.push(`ai_coaching_insights_cleared (${affectedReportIds.length} reports)`);
         }
 
-        // STEP 4b-2: Coach notes and result-note edits (and any AI insights derived from them) on EVERY individual report of this athlete,
-        // shared or not. The athlete is named only in config.athleteId, so the shares above do not find them.
-        // Unlike STEP 4b (shared reports only), this covers unshared rows; the overlap on shared rows is harmless.
-        const clearedNotes = await tx.update(reports)
-          .set({
-            coachNotes: null,
-            resultNotes: null,
-            coachingInsights: null,
-            coachingInsightsGeneratedAt: null,
-            coachingInsightsModel: null,
-          })
+        // STEP 4b-2: Delete EVERY individual report of the athlete, shared or not: its name holds the athlete's name, and it holds
+        // coach notes, result notes and AI insights. The athlete is named only in the config: athleteId, or in older rows the
+        // only entry of athleteIds. Shares and public links cascade from reports.id.
+        const deletedIndividualReports = await tx.delete(reports)
           .where(and(
             eq(reports.reportType, 'individual'),
-            sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
+            sql`(${reports.config}->>'athleteId' = ${athleteUserId}
+              OR (${reports.config}->>'athleteId' IS NULL AND ${reports.config}->'athleteIds' = jsonb_build_array(${athleteUserId}::text)))`,
           ))
           .returning({ id: reports.id });
-        if (clearedNotes.length > 0) {
-          deletedCategories.push(`coach_notes_cleared (${clearedNotes.length} reports)`);
-          // Public links serve a frozen copy (name, results, review videos) that clearing the report row does not reach
-          await tx.delete(reportSnapshots).where(inArray(reportSnapshots.reportId, clearedNotes.map(r => r.id)));
+        if (deletedIndividualReports.length > 0) {
+          deletedCategories.push(`individual_reports (${deletedIndividualReports.length})`);
         }
+        // Older rows about several athletes stay: they hold the id only. Counted in the audit entry, not in the email.
+        const keptReports = await tx.select({ id: reports.id }).from(reports)
+          .where(and(eq(reports.reportType, 'individual'), sql`${reports.config}->'athleteIds' @> jsonb_build_array(${athleteUserId}::text)`));
 
         // STEP 4c: Delete the athlete's eval reports, shared or not. The athlete is only named in
         // config.athleteId (no FK), so the user cascade never reaches them; report_shares and
@@ -422,6 +423,9 @@ export class CoppaDeletionService extends BaseService {
         // STEP 5c: Delete session and program data, in every organization (AM-FEAT-038). Before the memberships and parent
         // links, which tell which evaluation requests are the athlete's.
         deletedCategories.push(...await deleteAthleteSessionData(tx, athleteUserId));
+
+        // STEP 5d: Delete identity data. After STEP 5c, which needs the proof in the verification tokens.
+        deletedCategories.push(...await deleteAthleteIdentityData(tx, athleteUserId, globalAthleteIds));
 
         // STEP 6: Delete organization memberships
         const deletedOrgMemberships = await tx.delete(userOrganizations)
@@ -504,7 +508,7 @@ export class CoppaDeletionService extends BaseService {
           athleteUserId,
           actorUserId: processedBy,
           actorIp: ip ?? null,
-          details: JSON.stringify({ requestId, deletedCategories }),
+          details: JSON.stringify({ requestId, deletedCategories, keptReportsAboutSeveralAthletes: keptReports.length }),
           retainUntil,
         });
         deletedCategories.push('coppa_audit_log (retained)');
@@ -529,6 +533,8 @@ export class CoppaDeletionService extends BaseService {
             phoneNumbers: null,
             birthDate: null,
             birthYear: null,
+            graduationYear: null,
+            gender: null,
             school: null,
             sports: null,
             positions: null,

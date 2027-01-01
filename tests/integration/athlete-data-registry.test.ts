@@ -29,7 +29,7 @@ type Paths = [deletion: Answer, dataExport: Answer, merge: Answer, athleteDelete
 
 const YES = 'yes';
 /** `pr` is a PR of the child privacy plan, or 'none yet' */
-const gap = (pr: 'C2a' | 'C3' | 'C4' | 'C7' | 'none yet') => ({ gap: pr });
+const gap = (pr: 'C2b' | 'C3' | 'C4' | 'C7' | 'none yet') => ({ gap: pr });
 const no = (why: string) => ({ no: why });
 
 const SECRET = no('credentials are never exported');
@@ -40,28 +40,29 @@ const AUDIT = no('audit record, kept as written');
 
 /** Columns whose row is about the person named there. */
 const ABOUT: Record<string, Paths> = {
-  'account_linking_tokens.user_id': [gap('C2a'), SECRET, YES, YES],
-  'api_tokens.user_id': [gap('C2a'), SECRET, gap('C4'), YES],
+  'account_linking_tokens.user_id': [YES, SECRET, YES, YES],
+  'api_tokens.user_id': [YES, SECRET, gap('C4'), YES],
   'athlete_form_reviews.athlete_id': [YES, gap('C3'), YES, YES],
   'athlete_notes.athlete_id': [YES, YES, YES, YES],
   'athlete_profiles.user_id': [YES, gap('C3'), YES, YES],
   'athlete_safety_info.athlete_id': [YES, YES, YES, YES],
-  'email_verification_tokens.user_id': [gap('C2a'), SECRET, YES, YES],
+  'email_verification_tokens.user_id': [YES, SECRET, YES, YES],
   'evaluation_requests.athlete_id': [YES, YES, YES, YES],
   'event_invitations.user_id': [YES, gap('C3'), YES, YES],
   'event_registrations.user_id': [YES, gap('C3'), YES, gap('C7')],
-  'global_athlete_claims.global_athlete_id': [gap('C2a'), gap('C3'), gap('C4'), gap('C7')],
+  'global_athlete_claims.global_athlete_id': [YES, gap('C3'), gap('C4'), gap('C7')],
   'goals.user_id': [YES, gap('C3'), YES, YES],
-  'invitations.accepted_by': [gap('C2a'), gap('C3'), gap('C4'), gap('C7')], // athlete invitations only; for staff it says who accepted
-  'invitations.player_id': [gap('C2a'), gap('C3'), YES, YES],
+  // Athlete invitations only; for staff it says who accepted. A merge does not move it, so a deletion misses those of a profile merged before (C2b)
+  'invitations.accepted_by': [gap('C2b'), gap('C3'), gap('C4'), gap('C7')],
+  'invitations.player_id': [YES, gap('C3'), YES, YES],
   'measurements.global_athlete_id': [YES, INTERNAL_ID, gap('C4'), YES],
   'measurements.user_id': [YES, gap('C3'), gap('C4'), YES],
   'membership_requests.user_id': [YES, YES, YES, YES],
   'notification_history.user_id': [YES, SETTINGS, gap('C4'), YES],
   'notification_preferences.user_id': [YES, SETTINGS, YES, YES],
   'parent_athlete_links.athlete_user_id': [YES, gap('C3'), gap('C4'), YES],
-  'parent_link_requests.athlete_user_id': [gap('C2a'), gap('C3'), gap('C4'), YES],
-  'password_reset_tokens.user_id': [gap('C2a'), SECRET, gap('C4'), YES],
+  'parent_link_requests.athlete_user_id': [YES, gap('C3'), gap('C4'), YES],
+  'password_reset_tokens.user_id': [YES, SECRET, gap('C4'), YES],
   'program_enrollments.athlete_id': [YES, YES, YES, YES],
   'push_subscriptions.user_id': [YES, SETTINGS, YES, YES],
   'report_shares.athlete_id': [YES, gap('C3'), YES, YES],
@@ -71,7 +72,7 @@ const ABOUT: Record<string, Paths> = {
   'session_email_outbox.athlete_id': [YES, no('kind, dates and the message of a coach; not the recipient or cancel link'), YES, YES],
   'session_history.athlete_id': [YES, YES, YES, YES],
   'session_standing_spots.athlete_id': [YES, YES, YES, YES],
-  'sprint_fv_profiles.user_id': [gap('C2a'), gap('C3'), gap('C4'), gap('C7')],
+  'sprint_fv_profiles.user_id': [YES, gap('C3'), gap('C4'), gap('C7')],
   'user_achievements.user_id': [YES, gap('C3'), gap('C4'), YES],
   'user_global_athlete_links.global_athlete_id': [YES, INTERNAL_ID, YES, YES],
   'user_global_athlete_links.user_id': [YES, INTERNAL_ID, YES, YES],
@@ -168,16 +169,18 @@ const BY_HAND: Record<string, Paths> = {
   'evaluation_requests.contact_email (no account yet)': [YES, YES, gap('C4'), YES],
   'evaluation_requests.known_matches': [INTERNAL_ID, INTERNAL_ID, no('a hint for the coach, checked again on use'), INTERNAL_ID],
   'event_invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
-  'global_athletes.id': [gap('C2a'), gap('C3'), gap('C4'), gap('C7')],
+  'global_athletes.id': [YES, gap('C3'), gap('C4'), gap('C7')],
   'import_batches.parsed_preview': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'invitations.email (no account yet)': [gap('none yet'), gap('none yet'), gap('none yet'), gap('none yet')],
   'notification_history.data (athlete ids in the digest of a coach)': [gap('none yet'), INTERNAL_ID, gap('none yet'), gap('none yet')],
-  'report_snapshots.snapshot_data (team)': [gap('C2a'), no('holds the results of other athletes'), gap('C4'), gap('C7')],
+  // A merge does not change the id in a snapshot, so a deletion misses those that show a profile merged before (C2b)
+  'report_snapshots.snapshot_data (team)': [gap('C2b'), no('holds the results of other athletes'), gap('C4'), gap('C7')],
   'reports.config (eval)': [YES, YES, gap('C4'), gap('C7')],
-  // Older rows name the athlete only in config.athleteIds[0], which none of the four paths reads
-  'reports.config (individual)': [gap('C2a'), gap('C3'), gap('C4'), gap('C7')],
+  // Older rows name the athlete only in config.athleteIds[0], which only the deletion reads
+  'reports.config (individual)': [YES, gap('C3'), gap('C4'), gap('C7')],
+  'reports.config (individual, older rows about several athletes)': [no('holds the id only; counted in the audit entry'), gap('C3'), gap('C4'), gap('C7')],
   'session_cancel_tokens.booking_id': [YES, SECRET, YES, YES],
-  'users.id': [gap('C2a'), gap('C3'), gap('C4'), YES],
+  'users.id': [YES, gap('C3'), gap('C4'), YES],
   'waiver_submissions.athlete_email (not matched to an account)': [WAIVER, gap('C3'), no('names no account'), WAIVER],
   'wellness_requests.target_athlete_ids': [INTERNAL_ID, INTERNAL_ID, YES, INTERNAL_ID],
   'wellness_schedules.target_athlete_ids': [INTERNAL_ID, INTERNAL_ID, YES, INTERNAL_ID],
@@ -192,14 +195,14 @@ const USER_PERSONAL: Record<string, [deletion: Answer, dataExport: Answer]> = {
   full_name: [YES, YES],
   birth_date: [YES, YES],
   birth_year: [YES, gap('C3')],
-  graduation_year: [gap('C2a'), gap('C3')],
+  graduation_year: [YES, gap('C3')],
   school: [YES, gap('C3')],
   phone_numbers: [YES, gap('C3')],
   sports: [YES, YES],
   positions: [YES, gap('C3')],
   height: [YES, gap('C3')],
   weight: [YES, gap('C3')],
-  gender: [gap('C2a'), gap('C3')],
+  gender: [YES, gap('C3')],
   google_id: [YES, INTERNAL_ID],
   apple_id: [YES, INTERNAL_ID],
   oauth_email: [YES, gap('C3')],

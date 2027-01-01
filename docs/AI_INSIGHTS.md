@@ -54,7 +54,7 @@ Coach-authored context for one **individual** report, stored in `reports.coach_n
 **Output leak guard** (`leaksCoachNotes`): the generation fails if the output contains the restriction area or status (after redaction, 3+ chars) or any 12-character run of `whatISaw`. It applies to every audience, including coach, because coach-audience insights are saved on the report and can be seen by athlete share viewers and in the public-link PDF. Paraphrase is not caught; the system prompt asks the model to refer to restrictions, maturation and test-day issues in general terms.
 
 **COPPA** (rows are keyed by `config.athleteId`, since the athlete is not a column):
-- Deletion (`coppa-deletion-service.ts`, step 4b-2): on every individual report of the athlete, shared or not, `coachNotes` is set to null and the AI insights, their timestamp and model are cleared.
+- Deletion (`coppa-deletion-service.ts`, step 4b-2): every individual report of the athlete, shared or not, is deleted with its `coachNotes`, AI insights, shares and public links.
 - Export (`coppa-export-service.ts`): the `coachNotes` section lists reportId, organizationId, reportName and the notes for the athlete's individual reports that have notes.
 - Profile merge (`profile-merge-service.ts`, step 8c): all individual reports keyed to the source athlete are re-pointed to the target, in every organization, so notes follow the athlete and stay reachable by deletion and export. (The separate `athleteProfiles.coachNotes` free text is concatenated on merge; it is unrelated and never sent to the model.)
 
