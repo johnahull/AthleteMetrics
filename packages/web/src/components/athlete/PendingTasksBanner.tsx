@@ -1,24 +1,25 @@
 /**
  * PendingTasksBanner Component
  *
- * Displays a banner at the top of the athlete dashboard when there are
- * pending wellness questionnaires that need to be completed.
+ * Wellness strip of the athlete dashboard: pending one-time questionnaires,
+ * otherwise the optional anytime check-in (AM-FEAT-027), which is never "due".
  *
  * Features:
  * - Fetches pending wellness requests via React Query
  * - Only renders when there are active, non-expired requests
  * - Shows count of pending questionnaires
  * - Provides CTA button to navigate to the requests page
- * - Dismiss button with 24-hour snooze (localStorage)
+ * - Dismiss button with 24-hour snooze (localStorage), one-time notice only
  * - Reappears after 24 hours or when new requests arrive
  */
 
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'wouter';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ClipboardCheck, ArrowRight, X } from 'lucide-react';
+import { format } from 'date-fns';
 import { useAuth } from '@/lib/auth';
 import type { WellnessRequest } from '@shared/wellness-types';
 import { z } from 'zod';
@@ -32,6 +33,8 @@ const dismissDataSchema = z.object({
   requestIds: z.array(z.string().uuid()),
 });
 
+const localToday = () => format(new Date(), 'yyyy-MM-dd');
+
 interface DismissData {
   dismissedAt: number;
   requestIds: string[];
@@ -40,6 +43,15 @@ interface DismissData {
 export function PendingTasksBanner() {
   const { user } = useAuth();
   const [isDismissed, setIsDismissed] = useState(false);
+  // Same local calendar day that wellness-submit.tsx sends as the entry date
+  const [today, setToday] = useState(localToday);
+
+  // A tab left open overnight does not re-render by itself when the athlete comes back to it
+  useEffect(() => {
+    const update = () => setToday(localToday());
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
 
   // Fetch pending requests using React Query
   // Uses same query key as wellness-my-requests.tsx for cache sharing
@@ -55,15 +67,16 @@ export function PendingTasksBanner() {
   });
 
   // Filter to only active, non-expired requests (memoized to prevent re-render loops)
-  // Standing (anytime) requests are optional and never "due", so they never trigger the banner
-  const pendingRequests = useMemo(() =>
+  const openRequests = useMemo(() =>
     requests?.filter(r =>
       r.status === 'active' &&
-      !r.isStanding &&
       (!r.expiresAt || new Date(r.expiresAt) >= new Date())
     ) || [],
     [requests]
   );
+  // Standing (anytime) requests are optional and never "due": they are not counted or dismissed
+  const pendingRequests = useMemo(() => openRequests.filter(r => !r.isStanding), [openRequests]);
+  const anytimeRequests = openRequests.filter(r => r.isStanding);
 
   // Check if banner should be dismissed based on localStorage
   useEffect(() => {
@@ -131,43 +144,52 @@ export function PendingTasksBanner() {
     setIsDismissed(true);
   };
 
-  // Don't render if loading, no pending tasks, or dismissed
-  if (isLoading || pendingRequests.length === 0 || isDismissed) {
+  const showPending = pendingRequests.length > 0 && !isDismissed;
+  if (isLoading || (!showPending && anytimeRequests.length === 0)) {
     return null;
   }
 
   const pendingCount = pendingRequests.length;
+  const checkedIn = anytimeRequests.every(r => r.lastEntryDate === today);
 
   return (
     <Alert
-      className="bg-blue-50 border-blue-200 mb-6 relative"
+      role="region"
+      aria-label="Wellness check-in"
+      className={showPending ? 'bg-blue-50 border-blue-200' : 'bg-card'}
       data-testid="pending-tasks-banner"
     >
-      <ClipboardCheck className="h-4 w-4 text-blue-600" />
-      <Button
-        variant="ghost"
-        size="icon"
-        className="absolute top-2 right-2 h-6 w-6 text-blue-600 hover:text-blue-800 hover:bg-blue-100"
-        onClick={handleDismiss}
-        data-testid="dismiss-banner"
-        aria-label="Dismiss for 24 hours"
-      >
-        <X className="h-4 w-4" />
-      </Button>
-      <AlertTitle className="text-blue-800">Wellness Check-In Needed</AlertTitle>
-      <AlertDescription className="text-blue-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <ClipboardCheck className={`h-4 w-4 ${showPending ? 'text-blue-600' : 'text-gray-500'}`} aria-hidden="true" />
+      {showPending && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="absolute top-2 right-2 h-6 w-6 text-blue-600 hover:text-blue-800 hover:bg-blue-100"
+          onClick={handleDismiss}
+          data-testid="dismiss-banner"
+          aria-label="Dismiss for 24 hours"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      )}
+      <h2 className={`mb-1 font-medium leading-none tracking-tight ${showPending ? 'text-blue-800' : 'text-gray-900'}`}>
+        {showPending ? 'Wellness Check-In Needed' : 'Wellness check-in'}
+      </h2>
+      <AlertDescription className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${showPending ? 'text-blue-700' : 'text-gray-600'}`}>
         <span>
-          You have {pendingCount} wellness questionnaire{pendingCount > 1 ? 's' : ''} to complete.
+          {showPending
+            ? `You have ${pendingCount} wellness questionnaire${pendingCount > 1 ? 's' : ''} to complete.`
+            : checkedIn ? 'Checked in today' : 'Best done on waking.'}
         </span>
         <Button
           asChild
           variant="outline"
           size="sm"
-          className="border-blue-300 text-blue-700 hover:bg-blue-100 shrink-0"
+          className={`shrink-0 ${showPending ? 'border-blue-300 text-blue-700 hover:bg-blue-100' : ''}`}
         >
           <Link href="/wellness/my-requests">
-            Complete Now
-            <ArrowRight className="h-4 w-4 ml-1" />
+            {showPending ? 'Complete Now' : checkedIn ? 'Update' : 'Check in'}
+            <ArrowRight className="h-4 w-4 ml-1" aria-hidden="true" />
           </Link>
         </Button>
       </AlertDescription>

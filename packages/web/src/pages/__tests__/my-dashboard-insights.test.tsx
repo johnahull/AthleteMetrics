@@ -52,14 +52,14 @@ vi.mock('@/components/athlete/MetricProgressCard', () => ({
   ),
 }));
 vi.mock('@/components/athlete/PeerComparisonCard', () => ({ PeerComparisonCard: () => <div data-testid="peer-card" /> }));
-vi.mock('@/components/athlete/AthleteHomeHero', () => ({ AthleteHomeHero: () => null }));
-vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: () => null }));
+vi.mock('@/components/athlete/AthleteHomeHero', () => ({ AthleteHomeHero: () => <div data-testid="hero" /> }));
+vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: () => <div data-testid="form-reviews" /> }));
 vi.mock('@/components/athlete/LastSessionCard', () => ({ LastSessionCard: () => <div data-testid="last-session" /> }));
 vi.mock('@/components/athlete/FourWeekRecapCard', () => ({ FourWeekRecapCard: () => <div data-testid="four-week" /> }));
 vi.mock('@/components/athlete/WellnessStatusCard', () => ({
   WellnessStatusCard: (p: { wellnessEnabled: boolean }) => <div data-testid="wellness">{String(p.wellnessEnabled)}</div>,
 }));
-vi.mock('@/components/athlete/PendingTasksBanner', () => ({ PendingTasksBanner: () => null }));
+vi.mock('@/components/athlete/PendingTasksBanner', () => ({ PendingTasksBanner: () => <div data-testid="wellness-strip" /> }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: () => null }));
 vi.mock('@/components/athlete/AchievementsCard', () => ({
   AchievementsCard: (p: { organizationId: string }) => <div data-testid="achievements">{p.organizationId}</div>,
@@ -88,6 +88,36 @@ describe('MyDashboardPage insights', () => {
     const lastSession = screen.getByTestId('last-session');
     expect(screen.getByTestId('four-week').compareDocumentPosition(lastSession)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(lastSession.compareDocumentPosition(screen.getByTestId('card-VERTICAL_JUMP'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  const follows = (a: string, b: string) =>
+    screen.getByTestId(a).compareDocumentPosition(screen.getByTestId(b)) === Node.DOCUMENT_POSITION_FOLLOWING;
+
+  // Below the form reviews it is off screen on a phone
+  it('puts the wellness strip first, above the form reviews and the hero', () => {
+    profile.birthDate = '2008-01-01';
+    render(<MyDashboardPage />);
+    expect(follows('wellness-strip', 'form-reviews')).toBe(true);
+    expect(follows('form-reviews', 'hero')).toBe(true);
+  });
+
+  it('shows the wellness strip in the empty state', () => {
+    profile.birthDate = '2008-01-01';
+    dash.metrics = [];
+    render(<MyDashboardPage />);
+    expect(screen.getByText('No verified results yet')).toBeInTheDocument();
+    expect(follows('hero', 'wellness-strip')).toBe(true);
+  });
+
+  it('has no strip in the empty state when the organization turned wellness off', () => {
+    profile.birthDate = '2008-01-01';
+    dash.metrics = [];
+    auth.organizationContext = 'org-1';
+    useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-1' ? { wellnessEnabled: false } : undefined }));
+    render(<MyDashboardPage />);
+    expect(screen.queryByTestId('wellness-strip')).not.toBeInTheDocument();
+    auth.organizationContext = null;
+    useQueryMock.mockReset().mockReturnValue({ data: undefined });
   });
 
   it('shows the peer card at 14+', () => {

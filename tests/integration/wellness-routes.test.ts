@@ -803,6 +803,25 @@ describe('Standing (anytime) Wellness Requests', () => {
     expect(ids).not.toContain(oneTime.id);
   });
 
+  it('GET /api/wellness/my-requests - gives a standing request the date of the last live entry', async () => {
+    const standing = await createStanding();
+    const listed = async () => {
+      const res = await request(app).get('/api/wellness/my-requests').set('Cookie', athleteCookie);
+      expect(res.status).toBe(200);
+      return res.body.find((r: any) => r.id === standing.id);
+    };
+
+    expect((await listed()).lastEntryDate).toBeUndefined();
+
+    expect((await submit(standing.id, utcDay(-1), 5)).status).toBe(201);
+    const today = await submit(standing.id, utcDay(0), 6);
+    expect(today.status).toBe(201);
+    expect((await listed()).lastEntryDate).toBe(utcDay(0));
+
+    await db.update(wellnessResponses).set({ supersededAt: new Date() }).where(eq(wellnessResponses.id, today.body.id));
+    expect((await listed()).lastEntryDate).toBe(utcDay(-1));
+  });
+
   it('POST /api/wellness/responses - same-day resubmit supersedes the earlier row', async () => {
     const standing = await createStanding();
 
