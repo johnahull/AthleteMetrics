@@ -13,7 +13,7 @@ import express, { type Express } from 'express';
 import bcrypt from 'bcrypt';
 import { db } from '../../packages/api/db';
 import {
-  eventMetrics, eventRegistrations, events, importBatches, measurements, organizations, teams, userOrganizations, userTeams, users,
+  eventMetrics, eventRegistrations, events, importBatches, measurements, organizations, siteMetrics, teams, userOrganizations, userTeams, users,
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
@@ -26,6 +26,8 @@ vi.mock('../../packages/api/constants/rate-limits', async (importOriginal) => {
 import { registerRoutes } from '../../packages/api/routes';
 
 const PREFIX = 'entryorg_';
+const MQ_METRIC = 'MQ_ENTRYORG';
+const NOT_ACTIVE = 'That organization is not active';
 const PASSWORD = 'EntryOrg123!';
 const id = () => crypto.randomBytes(5).toString('hex');
 
@@ -33,7 +35,7 @@ type Row = { userId: string; teamId?: string };
 
 describe('organization the writer is working in', () => {
   let app: Express;
-  let orgA: string, orgB: string, orgInactive: string, teamA: string, teamB: string;
+  let orgA: string, orgB: string, orgInactive: string, teamA: string, teamB: string, teamInactive: string;
   const teamName = `${PREFIX}Same name ${id()}`;
   // Every user by name; see beforeAll for their roles
   const people: Record<string, typeof users.$inferSelect> = {};
@@ -58,8 +60,12 @@ describe('organization the writer is working in', () => {
     const made = await db.insert(teams).values([
       { name: teamName, organizationId: orgA, level: 'College' },
       { name: teamName, organizationId: orgB, level: 'College' },
+      { name: teamName, organizationId: orgInactive, level: 'College' },
     ]).returning();
-    [teamA, teamB] = made.map((t) => t.id);
+    [teamA, teamB, teamInactive] = made.map((t) => t.id);
+    await db.insert(siteMetrics).values({
+      code: MQ_METRIC, label: 'Entry org MQ', category: 'Movement Quality', unit: 'pts', metricType: 'higher_is_better',
+    });
 
     const roles: Record<string, Array<[string, string]>> = {
       twoOrgs: [[orgA, 'athlete'], [orgB, 'athlete']], // on a team of both
@@ -72,6 +78,7 @@ describe('organization the writer is working in', () => {
       coachOfInactive: [[orgA, 'coach'], [orgInactive, 'coach']],
       coachAthlete: [[orgA, 'coach'], [orgB, 'athlete']],
       playerCoach: [[orgA, 'coach'], [orgB, 'athlete']], // and on a team of A
+      athleteOfInactive: [[orgA, 'athlete'], [orgInactive, 'athlete']], // on a team of the inactive one
       noOrg: [],
       admin: [],
       adminAthlete: [[orgA, 'athlete']], // and a site admin
@@ -87,9 +94,9 @@ describe('organization the writer is working in', () => {
       ({ userId: people[name].id, teamId, joinedAt: new Date('2020-01-01'), isActive: true });
     await db.insert(userTeams).values([
       onTeam('twoOrgs', teamA), onTeam('twoOrgs', teamB), onTeam('outsider', teamB), onTeam('teamOnly', teamA),
-      onTeam('playerCoach', teamA),
+      onTeam('playerCoach', teamA), onTeam('athleteOfInactive', teamInactive),
     ]);
-    for (const name of ['twoOrgs', 'coach', 'coachOfTwo', 'coachOfInactive', 'coachAthlete', 'playerCoach', 'noOrg', 'admin', 'adminAthlete']) {
+    for (const name of ['twoOrgs', 'coach', 'coachOfTwo', 'coachOfInactive', 'coachAthlete', 'playerCoach', 'athleteOfInactive', 'noOrg', 'admin', 'adminAthlete']) {
       const res = await request(app).post('/api/auth/login').send({ username: people[name].username, password: PASSWORD });
       expect(res.status, `${name}: ${res.text}`).toBe(200);
       cookies[name] = res.headers['set-cookie'][0];
@@ -103,7 +110,20 @@ describe('organization the writer is working in', () => {
   });
   afterAll(async () => {
     await purgeTestRows({ usernameLike: [`${PREFIX}%`], orgIds: [orgA, orgB, orgInactive] });
+    await db.delete(siteMetrics).where(eq(siteMetrics.code, MQ_METRIC));
   });
+
+  const setInactiveOrgActive = (isActive: boolean) =>
+    db.update(organizations).set({ isActive }).where(eq(organizations.id, orgInactive));
+  /** Do something while orgInactive is still active */
+  const whileActive = async <T>(work: () => PromiseLike<T>): Promise<T> => {
+    await setInactiveOrgActive(true);
+    try {
+      return await work();
+    } finally {
+      await setInactiveOrgActive(false);
+    }
+  };
 
   const DATE = '2026-03-10';
   const result = (row: Row) => ({ metric: 'VERTICAL_JUMP', value: 30, date: DATE, ...row });
@@ -193,6 +213,19 @@ describe('organization the writer is working in', () => {
         const res = await self(route, 'twoOrgs', undefined, teamB);
         expect(res.status, res.text).toBe(201);
         expect(await rows()).toMatchObject([{ organizationId: orgB, teamId: teamB, isVerified: false }]);
+      });
+
+      it('refuses a team of an inactive organization', async () => {
+        const res = await self(route, 'athleteOfInactive', undefined, teamInactive);
+        expect(res.status, res.text).toBe(400);
+        expect(res.body.message).toBe(NOT_ACTIVE);
+        expect(await allRows()).toHaveLength(0);
+      });
+
+      it('control: accepts that team while the organization is active', async () => {
+        const res = await whileActive(() => self(route, 'athleteOfInactive', undefined, teamInactive));
+        expect(res.status, res.text).toBe(201);
+        expect(await rows('athleteOfInactive')).toMatchObject([{ organizationId: orgInactive, teamId: teamInactive }]);
       });
 
       it.each(['coach', 'admin'])('%s: refused, also with an organization', async (who) => {
@@ -317,20 +350,23 @@ describe('organization the writer is working in', () => {
   describe('device import commit', () => {
     const HEADER =
       'Date,First Name,Middle Name,Last Name,Type,Lane ID,Units,Start Distance,Split Time 1,Split Distance 1,Split Speed 1,Start Time 2,Split Distance 2,Split Speed 2,Start Time 3,Split Distance 3,Split Speed 3,Start Time 4,Split Distance 4,Split Speed 4,Start Time 5,Split Distance 5,Split Speed 5,Start Time 6,Split Distance 6,Split Speed 6,Final Time,Final Distance,Final Speed';
-    const commit = async (who: string, name: string) => {
+    const parse = (who: string, organizationId: string) => {
       const cols = new Array(HEADER.split(',').length).fill('');
       Object.assign(cols, { 0: '03/10/2026 10:00:00', 1: 'Any', 3: 'Name', 4: 'Flying', 6: 'Imperial', 7: '20', 8: '1.05', 9: '10', 26: '2.14', 27: '20' });
-      const parsed = await request(app).post('/api/import/device/parse').set('Cookie', cookies[who])
-        .field('source', 'dashr').field('organizationId', orgA)
+      return request(app).post('/api/import/device/parse').set('Cookie', cookies[who])
+        .field('source', 'dashr').field('organizationId', organizationId)
         .attach('file', Buffer.from([HEADER, cols.join(',')].join('\n')), 'run.csv');
+    };
+    const commitParsed = (who: string, name: string, organizationId: string, parsed: request.Response) => {
       expect(parsed.status, parsed.text).toBe(200);
       return post(who, '/api/import/device/commit', {
-        batchId: parsed.body.batchId, organizationId: orgA, duplicateStrategy: 'skip',
+        batchId: parsed.body.batchId, organizationId, duplicateStrategy: 'skip',
         athletes: [{ csvName: 'Any Name', matchedAthleteId: people[name].id, included: true }],
       });
     };
+    const commit = async (who: string, name: string) => commitParsed(who, name, orgA, await parse(who, orgA));
     afterEach(async () => {
-      await db.delete(importBatches).where(eq(importBatches.organizationId, orgA));
+      await db.delete(importBatches).where(inArray(importBatches.organizationId, [orgA, orgInactive]));
     });
 
     it("refuses the committer's own results without an athlete role, and says why", async () => {
@@ -353,6 +389,36 @@ describe('organization the writer is working in', () => {
       expect(res.status, res.text).toBeGreaterThanOrEqual(400);
       expect(await rows('outsider')).toHaveLength(0);
     });
+
+    describe.each(['admin', 'coachOfInactive'])('inactive organization, %s', (who) => {
+      it('refuses to parse', async () => {
+        const res = await parse(who, orgInactive);
+        expect(res.status, res.text).toBe(400);
+        expect(res.body.message).toBe(NOT_ACTIVE);
+        expect(await db.select().from(importBatches).where(eq(importBatches.organizationId, orgInactive))).toHaveLength(0);
+      });
+
+      it('refuses to commit a file parsed before the organization was deactivated', async () => {
+        const parsed = await whileActive(() => parse(who, orgInactive));
+        const res = await commitParsed(who, 'athleteOfInactive', orgInactive, parsed);
+        expect(res.status, res.text).toBe(400);
+        expect(res.body.message).toBe(NOT_ACTIVE);
+        expect(await allRows()).toHaveLength(0);
+      });
+
+      it('control: still rolls back an import committed before the organization was deactivated', async () => {
+        const batchId = await whileActive(async () => {
+          const parsed = await parse(who, orgInactive);
+          const committed = await commitParsed(who, 'athleteOfInactive', orgInactive, parsed);
+          expect(committed.status, committed.text).toBe(200);
+          return parsed.body.batchId;
+        });
+        expect((await rows('athleteOfInactive')).length).toBeGreaterThan(0);
+        const res = await post(who, `/api/import/device/batches/${batchId}/rollback`, { organizationId: orgInactive });
+        expect(res.status, res.text).toBe(200);
+        expect(await allRows()).toHaveLength(0);
+      });
+    });
   });
 
   describe('event results', () => {
@@ -361,8 +427,8 @@ describe('organization the writer is working in', () => {
         name: `${PREFIX}event`, organizationId, startDate: new Date(`${DATE}T00:00:00Z`), createdBy: people.admin.id,
       }).returning();
       eventIds.push(event.id);
-      await db.insert(eventMetrics).values(['VERTICAL_JUMP', 'DASH_40YD'].map((metricCode) => ({ eventId: event.id, metricCode })));
-      await db.insert(eventRegistrations).values(['twoOrgs', 'adminAthlete'].map((name) => ({
+      await db.insert(eventMetrics).values(['VERTICAL_JUMP', 'DASH_40YD', MQ_METRIC].map((metricCode) => ({ eventId: event.id, metricCode })));
+      await db.insert(eventRegistrations).values(['twoOrgs', 'adminAthlete', 'athleteOfInactive'].map((name) => ({
         eventId: event.id, userId: people[name].id, userFullNameSnapshot: 'E O', status: 'checked_in' as const,
       })));
       return event.id;
@@ -371,30 +437,62 @@ describe('organization the writer is working in', () => {
     afterEach(async () => {
       if (eventIds.length) await db.delete(events).where(inArray(events.id, eventIds.splice(0)));
     });
-    const enterAtEvent = (eventId: string, name: string) => [
-      () => post('adminAthlete', `/api/events/${eventId}/measurements`, result({ userId: people[name].id })),
-      () => post('adminAthlete', `/api/events/${eventId}/runs`, {
+    /** One result through each event route: single, run, bulk, Movement Quality */
+    const enterAtEvent = {
+      single: (who: string, eventId: string, name: string) =>
+        post(who, `/api/events/${eventId}/measurements`, result({ userId: people[name].id })),
+      run: (who: string, eventId: string, name: string) => post(who, `/api/events/${eventId}/runs`, {
         athleteId: people[name].id, date: DATE, runId: crypto.randomUUID(), drillMetric: 'DASH_40YD', finalTime: 5, splits: [],
       }),
-    ];
+      bulk: (who: string, eventId: string, name: string) =>
+        post(who, `/api/events/${eventId}/measurements/bulk`, { measurements: [result({ userId: people[name].id })] }),
+      mq: (who: string, eventId: string, name: string, body: object = { upserts: [{ metric: MQ_METRIC, value: 2 }], deletes: [] }) =>
+        request(app).put(`/api/events/${eventId}/athletes/${people[name].id}/movement-quality`).set('Cookie', cookies[who]).send(body),
+    };
+    const eventRoutes = ['single', 'run', 'bulk', 'mq'] as const;
 
-    it.each([['someone else', 'twoOrgs'], ['themselves', 'adminAthlete']])(
-      'an event without an organization refuses results for %s', async (_who, name) => {
-        for (const send of enterAtEvent(await mkEvent(null), name)) {
-          const res = await send();
-          expect(res.status, res.text).toBe(403);
-        }
+    describe.each(eventRoutes)('%s', (route) => {
+      it.each([['someone else', 'twoOrgs'], ['themselves', 'adminAthlete']])(
+        'an event without an organization refuses results for %s, and says why', async (_who, name) => {
+          const res = await enterAtEvent[route]('adminAthlete', await mkEvent(null), name);
+          expect(res.status, res.text).toBe(400);
+          expect(res.body.error).toBe('This event has no organization, so results cannot be entered for it');
+          expect(await allRows()).toHaveLength(0);
+        });
+
+      it.each(['admin', 'coachOfInactive'])('%s: refused at an event of an inactive organization', async (who) => {
+        const res = await enterAtEvent[route](who, await mkEvent(orgInactive), 'athleteOfInactive');
+        expect(res.status, res.text).toBe(400);
+        expect(res.body.error).toBe(NOT_ACTIVE);
         expect(await allRows()).toHaveLength(0);
       });
 
-    it.each(['twoOrgs', 'adminAthlete'])('the same entries at an event of an organization are saved there (%s)', async (name) => {
-      for (const send of enterAtEvent(await mkEvent(orgA), name)) {
-        const res = await send();
-        expect(res.status, res.text).toBe(201);
-      }
-      const saved = await rows(name);
-      expect(saved.map((row) => row.metric)).toEqual(expect.arrayContaining(['VERTICAL_JUMP', 'DASH_40YD']));
-      expect(saved.every((row) => row.organizationId === orgA)).toBe(true);
+      it.each(['twoOrgs', 'adminAthlete'])('control: saved at an event of an active organization (%s)', async (name) => {
+        const res = await enterAtEvent[route]('adminAthlete', await mkEvent(orgA), name);
+        expect(res.status, res.text).toBe(route === 'mq' ? 200 : 201);
+        const saved = await rows(name);
+        expect(saved.map((row) => row.metric)).toContain({ single: 'VERTICAL_JUMP', run: 'DASH_40YD', bulk: 'VERTICAL_JUMP', mq: MQ_METRIC }[route]);
+        expect(saved.every((row) => row.organizationId === orgA)).toBe(true);
+      });
+    });
+
+    it.each(['admin', 'coachOfInactive'])('%s: cannot correct saved results once the organization is inactive', async (who) => {
+      const eventId = await mkEvent(orgInactive);
+      const [jump, score] = await whileActive(async () => [
+        await enterAtEvent.single(who, eventId, 'athleteOfInactive'),
+        await enterAtEvent.mq(who, eventId, 'athleteOfInactive'),
+      ]);
+      expect([jump.status, score.status], jump.text + score.text).toEqual([201, 200]);
+
+      const replaced = { ...result({ userId: people.athleteOfInactive.id }), value: 35, replaceMeasurementId: jump.body.id };
+      const refused = [
+        await post(who, `/api/events/${eventId}/measurements`, replaced),
+        await post(who, `/api/events/${eventId}/measurements/bulk`, { measurements: [replaced] }),
+        await enterAtEvent.mq(who, eventId, 'athleteOfInactive', { upserts: [{ metric: MQ_METRIC, value: 3 }], deletes: [] }),
+        await enterAtEvent.mq(who, eventId, 'athleteOfInactive', { upserts: [], deletes: [score.body.saved[0].id] }),
+      ];
+      expect(refused.map((res) => [res.status, res.body.error])).toEqual(Array(4).fill([400, NOT_ACTIVE]));
+      expect((await allRows()).map((row) => [row.metric, Number(row.value)]).sort()).toEqual([[MQ_METRIC, 2], ['VERTICAL_JUMP', 30]]);
     });
   });
 });

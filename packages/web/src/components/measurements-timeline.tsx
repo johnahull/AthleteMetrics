@@ -10,7 +10,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { useMetricLabels } from '@/hooks/use-metric-labels';
 import { toCalendarDate } from '@/utils/date-utils';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 
 interface Measurement {
   id: string;
@@ -66,18 +66,18 @@ export function MeasurementsTimeline({ measurements }: MeasurementsTimelineProps
       return 'N/A';
     }
     if (!metricType) {
-      return value.toFixed(2);
+      return formatRecorded(value);
     }
     if (formats[metricType]) {
       return formatMeasurement(value, formats[metricType]);
     }
     if (metricType.includes('TIME') || metricType.includes('DASH')) {
-      return `${value.toFixed(2)}s`;
+      return `${formatRecorded(value)}s`;
     }
     if (metricType.includes('JUMP') || metricType.includes('HEIGHT')) {
-      return `${value.toFixed(1)}"`;
+      return `${formatRecorded(value, 1)}"`;
     }
-    return value.toFixed(2);
+    return formatRecorded(value);
   };
 
   const getMetricIcon = (metricType: string) => {

@@ -3,11 +3,12 @@
  * Uses MeasurementService for direct DB access instead of storage layer
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import rateLimit, { type Options } from "express-rate-limit";
 import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
+import { hopSetSchema } from "@shared/hop-set";
 import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
 import {
   authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied, requireWriterOrganization,
@@ -203,6 +204,27 @@ const selectedOrganization = (body: unknown): string | undefined => {
   if (!parsed.success) throw new MeasurementCreateDenied(400, 'organizationId is not valid');
   return parsed.data;
 };
+
+/** Errors of the manual run and hop set routes */
+function sendRunError(res: Response, error: unknown, invalid: string, failed: string) {
+  if (error instanceof MeasurementCreateDenied) {
+    return res.status(error.status).json({ message: error.message });
+  }
+  if (error instanceof ZodError) {
+    return res.status(400).json({ message: error.issues[0]?.message ?? invalid, errors: error.issues });
+  }
+  if (error instanceof DuplicateRunError) {
+    return res.status(409).json({ message: error.message });
+  }
+  if (error instanceof MeasurementAccessDeniedError) {
+    return res.status(403).json({ message: error.message });
+  }
+  if (error instanceof MeasurementValueValidationError) {
+    return res.status(400).json({ message: error.message, field: error.field });
+  }
+  console.error(`${failed}:`, error);
+  res.status(500).json({ message: failed });
+}
 
 export function registerMeasurementRoutes(app: Express) {
   const measurementService = new MeasurementService();
@@ -660,23 +682,36 @@ export function registerMeasurementRoutes(app: Express) {
       });
       res.status(201).json(result);
     } catch (error) {
-      if (error instanceof MeasurementCreateDenied) {
-        return res.status(error.status).json({ message: error.message });
+      sendRunError(res, error, "Invalid run", "Failed to save the run");
+    }
+  });
+
+  /**
+   * Add one 10/5 repeat hop attempt: RSI with optional jump height and contact time
+   * POST /api/measurements/hop-sets
+   */
+  app.post("/api/measurements/hop-sets", measurementLimiter, requireAuth, async (req, res) => {
+    try {
+      const user = req.session.user;
+      if (!user?.id) {
+        return res.status(401).json({ message: "User not authenticated" });
       }
-      if (error instanceof ZodError) {
-        return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid run", errors: error.issues });
-      }
-      if (error instanceof DuplicateRunError) {
-        return res.status(409).json({ message: error.message });
-      }
-      if (error instanceof MeasurementAccessDeniedError) {
-        return res.status(403).json({ message: error.message });
-      }
-      if (error instanceof MeasurementValueValidationError) {
-        return res.status(400).json({ message: error.message, field: error.field });
-      }
-      console.error("Create run error:", error);
-      res.status(500).json({ message: "Failed to save the run" });
+      const memberships = await loadMeasurementWriterMemberships(user);
+      const set = hopSetSchema.parse(req.body);
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+        userId: set.athleteId,
+        date: set.date,
+        teamId: set.teamId,
+      }, { organizationId: selectedOrganization(req.body) });
+      const result = await runEntryService.createHopSet(set, {
+        submittedBy: user.id,
+        submitterRole: writerRole,
+        expectedOrganizationId,
+        authorizedOrganizationId,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      sendRunError(res, error, "Invalid hop set", "Failed to save the hop set");
     }
   });
 

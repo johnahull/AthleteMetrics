@@ -96,10 +96,10 @@ test('a custom date range is applied to the URL', async ({ page }) => {
   await expect(page.getByText('To', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled();
 
-  // Today in both calendars
+  // Today in both calendars. Early in a month the last "1" is a day of the next month, which is disabled.
   const grids = page.getByRole('grid');
   for (const grid of [grids.first(), grids.last()]) {
-    await grid.getByRole('gridcell', { name: String(new Date().getDate()), exact: true }).last().click();
+    await grid.getByRole('gridcell', { name: String(new Date().getDate()), exact: true, disabled: false }).last().click();
   }
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(page).toHaveURL(/timeframe=custom&startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}/);

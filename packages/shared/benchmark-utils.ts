@@ -5,7 +5,7 @@
  */
 
 import { calculateAge } from './coppa-utils';
-import { formatMeasurement, type MeasurementFormat } from './duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from './duration-format';
 
 /**
  * Derives a tier group display name from an individual tier benchmark name.
@@ -137,7 +137,7 @@ export function nextTierBoundary(
  * Boundary text for each tier, from its min/max only (same order as `tiers`): "4.6–4.8 s", or for an
  * open band "> 5.2 s" / "< 25 in" when a better tier owns that boundary (a shared boundary belongs to
  * the better tier), otherwise the inclusive "≤ 4.6 s" / "≥ 30 in". A tier with no bounds gets "". Duration metrics print
- * m:ss with no unit; other values are rounded to 2 decimals (or always shown with `decimals` places). `ascii` for WinAnsi-only PDF fonts.
+ * m:ss with no unit; other values show up to 3 decimals (and at least `decimals` places). `ascii` for WinAnsi-only PDF fonts.
  */
 export function tierRangeLabels(
   tiers: TierBounds[],
@@ -145,7 +145,7 @@ export function tierRangeLabels(
 ): string[] {
   const { unit, format, ascii, decimals } = opts;
   const duration = format?.displayFormat === 'duration';
-  const num = (v: number) => (duration ? formatMeasurement(v, format!) : decimals == null ? String(Math.round(v * 100) / 100) : v.toFixed(decimals));
+  const num = (v: number) => (duration ? formatMeasurement(v, format!) : formatRecorded(v, decimals ?? 0));
   const u = unit && !duration ? ` ${unit}` : '';
   // a better tier holds this value as its opposite bound, so the boundary itself is not in this tier
   // exact === is fine: bounds are copied from one cutoff or parsed from the same stored decimal, so equal values are identical doubles

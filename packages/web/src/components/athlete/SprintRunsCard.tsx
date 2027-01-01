@@ -29,6 +29,7 @@ import {
   type SprintUnit,
 } from '@/utils/sprint-runs';
 import type { RunDetail } from '@shared/report-charts';
+import { formatRecorded } from '@shared/duration-format';
 
 interface SprintRunsCardProps {
   measurements: SprintRunMeasurement[];
@@ -64,9 +65,7 @@ const RANGE_LABEL: Record<SprintRange, string> = { '6m': 'Last 6 months', '12m':
 
 const intervalKey = (from: number, to: number) => `${from}-${to}`;
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-const minus = (seconds: number) => `−${Math.abs(seconds).toFixed(2)} s`;
+const minus = (seconds: number) => `−${formatRecorded(Math.abs(seconds))} s`;
 
 function SummaryStat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -147,7 +146,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
   const indexByKey = useMemo(() => new Map(allRuns.map((r, i) => [r.key, i])), [allRuns]);
   const placedReviews = useMemo(() => (runReviews && !reportMode ? placeReviews(runs, runReviews.reviews, runReviews.knownRunIds) : null), [runs, runReviews, reportMode]);
 
-  // Seconds faster than the same interval in the next-older run (an earlier date) that has it, as displayed (2 dp)
+  // Seconds faster than the same interval in the next-older run (an earlier date) that has it, at the stored 3 dp
   const fasterBy = (run: SprintRun, from: number, to: number): number | null => {
     const index = indexByKey.get(run.key) ?? -1;
     const current = run.intervals.find(i => i.from === from && i.to === to);
@@ -156,7 +155,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
       if (allRuns[j].date >= run.date) continue;
       const older = allRuns[j].intervals.find(i => i.from === from && i.to === to);
       if (older) {
-        const gain = round2(older.time) - round2(current.time);
+        const gain = Math.round((older.time - current.time) * 1000) / 1000;
         return gain > 0 ? gain : null;
       }
     }
@@ -168,7 +167,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
       {summary.bestFinal && (
         <SummaryStat
           label={`Best ${summary.bestFinal.distance} ${suffix}`}
-          value={`${summary.bestFinal.time.toFixed(2)} s`}
+          value={`${formatRecorded(summary.bestFinal.time)} s`}
           // With the change line shown, a second since-first-run number beside it would confuse
           note={summary.bestFinal.delta !== null && !change ? `${minus(summary.bestFinal.delta)} since ${formatCalendarDate(summary.bestFinal.sinceDate)}` : undefined}
         />
@@ -177,7 +176,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
         <SummaryStat
           key={fly.runInYd}
           label={`Best fly 10 (RI${fly.runInYd})`}
-          value={`${fly.time.toFixed(2)} s`}
+          value={`${formatRecorded(fly.time)} s`}
           note={fly.delta !== null ? `${minus(fly.delta)} since ${formatCalendarDate(fly.sinceDate)}` : undefined}
         />
       ))}
@@ -283,7 +282,7 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                   data-best={isBest ? 'true' : undefined}
                   title={isBest ? 'All-time best' : undefined}
                 >
-                  {gate ? gate.time.toFixed(2) : '—'}
+                  {gate ? formatRecorded(gate.time) : '—'}
                   {isBest && <BestMark />}
                 </TableCell>
               );
@@ -300,10 +299,10 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
                   data-best={isBest ? 'true' : undefined}
                   title={isBest ? 'All-time best' : undefined}
                 >
-                  {cell ? cell.time.toFixed(2) : '—'}
+                  {cell ? formatRecorded(cell.time) : '—'}
                   {isBest && <BestMark />}
                   {gain !== null && <span aria-hidden="true" className="ml-1 text-xs">▼</span>}
-                  {gain !== null && <span className="sr-only">{`, ${gain.toFixed(2)} seconds faster than previous run`}</span>}
+                  {gain !== null && <span className="sr-only">{`, ${formatRecorded(gain)} seconds faster than previous run`}</span>}
                 </TableCell>
               );
             })}
@@ -367,11 +366,11 @@ function SprintUnitBody({ unit, allRuns, runs, expanded, onToggle, reportMode = 
               {change.withinNoise
                 // Two decimals: the 2% rule uses the unrounded value, so 1.98% must not print as 2.0%
                 ? `within normal variation (${Math.abs(change.pct).toFixed(2)}%). `
-                : `${Math.abs(change.change).toFixed(2)} s ${change.change < 0 ? 'faster' : 'slower'} (${Math.abs(change.pct).toFixed(1)}%). `}
-              {`Best of the first session ${change.first.time.toFixed(2)} s (${formatCalendarDate(change.first.date)}); `}
+                : `${formatRecorded(Math.abs(change.change))} s ${change.change < 0 ? 'faster' : 'slower'} (${Math.abs(change.pct).toFixed(1)}%). `}
+              {`Best of the first session ${formatRecorded(change.first.time)} s (${formatCalendarDate(change.first.date)}); `}
               {recentSessions
-                ? `best of the last 2 sessions ${change.recent.time.toFixed(2)} s (${formatCalendarDate(change.recent.fromDate)} – ${formatCalendarDate(change.recent.toDate)}).`
-                : `best of the last session ${change.recent.time.toFixed(2)} s (${formatCalendarDate(change.recent.toDate)}).`}
+                ? `best of the last 2 sessions ${formatRecorded(change.recent.time)} s (${formatCalendarDate(change.recent.fromDate)} – ${formatCalendarDate(change.recent.toDate)}).`
+                : `best of the last session ${formatRecorded(change.recent.time)} s (${formatCalendarDate(change.recent.toDate)}).`}
             </p>
           )}
           {cappedNote}
@@ -468,7 +467,7 @@ export function SprintRunsCard({ measurements, className, reportMode = false, sh
 
   const runCountLabel = `${allSummary.runCount} ${allSummary.runCount === 1 ? 'run' : 'runs'}`;
   const collapsedSummary = allSummary.bestFinal
-    ? `Best ${allSummary.bestFinal.distance} ${UNIT_SUFFIX[unit]} ${allSummary.bestFinal.time.toFixed(2)} s · ${runCountLabel} (all time)`
+    ? `Best ${allSummary.bestFinal.distance} ${UNIT_SUFFIX[unit]} ${formatRecorded(allSummary.bestFinal.time)} s · ${runCountLabel} (all time)`
     : `${runCountLabel} (all time)`;
 
   return (

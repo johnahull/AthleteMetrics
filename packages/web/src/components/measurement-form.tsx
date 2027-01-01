@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Card, CardContent } from "@/components/ui/card";
@@ -29,6 +30,7 @@ import { LastSetContextLine } from "@/components/measurement/LastSetContextLine"
 import { parseFieldError } from "@/lib/parse-field-error";
 import { DurationInput } from "@/components/duration-input";
 import { invalidateMeasurementQueries } from '@/lib/invalidate-measurement-queries';
+import { HOP_GCT_CODE, HOP_HEIGHT_CODE, HOP_RSI_CODE, hopSetSchema, type HopSetInput } from '@shared/hop-set';
 
 // Create dynamic measurement schema that accepts any metric string
 // Backend will validate against org-enabled metrics
@@ -136,51 +138,78 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
     previousOrganization.current = organizationId;
   }, [organizationId]);
 
+  // 10/5 repeat hop: optional jump height and contact time saved with the RSI as one set
+  const [hop, setHop] = useState({ height: "", contactTime: "" });
+  const [hopError, setHopError] = useState<string | null>(null);
+  // Kept across retries so the server can refuse a second copy; replaced once saved or for another athlete or metric
+  const [setId, setSetId] = useState(() => crypto.randomUUID());
+  // Every body sent under this setId: a 409 means "saved" only if they were all the same
+  const sentSets = useRef(new Set<string>());
+  const resetHop = () => {
+    sentSets.current.clear();
+    setHop({ height: "", contactTime: "" });
+    setHopError(null);
+    setSetId(crypto.randomUUID());
+  };
+
   const createMeasurementMutation = useMutation({
-    mutationFn: async (data: DynamicInsertMeasurement) => {
+    mutationFn: async (data: DynamicInsertMeasurement | HopSetInput) => {
       // Backend will set submittedBy automatically based on session
-      const response = await apiRequest("POST", "/api/measurements", { ...data, organizationId });
+      const url = "setId" in data ? "/api/measurements/hop-sets" : "/api/measurements";
+      const response = await apiRequest("POST", url, { ...data, organizationId });
       return response.json();
     },
-    onSuccess: () => {
-      invalidateMeasurementQueries(queryClient);
-      toast({
-        title: "Success",
-        description: "Measurement added successfully",
-      });
-      // Batch-entry preservation per plan §6: keep athlete + metric + date +
-      // team + season after a successful submit so a coach can log the next
-      // working set without re-picking everything. Clear only the inputs that
-      // belong to "this set" (value / auxiliary / notes), and return
-      // focus to the primary value input. To start a totally fresh entry,
-      // coach changes the athlete/metric explicitly.
-      form.resetField("value", { defaultValue: 0 });
-      form.resetField("auxiliaryValue", { defaultValue: undefined });
-      form.resetField("notes", { defaultValue: "" });
-      form.clearErrors();
-      setOverrideCalculated(false);
-      // Defer focus until after the reset has propagated through React state.
-      setTimeout(() => form.setFocus("value"), 0);
-    },
-    onError: (error) => {
-      console.error("Measurement creation error:", error);
-      // Backend PairedInputValidationError responses include {message, field}
-      // — surface the message inline on the offending input rather than as a
-      // generic toast. apiRequest throws Error("<status>: <raw body>"), so we
-      // strip the status prefix and try to JSON-parse what's left.
-      const fieldErr = parseFieldError(error);
-      if (fieldErr && fieldErr.field === 'auxiliaryValue') {
-        form.setError('auxiliaryValue', { type: 'server', message: fieldErr.message });
-      } else if (fieldErr && fieldErr.field === 'primaryValue') {
-        form.setError('value', { type: 'server', message: fieldErr.message });
+    onSuccess: () => saved(),
+    onError: (error, data) => {
+      // The only 409 here is a set already saved: an earlier try got through and only its answer was lost
+      if ("setId" in data && error.message.startsWith("409")) {
+        return saved(sentSets.current.size > 1
+          ? "An earlier try was already saved, without your later changes. Check it on the athlete's profile and edit it there."
+          : undefined);
       }
-      toast({
-        title: "Error",
-        description: fieldErr?.message ?? `Failed to add measurement: ${error.message}`,
-        variant: "destructive",
-      });
+      showSaveError(error);
     },
   });
+
+  function saved(editsLost?: string) {
+    invalidateMeasurementQueries(queryClient);
+    toast(editsLost
+      ? { title: "Already saved", description: editsLost, variant: "destructive" }
+      : { title: "Success", description: "Measurement added successfully" });
+    // Batch-entry preservation per plan §6: keep athlete + metric + date +
+    // team + season after a successful submit so a coach can log the next
+    // working set without re-picking everything. Clear only the inputs that
+    // belong to "this set" (value / auxiliary / notes), and return
+    // focus to the primary value input. To start a totally fresh entry,
+    // coach changes the athlete/metric explicitly.
+    form.resetField("value", { defaultValue: 0 });
+    form.resetField("auxiliaryValue", { defaultValue: undefined });
+    form.resetField("notes", { defaultValue: "" });
+    form.clearErrors();
+    setOverrideCalculated(false);
+    resetHop();
+    // Defer focus until after the reset has propagated through React state.
+    setTimeout(() => form.setFocus("value"), 0);
+  }
+
+  function showSaveError(error: Error) {
+    console.error("Measurement creation error:", error);
+    // Backend PairedInputValidationError responses include {message, field}
+    // — surface the message inline on the offending input rather than as a
+    // generic toast. apiRequest throws Error("<status>: <raw body>"), so we
+    // strip the status prefix and try to JSON-parse what's left.
+    const fieldErr = parseFieldError(error);
+    if (fieldErr && fieldErr.field === 'auxiliaryValue') {
+      form.setError('auxiliaryValue', { type: 'server', message: fieldErr.message });
+    } else if (fieldErr && fieldErr.field === 'primaryValue') {
+      form.setError('value', { type: 'server', message: fieldErr.message });
+    }
+    toast({
+      title: "Error",
+      description: fieldErr?.message ?? `Failed to add measurement: ${error.message}`,
+      variant: "destructive",
+    });
+  }
 
   const createAthleteMutation = useMutation({
     mutationFn: async (data: InsertAthlete) => {
@@ -265,6 +294,14 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
     setOverrideCalculated(false);
   }, [metric]);
 
+  // Picking the athlete after typing keeps the values; a change of metric or of athlete drops them
+  const hopFor = useRef({ metric, athleteId: selectedAthlete?.id });
+  useEffect(() => {
+    const before = hopFor.current;
+    hopFor.current = { metric, athleteId: selectedAthlete?.id };
+    if (before.metric !== metric || (before.athleteId && before.athleteId !== selectedAthlete?.id)) resetHop();
+  }, [metric, selectedAthlete?.id]);
+
   // Cleanup on unmount
   useEffect(() => {
     return cleanup;
@@ -294,6 +331,24 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
 
     // CODE QUALITY FIX: Remove production console.log
     // console.log("Submitting measurement data:", measurementData);
+    setHopError(null);
+    if (data.metric === HOP_RSI_CODE && (hop.height || hop.contactTime)) {
+      const set = hopSetSchema.safeParse({
+        setId,
+        athleteId: selectedAthlete.id,
+        date: data.date,
+        rsi: data.value,
+        height: hop.height ? Number(hop.height) : undefined,
+        contactTime: hop.contactTime ? Number(hop.contactTime) : undefined,
+        teamId: data.teamId || undefined,
+        season: data.season || undefined,
+        notes: data.notes || undefined,
+      });
+      if (!set.success) return setHopError(set.error.issues[0].message);
+      sentSets.current.add(JSON.stringify({ ...set.data, organizationId }));
+      createMeasurementMutation.mutate(set.data);
+      return;
+    }
     createMeasurementMutation.mutate(measurementData);
   };
 
@@ -314,6 +369,7 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
     setSelectedAthlete(null);
     resetTeamState();
     setOverrideCalculated(false);
+    resetHop();
   };
 
   return (
@@ -556,7 +612,7 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
                       <Input
                         {...field}
                         type="number"
-                        step="0.01"
+                        step="0.001"
                         placeholder="Enter value"
                         disabled={createMeasurementMutation.isPending}
                         className={units ? "rounded-r-none" : ""}
@@ -579,6 +635,38 @@ export default function MeasurementForm({ showOrganization = true }: { showOrgan
             />
           ))}
         </div>
+
+        {metric === HOP_RSI_CODE && availableMetrics.some((m) => m.code === HOP_HEIGHT_CODE || m.code === HOP_GCT_CODE) && (
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-gray-700">
+              Same attempt (optional). Saved together with the RSI.
+            </legend>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {([
+                ["height", HOP_HEIGHT_CODE, "Average jump height (in)"],
+                ["contactTime", HOP_GCT_CODE, "Average contact time (s)"],
+              ] as const)
+                .filter(([, code]) => availableMetrics.some((m) => m.code === code))
+                .map(([key, , label]) => (
+                  <div key={key} className="space-y-1">
+                    <Label htmlFor={`hop-${key}`}>{label}</Label>
+                    <Input
+                      id={`hop-${key}`}
+                      type="number"
+                      step="any"
+                      min="0"
+                      inputMode="decimal"
+                      value={hop[key]}
+                      onChange={(e) => setHop((h) => ({ ...h, [key]: e.target.value }))}
+                      disabled={createMeasurementMutation.isPending}
+                      data-testid={`hop-${key}`}
+                    />
+                  </div>
+                ))}
+            </div>
+            {hopError && <p role="alert" className="text-sm text-destructive">{hopError}</p>}
+          </fieldset>
+        )}
 
         {/* Notes */}
         <FormField

@@ -24,7 +24,7 @@ import type {
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { getMetricQuadrantLabels } from '@/utils/chart-calculations';
 import { durationAxis } from './utils/durationAxis';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -331,17 +331,19 @@ export const ConnectedScatterChart = React.memo(function ConnectedScatterChart({
           },
           label: (context) => {
             const point = context.raw as any;
+            const isAverage = context.dataset.label === 'Group Average';
+            const show = (v?: number | null) => (v == null ? '–' : isAverage ? v.toFixed(2) : formatRecorded(v));
 
             // Format x value with dual display for FLY10_TIME
-            let xDisplay = `${point.x?.toFixed(2)}${scatterData?.xUnit}`;
+            let xDisplay = `${show(point.x)}${scatterData?.xUnit}`;
             if (scatterData?.xMetric && isFly10Metric(scatterData.xMetric) && point.x) {
-              xDisplay = formatFly10Dual(point.x, 'time-first');
+              xDisplay = formatFly10Dual(point.x, 'time-first', isAverage);
             }
 
             // Format y value with dual display for FLY10_TIME
-            let yDisplay = `${point.y?.toFixed(2)}${scatterData?.yUnit}`;
+            let yDisplay = `${show(point.y)}${scatterData?.yUnit}`;
             if (scatterData?.yMetric && isFly10Metric(scatterData.yMetric) && point.y) {
-              yDisplay = formatFly10Dual(point.y, 'time-first');
+              yDisplay = formatFly10Dual(point.y, 'time-first', isAverage);
             }
             if (xDuration && point.x != null) xDisplay = formatMeasurement(point.x, xDuration);
             if (yDuration && point.y != null) yDisplay = formatMeasurement(point.y, yDuration);

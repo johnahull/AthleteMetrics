@@ -17,7 +17,7 @@ import type {
 } from '@shared/analytics-types';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 import { useMetricConfig } from '@/hooks/use-metric-config';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 
 // Register Chart.js components
 
@@ -190,6 +190,8 @@ export const DistributionChart = React.memo(function DistributionChart({
 
   const show = (value: number) =>
     distributionData?.durationConfig ? formatMeasurement(value, distributionData.durationConfig) : `${value.toFixed(2)}${distributionData?.unit}`;
+  const showRecorded = (value: number) =>
+    distributionData?.durationConfig ? show(value) : `${formatRecorded(value)}${distributionData?.unit}`;
 
   // Chart options
   const options: ChartOptions<'bar'> = {
@@ -219,8 +221,8 @@ export const DistributionChart = React.memo(function DistributionChart({
 
             // Format range with dual display for FLY10_TIME
             if (distributionData?.primaryMetric && isFly10Metric(distributionData.primaryMetric)) {
-              const minFormatted = formatFly10Dual(binData.min, 'time-first');
-              const maxFormatted = formatFly10Dual(binData.max, 'time-first');
+              const minFormatted = formatFly10Dual(binData.min, 'time-first', true);
+              const maxFormatted = formatFly10Dual(binData.max, 'time-first', true);
               return `Range: ${minFormatted} - ${maxFormatted}`;
             }
 
@@ -310,7 +312,7 @@ export const DistributionChart = React.memo(function DistributionChart({
           <div className="text-center">
             <div className="font-medium">Range</div>
             <div className="text-muted-foreground">
-              {distributionData.validatedStats.min != null ? show(distributionData.validatedStats.min) : 'N/A'} - {distributionData.validatedStats.max != null ? show(distributionData.validatedStats.max) : 'N/A'}
+              {distributionData.validatedStats.min != null ? showRecorded(distributionData.validatedStats.min) : 'N/A'} - {distributionData.validatedStats.max != null ? showRecorded(distributionData.validatedStats.max) : 'N/A'}
             </div>
           </div>
         </div>

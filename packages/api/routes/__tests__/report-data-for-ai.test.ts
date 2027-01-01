@@ -683,3 +683,19 @@ describe('buildReportDataForAI — everything the individual report shows', () =
     expect(data.compositeIndex).toBeUndefined();
   });
 });
+
+describe('buildReportDataForAI — recorded precision', () => {
+  it('quotes a result and its benchmark with the third decimal the report table shows', async () => {
+    const athlete = individualData().athlete;
+    const data = await buildReportDataForAI(individualReport, 'u1', service(individualData({
+      athlete: {
+        ...athlete,
+        measurements: { ...athlete.measurements, VERTICAL_JUMP: 27.125 },
+        benchmarkComparisons: {
+          VERTICAL_JUMP: [{ benchmarkName: 'Elite VJ', benchmarkValue: 27.128, meetsOrExceeds: false, comparisonOperator: 'gte' }],
+        },
+      },
+    })));
+    expect(data.concerns).toContainEqual({ metric: 'Vertical Jump', concern: 'Below Elite VJ benchmark (27.128 in); athlete 27.125 in' });
+  });
+});

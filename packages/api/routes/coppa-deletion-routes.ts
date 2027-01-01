@@ -25,7 +25,6 @@ import { requireAuth, requireSiteAdmin } from "../middleware";
 import { shouldSkipRateLimiting } from "../utils/rate-limit-utils";
 import { coppaDeletionService } from "../services/coppa-deletion-service";
 import { coppaService } from "../services/coppa-service";
-import { storage } from "../storage";
 import { isOrgAdminOfMember } from "../helpers/org-access";
 import { linkedChildAmong } from "../permissions/parent-middleware";
 import { verifyLiveSession } from '../auth/live-session';
@@ -66,6 +65,8 @@ const initiateRequestSchema = z.object({
 
 const processRequestSchema = z.object({
   notes: z.string().max(1000).optional(),
+  // Required when the athlete has several accounts, or a permanently deleted one: the ids that GET /:requestId returned
+  accountIds: z.array(z.string().max(64)).max(100).optional(),
 });
 
 // ============================================================================
@@ -140,15 +141,6 @@ export function registerCoppaDeletionRoutes(app: Express) {
           return res.status(401).json({ message: "Authentication or consent token required" });
         }
 
-        // Now that caller is authenticated, look up the athlete
-        const targetAthlete = await storage.getUser(athleteUserId);
-        if (!targetAthlete) {
-          return res.status(404).json({ message: "Athlete not found" });
-        }
-        if (!targetAthlete.isMinor) {
-          return res.status(400).json({ message: "COPPA data deletion requests can only be submitted for minor athletes" });
-        }
-
         // Authorization checks for authenticated users
         if (actor && !actor.isSiteAdmin) {
           // Checked by link, not by session role: a parent may also be a coach or athlete
@@ -186,7 +178,9 @@ export function registerCoppaDeletionRoutes(app: Express) {
 
   /**
    * GET /api/coppa/data-deletion/:requestId
-   * Site admin only — view deletion request details.
+   * Site admin only — view deletion request details, with the accounts that processing it will delete.
+   * accountsError says why a person must look at the accounts first; accounts can then be null. An account with missing: true
+   * was permanently deleted, but data that names its id can be left.
    */
   app.get(
     "/api/coppa/data-deletion/:requestId",
@@ -207,7 +201,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
           return res.status(404).json({ message: "Deletion request not found" });
         }
 
-        res.json(request);
+        res.json({ ...request, ...await coppaDeletionService.getAccounts(request) });
       } catch (error) {
         console.error("[COPPA Deletion] GET /data-deletion/:requestId error:", error);
         res.status(500).json({ message: "Internal server error" });
@@ -240,7 +234,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
           });
         }
 
-        const { notes } = bodyResult.data;
+        const { notes, accountIds } = bodyResult.data;
         const actorId = req.session.user!.id;
 
         const result = await coppaDeletionService.processDeletion(
@@ -248,6 +242,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
           actorId,
           notes,
           req.ip,
+          accountIds,
         );
 
         if (!result.success) {
@@ -257,6 +252,7 @@ export function registerCoppaDeletionRoutes(app: Express) {
         res.json({
           success: true,
           deletedCategories: result.deletedCategories,
+          retained: result.retained,
         });
       } catch (error) {
         console.error("[COPPA Deletion] POST /data-deletion/:requestId/process error:", error);

@@ -83,11 +83,12 @@ export function useAchievements(
   const { enabled = true, staleTime = 60 * 1000 } = options;
 
   return useQuery({
-    // Note: organizationId is in queryKey for cache separation but backend derives it from user's orgs
-    queryKey: ['/api/achievements/user', userId],
+    // The server uses organizationId for the caller's own achievements only (must be a member)
+    queryKey: ['/api/achievements/user', userId, organizationId],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (userId) params.set('userId', userId);
+      if (organizationId) params.set('organizationId', organizationId);
 
       const response = await fetch(`/api/achievements/user?${params.toString()}`, {
         credentials: 'include',

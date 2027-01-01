@@ -19,6 +19,7 @@ import { db } from '../db';
 import { deleteUserSessions } from '../lib/session-helpers';
 import { BaseService } from './base-service';
 import { EmailService } from './email-service';
+import { lockConsents } from './athlete-identity-merge';
 import { endFutureBookings } from './session-booking-service';
 import {
   parentalConsents,
@@ -121,6 +122,18 @@ export async function restrictPublicLinks(tx: Pick<typeof db, 'select' | 'update
       eq(reports.reportType, 'individual'),
       sql`${reports.config}->>'athleteId' = ${athleteUserId}`,
     ))));
+}
+
+/** On a full tie a refusal (false) sorts before a grant, so the stricter answer wins */
+const NEWEST_CONSENT_FIRST = sql`${parentalConsents.confirmedAt} DESC NULLS LAST, ${parentalConsents.createdAt} DESC, ${parentalConsents.aiConsentGranted} ASC NULLS FIRST`;
+
+/** Whether the newest confirmed consent of at least one of these athletes refuses AI */
+export async function newestConsentRefusesAi(tx: Pick<typeof db, 'selectDistinctOn'>, athleteUserIds: string[]): Promise<boolean> {
+  const newest = await tx.selectDistinctOn([parentalConsents.athleteUserId], { aiConsentGranted: parentalConsents.aiConsentGranted })
+    .from(parentalConsents)
+    .where(and(inArray(parentalConsents.athleteUserId, athleteUserIds), eq(parentalConsents.status, 'confirmed')))
+    .orderBy(parentalConsents.athleteUserId, NEWEST_CONSENT_FIRST);
+  return newest.some((c) => c.aiConsentGranted === false);
 }
 
 export class CoppaService extends BaseService {
@@ -634,6 +647,8 @@ export class CoppaService extends BaseService {
         // record is guaranteed to exist if the consent change succeeds.
         let revokedAi = false;
         await db.transaction(async (tx) => {
+          // Waits for a merge of this athlete, so that the update also sees the consents that it moved in
+          await lockConsents(tx, [athleteUserId]);
           const updated = await tx.update(parentalConsents)
             .set({ aiConsentGranted: false })
             .where(and(
@@ -665,6 +680,7 @@ export class CoppaService extends BaseService {
         // exists where consent is revoked but the user still has active access.
         let revokedCount = 0;
         await db.transaction(async (tx) => {
+          await lockConsents(tx, [athleteUserId]); // as above
           const updated = await tx.update(parentalConsents)
             .set({ status: 'revoked' as ConsentStatus, revokedAt: new Date() })
             .where(and(
@@ -747,8 +763,7 @@ export class CoppaService extends BaseService {
       const confirmed = await db.select({ athleteUserId: parentalConsents.athleteUserId, aiConsentGranted: parentalConsents.aiConsentGranted })
         .from(parentalConsents)
         .where(and(inArray(parentalConsents.athleteUserId, consentedIds), eq(parentalConsents.status, 'confirmed')))
-        // On a full tie a refusal (false) sorts before a grant, so the stricter answer wins
-        .orderBy(sql`${parentalConsents.confirmedAt} DESC NULLS LAST, ${parentalConsents.createdAt} DESC, ${parentalConsents.aiConsentGranted} ASC NULLS FIRST`);
+        .orderBy(NEWEST_CONSENT_FIRST);
       const seen = new Set<string>();
       for (const c of confirmed) {
         if (seen.has(c.athleteUserId)) continue;

@@ -39,7 +39,7 @@ export function gateDistances(drillMetric: string): number[] {
 export const splitMetricCode = (drillMetric: string, distance: number): string =>
   `DASH_${distance}${parseDashCode(drillMetric)!.unit}`;
 
-const isCalendarDate = (s: string) => {
+export const isCalendarDate = (s: string) => {
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
 };
