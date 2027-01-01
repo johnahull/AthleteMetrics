@@ -18,7 +18,6 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { OfflineStatusIndicator } from "./offline-status-indicator";
-import { backgroundSync } from "@/lib/background-sync";
 import { Footer } from "./footer";
 import { joinCodeFromRedirect } from "@/utils/safe-redirect";
 import { clearPendingJoinCode, getPendingJoinCode, savePendingJoinCode } from "@/lib/pending-join-code";
@@ -78,16 +77,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       setShowHelpDialog(false);
     },
   });
-
-  // Start background sync service when user is logged in
-  useEffect(() => {
-    if (user && !isPublicRoute) {
-      backgroundSync.start();
-      return () => {
-        backgroundSync.stop();
-      };
-    }
-  }, [user, isPublicRoute]); // Dependencies ensure cleanup on user/route changes
 
   useEffect(() => {
     // Keep a join link through sign-in and profile completion. Done here, not on the (lazy) join page, because the

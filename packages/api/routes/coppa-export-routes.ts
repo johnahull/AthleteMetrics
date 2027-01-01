@@ -15,7 +15,6 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware';
 import { coppaExportService } from '../services/coppa-export-service';
 import { shouldSkipRateLimiting } from '../utils/rate-limit-utils';
-import { storage } from '../storage';
 import { isOrgAdminOfMember } from '../helpers/org-access';
 import { linkedChildAmong } from '../permissions/parent-middleware';
 import { verifyLiveSession } from '../auth/live-session';
@@ -46,7 +45,8 @@ const exportDownloadLimiter = rateLimit({
  */
 const authExportRequestSchema = z.object({
   athleteUserId: z.string().min(1, 'athleteUserId is required'),
-  requestedByEmail: z.string().email('requestedByEmail must be a valid email'),
+  // Site admins only: the accounts of the athlete, after a 409 that named them
+  accountIds: z.array(z.string().min(1)).optional(),
 });
 
 /**
@@ -64,8 +64,9 @@ export function registerCoppaExportRoutes(app: Express) {
    *
    * Two access modes:
    *
-   * 1. Authenticated (site_admin or org_admin):
-   *    Body: { athleteUserId, requestedByEmail }
+   * 1. Authenticated (site_admin, org_admin or linked parent):
+   *    Body: { athleteUserId, accountIds? }
+   *    An org admin can ask, but the link goes to the verified address of a parent (409 if there is none)
    *
    * 2. Token-gated (parent, unauthenticated):
    *    Body: { consentId, parentEmail }
@@ -88,10 +89,11 @@ export function registerCoppaExportRoutes(app: Express) {
           });
         }
 
-        const { athleteUserId } = bodyResult.data;
+        const { athleteUserId, accountIds } = bodyResult.data;
         // Authenticated actors cannot redirect the download-ready notification
         // (a one-time link to the athlete's full data export) to an arbitrary
         // address — always use the session's own email, ignoring the body.
+        // For an org admin the service sends it to a parent instead.
         const requestedByEmail = actor.email;
 
         // Authorization: site_admin can request for any athlete.
@@ -111,25 +113,20 @@ export function registerCoppaExportRoutes(app: Express) {
           }
         }
 
-        // Verify athlete exists (service also checks, but gives cleaner 404 here)
-        const athlete = await storage.getUser(athleteUserId);
-        if (!athlete) {
-          return res.status(404).json({ message: 'Athlete not found' });
-        }
-
         const result = await coppaExportService.requestExport({
           athleteUserId,
           requestedByEmail,
           ip: req.ip,
           userAgent: req.get('User-Agent'),
           actorUserId: actor.id,
+          siteAdmin: actor.isSiteAdmin ? { accountIds } : undefined,
         });
 
         if (!result.success) {
-          return res.status(500).json({ message: result.error || 'Failed to create export request' });
+          return res.status(result.statusCode ?? 500).json({ message: result.error || 'Failed to create export request' });
         }
 
-        return res.json({ success: true, exportRequestId: result.exportRequestId });
+        return res.json({ success: true, exportRequestId: result.exportRequestId, sentToParent: result.sentToParent });
       }
 
       // ---- Token-gated (public) path ----
@@ -159,10 +156,10 @@ export function registerCoppaExportRoutes(app: Express) {
       });
 
       if (!result.success) {
-        return res.status(500).json({ message: result.error || 'Failed to create export request' });
+        return res.status(result.statusCode ?? 500).json({ message: result.error || 'Failed to create export request' });
       }
 
-      return res.json({ success: true, exportRequestId: result.exportRequestId });
+      return res.json({ success: true, exportRequestId: result.exportRequestId, sentToParent: result.sentToParent });
     } catch (error) {
       console.error('[COPPA Export] POST /data-export/request error:', error);
       res.status(500).json({ message: 'Internal server error' });
@@ -178,11 +175,14 @@ export function registerCoppaExportRoutes(app: Express) {
    * Status codes:
    *  200 - Export bundle returned, token consumed
    *  400 - Invalid token format
+   *  403 - The person who asked no longer has access to the athlete
    *  404 - Token not found
+   *  409 - The accounts of the athlete need a review first
    *  410 - Token already used or expired
    *  500 - Internal error
    */
   app.get('/api/coppa/data-export/download/:downloadToken', exportDownloadLimiter, async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
     try {
       const { downloadToken } = req.params;
 

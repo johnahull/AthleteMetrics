@@ -1516,6 +1516,7 @@ export class ReportService extends BaseService {
     // NOT current age — because we need age-at-collection, not current age.
     // containsMinorData is immutable; consent withdrawal can later set publicAccessRestricted.
     let containsMinorData = false;
+    const athleteIds: string[] = [];
     if (report.reportType === 'eval') {
       containsMinorData = await isEvalSnapshotRestricted(
         (report.config as any)?.athleteId,
@@ -1524,7 +1525,6 @@ export class ReportService extends BaseService {
     } else {
       try {
         const data = snapshotData as any;
-        const athleteIds: string[] = [];
 
         // Collect athlete IDs from team or individual report
         if (report.reportType === 'individual') {
@@ -1553,22 +1553,34 @@ export class ReportService extends BaseService {
     }
 
     // Create snapshot
-    const [snapshot] = await db
-      .insert(reportSnapshots)
-      .values({
-        reportId,
-        publicToken,
-        snapshotData: snapshotData as any,
-        createdBy: userId,
-        expiresAt,
-        isActive: true,
-        viewCount: 0,
-        containsMinorData,
-        publicAccessRestricted: containsMinorData,
-      })
-      .returning();
+    return db.transaction(async (tx) => {
+      // A privacy deletion locks the athlete, deletes the snapshots that show them and clears the name. One that ran since the
+      // team data was read must not get its data back. The reports about one athlete are deleted, so their insert fails.
+      if (report.reportType === 'team' && athleteIds.length > 0) {
+        // storage.deleteAthlete removes the row. Results whose athlete was gone before have no name.
+        const namedIds = (snapshotData as TeamReportData).athleteRankings.filter((a) => a.userName !== 'Unknown').map((a) => a.userId);
+        const athletes = await tx.select({ id: users.id, firstName: users.firstName }).from(users).where(inArray(users.id, athleteIds)).orderBy(users.id).for('share');
+        if (athletes.some((athlete) => athlete.firstName === '[Deleted]') || namedIds.some((id) => !athletes.some((athlete) => athlete.id === id))) {
+          throw new Error('The data of an athlete in this report was just deleted. Please create the link again.');
+        }
+      }
+      const [snapshot] = await tx
+        .insert(reportSnapshots)
+        .values({
+          reportId,
+          publicToken,
+          snapshotData: snapshotData as any,
+          createdBy: userId,
+          expiresAt,
+          isActive: true,
+          viewCount: 0,
+          containsMinorData,
+          publicAccessRestricted: containsMinorData,
+        })
+        .returning();
 
-    return snapshot;
+      return snapshot;
+    });
   }
 
   /**

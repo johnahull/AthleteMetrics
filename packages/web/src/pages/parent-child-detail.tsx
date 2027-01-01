@@ -10,6 +10,7 @@
  * Route: /parent/children/:athleteId
  */
 import { useState, useEffect } from 'react';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import { toCalendarDate } from '@/utils/date-utils';
 import { useParams, useLocation } from 'wouter';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -61,6 +62,7 @@ import { AthleteSessionCard } from '@/components/sessions/AthleteSessionCard';
 import { useAuth } from '@/lib/auth';
 import { canUseParentPages } from '@/lib/types/user';
 import { apiRequest } from '@/lib/queryClient';
+import { errorMessage } from '@/lib/api-tokens-api';
 
 interface ChildProfile {
   id: string;
@@ -122,7 +124,6 @@ export default function ParentChildDetail() {
     }
   }, [user, setLocation]);
 
-  const [exportSuccess, setExportSuccess] = useState(false);
   const [deletionSuccess, setDeletionSuccess] = useState(false);
 
   // Data rights mutations
@@ -131,7 +132,6 @@ export default function ParentChildDetail() {
       const res = await apiRequest('POST', '/api/coppa/data-export/request', { athleteUserId: athleteId });
       return res.json();
     },
-    onSuccess: () => setExportSuccess(true),
   });
 
   const deletionMutation = useMutation({
@@ -455,11 +455,13 @@ export default function ParentChildDetail() {
             </CardHeader>
             <CardContent className="space-y-3">
               {/* Export */}
-              {exportSuccess ? (
+              {exportMutation.isSuccess ? (
                 <Alert>
                   <CheckCircle2 className="h-4 w-4" />
                   <AlertDescription>
-                    Export request submitted. You will receive an email with a download link when your child's data is ready.
+                    {exportMutation.data.sentToParent
+                      ? 'Export request submitted. You are an organization admin, so the download link was sent to the verified email address of another parent or guardian.'
+                      : "Export request submitted. You will receive an email with a download link when your child's data is ready."}
                   </AlertDescription>
                 </Alert>
               ) : (
@@ -474,7 +476,7 @@ export default function ParentChildDetail() {
                 </Button>
               )}
               {exportMutation.isError && (
-                <p className="text-sm text-destructive">Failed to request export. Please try again.</p>
+                <p className="text-sm text-destructive">{errorMessage(exportMutation.error, 'Failed to request export. Please try again.')}</p>
               )}
 
               {/* Deletion */}
@@ -501,7 +503,7 @@ export default function ParentChildDetail() {
                     <AlertDialogHeader>
                       <AlertDialogTitle>Request Data Deletion</AlertDialogTitle>
                       <AlertDialogDescription>
-                        This will submit a request to delete all of {childName}'s data from the platform. This action requires administrator approval and cannot be undone once processed.
+                        This will submit a request to delete {childName}'s data from the platform. {KEPT_AFTER_PRIVACY_DELETION} This action requires administrator approval and cannot be undone once processed.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

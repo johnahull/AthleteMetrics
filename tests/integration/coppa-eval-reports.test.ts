@@ -137,7 +137,7 @@ describe('COPPA deletion and export of eval reports', () => {
     await db.insert(reportSnapshots).values({
       reportId: xShared, publicToken: `coppaeval-${suffix}`, snapshotData: {}, expiresAt: new Date(Date.now() + 86400000),
     } as any);
-    // A non-eval report that happens to name the athlete in its config must be left alone
+    // An individual report is not an eval report: not in evalReports of the export, and counted apart on deletion
     [{ id: xNonEval }] = await db.insert(reports).values({
       organizationId: orgA, name: `CoppaEval individual ${suffix}`, reportType: 'individual', config: { athleteId: u.x.id },
     } as any).returning({ id: reports.id });
@@ -186,10 +186,10 @@ describe('COPPA deletion and export of eval reports', () => {
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.m2.id, requestedByEmail: `parent-m2-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
-    const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
+    const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id, undefined, undefined, [u.m1.id, u.m2.id]);
     expect(result.deletedCategories).toContain('eval_reports (2)');
     expect(await existing([mEvalA, mEvalB])).toEqual([]);
-    await db.delete(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, u.m2.id));
+    await db.delete(coppaAuditLog).where(inArray(coppaAuditLog.athleteUserId, [u.m1.id, u.m2.id]));
     await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, u.m2.id));
   });
 
@@ -219,8 +219,9 @@ describe('COPPA deletion and export of eval reports', () => {
     expect(await existing([xUnshared, xShared, xOrgB])).toEqual([]);
     expect(await db.select().from(reportShares).where(eq(reportShares.reportId, xShared))).toHaveLength(0);
     expect(await db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, xShared))).toHaveLength(0);
-    // Another athlete's eval row and a non-eval report are untouched
-    expect((await existing([yEval, xNonEval])).sort()).toEqual([yEval, xNonEval].sort());
+    expect(result.deletedCategories).toContain('individual_reports (1)');
+    // Another athlete's eval row is untouched
+    expect(await existing([yEval, xNonEval])).toEqual([yEval]);
 
     const audit = await db.select().from(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, u.x.id));
     expect(audit.some((a) => String(a.details).includes('eval_reports (3)'))).toBe(true);
