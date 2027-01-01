@@ -420,7 +420,7 @@ describe('COPPA export and deletion', () => {
       .returning({ id: dataDeletionRequests.id });
     const result = await new CoppaDeletionService().processDeletion(req.id, siteAdmin);
     expect(result.success).toBe(true);
-    for (const table of Object.keys(ATHLETE_TABLES)) expect(result.deletedCategories).toContain(`${table} (2)`);
+    for (const table of Object.keys(ATHLETE_TABLES)) expect(result.deletedCategories).toContain(`${table === 'waiver_records' ? 'coach_marks_that_a_waiver_was_signed' : table} (2)`);
     expect(await countAll(x)).toEqual(each(0));
     expect(await countAll(y)).toEqual(each(1));
     expect(await db.select().from(trainingSessions).where(eq(trainingSessions.id, session.id))).toHaveLength(1);

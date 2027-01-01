@@ -3,6 +3,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import ConsentConfirmation from '../consent-confirmation';
 
 vi.mock('wouter', () => ({ useParams: () => ({ token: 'tok' }), useLocation: () => ['/consent/tok', vi.fn()] }));
@@ -36,6 +37,11 @@ describe('Consent page: organizations the child asked to join', () => {
   it.each([['an empty list', { joinRequests: [] }], ['no list', {}]])('says nothing with %s', async (_label, extra) => {
     await renderWith(extra);
     expect(screen.queryByText(/^Granting permission/)).not.toBeInTheDocument();
+  });
+
+  it('says next to the right to deletion what is kept', async () => {
+    await renderWith({});
+    expect(screen.getByText(/^Request deletion of/)).toHaveTextContent(KEPT_AFTER_PRIVACY_DELETION);
   });
 
   it('sends back what it displayed, and offers a reload when the request changed', async () => {

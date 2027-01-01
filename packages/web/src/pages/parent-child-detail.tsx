@@ -10,6 +10,7 @@
  * Route: /parent/children/:athleteId
  */
 import { useState, useEffect } from 'react';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import { toCalendarDate } from '@/utils/date-utils';
 import { useParams, useLocation } from 'wouter';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -502,7 +503,7 @@ export default function ParentChildDetail() {
                     <AlertDialogHeader>
                       <AlertDialogTitle>Request Data Deletion</AlertDialogTitle>
                       <AlertDialogDescription>
-                        This will submit a request to delete all of {childName}'s data from the platform. This action requires administrator approval and cannot be undone once processed.
+                        This will submit a request to delete {childName}'s data from the platform. {KEPT_AFTER_PRIVACY_DELETION} This action requires administrator approval and cannot be undone once processed.
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

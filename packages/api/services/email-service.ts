@@ -4,7 +4,7 @@
  */
 
 import { Resend } from 'resend';
-import { consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
+import { KEPT_AFTER_PRIVACY_DELETION, consentJoinEffect, type ConsentJoinRequest } from '@shared/coppa-utils';
 import { appUrl } from '../utils/url-utils';
 
 /**
@@ -2207,8 +2207,8 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
                 <strong>Request ID:</strong> <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:13px;">${requestId}</code>
               </p>
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                Once the deletion is processed, you will receive a confirmation email. Per COPPA requirements,
-                a minimal audit record will be retained for compliance purposes.
+                Once the deletion is processed, you will receive a confirmation email that lists what was deleted.
+                ${KEPT_AFTER_PRIVACY_DELETION}
               </p>
               <p style="margin:0;color:#718096;font-size:13px;line-height:1.6;">
                 Questions? Contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
@@ -2233,7 +2233,7 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
         to: toEmail,
         subject: `Data Deletion Request Received for ${data.athleteName}`,
         html,
-        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Request Received\n\nWe received your request to delete data for ${data.athleteName}.\nRequest ID: ${data.requestId}\n\nYou will receive a confirmation once the deletion is processed.\n${KEPT_AFTER_PRIVACY_DELETION}\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionRequestConfirmation failed:', error);
@@ -2243,13 +2243,14 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
 
   /**
    * Notify the parent/requester that data deletion has been completed.
-   * Includes a summary of what was deleted and the audit trail note.
+   * Lists what was deleted and, apart from it, what was kept.
    */
   async sendDeletionCompletedNotification(
     toEmail: string,
     data: {
       requestId: string;
       deletedCategories: string[];
+      retained: string[];
     }
   ): Promise<boolean> {
     if (!isValidEmail(toEmail)) {
@@ -2258,7 +2259,7 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
     }
 
     const requestId = escapeHtml(data.requestId);
-    const categoryList = data.deletedCategories
+    const listItems = (items: string[]) => items
       .map(c => `<li style="color:#4a5568;font-size:14px;line-height:1.8;">${escapeHtml(c)}</li>`)
       .join('');
 
@@ -2286,13 +2287,14 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
                 has been completed. The following data categories were deleted:
               </p>
               <ul style="margin:0 0 16px;padding-left:20px;">
-                ${categoryList}
+                ${listItems(data.deletedCategories)}
               </ul>
-              <p style="margin:0 0 16px;color:#4a5568;font-size:14px;line-height:1.6;">
-                Per COPPA requirements and FTC guidelines, a minimal audit record has been retained for
-                5 years for compliance purposes. This record contains only the fact that a deletion occurred,
-                not any performance data.
+              <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
+                What was kept includes:
               </p>
+              <ul style="margin:0 0 16px;padding-left:20px;">
+                ${listItems(data.retained)}
+              </ul>
               <p style="margin:0;color:#718096;font-size:13px;line-height:1.6;">
                 Questions? Contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
               </p>
@@ -2316,7 +2318,7 @@ ${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 1
         to: toEmail,
         subject: 'Data Deletion Complete — AthleteMetrics',
         html,
-        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nA minimal audit record is retained for 5 years per COPPA requirements.\nContact: privacy@athletemetrics.app`,
+        text: `Data Deletion Complete\n\nRequest ID: ${data.requestId}\n\nDeleted categories:\n${data.deletedCategories.map(c => `- ${c}`).join('\n')}\n\nWhat was kept includes:\n${data.retained.map(c => `- ${c}`).join('\n')}\n\nContact: privacy@athletemetrics.app`,
       });
     } catch (error) {
       console.error('[COPPA Email] sendDeletionCompletedNotification failed:', error);

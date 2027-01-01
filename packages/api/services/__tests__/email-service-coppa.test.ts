@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { KEPT_AFTER_PRIVACY_DELETION } from '@shared/coppa-utils';
 import { EmailService } from '../email-service';
 
 // ---------------------------------------------------------------------------
@@ -374,6 +375,15 @@ describe('EmailService — COPPA templates', () => {
       expect(email.html).toContain('req-uuid-123');
     });
 
+    it('says which records are kept after a deletion', async () => {
+      await emailService.sendDeletionRequestConfirmation('parent@example.com', deletionParams);
+
+      const { html, text } = sentEmail();
+      for (const body of [html, text]) expect(body).toContain(KEPT_AFTER_PRIVACY_DELETION);
+      // Not a complete list, and it must not read as one
+      expect(KEPT_AFTER_PRIVACY_DELETION).toMatch(/for example .*IP address.*browser.*invitations.*YouTube/);
+    });
+
     it('XSS-escapes the athlete name', async () => {
       await emailService.sendDeletionRequestConfirmation('parent@example.com', {
         ...deletionParams,
@@ -404,6 +414,7 @@ describe('EmailService — COPPA templates', () => {
     const completedParams = {
       requestId: 'req-uuid-456',
       deletedCategories: ['measurements (12)', 'wellness_responses (3)', 'user_pii_cleared'],
+      retained: ['Parental consent records (1)', 'Any signed <b>waivers</b>'],
     };
 
     it('calls Resend with correct recipient and includes requestId in HTML', async () => {
@@ -432,10 +443,25 @@ describe('EmailService — COPPA templates', () => {
       }
     });
 
+    it('names what was kept apart from what was deleted, in HTML and in text', async () => {
+      await emailService.sendDeletionCompletedNotification('parent@example.com', completedParams);
+
+      const { html, text } = sentEmail();
+      for (const [body, waivers] of [[html, 'Any signed &lt;b&gt;waivers&lt;/b&gt;'], [text, 'Any signed <b>waivers</b>']]) {
+        const [deleted, kept] = body.split('What was kept includes');
+        expect(deleted).toContain('measurements (12)');
+        expect(deleted).not.toMatch(/consent|waiver/i);
+        expect(kept).toContain('Parental consent records (1)');
+        expect(kept).toContain(waivers);
+        expect(body).not.toContain('only the fact');
+      }
+    });
+
     it('XSS-escapes each deleted category string', async () => {
       await emailService.sendDeletionCompletedNotification('parent@example.com', {
         requestId: 'req-safe',
         deletedCategories: ['<script>pwned</script>'],
+        retained: [],
       });
 
       const email = sentEmail();

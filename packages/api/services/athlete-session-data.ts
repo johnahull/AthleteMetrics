@@ -57,13 +57,15 @@ export const deleteEvaluationRequests = (tx: Tx, athleteIds: string[]) =>
  * Returns the deleted categories for the audit log.
  */
 export async function deleteAthleteSessionData(tx: Tx, athleteIds: string[]): Promise<string[]> {
+  // The parent reads the list, and the signed waivers themselves (waiver_submissions) are kept
+  const NAMES = new Map<unknown, string>([[waiverRecords, 'coach_marks_that_a_waiver_was_signed']]);
   const categories: string[] = [];
   for (const table of [
     sessionEmailOutbox, sessionHistory, sessionBookings, sessionStandingSpots, programEnrollments,
     sessionAthleteSettings, athleteSafetyInfo, waiverRecords,
   ]) {
     const deleted = await tx.delete(table).where(inArray(table.athleteId, athleteIds)).returning({ id: table.id });
-    if (deleted.length > 0) categories.push(`${getTableName(table)} (${deleted.length})`);
+    if (deleted.length > 0) categories.push(`${NAMES.get(table) ?? getTableName(table)} (${deleted.length})`);
   }
   // Before the requests: a confirmed one proves the address
   const refunds = await tx.delete(evaluationRefundChecks).where(refundChecksOf(athleteIds)).returning({ id: evaluationRefundChecks.id });
