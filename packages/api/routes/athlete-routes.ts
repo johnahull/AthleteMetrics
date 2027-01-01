@@ -23,11 +23,11 @@ import {
   requireAthleteManagementAccess,
   getAthleteAuthority,
   managesWholeAccount,
-  isAthleteOnlyAccount,
   isClaimedAccount,
   type AthleteAuthority,
 } from "../middleware/athlete-permissions";
 import { getOrgRole } from "../permissions/index";
+import { AthleteDeleteRefused, checkAthleteDelete } from "../services/athlete-delete-check";
 import { toSafeUser } from "../lib/safe-user";
 import { setUserActive } from "../lib/session-helpers";
 import { athleteQuerySchema } from "../validation/athlete-validation";
@@ -619,19 +619,15 @@ export function registerAthleteRoutes(app: Express) {
     try {
       const athleteId = req.params.id;
 
-      if (!(await isAthleteOnlyAccount(athleteId))) {
-        return res.status(403).json({ message: "Only athlete accounts can be deleted here" });
-      }
-
       console.log('[DELETE ATHLETE] Starting deletion for athlete:', athleteId);
-      await storage.deleteAthlete(athleteId);
+      await storage.deleteAthlete(athleteId, (tx) => checkAthleteDelete(tx, req.session.user!, athleteId));
       console.log('[DELETE ATHLETE] Successfully deleted athlete:', athleteId);
       res.json({ message: "Athlete deleted successfully" });
     } catch (error) {
+      if (error instanceof AthleteDeleteRefused) return res.status(403).json({ message: error.message });
       console.error("[DELETE ATHLETE] Error:", error);
       console.error("[DELETE ATHLETE] Error stack:", error instanceof Error ? error.stack : 'No stack trace');
-      const message = error instanceof Error ? error.message : "Failed to delete athlete";
-      res.status(500).json({ message, error: String(error) });
+      res.status(500).json({ message: "Failed to delete athlete" });
     }
   });
 
@@ -660,10 +656,10 @@ export function registerAthleteRoutes(app: Express) {
       let deletedCount = 0;
       let failedCount = 0;
 
-      const deleteAthleteAccount = async (athleteId: string) => {
-        if (!(await isAthleteOnlyAccount(athleteId))) throw new Error("Not an athlete account");
-        return storage.deleteAthlete(athleteId);
-      };
+      let needSiteAdmin = 0;
+
+      const deleteAthleteAccount = (athleteId: string) =>
+        storage.deleteAthlete(athleteId, (tx) => checkAthleteDelete(tx, currentUser, athleteId));
 
       // PERFORMANCE FIX: Batch permission checks upfront to avoid N+1 queries
       if (!userIsSiteAdmin) {
@@ -701,6 +697,7 @@ export function registerAthleteRoutes(app: Express) {
           } else {
             console.error(`[BULK DELETE] Failed to delete athlete ${authorizedAthleteIds[index]}:`, result.reason);
             failedCount++;
+            if (result.reason instanceof AthleteDeleteRefused && result.reason.needsSiteAdmin) needSiteAdmin++;
           }
         });
       } else {
@@ -722,12 +719,11 @@ export function registerAthleteRoutes(app: Express) {
       res.json({
         deleted: deletedCount,
         failed: failedCount,
-        message: `${deletedCount} athlete(s) deleted successfully${failedCount > 0 ? `, ${failedCount} failed` : ''}`
+        message: `${deletedCount} athlete(s) deleted successfully${failedCount > 0 ? `, ${failedCount} failed` : ''}${needSiteAdmin > 0 ? `. Only a site admin can delete ${needSiteAdmin} of them: they have records that are not in an organization you manage` : ''}`
       });
     } catch (error) {
       console.error("[BULK DELETE] Error:", error);
-      const message = error instanceof Error ? error.message : "Failed to bulk delete athletes";
-      res.status(500).json({ message });
+      res.status(500).json({ message: "Failed to bulk delete athletes" });
     }
   });
 

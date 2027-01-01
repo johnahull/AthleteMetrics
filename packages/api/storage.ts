@@ -38,6 +38,7 @@ import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
 import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
 import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { deleteAthleteIdentityData, evalReportsOf, globalAthleteIdsOf, individualReportsOf } from "./services/athlete-identity-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate, RequestRecipient } from "@shared/wellness-compliance";
 import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
@@ -141,9 +142,9 @@ export interface IStorage {
   updateUser(id: string, user: Partial<InsertUser>, executor?: any): Promise<User>;
   deleteUser(id: string): Promise<void>;
   hardDeleteUser(id: string): Promise<void>;
-  getUserOrganizations(userId: string): Promise<(UserOrganization & { organization: Organization })[]>;
+  getUserOrganizations(userId: string, executor?: any): Promise<(UserOrganization & { organization: Organization })[]>;
   getUnaffiliatedUsers(): Promise<UnaffiliatedUser[]>;
-  isParentAccount(userId: string): Promise<boolean>;
+  isParentAccount(userId: string, executor?: any): Promise<boolean>;
   markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void>;
   assignUnaffiliatedUser(userId: string, organizationId: string, role: string, auditLog: InsertAuditLog): Promise<UserOrganization | null>;
   getUserTeams(userId: string): Promise<(UserTeam & { team: Team & { organization: Organization } })[]>;
@@ -964,20 +965,20 @@ export class DatabaseStorage implements IStorage {
    * Has an active link to a child, or is unverified and has one waiting for its address. This only decides what the
    * account is shown (parent pages, "verify your email"); access to a child needs an attached link.
    */
-  async isParentAccount(userId: string): Promise<boolean> {
-    const [link] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+  async isParentAccount(userId: string, executor: any = db): Promise<boolean> {
+    const [link] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(eq(parentAthleteLinks.parentUserId, userId), eq(parentAthleteLinks.isActive, true))).limit(1);
     if (link) return true;
-    const [user] = await db.select().from(users).where(eq(users.id, userId));
-    const addresses = (user?.emails ?? []).map((e) => e.toLowerCase());
+    const [user] = await executor.select().from(users).where(eq(users.id, userId));
+    const addresses = (user?.emails ?? []).map((e: string) => e.toLowerCase());
     if (!user || user.isEmailVerified || addresses.length === 0) return false;
-    const [waiting] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+    const [waiting] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(
         isNull(parentAthleteLinks.parentUserId),
         eq(parentAthleteLinks.isActive, true),
         inArray(sql`lower(${parentAthleteLinks.parentEmail})`, addresses),
       )).limit(1);
-    return !!waiting && await this.canHoldParentLinks(user, db);
+    return !!waiting && await this.canHoldParentLinks(user, executor);
   }
 
   /** A child can share the family address, so proving it does not make every account a parent. Unknown age: no. */
@@ -1091,8 +1092,8 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getUserOrganizations(userId: string): Promise<any[]> {
-    const result: any = await db.select()
+  async getUserOrganizations(userId: string, executor: any = db): Promise<any[]> {
+    const result: any = await executor.select()
       .from(userOrganizations)
       .innerJoin(organizations, eq(userOrganizations.organizationId, organizations.id))
       .where(eq(userOrganizations.userId, userId))
@@ -3585,8 +3586,13 @@ export class DatabaseStorage implements IStorage {
 
       await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
-      // Delete email verification tokens
-      await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
+      // Identity, invitations for the athlete, sign-in tokens, sprint profiles and public team links, as in a privacy deletion
+      await deleteAthleteIdentityData(tx, [id], await globalAthleteIdsOf(tx, [id], { keepSameName: true }));
+
+      // These have no foreign key to users
+      await tx.delete(wellnessResponses).where(eq(wellnessResponses.userId, id));
+      await tx.delete(eventRegistrations).where(eq(eventRegistrations.userId, id));
+      await tx.delete(reports).where(or(individualReportsOf([id]), evalReportsOf([id])));
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
@@ -3621,9 +3627,6 @@ export class DatabaseStorage implements IStorage {
 
       // Delete invitations created BY this user
       await tx.delete(invitations).where(eq(invitations.invitedBy, id));
-
-      // Delete invitations FOR this user (as athlete/playerId)
-      await tx.delete(invitations).where(eq(invitations.playerId, id));
 
       // Preserve audit logs for compliance (set userId to null)
       // Schema has onDelete: 'set null' - audit trail must be immutable

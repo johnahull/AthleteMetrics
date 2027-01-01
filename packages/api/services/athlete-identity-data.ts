@@ -1,7 +1,8 @@
 /**
  * Which accounts belong to one athlete (accountCluster), and the data about an athlete outside the session tables that no other
  * step of the COPPA deletion and export covers: identity, invitations, sign-in tokens, sprint profiles and public team links; for the
- * export also goals, memberships, consents and waivers. The session tables are in athlete-session-data.ts.
+ * export also goals, memberships, consents and waivers. The session tables are in athlete-session-data.ts. storage.deleteAthlete
+ * uses the deletion part too.
  */
 
 import { and, eq, exists, getTableName, inArray, isNotNull, isNull, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
@@ -9,6 +10,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { db } from '../db';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
+import { EVAL_REPORT_TYPE } from '@shared/eval-report-config';
 import {
   accountLinkingTokens, achievementDefinitions, apiTokens, athleteProfiles, auditLogs, coppaAuditLog, emailVerificationTokens, evaluationRequests, eventInvitations, globalAthleteAuditLog,
   globalAthleteClaims, globalAthletes, goals, invitations, measurements, organizations, parentalConsents, parentAthleteLinks, parentLinkRequests, passwordResetTokens, reports,
@@ -146,9 +148,10 @@ export async function accountsForRequest(athleteId: string | null): Promise<
  * their results (a profile merge drops the link of the merged profile, not its global athlete). Call it before the results and the link are deleted.
  * Not one of somebody else: made for another person's account, which is linked to it, while no own link was ever confirmed
  * (a sibling with the same address gets such a link). It must not carry the athlete's name: an earlier deletion can have rebuilt
- * it from the athlete, and created_by does not say so. Locks the global athletes, so a deletion at the same time has finished.
+ * it from the athlete, and created_by does not say so. An ordinary delete passes keepSameName: there, wiping another person who
+ * has the same name is the worse mistake. Locks the global athletes, so a deletion at the same time has finished.
  */
-export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<string[]> {
+export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[], { keepSameName = false } = {}): Promise<string[]> {
   const linked = await tx.select({ id: userGlobalAthleteLinks.globalAthleteId }).from(userGlobalAthleteLinks).where(inArray(userGlobalAthleteLinks.userId, athleteIds));
   const made = await tx.select({ id: globalAthletes.id }).from(globalAthletes).where(inArray(globalAthletes.createdBy, athleteIds));
   const onResults = await tx.selectDistinct({ id: sql<string>`${measurements.globalAthleteId}` }).from(measurements)
@@ -165,7 +168,7 @@ export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<
       notExists(tx.select({ id: otherLink.id }).from(otherLink)
         .where(and(eq(otherLink.globalAthleteId, globalAthletes.id), inArray(otherLink.userId, athleteIds), sql`NOT (${neverConfirmed(otherLink)})`))),
       or(isNull(globalAthletes.createdBy), notInArray(globalAthletes.createdBy, athleteIds)),
-      sql`NOT EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds} AND a.full_name = ${globalAthletes.canonicalFullName})`,
+      keepSameName ? undefined : sql`NOT EXISTS (SELECT 1 FROM users a WHERE a.id IN ${athleteIds} AND a.full_name = ${globalAthletes.canonicalFullName})`,
       exists(tx.select({ id: otherLink.id }).from(otherLink).innerJoin(users, eq(users.id, otherLink.userId)).where(and(
         eq(otherLink.globalAthleteId, globalAthletes.id), notInArray(otherLink.userId, athleteIds), eq(otherLink.linkStatus, 'confirmed'), isNull(users.deletedAt),
       ))),
@@ -173,6 +176,33 @@ export async function globalAthleteIdsOf(tx: Tx, athleteIds: string[]): Promise<
   const skip = new Set(ofSomebodyElse.map((row) => row.id));
   return ids.filter((id) => !skip.has(id));
 }
+
+/**
+ * The individual reports of the athlete. The athlete is named only in the config: athleteId, or in older rows the only entry
+ * of athleteIds (or only accounts of this athlete). Shares and public links cascade from reports.id.
+ */
+export const individualReportsOf = (athleteIds: string[]) => and(
+  eq(reports.reportType, 'individual'),
+  sql`(${reports.config}->>'athleteId' IN ${athleteIds} OR (${reports.config}->>'athleteId' IS NULL
+    AND ${reports.config}->'athleteIds' <@ ${JSON.stringify(athleteIds)}::jsonb AND ${reports.config}->'athleteIds' <> '[]'::jsonb))`,
+);
+
+export const evalReportsOf = (athleteIds: string[]) => and(eq(reports.reportType, EVAL_REPORT_TYPE), sql`${reports.config}->>'athleteId' IN ${athleteIds}`);
+
+/** Invitations for the athlete: not one they sent, and not one they accepted as staff */
+export const invitationsOf = (athleteIds: string[]) => or(
+  inArray(invitations.playerId, athleteIds),
+  and(inArray(invitations.acceptedBy, athleteIds), eq(invitations.role, 'athlete')),
+);
+
+/**
+ * Public links of team reports that show the athlete. The id anywhere in the frozen copy counts, on purpose: it is in the
+ * rankings and in the best result of a metric, and the shape can change.
+ */
+export const teamSnapshotsOf = (athleteIds: string[]) => and(
+  inArray(reportSnapshots.reportId, db.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
+  or(...athleteIds.map((athleteId) => sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`)),
+);
 
 /**
  * Emptied, never deleted: the audit log would go with the row. If another account is still linked, the row describes that
@@ -219,22 +249,6 @@ async function clearGlobalAthletes(tx: Tx, athleteIds: string[], ids: string[]):
   return rows.length;
 }
 
-/** Only invitations for the athlete: not one they sent, and not one they accepted as staff */
-const invitationsFor = (athleteIds: string[]) => or(
-  inArray(invitations.playerId, athleteIds),
-  and(inArray(invitations.acceptedBy, athleteIds), eq(invitations.role, 'athlete')),
-);
-
-/**
- * The individual reports of the athlete, who is named only in the config: athleteId, or in older rows the only entry of
- * athleteIds (or only accounts of this athlete).
- */
-export const individualReportsOf = (athleteIds: string[]) => and(
-  eq(reports.reportType, 'individual'),
-  sql`(${reports.config}->>'athleteId' IN ${athleteIds} OR (${reports.config}->>'athleteId' IS NULL
-    AND ${reports.config}->'athleteIds' <@ ${JSON.stringify(athleteIds)}::jsonb AND ${reports.config}->'athleteIds' <> '[]'::jsonb))`,
-);
-
 /**
  * Call it after deleteAthleteSessionData: the verification tokens prove which evaluation requests are the athlete's.
  * Returns the deleted categories for the audit log.
@@ -248,16 +262,12 @@ export async function deleteAthleteIdentityData(tx: Tx, athleteIds: string[], gl
   }
   record('parent_link_requests', (await tx.delete(parentLinkRequests).where(inArray(parentLinkRequests.athleteUserId, athleteIds)).returning({ id: parentLinkRequests.id })).length);
 
-  record('invitations', (await tx.delete(invitations).where(invitationsFor(athleteIds)).returning({ id: invitations.id })).length);
+  record('invitations', (await tx.delete(invitations).where(invitationsOf(athleteIds)).returning({ id: invitations.id })).length);
 
   if (globalAthleteIds.length > 0) record('global_athlete_identities_cleared', await clearGlobalAthletes(tx, athleteIds, globalAthleteIds));
 
   // A public link serves a frozen copy, which is never edited. The report itself is computed from live data and stays.
-  // The id anywhere in the copy counts, on purpose: it is in the rankings and in the best result of a metric, and the shape can change.
-  record('team_report_public_links', (await tx.delete(reportSnapshots).where(and(
-    inArray(reportSnapshots.reportId, tx.select({ id: reports.id }).from(reports).where(eq(reports.reportType, 'team'))),
-    or(...athleteIds.map((athleteId) => sql`strpos(${reportSnapshots.snapshotData}::text, ${athleteId}) > 0`)),
-  )).returning({ id: reportSnapshots.id })).length);
+  record('team_report_public_links', (await tx.delete(reportSnapshots).where(teamSnapshotsOf(athleteIds)).returning({ id: reportSnapshots.id })).length);
 
   return categories;
 }
@@ -300,7 +310,7 @@ export async function exportAddresses(athleteIds: string[], requester?: ExportRe
   const links = await db.select({ email: parentAthleteLinks.parentEmail, userId: parentAthleteLinks.parentUserId, accountEmails: users.emails })
     .from(parentAthleteLinks).leftJoin(users, eq(users.id, parentAthleteLinks.parentUserId)).where(inArray(parentAthleteLinks.athleteUserId, athleteIds));
   const consents = await db.select({ email: parentalConsents.parentEmail }).from(parentalConsents).where(inArray(parentalConsents.athleteUserId, athleteIds));
-  const invited = await db.select({ role: invitations.role, email: invitations.email, parentEmail: invitations.parentEmail }).from(invitations).where(invitationsFor(athleteIds));
+  const invited = await db.select({ role: invitations.role, email: invitations.email, parentEmail: invitations.parentEmail }).from(invitations).where(invitationsOf(athleteIds));
   const waivers = await waiversOf(athleteIds);
   const linkRequests = await db.select({ emails: users.emails }).from(parentLinkRequests).innerJoin(users, eq(users.id, parentLinkRequests.parentUserId))
     .where(inArray(parentLinkRequests.athleteUserId, athleteIds));
@@ -386,7 +396,7 @@ export async function exportAthleteIdentityData(athleteIds: string[], addresses:
       id: invitations.id, organizationId: invitations.organizationId, email: invitations.email, firstName: invitations.firstName, lastName: invitations.lastName,
       birthDate: invitations.birthDate, parentEmail: invitations.parentEmail, teamIds: invitations.teamIds, role: invitations.role, status: invitations.status,
       emailSentAt: invitations.emailSentAt, acceptedAt: invitations.acceptedAt, cancelledAt: invitations.cancelledAt, expiresAt: invitations.expiresAt, createdAt: invitations.createdAt,
-    }).from(invitations).where(invitationsFor(athleteIds))).map((row) => ({
+    }).from(invitations).where(invitationsOf(athleteIds))).map((row) => ({
       ...row,
       email: show(row.email),
       parentEmail: show(row.parentEmail),
