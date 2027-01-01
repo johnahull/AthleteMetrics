@@ -29,6 +29,7 @@ import {
 } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 import { bookAthlete, endBooking, endFutureBookings } from '../../packages/api/services/session-booking-service';
 import { getRoster, setCheckIn } from '../../packages/api/services/session-roster-service';
 import { mergeAthleteSessionData } from '../../packages/api/services/athlete-session-data';
@@ -773,15 +774,15 @@ describe('two accounts of one athlete become one', () => {
     db.transaction((tx) => bookAthlete(tx, { sessionId: session.id, athleteId: athlete.id, actor: { type: 'coach', id: u.coach.id } }));
   const merge = (source: any, target: any, actor = u.orgadmin) => new ProfileMergeService().mergeProfiles(orgB, source.id, target.id, actor.id);
 
-  describe('a membership request linked to an existing athlete', () => {
+  describe.skipIf(!allowsUnlinkedAccounts)('a membership request linked to an existing athlete', () => {
     const ask = async (requester: any) => (await db.insert(membershipRequests).values({ userId: requester.id, organizationId: orgB }).returning())[0].id;
     const setup = async () => {
-      const existing = await mkAthlete('unlinked');
+      const existing = await mkAthlete('unlinked', { password: null });
       const requester = await mkUser('requester', { birthDate: '2011-05-01', parentEmail: 'parent@example.com' });
-      return { existing, requester, approve: async () => storage.approveMembershipRequest(await ask(requester), u.orgadmin.id, existing.id) };
+      return { existing, requester, approve: async (actor = u.orgadmin) => storage.approveMembershipRequest(await ask(requester), actor.id, existing.id) };
     };
 
-    it("keeps this organization's bookings, attendance, waiver, pause and safety info on the surviving account", async () => {
+    it('keeps the bookings, attendance, waiver, pause and safety info of every organization on the surviving account', async () => {
       const { existing, requester, approve } = await setup();
       const ended = await mkSession(ENDED);
       const past = await added(ended, existing);
@@ -794,7 +795,7 @@ describe('two accounts of one athlete become one', () => {
       const elsewhere = await bookIn(await mkOrgASession(), existing);
       await db.insert(athleteSafetyInfo).values({ organizationId: orgA, athleteId: existing.id, emergencyContactName: 'For the other organization' });
 
-      await approve();
+      await approve(u.siteadmin); // the data of another organization moves too
 
       expect(await booking(future)).toMatchObject({ athleteId: requester.id, status: 'active', endReason: null });
       expect(await booking(past)).toMatchObject({ athleteId: requester.id, status: 'active', checkedInBy: u.coach.id });
@@ -803,9 +804,8 @@ describe('two accounts of one athlete become one', () => {
         const rows = await db.select({ athleteId: table.athleteId }).from(table).where(eq(table.organizationId, orgB));
         expect(rows).toEqual([{ athleteId: requester.id }]);
       }
-      // The other organization did not approve anything
-      expect(await booking(elsewhere.id)).toMatchObject({ athleteId: existing.id, status: 'active' });
-      expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.organizationId, orgA))).toMatchObject([{ athleteId: existing.id }]);
+      expect(await booking(elsewhere.id)).toMatchObject({ athleteId: requester.id, status: 'active' });
+      expect(await db.select().from(athleteSafetyInfo).where(eq(athleteSafetyInfo.organizationId, orgA))).toMatchObject([{ athleteId: requester.id }]);
     });
 
     it('does not miss a booking that commits during the approval', async () => {
@@ -842,7 +842,7 @@ describe('two accounts of one athlete become one', () => {
   });
 
   it.each(['merge', 'link'] as const)('a removal in progress and a %s do not deadlock', async (kind) => {
-    const [source, target] = [await mkAthlete('remsrc'), kind === 'merge' ? await mkAthlete('remdst') : await mkUser('remreq')];
+    const [source, target] = [await mkAthlete('remsrc', kind === 'link' && allowsUnlinkedAccounts ? { password: null } : {}), kind === 'merge' ? await mkAthlete('remdst') : await mkUser('remreq')];
     await join(source.id, orgA, 'athlete');
     const left = kind === 'merge' ? orgA : orgB;
     const id = kind === 'merge' ? (await bookIn(await mkOrgASession(), source)).id : await added(await mkSession(), source);
@@ -851,13 +851,15 @@ describe('two accounts of one athlete become one', () => {
     await db.transaction(async (tx) => {
       await tx.delete(userOrganizations).where(and(eq(userOrganizations.userId, source.id), eq(userOrganizations.organizationId, left)));
       joining = kind === 'merge' ? merge(source, target, u.siteadmin)
-        : db.transaction((link) => (storage as any).linkAthleteAccounts(target.id, source.id, orgB, link));
+        : db.transaction((link) => (storage as any).linkAthleteAccounts(target.id, source.id, orgB, u.siteadmin.id, link));
       joining.catch(() => undefined);
       await settle();
       await endFutureBookings(tx, source.id, 'left_organization', { organizationId: left });
     });
-    await joining;
-    expect(await booking(id)).toMatchObject({ athleteId: target.id, status: 'ended', endReason: 'left_organization' });
+    // The link waited, then found that the athlete is no longer in the organization
+    if (kind === 'link') await expect(joining).rejects.toThrow('This request can no longer be approved');
+    else await joining;
+    expect(await booking(id)).toMatchObject({ athleteId: (kind === 'link' ? source : target).id, status: 'ended', endReason: 'left_organization' });
   });
 
   it('a merge keeps a check-in that commits during it when both profiles are on the session', async () => {

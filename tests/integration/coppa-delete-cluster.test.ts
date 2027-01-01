@@ -19,6 +19,7 @@ import {
 } from '@shared/schema';
 import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { testFixtures, uid } from '../helpers/fixtures';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 
 vi.mock('../../packages/api/vite.js', () => ({ setupVite: vi.fn().mockResolvedValue(undefined), serveStatic: vi.fn() }));
 const mails = vi.hoisted(() => ({
@@ -52,19 +53,18 @@ const rowsLeft = async (...people: any[]) => {
 const userRow = async (person: any) => (await db.select().from(users).where(eq(users.id, person.id)))[0];
 const idsOf = (...people: any[]) => people.map((p) => p.id).sort();
 
-/** The route links only athletes without a sign-in method, which a constraint of the migrated database does not allow */
-const unlinked = (athlete: any) => vi.spyOn(storage, 'getUnlinkedAthletes').mockResolvedValueOnce([athlete]);
+/** For tests that link a join request */
+const itLinks = it.skipIf(!allowsUnlinkedAccounts);
 
-/** A coach-made athlete with a result and a note, joined to the account that asked to join */
+/** A coach-made athlete with a result, joined to the account that asked to join. The note is one that an older version left behind */
 const joined = async () => {
-  const old = await child('old');
-  unlinked(old);
+  const old = await child('old', { password: null });
   await measure(old.id);
-  await note(old.id);
   const own = await child('own', {}, false);
   const [row] = await db.insert(membershipRequests).values({ userId: own.id, organizationId: org, status: 'pending' }).returning();
   const res = await fx.send(orgAdmin, 'post', `/api/membership-requests/${row.id}/approve`, { linkToAthleteId: old.id });
   expect(res.status).toBe(200);
+  await note(old.id);
   return { old, own, requestId: row.id };
 };
 const merged = async (source: any, target: any) =>
@@ -101,7 +101,7 @@ afterAll(async () => {
 });
 
 describe('a deletion covers every account of the athlete', () => {
-  it.each(['old', 'own'] as const)('requested for the %s account after a linked join request', async (side) => {
+  itLinks.each(['old', 'own'] as const)('requested for the %s account after a linked join request', async (side) => {
     const pair = await joined();
     const { old, own } = pair;
     await db.insert(parentalConsents).values({ athleteUserId: old.id, parentEmail: 'p@example.com', tokenHash: randomUUID(), status: 'revoked', expiresAt: new Date() });
@@ -203,7 +203,7 @@ describe('a deletion covers every account of the athlete', () => {
     await db.delete(globalAthletes).where(inArray(globalAthletes.id, [own, others]));
   });
 
-  it('has one pending request, and completes older ones with it', async () => {
+  itLinks('has one pending request, and completes older ones with it', async () => {
     const { old, own } = await joined();
     const requestId = await asked(old);
     expect((await ask(own)).status).toBe(409);
@@ -215,7 +215,7 @@ describe('a deletion covers every account of the athlete', () => {
       expect.arrayContaining([['earlier@example.com', earlier.id], [expect.any(String), requestId]]));
   });
 
-  it('a deletion that missed the other account does not block a new one; after that one nothing is left to ask for', async () => {
+  itLinks('a deletion that missed the other account does not block a new one; after that one nothing is left to ask for', async () => {
     const { old, own } = await joined();
     // What a deletion did before it looked at other accounts
     const [first] = await db.insert(dataDeletionRequests).values({ athleteUserId: old.id, requestedByEmail: 'x@example.com', status: 'completed' }).returning();
@@ -238,7 +238,7 @@ describe('a deletion covers every account of the athlete', () => {
     expect((await fx.send(siteAdmin, 'get', new URL(url).pathname)).status).toBe(404);
   });
 
-  it('stops when a joined account is active again', async () => {
+  itLinks('stops when a joined account is active again', async () => {
     const { old, own } = await joined();
     const requestId = await asked(own);
     await db.update(users).set({ isActive: true }).where(eq(users.id, old.id));
@@ -374,7 +374,7 @@ describe('a deletion covers every account of the athlete', () => {
     expect((await userRow(athlete)).fullName).toBe('Test waits');
   });
 
-  it('two at the same time, for two requests of the same athlete: one is done, the other is refused', async () => {
+  itLinks('two at the same time, for two requests of the same athlete: one is done, the other is refused', async () => {
     const { old, own } = await joined();
     const requestId = await asked(old);
     const [other] = await db.insert(dataDeletionRequests).values({ athleteUserId: own.id, requestedByEmail: 'x@example.com' }).returning();
@@ -419,16 +419,17 @@ describe('which accounts belong together', () => {
 });
 
 describe('approving a join request that is linked to an existing athlete', () => {
-  it('records the link in the same transaction', async () => {
+  itLinks('records the link in the same transaction', async () => {
     const { old, own, requestId } = await joined();
-    const [row] = await db.select().from(auditLogs).where(eq(auditLogs.resourceId, requestId));
-    expect(JSON.parse(row.details!)).toEqual({ requesterId: own.id, organizationId: org, linkedAthleteId: old.id });
+    const [row, ...others] = await db.select().from(auditLogs).where(eq(auditLogs.resourceId, requestId));
+    expect(others).toEqual([]);
+    expect(JSON.parse(row.details!)).toMatchObject({ summary: { measurementsTransferred: 1 }, requesterId: own.id, organizationId: org, linkedAthleteId: old.id });
     expect(row).toMatchObject({ userId: orgAdmin.id, action: 'membership_request_approved', resourceType: 'membership_request' });
     expect(row.ipAddress).toBeTruthy();
   });
 
-  it('moves nothing when the record cannot be written', async () => {
-    const [old, own] = [await child('old'), await child('own', {}, false)];
+  itLinks('moves nothing when the record cannot be written', async () => {
+    const [old, own] = [await child('old', { password: null }), await child('own', {}, false)];
     await measure(old.id);
     const [row] = await db.insert(membershipRequests).values({ userId: own.id, organizationId: org, status: 'pending' }).returning();
     await expect(storage.approveMembershipRequest(row.id, orgAdmin.id, old.id, { ipAddress: 'x'.repeat(46) })).rejects.toThrow();
@@ -436,8 +437,8 @@ describe('approving a join request that is linked to an existing athlete', () =>
     expect(await rowsLeft(old)).toBe(1);
   });
 
-  it.each([{ isActive: false }, { deletedAt: new Date() }])('refuses an athlete that was joined or deleted meanwhile (%o)', async (state) => {
-    const [old, own] = [await child('old', state), await child('own', {}, false)];
+  itLinks.each([{ isActive: false }, { deletedAt: new Date() }])('refuses an athlete that was joined or deleted meanwhile (%o)', async (state) => {
+    const [old, own] = [await child('old', { password: null, ...state }), await child('own', {}, false)];
     const [row] = await db.insert(membershipRequests).values({ userId: own.id, organizationId: org, status: 'pending' }).returning();
     await expect(storage.approveMembershipRequest(row.id, orgAdmin.id, old.id)).rejects.toThrow('This request can no longer be approved');
   });

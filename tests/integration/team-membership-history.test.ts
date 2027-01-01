@@ -15,6 +15,7 @@ import { measurements, organizations, teams, users, userTeams } from '@shared/sc
 import { PushNotificationService } from '../../packages/api/services/push-notification-service';
 import { PeerComparisonService } from '../../packages/api/services/peer-comparison-service';
 import { purgeTestRows } from '../helpers/purge-test-rows';
+import { allowsUnlinkedAccounts } from '../helpers/unlinked-account';
 
 const PREFIX = `tmh_${Date.now()}_`;
 const OLD_JOIN = new Date('2023-01-01T12:00:00Z');
@@ -226,11 +227,13 @@ describe('team membership history', () => {
       // The request's requester survives; the linked athlete is the one merged away
       await storage.removeUserFromOrganization(targetId, orgId);
       const request = await storage.createMembershipRequest({ userId: targetId, organizationId: orgId });
+      await db.update(users).set({ password: null }).where(eq(users.id, sourceId));
       await storage.approveMembershipRequest(request.id, adminId, sourceId);
     },
   };
 
   for (const [name, merge] of Object.entries(merges)) {
+    if (name === 'membership request' && !allowsUnlinkedAccounts) continue;
     it(`${name} merge keeps closed stints and the earlier join date`, async () => {
       const sourceId = await mkAthlete();
       const targetId = await mkAthlete();

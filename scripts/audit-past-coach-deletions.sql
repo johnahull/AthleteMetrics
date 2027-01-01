@@ -2,7 +2,7 @@
 -- Usage: psql "$DATABASE_URL" -f scripts/audit-past-coach-deletions.sql
 --
 -- The app wrote no audit row when a user or athlete was deleted (as of v0.51; audit action 'user_deleted' came only from
--- scripts/merge-duplicate-users.ts), so 1a cannot rule out a deletion through the app. The other queries look for the
+-- scripts/merge-duplicate-users.ts, since removed), so 1a cannot rule out a deletion through the app. The other queries look for the
 -- traces a deletion leaves: it sets audit_logs.user_id, invitations.accepted_by and measurements.verified_by to NULL.
 -- DELETE /api/athletes/:id removes the users row (and, before the fix, every measurement that coach had entered).
 -- DELETE /api/users/:id only marks the user deleted. Deleted measurements cannot be counted here, only in a backup.

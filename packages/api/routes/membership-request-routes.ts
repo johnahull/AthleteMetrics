@@ -243,8 +243,8 @@ export function registerMembershipRequestRoutes(app: Express) {
    * Optional body:
    * - linkToAthleteId: string - ID of an existing unlinked athlete to link
    *
-   * When linkToAthleteId is provided, the existing athlete's data (measurements,
-   * team memberships, profile) is transferred to the requester's account.
+   * When linkToAthleteId is provided, the existing athlete's data (everything a
+   * profile merge moves) is transferred to the requester's account, under the same authority rule as a merge.
    */
   app.post("/api/membership-requests/:id/approve", decisionLimiter, requireAuth, async (req: Request, res: Response) => {
     try {
@@ -305,6 +305,10 @@ export function registerMembershipRequestRoutes(app: Express) {
       console.error("Error approving membership request:", error);
       if (error instanceof Error && EXPECTED_DECISION_ERRORS.has(error.message)) {
         return res.status(400).json({ message: error.message });
+      }
+      // The rules of a profile merge refuse the link
+      if (error instanceof Error && /^(Unauthorized|Cannot merge): /.test(error.message)) {
+        return res.status(error.message.startsWith("Unauthorized") ? 403 : 400).json({ message: error.message });
       }
       res.status(500).json({ message: "Failed to approve membership request" });
     }
