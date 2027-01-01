@@ -63,6 +63,7 @@ describe('COPPA and coach notes', () => {
     await db.insert(userOrganizations).values([
       { userId: u.coach.id, organizationId: orgA, role: 'coach' },
       { userId: u.admin.id, organizationId: orgA, role: 'org_admin' },
+      { userId: u.admin.id, organizationId: orgB, role: 'org_admin' },
       { userId: u.x.id, organizationId: orgA, role: 'athlete' },
       { userId: u.y.id, organizationId: orgA, role: 'athlete' },
       { userId: u.m1.id, organizationId: orgA, role: 'athlete' },

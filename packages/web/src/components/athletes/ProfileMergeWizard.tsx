@@ -57,6 +57,7 @@ interface MergePreview {
     globalAthleteId?: string;
     oauthProviders: string[];
   };
+  otherData: { label: string; source: number; target: number }[];
   conflicts: Array<{
     type: string;
     description: string;

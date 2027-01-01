@@ -91,6 +91,7 @@ describe('COPPA deletion and export of eval reports', () => {
       { userId: u.x.id, organizationId: orgB, role: 'athlete' },
       { userId: u.y.id, organizationId: orgA, role: 'athlete' },
       { userId: u.admin.id, organizationId: orgA, role: 'org_admin' },
+      { userId: u.admin.id, organizationId: orgB, role: 'org_admin' },
       { userId: u.m1.id, organizationId: orgA, role: 'athlete' },
       { userId: u.m1.id, organizationId: orgB, role: 'athlete' },
       { userId: u.m2.id, organizationId: orgA, role: 'athlete' },
@@ -167,26 +168,25 @@ describe('COPPA deletion and export of eval reports', () => {
   // Must land with P3c: the snapshot a shared eval creates is a second copy of the model
   it.todo('eval snapshot payload has no wellness keys');
 
-  it('profile merge re-points the source eval rows of the merge org to the target, and nothing else', async () => {
+  it('profile merge re-points the source eval rows of every org to the target, and nothing else', async () => {
     const cfgOf = async (id: string) => (await db.select().from(reports).where(eq(reports.id, id)))[0].config as any;
     const modelBefore = (await cfgOf(mEvalA)).model;
     const merge = await new ProfileMergeService().mergeProfiles(orgA, u.m1.id, u.m2.id, u.admin.id);
-    expect(merge.summary.evalReportsTransferred).toBe(1); // mEvalA only, recorded in the merge summary and audit log
+    expect(merge.summary.evalReportsTransferred).toBe(2); // mEvalA and mEvalB, recorded in the merge summary and audit log
 
     const merged = await cfgOf(mEvalA);
     expect(merged.athleteId).toBe(u.m2.id);
     expect(merged.model).toEqual(modelBefore); // the frozen model is a historical snapshot
-    expect((await cfgOf(mEvalB)).athleteId).toBe(u.m1.id); // other organization
+    expect((await cfgOf(mEvalB)).athleteId).toBe(u.m2.id); // other organization
     expect((await cfgOf(yEval)).athleteId).toBe(u.y.id); // other athlete
 
     const bundle = await (new CoppaExportService() as any).buildExportBundle(u.m2.id);
-    expect(bundle.evalReports.map((r: any) => r.id)).toEqual([mEvalA]);
+    expect(bundle.evalReports.map((r: any) => r.id).sort()).toEqual([mEvalA, mEvalB].sort());
 
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.m2.id, requestedByEmail: `parent-m2-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
     const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id, undefined, undefined, [u.m1.id, u.m2.id]);
-    // Also the row of the other organization, which the merge left on the source account
     expect(result.deletedCategories).toContain('eval_reports (2)');
     expect(await existing([mEvalA, mEvalB])).toEqual([]);
     await db.delete(coppaAuditLog).where(inArray(coppaAuditLog.athleteUserId, [u.m1.id, u.m2.id]));

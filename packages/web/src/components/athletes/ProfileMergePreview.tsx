@@ -52,6 +52,7 @@ interface MergePreview {
     globalAthleteId?: string;
     oauthProviders: string[];
   };
+  otherData: { label: string; source: number; target: number }[];
   conflicts: Array<{
     type: string;
     description: string;
@@ -301,6 +302,17 @@ export function ProfileMergePreview({
                   <span className="text-sm text-muted-foreground">Will be merged (duplicates removed)</span>
                 </TableCell>
               </TableRow>
+
+              {preview.otherData.map(({ label, source, target }) => (
+                <TableRow key={label}>
+                  <TableCell className="font-medium">{label}</TableCell>
+                  <TableCell className="text-red-600">{source}</TableCell>
+                  <TableCell className="text-green-600">{target}</TableCell>
+                  <TableCell>
+                    <span className="text-sm text-muted-foreground">Will be merged (duplicates removed)</span>
+                  </TableCell>
+                </TableRow>
+              ))}
 
               {/* Global Athlete Link */}
               <TableRow>

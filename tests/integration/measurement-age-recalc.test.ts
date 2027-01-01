@@ -95,12 +95,12 @@ describe('measurements that move', () => {
     const org = await makeOrg();
     const admin = await makeUser(org, null, true);
     const src = await makeUser(org, '1975-01-01');
-    const dst = await makeUser(org, '2011-08-11');
+    const dst = await makeUser(org, '1985-08-11');
     const m = await makeRow(src, org, '2026-11-01', 51);
 
     const result = await new ProfileMergeService().mergeProfiles(org, src, dst, admin);
     expect(result.success).toBe(true);
-    expect(await ageOf(m)).toBe(15);
+    expect(await ageOf(m)).toBe(41);
   });
 
   it('profile merge into a target with no birth date keeps the known age', async () => {
