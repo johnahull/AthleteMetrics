@@ -1977,7 +1977,7 @@ export class EmailService {
               <p style="margin:0 0 16px;color:#1a202c;font-size:16px;">Dear Parent or Guardian,</p>
 
               <p style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;">
-                Your data export request for <strong>${athleteName}</strong> is ready to download.
+                The data export for <strong>${athleteName}</strong> is ready to download.
                 This file contains all personal information AthleteMetrics holds for this account,
                 including profile data, performance measurements, wellness responses, and event participation.
               </p>
@@ -1999,7 +1999,7 @@ export class EmailService {
               </table>
 
               <p style="margin:16px 0 0;color:#4a5568;font-size:14px;line-height:1.6;">
-                The export file is in JSON format. If you requested this export by mistake or have questions,
+                The export file is in JSON format. If you did not expect this export or have questions,
                 contact us at <a href="mailto:privacy@athletemetrics.app" style="color:#3b82f6;">privacy@athletemetrics.app</a>.
               </p>
             </td>
@@ -2022,7 +2022,7 @@ export class EmailService {
 </html>`.trim();
 
       const text = `Data Export Ready for ${data.athleteName}\n\n` +
-        `Your data export is ready. Download it at: ${data.downloadUrl}\n\n` +
+        `The data export is ready. Download it at: ${data.downloadUrl}\n\n` +
         `This is a one-time download link. It expires on ${expiryStr}.\n\n` +
         `Questions? Contact privacy@athletemetrics.app`;
 
@@ -2034,6 +2034,36 @@ export class EmailService {
       });
     } catch (error) {
       console.error('[COPPA Email] sendExportReadyNotification failed:', error);
+      return false;
+    }
+  }
+
+  /** To the verified parents who do not get the link when an org admin asks for a data export. Never the link or the address that got it. */
+  async sendExportNoticeToOtherParent(parentEmail: string, data: { athleteName: string }): Promise<boolean> {
+    if (!isValidEmail(parentEmail)) {
+      console.error('[COPPA Email] Invalid parent email for export notice');
+      return false;
+    }
+    const paragraphs = (athleteName: string) => [
+      'Dear Parent or Guardian,',
+      `An organization admin requested an export of the data that AthleteMetrics holds about ${athleteName}. The download link goes only to another verified parent or guardian, not to the organization.`,
+      'You do not need to do anything. To get your own copy, sign in and request it on the page of your child. If you did not expect this or have questions, contact privacy@athletemetrics.app.',
+    ];
+    try {
+      return await this.sendEmail({
+        to: parentEmail,
+        subject: `Data export requested for ${data.athleteName}`,
+        html: `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Data Export Requested</title></head>
+<body style="margin:0;padding:32px;font-family:Arial,sans-serif;color:#1a202c;font-size:15px;line-height:1.6;">
+${paragraphs(escapeHtml(data.athleteName)).map((text) => `<p style="margin:0 0 16px;">${text}</p>`).join('\n')}
+</body>
+</html>`,
+        text: paragraphs(data.athleteName).join('\n\n'),
+      });
+    } catch (error) {
+      console.error('[COPPA Email] sendExportNoticeToOtherParent failed:', error);
       return false;
     }
   }

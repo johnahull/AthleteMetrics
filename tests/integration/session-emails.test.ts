@@ -1843,7 +1843,7 @@ describe('a message from the coach (E10)', () => {
     expect(entry).toMatchObject({ entityType: 'session', entityId: session.id, athleteId: null, actorId: u.coach.id, newValues: { messageId, recipients: 1 } });
     expect(JSON.stringify(entry)).not.toMatch(/spikes|exported/);
     await add(await mkSession(), athlete);
-    const { emails } = await exportAthleteSessionData(athlete.id);
+    const { emails } = await exportAthleteSessionData([athlete.id]);
     expect(emails.filter((e) => e.kind === 'message').map((e) => e.message)).toEqual([TEXT, TEXT]);
     expect(emails.filter((e) => e.kind !== 'message').every((e) => e.message === null)).toBe(true);
     await db.transaction((tx) => deleteAthleteSessionData(tx, [athlete.id]));
