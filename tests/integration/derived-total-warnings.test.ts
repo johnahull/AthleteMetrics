@@ -98,7 +98,9 @@ describe('DERIVED_TOTAL_STALE warnings', () => {
     vi.spyOn(DerivedMetricCalculator.prototype as any, 'computeAndUpsertDerived').mockRejectedValue(new Error("deadlock detected")));
 
   const create = (metric = 'MQ_JUMP', value = 2) =>
-    service.createMeasurement({ userId: athleteId, metric, value, date: DATE } as any, coachId, 'coach');
+    service.createMeasurement({ userId: athleteId, metric, value, date: DATE } as any, coachId, 'coach', undefined, {
+      authorizedOrganizationId: orgId,
+    });
 
   it('create: no warnings field when recalculation succeeds', async () => {
     const m = await create();
@@ -220,10 +222,13 @@ describe('DERIVED_TOTAL_STALE warnings', () => {
       .returning();
     try {
       const a = await create();
+      await db.insert(userOrganizations).values({ userId: other.id, organizationId: orgId, role: 'athlete' });
       const b = await service.createMeasurement(
         { userId: other.id, metric: 'MQ_JUMP', value: 2, date: DATE } as any,
         coachId,
-        'coach'
+        'coach',
+        undefined,
+        { authorizedOrganizationId: orgId }
       );
       failComputation();
       const result = await service.bulkDelete([a.id, b.id]);
@@ -231,6 +236,7 @@ describe('DERIVED_TOTAL_STALE warnings', () => {
       expect(result.warnings.map((w) => w.userId).sort()).toEqual([athleteId, other.id].sort());
     } finally {
       await db.delete(measurements).where(eq(measurements.userId, other.id));
+      await db.delete(userOrganizations).where(eq(userOrganizations.userId, other.id));
       await db.delete(users).where(eq(users.id, other.id));
     }
   });

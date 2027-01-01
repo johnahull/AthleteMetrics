@@ -40,7 +40,7 @@ export function TeamTrendSection({ trends, metricLabels = {}, metricUnits = {}, 
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <TrendAtAGlanceCards entries={entries} metricLabels={metricLabels} metricUnits={metricUnits} metricFormats={metricFormats} />
+        <TrendAtAGlanceCards entries={entries} metricLabels={metricLabels} metricUnits={metricUnits} metricFormats={metricFormats} averages />
 
         {/* Detail charts: team-average bold line + up to 8 faint athlete lines */}
         <div className="space-y-8">

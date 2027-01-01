@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { MeasurementService } from '../../packages/api/services/measurement-service';
-import { measurements, users } from '@shared/schema';
+import { measurements, organizations, userOrganizations, users } from '@shared/schema';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +21,7 @@ describe('imported measurement value validation', () => {
   const service = new MeasurementService();
   let athleteId: string;
   let coachId: string;
+  let orgId: string;
 
   beforeAll(async () => {
     const upSql = fs.readFileSync(path.resolve(__dirname, '../../migrations/0146_seed_mqi_metrics.sql'), 'utf-8');
@@ -46,16 +47,23 @@ describe('imported measurement value validation', () => {
       )[0].id;
     athleteId = await mk('ath');
     coachId = await mk('coach');
+    [{ id: orgId }] = await db.insert(organizations).values({ name: `Imp Org ${suffix}` }).returning();
+    await db.insert(userOrganizations).values([
+      { userId: athleteId, organizationId: orgId, role: 'athlete' },
+      { userId: coachId, organizationId: orgId, role: 'coach' },
+    ]);
   });
 
   afterEach(async () => {
     await db.delete(measurements).where(eq(measurements.userId, athleteId));
+    await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, orgId));
     await db.delete(users).where(inArray(users.id, [athleteId, coachId]));
+    await db.delete(organizations).where(eq(organizations.id, orgId));
   });
 
   const create = (metric: string, value: number, units?: string) =>
     service.createMeasurement({ userId: athleteId, metric, value, date: '2026-03-10' } as any, coachId, 'coach', undefined, {
-      imported: true, suppressSideEffects: true, units,
+      imported: true, suppressSideEffects: true, units, authorizedOrganizationId: orgId,
     });
 
   it('accepts a 0 MQ score', async () => {

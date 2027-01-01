@@ -12,30 +12,36 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
 import { MeasurementService } from '../../packages/api/services/measurement-service';
-import { users, measurements, siteMetrics } from '@shared/schema';
+import { users, measurements, organizations, siteMetrics, userOrganizations } from '@shared/schema';
 
 let userId: string;
+let adminId: string;
+let orgId: string;
 let configured: Record<string, string | null> = {};
 
 const service = new MeasurementService();
 const create = async (metric: string, extra: { units?: string } = {}) =>
-  service.createMeasurement({ userId, date: '2025-01-15', metric, value: 2.45 } as any, userId, 'site_admin', undefined, {
-    imported: true, suppressSideEffects: true, ...extra,
+  service.createMeasurement({ userId, date: '2025-01-15', metric, value: 2.45 } as any, adminId, 'site_admin', undefined, {
+    imported: true, suppressSideEffects: true, authorizedOrganizationId: orgId, ...extra,
   });
 
 describe('imported measurement units resolution', () => {
   beforeAll(async () => {
-    const [u] = await db.insert(users).values({
-      username: `units_${Date.now()}`,
+    const suffix = Date.now();
+    const mk = async (name: string, isSiteAdmin: boolean) => (await db.insert(users).values({
+      username: `units_${name}_${suffix}`,
       password: '$2b$10$abcdefg',
       firstName: 'Units',
       lastName: 'Test',
       fullName: 'Units Test',
-      emails: [`units_${Date.now()}@test.com`],
-      isSiteAdmin: true,
+      emails: [`units_${name}_${suffix}@test.com`],
+      isSiteAdmin,
       isActive: true,
-    }).returning();
-    userId = u.id;
+    }).returning())[0].id;
+    userId = await mk('athlete', false);
+    adminId = await mk('admin', true);
+    [{ id: orgId }] = await db.insert(organizations).values({ name: `Units Org ${suffix}` }).returning();
+    await db.insert(userOrganizations).values({ userId, organizationId: orgId, role: 'athlete' });
     // Self-contained custom metrics (CI seeds only 8 default metrics)
     await db.insert(siteMetrics).values([
       { code: 'ZZ_UNITS_TIME', label: 'Units test time', unit: 's' },
@@ -47,7 +53,9 @@ describe('imported measurement units resolution', () => {
 
   afterAll(async () => {
     await db.delete(measurements).where(eq(measurements.userId, userId));
-    await db.delete(users).where(eq(users.id, userId));
+    await db.delete(userOrganizations).where(eq(userOrganizations.organizationId, orgId));
+    await db.delete(users).where(inArray(users.id, [userId, adminId]));
+    await db.delete(organizations).where(eq(organizations.id, orgId));
     await db.delete(siteMetrics).where(inArray(siteMetrics.code, ['ZZ_UNITS_TIME', 'ZZ_UNITS_PCT']));
   });
 

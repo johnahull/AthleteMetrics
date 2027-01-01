@@ -3,7 +3,7 @@
  * so the two surfaces cannot drift apart (AM-FEAT-019).
  */
 
-import { formatDuration, type DisplayFormat } from "./duration-format";
+import { formatDuration, formatRecorded, type DisplayFormat } from "./duration-format";
 
 export const LOAD_LABELS = {
   light: "Light week",
@@ -33,9 +33,9 @@ export function balanceText(balance: { status: string; label: string; lsiPercent
 /** Result-note chip wording on eval reports (screen and PDF). The chip states a position, it is not a grade. */
 export const EVAL_BAND_LABEL = { ahead: "Ahead", near: "Near average", behind: "Behind" } as const;
 
-/** A metric value with its unit. Seconds always show two decimals so 1.90 and 1.85 line up; other units are trimmed to at most two. */
+/** A metric value with its unit. Seconds show at least two decimals so 1.90 and 1.85 line up; other units are trimmed. Both show up to the three stored decimals, except percentages (at most two). */
 export function formatValue(value: number, unit: string, displayFormat?: DisplayFormat): string {
   if (displayFormat === "duration") return formatDuration(value, 1);
-  const text = unit === "s" ? value.toFixed(2) : String(Math.round(value * 100) / 100);
+  const text = unit === "%" ? String(Math.round(value * 100) / 100) : formatRecorded(value, unit === "s" ? 2 : 0);
   return unit === "%" ? `${text}%` : `${text} ${unit}`;
 }

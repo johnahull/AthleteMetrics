@@ -3,13 +3,16 @@
  * Uses MeasurementService for direct DB access instead of storage layer
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import rateLimit, { type Options } from "express-rate-limit";
 import { MeasurementService, MediaUrlPermissionError, MovementQualityPermissionError, MeasurementAccessDeniedError } from "../services/measurement-service";
 import { requireAuth, requireSiteAdmin } from "../middleware";
 import { runEntrySchema } from "@shared/run-entry";
+import { hopSetSchema } from "@shared/hop-set";
 import { DuplicateRunError, RunEntryService } from "../services/run-entry-service";
-import { authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied } from "../services/measurement-create-auth";
+import {
+  authorizeMeasurementCreate, loadMeasurementWriterMemberships, MeasurementCreateDenied, requireWriterOrganization,
+} from "../services/measurement-create-auth";
 import { insertMeasurementSchema, teams, userTeams, siteMetrics, type Measurement } from "@shared/schema";
 import {
   computePairedInputMeasurement,
@@ -190,6 +193,37 @@ async function roleForExistingRow(
   row: { userId: string; organizationId?: string | null }
 ): Promise<string | undefined> {
   return (await getOrgRole(user, row.organizationId)) ?? (row.userId === user.id ? 'athlete' : undefined);
+}
+
+/** The organization the writer has selected; not part of the row's schema, and verified before use */
+const selectedOrganization = (body: unknown): string | undefined => {
+  const value = (body as { organizationId?: unknown } | null)?.organizationId;
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = z.string().uuid().safeParse(value);
+  // A garbled value must not fall back to the writer's only organization
+  if (!parsed.success) throw new MeasurementCreateDenied(400, 'organizationId is not valid');
+  return parsed.data;
+};
+
+/** Errors of the manual run and hop set routes */
+function sendRunError(res: Response, error: unknown, invalid: string, failed: string) {
+  if (error instanceof MeasurementCreateDenied) {
+    return res.status(error.status).json({ message: error.message });
+  }
+  if (error instanceof ZodError) {
+    return res.status(400).json({ message: error.issues[0]?.message ?? invalid, errors: error.issues });
+  }
+  if (error instanceof DuplicateRunError) {
+    return res.status(409).json({ message: error.message });
+  }
+  if (error instanceof MeasurementAccessDeniedError) {
+    return res.status(403).json({ message: error.message });
+  }
+  if (error instanceof MeasurementValueValidationError) {
+    return res.status(400).json({ message: error.message, field: error.field });
+  }
+  console.error(`${failed}:`, error);
+  res.status(500).json({ message: failed });
 }
 
 export function registerMeasurementRoutes(app: Express) {
@@ -588,14 +622,16 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedData = insertMeasurementSchema.parse(req.body);
 
       // SECURITY (issues #514, #515): the role in the organization the row will belong to decides, not session.user.role
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, validatedData);
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(
+        user, memberships, validatedData, { organizationId: selectedOrganization(req.body) }
+      );
 
       const measurement = await measurementService.createMeasurement(
         validatedData,
         user.id,
         writerRole,
         undefined,
-        { expectedOrganizationId }
+        { expectedOrganizationId, authorizedOrganizationId }
       );
       res.status(201).json(measurement);
     } catch (error) {
@@ -633,35 +669,49 @@ export function registerMeasurementRoutes(app: Express) {
       }
       const memberships = await loadMeasurementWriterMemberships(user);
       const run = runEntrySchema.parse(req.body);
-      const { writerRole, expectedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
         userId: run.athleteId,
         date: run.date,
         teamId: run.teamId,
-      });
+      }, { organizationId: selectedOrganization(req.body) });
       const result = await runEntryService.createRun(run, {
         submittedBy: user.id,
         submitterRole: writerRole,
         expectedOrganizationId,
+        authorizedOrganizationId,
       });
       res.status(201).json(result);
     } catch (error) {
-      if (error instanceof MeasurementCreateDenied) {
-        return res.status(error.status).json({ message: error.message });
+      sendRunError(res, error, "Invalid run", "Failed to save the run");
+    }
+  });
+
+  /**
+   * Add one 10/5 repeat hop attempt: RSI with optional jump height and contact time
+   * POST /api/measurements/hop-sets
+   */
+  app.post("/api/measurements/hop-sets", measurementLimiter, requireAuth, async (req, res) => {
+    try {
+      const user = req.session.user;
+      if (!user?.id) {
+        return res.status(401).json({ message: "User not authenticated" });
       }
-      if (error instanceof ZodError) {
-        return res.status(400).json({ message: error.issues[0]?.message ?? "Invalid run", errors: error.issues });
-      }
-      if (error instanceof DuplicateRunError) {
-        return res.status(409).json({ message: error.message });
-      }
-      if (error instanceof MeasurementAccessDeniedError) {
-        return res.status(403).json({ message: error.message });
-      }
-      if (error instanceof MeasurementValueValidationError) {
-        return res.status(400).json({ message: error.message, field: error.field });
-      }
-      console.error("Create run error:", error);
-      res.status(500).json({ message: "Failed to save the run" });
+      const memberships = await loadMeasurementWriterMemberships(user);
+      const set = hopSetSchema.parse(req.body);
+      const { writerRole, expectedOrganizationId, authorizedOrganizationId } = await authorizeMeasurementCreate(user, memberships, {
+        userId: set.athleteId,
+        date: set.date,
+        teamId: set.teamId,
+      }, { organizationId: selectedOrganization(req.body) });
+      const result = await runEntryService.createHopSet(set, {
+        submittedBy: user.id,
+        submitterRole: writerRole,
+        expectedOrganizationId,
+        authorizedOrganizationId,
+      });
+      res.status(201).json(result);
+    } catch (error) {
+      sendRunError(res, error, "Invalid hop set", "Failed to save the hop set");
     }
   });
 
@@ -676,12 +726,6 @@ export function registerMeasurementRoutes(app: Express) {
         return res.status(401).json({ message: "User not authenticated" });
       }
 
-      // Permission check: only coaches and admins can use batch endpoint
-      const batchPermission = canUseBatchEndpoint(user);
-      if (!batchPermission.allowed) {
-        return res.status(403).json({ message: batchPermission.reason });
-      }
-
       // Validate batch request structure
       // Backend limit: 100 measurements per API request (DoS protection)
       // Frontend wizard limit: 500 total grid rows (UX/browser performance limit)
@@ -693,11 +737,10 @@ export function registerMeasurementRoutes(app: Express) {
       const validatedBatch = batchSchema.parse(req.body);
       const measurements = validatedBatch.measurements;
 
-      // Call batch service method with cross-org permission check
+      const { organizationId, writerRole } = await requireWriterOrganization(user, selectedOrganization(req.body));
+
       const result = await measurementService.createMeasurementsBatch(
-        measurements,
-        user,
-        canQueryCrossOrganization(user)
+        measurements, { id: user.id, role: writerRole }, organizationId
       );
 
       // Return appropriate HTTP status code
@@ -720,6 +763,9 @@ export function registerMeasurementRoutes(app: Express) {
           : `${result.created} measurements created successfully, ${result.failed} failed`
       });
     } catch (error) {
+      if (error instanceof MeasurementCreateDenied) {
+        return res.status(error.status).json({ message: error.message });
+      }
       console.error("Batch create measurements error:", error);
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid batch data", errors: error.issues });

@@ -16,7 +16,7 @@ import type {
 } from '@shared/analytics-types';
 import { useMetricConfig } from '@/hooks/use-metric-config';
 import { durationAxis } from './utils/durationAxis';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { generateDeterministicJitter } from './utils/boxPlotStatistics';
 import { isFly10Metric, formatFly10Dual } from '@/utils/fly10-conversion';
 
@@ -189,8 +189,8 @@ export function SwarmChart({
             const formattedValue = swarmData?.durationConfig
               ? formatMeasurement(value, swarmData.durationConfig)
               : swarmData?.primaryMetric && isFly10Metric(swarmData.primaryMetric)
-                ? formatFly10Dual(value, 'time-first')
-                : `${value.toFixed(2)}${swarmData?.unit}`;
+                ? formatFly10Dual(value, 'time-first', !point.athleteName)
+                : `${point.athleteName ? formatRecorded(value) : value.toFixed(2)}${swarmData?.unit}`;
 
             return `${swarmData?.metricLabel}: ${formattedValue}`;
           },

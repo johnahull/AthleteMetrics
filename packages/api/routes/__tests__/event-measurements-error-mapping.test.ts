@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../storage', () => ({ storage: {} }));
 
 import { sendEventMeasurementError } from '../event-measurements-routes';
+import { MeasurementCreateDenied } from '../../services/measurement-create-auth';
 import { MediaUrlPermissionError, MovementQualityPermissionError } from '../../services/measurement-service';
 
 const mockRes = () => {
@@ -32,6 +33,13 @@ describe('sendEventMeasurementError', () => {
     sendEventMeasurementError(res, error);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({ error: error.message });
+  });
+
+  it('answers a MeasurementCreateDenied with its own status and message', () => {
+    const res = mockRes();
+    sendEventMeasurementError(res, new MeasurementCreateDenied(400, 'That organization is not active'));
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: 'That organization is not active' });
   });
 
   it('still hides unexpected errors behind a 500', () => {

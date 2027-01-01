@@ -71,6 +71,19 @@ test('history holds only own, read-only official results, with filters and views
   await expect(page.getByTestId('measurement-timeline').getByTestId(/^measurement-card-/)).toHaveCount(3);
 });
 
+// After the read-only history test: it counts this athlete's rows
+test('athlete saves and sees a third decimal', async ({ page }) => {
+  for (const [metric, value] of [['10-Yard Fly, 20 yd run-in', '0.183'], ['Vertical Jump', '28.125']]) {
+    await page.goto('/my-measurements/add');
+    await page.getByRole('combobox', { name: 'Metric' }).click();
+    await page.getByRole('option', { name: new RegExp(`^${metric}`) }).click();
+    await page.getByLabel(/^Value/).fill(value);
+    await page.getByRole('button', { name: 'Submit' }).click();
+    await expect(page).toHaveURL(/\/my-measurements$/);
+    await expect(page.getByRole('row').filter({ hasText: value })).toContainText('Self-entered');
+  }
+});
+
 test("athlete cannot change a team mate's measurement", async ({ page }) => {
   await world.signIn(page, 'coach');
   const [other] = await api<Array<{ id: string; value: string }>>(

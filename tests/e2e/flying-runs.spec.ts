@@ -138,6 +138,7 @@ test.describe('Flying runs card (athlete profile + report)', () => {
     const fly = (metric: string, value: number, notes?: string) => ({ userId: athleteId, metric, value, date: runDate.iso, teamId, ...(notes ? { notes } : {}) });
     const m = await page.request.post(`${STAGING_URL}/api/measurements/batch`, {
       data: {
+        organizationId: orgId,
         measurements: [
           fly('FLY10_TIME_RI30', 0.99, 'OCR Import (e2e)'),
           fly('FLY10_TIME_RI10', 1.1),

@@ -13,7 +13,7 @@ import { Protocol505Picker, type Protocol505, type Protocol505PickerHandle } fro
 import { FlyRunInPicker, type FlyRunInPickerHandle } from "./photo-upload/fly-run-in-picker";
 import type { FlyRunInYd } from "@shared/fly-run-in";
 import { OCR_REQUIRED_CHOICE_MESSAGES, type OcrRequiredChoice } from "@shared/ocr-types";
-import { useAuth } from "@/lib/auth";
+import { useEntryOrganization } from "@/hooks/use-entry-organization";
 import type {
   MeasurementImportMode,
   MEASUREMENT_MODE_DESCRIPTIONS
@@ -88,7 +88,7 @@ export function PhotoUpload({ onSuccess }: PhotoUploadProps) {
   const flyPickerRef = useRef<FlyRunInPickerHandle>(null);
 
   const { toast } = useToast();
-  const { userOrganizations } = useAuth();
+  const { organizationId, required: needsOrganization } = useEntryOrganization();
   const queryClient = useQueryClient();
 
   const uploadMutation = useMutation({
@@ -99,7 +99,7 @@ export function PhotoUpload({ onSuccess }: PhotoUploadProps) {
       // Add import options
       const options = {
         measurementMode,
-        organizationId: userOrganizations?.[0]?.organizationId,
+        organizationId,
         ...(protocol ? { protocol505: protocol } : {}),
         ...(runIn ? { flyRunIn: runIn } : {})
       };
@@ -288,7 +288,7 @@ export function PhotoUpload({ onSuccess }: PhotoUploadProps) {
               setProtocol505(v);
               setProtocolError(undefined);
             }}
-            disabled={uploadMutation.isPending}
+            disabled={uploadMutation.isPending || (needsOrganization && !organizationId)}
             error={protocolError}
           />
 
@@ -299,7 +299,7 @@ export function PhotoUpload({ onSuccess }: PhotoUploadProps) {
               setFlyRunIn(v);
               setFlyRunInError(undefined);
             }}
-            disabled={uploadMutation.isPending}
+            disabled={uploadMutation.isPending || (needsOrganization && !organizationId)}
             error={flyRunInError}
           />
 

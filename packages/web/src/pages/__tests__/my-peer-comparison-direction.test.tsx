@@ -27,12 +27,13 @@ vi.mock('@/hooks/use-metric-labels', () => ({
 }));
 vi.mock('@/components/athlete/PeerComparisonFilters', () => ({ PeerComparisonFilters: () => null }));
 vi.mock('@/components/athlete/PeerMetricCard', () => ({
-  PeerMetricCard: ({ result, lowerIsBetter }: { result: { metric: string }; lowerIsBetter?: boolean }) => (
-    <div data-testid={`card-${result.metric}`}>{lowerIsBetter ? 'lower' : 'higher'}</div>
+  PeerMetricCard: ({ result, lowerIsBetter, benchmark }: { result: { metric: string }; lowerIsBetter?: boolean; benchmark?: { benchmarkName: string } }) => (
+    <div data-testid={`card-${result.metric}`}>{lowerIsBetter ? 'lower' : 'higher'} {benchmark?.benchmarkName}</div>
   ),
 }));
 
 import MyPeerComparisonPage from '../my-peer-comparison';
+import { AthleteOrgContext } from '@/lib/athlete-org-context';
 
 describe('MyPeerComparisonPage: metric direction', () => {
   it('takes lower-is-better from the metric list for a metric outside the built-in list', () => {
@@ -43,5 +44,34 @@ describe('MyPeerComparisonPage: metric direction', () => {
     );
     expect(screen.getByTestId('card-MILE_RUN')).toHaveTextContent('lower');
     expect(screen.getByTestId('card-FLY10_TIME')).toHaveTextContent('lower');
+  });
+});
+
+describe('MyPeerComparisonPage: organization the athlete looks at', () => {
+  const organizations = [{ id: 'org-1', name: 'Alpha Club' }, { id: 'org-2', name: 'Beta School' }];
+  const show = (filterMode: string) => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify([{ metricCode: 'MILE_RUN', benchmarkName: 'Varsity mile' }])));
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AthleteOrgContext.Provider value={{ filterMode, setFilterMode: () => {}, organizations }}>
+          <MyPeerComparisonPage />
+        </AthleteOrgContext.Provider>
+      </QueryClientProvider>,
+    );
+    return fetchMock;
+  };
+
+  it('shows the benchmark status of the chosen organization', async () => {
+    const fetchMock = show('org-2');
+    expect(await screen.findByText(/Varsity mile/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/organizations/org-2/athletes/a1/benchmark-status');
+    expect(screen.queryByText(/Choose an organization/)).not.toBeInTheDocument();
+  });
+
+  it('asks to choose an organization under "All Organizations" and reads no benchmark status', () => {
+    const fetchMock = show('all');
+    expect(screen.getByText(/Choose an organization/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

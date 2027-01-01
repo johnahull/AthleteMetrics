@@ -79,6 +79,18 @@ describe('Measurement team context for an athlete who joined the team today', ()
     return { resolved, created };
   };
 
+  // No team on the date: nothing gives the row an organization, so staff must name it, and the row still gets no team.
+  const expectNoTeam = async (date: string) => {
+    const resolved = await service.resolveMeasurementOrganization({ userId: athleteId, date, teamId: undefined });
+    expect(resolved).toEqual({ organizationId: null, ambiguous: false });
+    const create = (authorizedOrganizationId?: string) =>
+      service.createMeasurement(
+        { userId: athleteId, metric: 'FLY10_TIME', value: 1.5, date } as any, coachId, 'coach', undefined, { authorizedOrganizationId }
+      );
+    await expect(create()).rejects.toThrow('needs an organization');
+    expect(await create(orgId)).toMatchObject({ organizationId: orgId, teamId: null });
+  };
+
   // One fixed day per test (never the real clock), so no case flips at UTC midnight.
   const D = '2026-06-15';
 
@@ -121,18 +133,14 @@ describe('Measurement team context for an athlete who joined the team today', ()
 
   it('joined 2 days after the measurement date (outside the one-day tolerance): no team', async () => {
     await join(new Date('2026-06-17T03:00:00Z'));
-    const { resolved, created } = await resolveAndCreate(D);
-    expect(resolved).toEqual({ organizationId: null, ambiguous: false });
-    expect(created.teamId ?? null).toBeNull();
+    await expectNoTeam(D);
   });
 
   it('left the team before the measurement date (row still isActive): no team', async () => {
     await db
       .insert(userTeams)
       .values({ userId: athleteId, teamId, joinedAt: new Date('2020-01-01'), leftAt: new Date('2026-06-01T12:00:00Z'), isActive: true });
-    const { resolved, created } = await resolveAndCreate(D);
-    expect(resolved).toEqual({ organizationId: null, ambiguous: false });
-    expect(created.teamId ?? null).toBeNull();
+    await expectNoTeam(D);
   });
 
   it('on two teams of one organization (one joined that day): the organization, no team auto-assigned', async () => {

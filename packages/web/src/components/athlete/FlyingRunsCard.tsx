@@ -24,6 +24,7 @@ import {
 } from '@/utils/fly-runs';
 import { toFlyRunRows, type FlyRunSourceRow } from '@/utils/fly-run-rows';
 import { placeReviews, reviewTarget, type PlaceableReview, type RunReviews } from '@/utils/run-reviews';
+import { formatRecorded } from '@shared/duration-format';
 import { RunReviewActions } from './RunReviewActions';
 import { BestMark } from './BestMark';
 
@@ -72,10 +73,10 @@ const reps = (n: number) => `${n} ${n === 1 ? 'rep' : 'reps'}`;
 
 function flyLabel(rep: FlyRep): string {
   // A Flying 20: its drill (Final) time; legs whose drill row was cut show the label alone
-  if (rep.kind === 'fly20') return rep.drill ? `20 yd fly · ${rep.drill.time.toFixed(2)} s` : '20 yd fly';
+  if (rep.kind === 'fly20') return rep.drill ? `20 yd fly · ${formatRecorded(rep.drill.time)} s` : '20 yd fly';
   const leg = rep.legs[0];
   // A 10 m fly has no run-in
-  return leg.runInYd === null ? `10 m fly · ${leg.time.toFixed(2)} s` : `10 yd fly · from ${leg.runInYd}`;
+  return leg.runInYd === null ? `10 m fly · ${formatRecorded(leg.time)} s` : `10 yd fly · from ${leg.runInYd}`;
 }
 
 const TILE_LABEL = (t: FlyTile) => (t.kind === 'fly20' ? '20 yd fly' : t.kind === 'fly10m' ? '10 m fly' : `${t.runInYd} yd run-in`);
@@ -90,7 +91,7 @@ function FlyTiles({ summary }: { summary: FlySummary }) {
           <div key={label} role="group" aria-label={label} className="rounded-lg border bg-gray-50 p-3">
             <div className="text-sm font-medium text-gray-600">{label}</div>
             <div className="text-2xl font-bold text-gray-900 tabular-nums whitespace-nowrap">{`${formatMph(t.bestMph)} mph`}</div>
-            <div className="text-sm text-gray-700 tabular-nums">{`${t.bestTime.toFixed(2)} s`}</div>
+            <div className="text-sm text-gray-700 tabular-nums">{`${formatRecorded(t.bestTime)} s`}</div>
             <div className={cn('text-sm font-medium tabular-nums', t.trendMph !== null && t.trendMph >= 0.05 ? 'text-green-700' : 'text-gray-600')}>
               <Trend mph={t.trendMph} />
             </div>
@@ -108,7 +109,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
   bestKeys: Set<string>;
 }) {
   const source = SOURCE_LABEL[session.source];
-  const segment = (leg: FlyLeg | undefined) => (leg ? leg.time.toFixed(2) : '–');
+  const segment = (leg: FlyLeg | undefined) => (leg ? formatRecorded(leg.time) : '–');
   const lead = (
     <>
       <TableHead scope="row" className="whitespace-nowrap font-normal text-foreground">
@@ -169,7 +170,7 @@ function RepRow({ session, rep, grouped, unit, reviews, onAdd, bestKeys }: {
         data-fly={rep.other.length > 0 ? 'true' : undefined}
         className={cn('tabular-nums whitespace-nowrap', rep.other.length > 0 && FLY_TINT)}
       >
-        {rep.other.length === 0 ? '–' : rep.other.map(l => <div key={l.from}>{`${l.from}–${l.to} yd · ${l.time.toFixed(2)}`}</div>)}
+        {rep.other.length === 0 ? '–' : rep.other.map(l => <div key={l.from}>{`${l.from}–${l.to} yd · ${formatRecorded(l.time)}`}</div>)}
       </TableCell>
     </TableRow>
   );

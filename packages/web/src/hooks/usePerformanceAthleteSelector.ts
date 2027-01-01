@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { getAthleteColor, getAthleteColorIndexes } from '@/utils/chart-constants';
 import { useAthleteSelector } from './useAthleteSelector';
 import { isLowerBetterType, type TrendData } from '@shared/analytics-types';
-import { formatMeasurement } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded } from '@shared/duration-format';
 import { safeNumberArray } from '@shared/utils/number-conversion';
 import { CHART_CONFIG } from '@/constants/chart-config';
 import { useMetricConfig } from '@/hooks/use-metric-config';
@@ -125,7 +125,7 @@ export function usePerformanceAthleteSelector({
       ? '\u2014'
       : metricConfig
       ? formatMeasurement(value, { ...metricConfig, decimalPrecision: metricConfig.decimalPrecision ?? (isDuration ? 1 : 2) })
-      : value.toFixed(2);
+      : formatRecorded(value);
 
   return {
     ...selectorState,
