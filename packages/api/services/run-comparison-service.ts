@@ -117,6 +117,17 @@ export async function headToHead(organizationId: string, athleteIds: string[]): 
 const teamScope = (organizationId: string, teamId: string | undefined) =>
   teamId ? countsForTeams(organizationId, [teamId]) : undefined;
 
+/** One pass over the rows, so a large organization is not rescanned per athlete */
+function rowsByAthlete<T extends { userId: string }>(rows: T[]) {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const own = grouped.get(row.userId);
+    if (own) own.push(row);
+    else grouped.set(row.userId, [row]);
+  }
+  return grouped;
+}
+
 /** One day of flies for the whole organization or one team */
 export async function flyBoard(organizationId: string, unit: 'YD' | 'M', teamId?: string, date?: string): Promise<FlyBoardResponse> {
   // Only the 10 yd / 10 m flies of this unit, so every listed day has something to show
@@ -142,20 +153,21 @@ export async function flyBoard(organizationId: string, unit: 'YD' | 'M', teamId?
     .from(measurements)
     .where(and(flies, eq(measurements.date, day)))
     .orderBy(measurements.id);
+  const byAthlete = rowsByAthlete(rows);
   return {
     dates,
     date: day,
     athletes: athletes
-      .map((a) => ({ ...a, rows: rows.filter((r) => r.userId === a.id).map(toComparisonRow) }))
+      .map((a) => ({ ...a, rows: (byAthlete.get(a.id) ?? []).map(toComparisonRow) }))
       .filter((a) => a.rows.length > 0),
   };
 }
 
 type Timed = { time: number; date: string; age: number; device: boolean };
 
-const timedRows = (rows: (StoredRow & { userId: string })[], userId: string, metric: string): Timed[] =>
+const timedRows = (rows: StoredRow[], metric: string): Timed[] =>
   rows
-    .filter((r) => r.userId === userId && r.metric === metric)
+    .filter((r) => r.metric === metric)
     .map((r) => ({ time: Number(r.value), date: r.date, age: r.age, device: toComparisonRow(r).source === 'device' }))
     .filter((r) => r.time > 0);
 
@@ -199,16 +211,18 @@ export async function scatter(organizationId: string, runIn: number, teamId?: st
   const onTeam = teamId
     ? new Set((await db.select({ userId: userTeams.userId }).from(userTeams)
       .innerJoin(teams, eq(userTeams.teamId, teams.id))
-      .where(and(eq(userTeams.teamId, teamId), eq(teams.organizationId, organizationId), eq(userTeams.isActive, true))))
+      .where(and(eq(userTeams.teamId, teamId), eq(teams.organizationId, organizationId), eq(userTeams.isActive, true),
+        or(isNull(userTeams.leftAt), gte(userTeams.leftAt, new Date())))))
       .map((r) => r.userId).concat(rows.map((r) => r.userId)))
     : null;
 
   const points: ScatterPoint[] = [];
   const missing: ScatterResponse['missing'] = [];
+  const byAthlete = rowsByAthlete(rows);
   for (const athlete of athletes) {
     if (onTeam && !onTeam.has(athlete.id)) continue;
-    const tens = timedRows(rows, athlete.id, 'DASH_10YD');
-    const flies = timedRows(rows, athlete.id, flyMetric);
+    const tens = timedRows(byAthlete.get(athlete.id) ?? [], 'DASH_10YD');
+    const flies = timedRows(byAthlete.get(athlete.id) ?? [], flyMetric);
     // Typed-in times only when no two timed ones are close enough together
     const best = bestPair(tens.filter((r) => r.device), flies.filter((r) => r.device)) ?? bestPair(tens, flies);
     if (!best) {

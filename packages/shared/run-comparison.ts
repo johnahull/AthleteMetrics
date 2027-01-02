@@ -33,7 +33,7 @@ export interface ComparisonAthlete {
 
 export const flyBoardQuerySchema = z.object({
   teamId: z.string().max(36).optional(),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  date: z.iso.date().optional(),
   unit: z.enum(['YD', 'M']).default('YD'),
 });
 

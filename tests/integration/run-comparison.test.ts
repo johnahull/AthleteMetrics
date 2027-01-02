@@ -162,6 +162,10 @@ describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
     expect(res.body.athletes.map((a: any) => [a.id, a.rows.map((r: any) => r.value)])).toEqual([[u.one.id, ['1.020']]]);
   });
 
+  it('answers 400 for a date that is not on the calendar, not another day', async () => {
+    expect((await fly(u.coach, '?date=2026-02-31')).status).toBe(400);
+  });
+
   it('lists only the days of the unit asked for', async () => {
     expect((await fly(u.coach, '?unit=M')).body).toEqual({ dates: [], date: null, athletes: [] });
     expect((await fly(u.coach, '?unit=furlong')).status).toBe(400);
@@ -184,6 +188,12 @@ describe('GET /api/organizations/:organizationId/run-comparison/scatter', () => 
   });
 
   const scatter = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/scatter${query}`);
+
+  it('does not name a player who has left the team', async () => {
+    const [team] = await db.insert(teams).values({ name: `${PREFIX}left`, organizationId: orgA } as any).returning();
+    await db.insert(userTeams).values({ userId: u.two.id, teamId: team.id, leftAt: new Date(Date.now() - 86400000) } as any);
+    expect((await scatter(u.coach, `?teamId=${team.id}`)).body.missing).toEqual([]);
+  });
 
   it('refuses athletes and coaches of another organization', async () => {
     for (const who of [u.one, u.coachB, u.mixed, u.parent]) expect((await scatter(who)).status).toBe(403);

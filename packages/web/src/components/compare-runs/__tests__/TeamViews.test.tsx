@@ -52,6 +52,14 @@ describe('seconds or mph on the team views', () => {
     expect(row.getAllByRole('cell').map(c => c.textContent)).toEqual(['19.518.6', '19.5', '19.0', '—under 3 reps']);
   });
 
+  it('shows the fly column of the scatter table in the picked measure only', () => {
+    const headers = () => screen.getAllByRole('columnheader').map(c => c.textContent);
+    const { rerender } = render(<ScatterView organizationId="o" measure="speed" />);
+    expect(headers()).toEqual(['Athlete', '0–10 (s)', 'Top mph', 'Tested']);
+    rerender(<ScatterView organizationId="o" measure="time" />);
+    expect(headers()).toEqual(['Athlete', '0–10 (s)', 'Fly 10 (s)', 'Tested']);
+  });
+
   it('flips the scatter fly axis for times', () => {
     const { rerender } = render(<ScatterView organizationId="o" measure="speed" />);
     expect(chart.props.options.scales.y.reverse).toBe(false);

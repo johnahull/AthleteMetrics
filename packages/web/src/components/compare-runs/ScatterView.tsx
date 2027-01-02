@@ -106,8 +106,7 @@ export function ScatterView({ organizationId, measure }: { organizationId: strin
                   <TableRow>
                     <TableHead scope="col" className="sticky left-0 z-10 bg-background">Athlete</TableHead>
                     <TableHead scope="col" className="text-right">0–10 (s)</TableHead>
-                    <TableHead scope="col" className="text-right">Fly 10 (s)</TableHead>
-                    <TableHead scope="col" className="text-right">Top mph</TableHead>
+                    <TableHead scope="col" className="text-right">{speed ? 'Top mph' : 'Fly 10 (s)'}</TableHead>
                     <TableHead scope="col">Tested</TableHead>
                     {medians && <TableHead scope="col">Against the group</TableHead>}
                   </TableRow>
@@ -120,8 +119,7 @@ export function ScatterView({ organizationId, measure }: { organizationId: strin
                         {p.typed && <div className="text-xs font-normal text-muted-foreground">includes typed in</div>}
                       </TableHead>
                       <TableCell className="text-right tabular-nums">{p.ten.toFixed(2)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{p.fly.toFixed(2)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{mph(p.fly).toFixed(1)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{speed ? mph(p.fly).toFixed(1) : p.fly.toFixed(2)}</TableCell>
                       <TableCell className="whitespace-nowrap">
                         {p.tenDate === p.flyDate ? shortDate(p.tenDate) : `${shortDate(p.tenDate)} and ${shortDate(p.flyDate)}`}
                       </TableCell>
