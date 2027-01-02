@@ -161,17 +161,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Retried: without an answer an impersonating admin has no stop button
   const checkImpersonationStatus = async (isCurrent: () => boolean = () => true) => {
-    try {
-      const response = await fetch('/api/admin/impersonation-status', {
-        credentials: 'include'
-      });
-      if (response.ok) {
-        const data = await response.json();
-        if (isCurrent()) setImpersonationStatus(data);
+    for (const delay of [0, 1000, 3000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!isCurrent()) return;
+      try {
+        const response = await fetch('/api/admin/impersonation-status', {
+          credentials: 'include'
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (isCurrent()) setImpersonationStatus(data);
+          return;
+        }
+        // Only a server error or the rate limit can go away by itself
+        if (response.status < 500 && response.status !== 429) return;
+      } catch (error) {
+        console.error('Failed to check impersonation status:', error);
       }
-    } catch (error) {
-      console.error('Failed to check impersonation status:', error);
     }
   };
 

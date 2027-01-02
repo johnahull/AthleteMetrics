@@ -23,7 +23,8 @@ describe('ImpersonationBanner', () => {
 
   it('names the impersonated user and stops on click', () => {
     renderWith(status);
-    expect(screen.getByText('Lucy Ortiz')).toBeTruthy();
+    expect(screen.getByText('Lucy Ortiz')).toBeVisible();
+    expect(screen.getByTestId('stop-impersonation-button')).toBeVisible();
     fireEvent.click(screen.getByTestId('stop-impersonation-button'));
     expect(stopImpersonation).toHaveBeenCalledTimes(1);
   });

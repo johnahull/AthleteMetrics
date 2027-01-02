@@ -62,6 +62,24 @@ describe('impersonation status', () => {
   });
 });
 
+describe('impersonation status after a failure', () => {
+  it('is asked for again, so one failed request does not hide the stop button', async () => {
+    session.userId = 'target';
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/auth/me') return Response.json({ user: users.target });
+      if (url !== '/api/admin/impersonation-status') return Response.json([]);
+      calls += 1;
+      if (calls === 1) throw new TypeError('network');
+      if (calls === 2) return new Response(null, { status: 503 });
+      return Response.json({ isImpersonating: true });
+    }));
+    const Status = () => <output>{String(useAuth().impersonationStatus?.isImpersonating)}</output>;
+    render(<AuthProvider><Status /></AuthProvider>);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true'), { timeout: 8000 });
+  }, 10000);
+});
+
 describe('impersonation organization state', () => {
   const state = () => screen.getByRole('status').textContent;
   const renderProvider = () => {
