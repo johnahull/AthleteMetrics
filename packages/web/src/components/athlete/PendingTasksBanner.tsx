@@ -169,7 +169,7 @@ export function PendingTasksBanner() {
         <Button
           variant="ghost"
           size="icon"
-          className="absolute top-2 right-2 h-6 w-6 text-blue-600 hover:text-blue-800 hover:bg-blue-100"
+          className="absolute top-1 right-1 h-11 w-11 text-blue-600 hover:text-blue-800 hover:bg-blue-100"
           onClick={handleDismiss}
           data-testid="dismiss-banner"
           aria-label="Dismiss for 24 hours"
@@ -177,11 +177,11 @@ export function PendingTasksBanner() {
           <X className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
-      <h2 className={`mb-1 font-medium leading-none tracking-tight ${showPending ? 'text-blue-800' : 'text-gray-900'}`}>
+      <h2 className={`mb-1 font-medium leading-none tracking-tight ${showPending ? 'pr-10 text-blue-800' : 'text-gray-900'}`}>
         {showPending ? 'Wellness Check-In Needed' : 'Wellness check-in'}
       </h2>
-      <AlertDescription className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${showPending ? 'text-blue-700' : 'text-gray-600'}`}>
-        <span>
+      <AlertDescription className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${showPending ? 'sm:pr-10 text-blue-700' : 'text-gray-600'}`}>
+        <span className={showPending ? 'pr-10 sm:pr-0' : undefined}>
           {showPending
             ? `You have ${pendingCount} wellness questionnaire${pendingCount > 1 ? 's' : ''} to complete.`
             : checkedIn ? 'Checked in today' : 'Best done on waking.'}

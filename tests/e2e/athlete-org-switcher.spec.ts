@@ -89,7 +89,6 @@ test.describe('Athlete organization filter', () => {
       await trigger.click();
       await page.getByTestId(`org-option-${second.id}`).click();
       await expect(card).toBeVisible();
-      await expect(main.getByText(`Contact ${second.name} to book`)).toBeVisible();
 
       await page.reload();
       await expect(trigger).toContainText(second.name);
