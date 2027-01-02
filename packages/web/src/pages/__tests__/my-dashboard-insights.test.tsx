@@ -15,11 +15,10 @@ const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400
 const dash = vi.hoisted(() => ({ metrics: ['VERTICAL_JUMP'] as string[], dates: {} as Record<string, string> }));
 const metricsState = vi.hoisted(() => ({ metrics: [] as Array<{ code: string; label: string; unit: string; category?: string }>, isLoading: false }));
 const auth = vi.hoisted(() => ({ organizationContext: null as string | null }));
-const useQueryMock = vi.hoisted(() => vi.fn((_options: { queryKey: unknown[]; enabled?: boolean }): { data: unknown } => ({ data: undefined })));
 
 vi.mock('@tanstack/react-query', async (orig) => ({
   ...(await orig<typeof import('@tanstack/react-query')>()),
-  useQuery: useQueryMock,
+  useQuery: () => ({ data: undefined }),
 }));
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: { id: 'u1', athleteId: 'a1', firstName: 'A', lastName: 'B' }, isLoading: false, organizationContext: auth.organizationContext }),
@@ -42,7 +41,6 @@ vi.mock('@/hooks/useAthleteProfile', () => ({
   useAthleteProfile: () => ({ data: { id: 'a1', firstName: 'A', lastName: 'B', fullName: 'A B', birthDate: profile.birthDate } }),
 }));
 vi.mock('@/hooks/useAthleteMetricStanding', () => ({ useAthleteMetricStanding: standingHook }));
-vi.mock('@/hooks/useAthleteWellnessStatus', () => ({ useAthleteWellnessStatus: () => ({ data: null }) }));
 vi.mock('@/hooks/useGoals', () => ({ useActiveGoals: () => ({ data: [] }), GoalStatus: {}, GoalType: {} }));
 vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => metricsState }));
 vi.mock('@/hooks/useAthleteMetricExplanations', () => ({ useAthleteMetricExplanations: () => ({ explanations: {} }) }));
@@ -53,17 +51,15 @@ vi.mock('@/components/athlete/MetricProgressCard', () => ({
 }));
 vi.mock('@/components/athlete/PeerComparisonCard', () => ({ PeerComparisonCard: () => <div data-testid="peer-card" /> }));
 vi.mock('@/components/athlete/AthleteHomeHero', () => ({ AthleteHomeHero: () => <div data-testid="hero" /> }));
-vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: () => <div data-testid="form-reviews" /> }));
+vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: (p: { show: string }) => <div data-testid={`form-reviews-${p.show}`} /> }));
 vi.mock('@/components/athlete/LastSessionCard', () => ({ LastSessionCard: () => <div data-testid="last-session" /> }));
 vi.mock('@/components/athlete/FourWeekRecapCard', () => ({ FourWeekRecapCard: () => <div data-testid="four-week" /> }));
-vi.mock('@/components/athlete/WellnessStatusCard', () => ({
-  WellnessStatusCard: (p: { wellnessEnabled: boolean }) => <div data-testid="wellness">{String(p.wellnessEnabled)}</div>,
-}));
 vi.mock('@/components/athlete/PendingTasksBanner', () => ({ PendingTasksBanner: () => <div data-testid="wellness-strip" /> }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: () => null }));
 vi.mock('@/components/athlete/AchievementsCard', () => ({
   AchievementsCard: (p: { organizationId: string }) => <div data-testid="achievements">{p.organizationId}</div>,
 }));
+vi.mock('@/components/athlete/AthleteRunCards', () => ({ AthleteRunCards: () => <div data-testid="runs" /> }));
 vi.mock('@/components/athlete/GoalProgressCard', () => ({ GoalProgressCard: () => null }));
 
 describe('MyDashboardPage insights', () => {
@@ -82,22 +78,26 @@ describe('MyDashboardPage insights', () => {
     expect(standingHook).toHaveBeenCalledWith(expect.objectContaining({ athleteId: 'a1', userId: 'u1', birthDate: '2008-01-01' }));
   });
 
-  it('shows the 4-week recap above the last session and the metric cards', () => {
-    profile.birthDate = '2008-01-01';
-    render(<MyDashboardPage />);
-    const lastSession = screen.getByTestId('last-session');
-    expect(screen.getByTestId('four-week').compareDocumentPosition(lastSession)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(lastSession.compareDocumentPosition(screen.getByTestId('card-VERTICAL_JUMP'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-
   const follows = (a: string, b: string) =>
     screen.getByTestId(a).compareDocumentPosition(screen.getByTestId(b)) === Node.DOCUMENT_POSITION_FOLLOWING;
 
-  it('puts the welcome banner first, then the wellness strip, then the form reviews', () => {
+  it('orders the dashboard blocks', () => {
     profile.birthDate = '2008-01-01';
     render(<MyDashboardPage />);
-    expect(follows('hero', 'wellness-strip')).toBe(true);
-    expect(follows('wellness-strip', 'form-reviews')).toBe(true);
+    const order = [
+      screen.getByTestId('hero'),
+      screen.getByTestId('wellness-strip'),
+      screen.getByTestId('form-reviews-new'),
+      screen.getByTestId('last-session'),
+      screen.getByTestId('four-week'),
+      screen.getByRole('heading', { name: 'My Goals' }),
+      screen.getByTestId('card-VERTICAL_JUMP'),
+      screen.getByTestId('runs'),
+      screen.getByTestId('form-reviews-older'),
+      screen.getByTestId('peer-card'),
+      screen.getByText('Ready for your next session?'),
+    ];
+    order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el)).toBe(Node.DOCUMENT_POSITION_FOLLOWING));
   });
 
   it('shows the wellness strip in the empty state', () => {
@@ -160,7 +160,6 @@ describe('MyDashboardPage insights', () => {
     };
     beforeEach(() => {
       auth.organizationContext = null;
-      useQueryMock.mockReset().mockReturnValue({ data: undefined });
     });
 
     it('shows the achievements of the chosen organization and names it as the contact', () => {
@@ -177,18 +176,10 @@ describe('MyDashboardPage insights', () => {
       expect(screen.getByText(/Contact your coach to book/)).toBeInTheDocument();
     });
 
-    it('a single-organization athlete on "Self-entered" keeps the card and the wellness setting', () => {
-      useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-1' ? { wellnessEnabled: false } : undefined }));
+    it('a single-organization athlete on "Self-entered" keeps the achievements', () => {
       show('personal', [two[0]], 'org-1');
       expect(screen.getByTestId('achievements')).toHaveTextContent('org-1');
-      expect(screen.getByTestId('wellness')).toHaveTextContent('false');
       expect(screen.queryByText(/Choose an organization/)).not.toBeInTheDocument();
-    });
-
-    it('the chosen organization does not switch wellness off', () => {
-      useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-2' ? { wellnessEnabled: false } : undefined }));
-      show('org-2');
-      expect(screen.getByTestId('wellness')).toHaveTextContent('true');
     });
   });
 });

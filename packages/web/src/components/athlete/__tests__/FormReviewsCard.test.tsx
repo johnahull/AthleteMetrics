@@ -67,8 +67,10 @@ const review = (over: Partial<FormReviewRow>): FormReviewRow => ({
   ...over,
 });
 
-const renderCard = (mode: "coach" | "athlete" = "coach") =>
-  render(<FormReviewsCard athleteId="a1" athleteName="Sam Sprinter" mode={mode} />);
+const renderCard = (mode: "coach" | "athlete" = "coach", show?: "new" | "older") =>
+  render(<FormReviewsCard athleteId="a1" athleteName="Sam Sprinter" mode={mode} show={show} />);
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString();
 
 describe("FormReviewsCard", () => {
   it("runs west of UTC, so the calendar-date assertion can fail", () => {
@@ -77,7 +79,6 @@ describe("FormReviewsCard", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    localStorage.clear();
     mockUser = { id: "me", isSiteAdmin: false };
     mockOrgs = [{ organizationId: "org1", organizationName: "Org One", role: "coach", createdAt: "" }];
     query = { isSuccess: true, data: [] };
@@ -121,10 +122,9 @@ describe("FormReviewsCard", () => {
     expect(within(row).getByText(/Watch on YouTube/)).toBeInTheDocument();
   });
 
-  it("athlete empty state, no add button", () => {
-    renderCard("athlete");
-    expect(screen.getByTestId("no-form-reviews")).toHaveTextContent("No form reviews yet. Your coach will post them here.");
-    expect(screen.queryByTestId("add-form-review-button")).toBeNull();
+  it.each(["new", "older"] as const)("athlete mode: no card at all without %s reviews", (show) => {
+    const { container } = renderCard("athlete", show);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("lists a review with thumbnail, chip, cue, drill, summary and calendar date", () => {
@@ -183,7 +183,7 @@ describe("FormReviewsCard", () => {
 
   it("athlete mode has no menu, no add, no edit/delete even for own-looking rows", () => {
     query = { isSuccess: true, data: [review({})] };
-    renderCard("athlete");
+    renderCard("athlete", "older");
     expect(screen.queryByRole("button", { name: "Edit form review" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete form review" })).toBeNull();
     expect(screen.queryByTestId("add-form-review-button")).toBeNull();
@@ -245,32 +245,35 @@ describe("FormReviewsCard", () => {
     expect(screen.getAllByTestId("dialog-stub").map((d) => d.textContent)).toContain("edit:mine");
   });
 
-  describe("New dot (athlete mode)", () => {
-    it("marks rows created after the last view, and records the visit", async () => {
-      localStorage.setItem("form-reviews-seen:a1", "2026-03-04T00:00:00.000Z");
-      query = { isSuccess: true, data: [review({ id: "new", createdAt: "2026-03-05T12:00:00.000Z" }), review({ id: "old", videoId: "ccccccccccc", createdAt: "2026-03-01T12:00:00.000Z" })] };
-      renderCard("athlete");
-      const [fresh, old] = screen.getAllByTestId("form-review");
-      expect(within(fresh).getByTestId("form-review-new")).toBeInTheDocument();
-      expect(within(old).queryByTestId("form-review-new")).toBeNull();
-      await waitFor(() => expect(new Date(localStorage.getItem("form-reviews-seen:a1")!).getTime()).toBeGreaterThan(Date.parse("2026-03-05")));
+  describe("new and older reviews (athlete mode)", () => {
+    // A review is new for 7 days after it was posted (createdAt), whatever its review date says
+    const both = () => [
+      review({ id: "new", title: "Fresh", createdAt: daysAgo(6) }),
+      review({ id: "old", title: "Stale", videoId: "ccccccccccc", createdAt: daysAgo(8) }),
+    ];
+
+    it("the new card lists only reviews posted in the last 7 days, with a New dot", () => {
+      query = { isSuccess: true, data: both() };
+      renderCard("athlete", "new");
+      const row = screen.getByTestId("form-review");
+      expect(row).toHaveTextContent("Fresh");
+      expect(within(row).getByTestId("form-review-new")).toBeInTheDocument();
+      expect(screen.getByText("Form Reviews")).toBeInTheDocument();
     });
 
-    it("is not shown in coach mode", () => {
-      query = { isSuccess: true, data: [review({})] };
+    it("the older card lists the rest, without a dot", () => {
+      query = { isSuccess: true, data: both() };
+      renderCard("athlete", "older");
+      expect(screen.getByTestId("form-review")).toHaveTextContent("Stale");
+      expect(screen.queryByTestId("form-review-new")).toBeNull();
+      expect(screen.getByText("Earlier Form Reviews")).toBeInTheDocument();
+    });
+
+    it("coach mode lists everything without a dot", () => {
+      query = { isSuccess: true, data: both() };
       renderCard("coach");
+      expect(screen.getAllByTestId("form-review")).toHaveLength(2);
       expect(screen.queryByTestId("form-review-new")).toBeNull();
-    });
-
-    it("renders fine when localStorage throws", () => {
-      const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
-      const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("denied"); });
-      query = { isSuccess: true, data: [review({})] };
-      renderCard("athlete");
-      expect(screen.getByTestId("form-review")).toBeInTheDocument();
-      expect(screen.queryByTestId("form-review-new")).toBeNull();
-      get.mockRestore();
-      set.mockRestore();
     });
   });
 });

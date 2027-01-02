@@ -197,7 +197,6 @@ export default function WellnessSubmit() {
 
       // Invalidate wellness-my-requests query to update pending tasks banner
       queryClient.invalidateQueries({ queryKey: ['wellness-my-requests'] });
-      queryClient.invalidateQueries({ queryKey: ['athlete-wellness-status'] });
 
       toast({
         title: 'Success',

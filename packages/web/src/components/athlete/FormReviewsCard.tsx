@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { format } from "date-fns";
 import { ExternalLink, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,28 +16,15 @@ import { KinogramButton } from "./KinogramButton";
 interface Props {
   athleteId: string;
   athleteName: string;
-  /** coach: Add / edit / delete. athlete: read-only, with a "New" dot on rows posted since the last visit. */
+  /** coach: Add / edit / delete. athlete: read-only. */
   mode: "coach" | "athlete";
+  /** athlete mode: only the reviews posted in the last 7 days ("new", with a dot) or only the rest; none = no card */
+  show?: "new" | "older";
   className?: string;
 }
 
-const seenKey = (athleteId: string) => `form-reviews-seen:${athleteId}`;
-
-// localStorage can throw (private mode, blocked storage): the card works without the "New" dot
-function readSeen(athleteId: string): string | null {
-  try {
-    return localStorage.getItem(seenKey(athleteId));
-  } catch {
-    return null;
-  }
-}
-function writeSeen(athleteId: string) {
-  try {
-    localStorage.setItem(seenKey(athleteId), new Date().toISOString());
-  } catch {
-    /* no "New" dot next time */
-  }
-}
+const NEW_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+const isRecent = (r: FormReviewRow) => Date.now() - Date.parse(r.createdAt) < NEW_FOR_MS;
 
 function Thumbnail({ review }: { review: FormReviewRow }) {
   const [failed, setFailed] = useState(false);
@@ -155,29 +142,23 @@ function ReviewRow({
  * Sprint form reviews of one athlete (AM-FEAT-028). The server decides who sees them: the card renders only when
  * the list loads, so a parent, a teammate or a coach of another organization sees nothing (not even a placeholder).
  */
-export function FormReviewsCard({ athleteId, athleteName, mode, className }: Props) {
+export function FormReviewsCard({ athleteId, athleteName, mode, show, className }: Props) {
   const { organizationContext } = useAuth();
   const { toast } = useToast();
-  const { data, isSuccess } = useFormReviews(athleteId);
+  const { data } = useFormReviews(athleteId);
   const remove = useDeleteFormReview(athleteId);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<FormReviewRow | undefined>();
   const [editOpen, setEditOpen] = useState(false);
 
-  // The last visit, read once when the list first loads; the visit itself is recorded after render
-  const lastSeen = useRef<string | null | undefined>(undefined);
   const athleteMode = mode === "athlete";
-  if (athleteMode && isSuccess && lastSeen.current === undefined) lastSeen.current = readSeen(athleteId);
-  useEffect(() => {
-    if (athleteMode && isSuccess) writeSeen(athleteId);
-  }, [athleteMode, isSuccess, athleteId]);
 
   // A failed background refetch keeps the last data, so the card stays; no data (404, error) hides it
   if (!data) return null;
   const { reviews, writableOrganizations } = data;
   const manyOrgs = new Set(reviews.map((r) => r.organizationId)).size > 1;
-  // First visit (no record) flags nothing, and neither does unavailable storage
-  const isNew = (r: FormReviewRow) => athleteMode && lastSeen.current !== undefined && lastSeen.current !== null && r.createdAt > lastSeen.current;
+  const shown = show ? reviews.filter((r) => isRecent(r) === (show === "new")) : reviews;
+  if (athleteMode && shown.length === 0) return null;
 
   const handleDelete = async (id: string) => {
     try {
@@ -192,7 +173,7 @@ export function FormReviewsCard({ athleteId, athleteName, mode, className }: Pro
     <Card className={className ?? "bg-card mb-8"} data-testid="form-reviews-card">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
-          <CardTitle>Form Reviews</CardTitle>
+          <CardTitle>{show === "older" ? "Earlier Form Reviews" : "Form Reviews"}</CardTitle>
           {mode === "coach" && writableOrganizations.length > 0 && (
             <Button size="sm" className="min-h-11" onClick={() => setAdding(true)} data-testid="add-form-review-button">
               <Plus className="mr-1 h-4 w-4" /> Add review
@@ -201,21 +182,19 @@ export function FormReviewsCard({ athleteId, athleteName, mode, className }: Pro
         </div>
       </CardHeader>
       <CardContent>
-        {reviews.length === 0 ? (
+        {shown.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="no-form-reviews">
-            {athleteMode
-              ? "No form reviews yet. Your coach will post them here."
-              : "No form reviews yet. The athlete sees every review you add."}
+            No form reviews yet. The athlete sees every review you add.
           </p>
         ) : (
           <ul className="divide-y">
-            {reviews.map((r) => (
+            {shown.map((r) => (
               <ReviewRow
                 key={r.id}
                 review={r}
                 mode={mode}
                 manyOrgs={manyOrgs}
-                isNew={isNew(r)}
+                isNew={athleteMode && isRecent(r)}
                 onEdit={(review) => { setEditing(review); setEditOpen(true); }}
                 onDelete={handleDelete}
               />
