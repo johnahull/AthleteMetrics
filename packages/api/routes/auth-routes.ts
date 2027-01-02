@@ -221,6 +221,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
             organizationId: org.organizationId,
             organizationName: org.organization.name,
             role: org.role,
+            wellnessEnabled: org.organization.wellnessEnabled,
             createdAt: org.createdAt,
           };
         });

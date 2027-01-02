@@ -51,7 +51,7 @@ describe('WellnessStatusCard', () => {
       );
 
       expect(screen.getByTestId('wellness-status-card')).toBeInTheDocument();
-      expect(screen.getByText(/No wellness submissions yet/i)).toBeInTheDocument();
+      expect(screen.getByText('No check-ins yet')).toBeInTheDocument();
     });
   });
 
@@ -88,7 +88,7 @@ describe('WellnessStatusCard', () => {
         />
       );
 
-      expect(screen.getByText(/No wellness submissions yet/i)).toBeInTheDocument();
+      expect(screen.getByText('No check-ins yet')).toBeInTheDocument();
     });
   });
 
@@ -230,7 +230,7 @@ describe('WellnessStatusCard', () => {
 
       const link = screen.getByTestId('wellness-link');
       expect(link).toBeInTheDocument();
-      expect(link).toHaveAttribute('href', '/wellness/my-requests');
+      expect(link).toHaveAttribute('href', '/wellness/history');
     });
 
     it('should display "View History" link when data exists', () => {
@@ -244,7 +244,7 @@ describe('WellnessStatusCard', () => {
       expect(screen.getByText(/View History/i)).toBeInTheDocument();
     });
 
-    it('should display "Submit Wellness" link when no data', () => {
+    it('should display "View check-ins" link to the requests page when no data', () => {
       render(
         <WellnessStatusCard
           wellnessEnabled={true}
@@ -252,7 +252,7 @@ describe('WellnessStatusCard', () => {
         />
       );
 
-      expect(screen.getByText(/Submit Wellness/i)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /view check-ins/i })).toHaveAttribute('href', '/wellness/my-requests');
     });
   });
 
@@ -294,7 +294,7 @@ describe('WellnessStatusCard', () => {
       const button = screen.getByTestId('wellness-link');
       // Button wraps a Link component via asChild, providing both button styling and link navigation
       expect(button).toBeInTheDocument();
-      expect(button).toHaveAttribute('href', '/wellness/my-requests');
+      expect(button).toHaveAttribute('href', '/wellness/history');
     });
   });
 });

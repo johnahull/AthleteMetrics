@@ -9,8 +9,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { format } from 'date-fns';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PendingTasksBanner } from '../PendingTasksBanner';
 import * as authModule from '@/lib/auth';
@@ -340,24 +341,82 @@ describe('PendingTasksBanner', () => {
     expect(screen.getByText(/You have 1 wellness questionnaire to complete/i)).toBeInTheDocument();
   });
 
-  it('should not render when the only requests are standing (anytime) requests', async () => {
-    const standingRequest = { ...mockRequests[0], id: 'request-standing', isStanding: true, expiresAt: null };
-    vi.mocked(global.fetch).mockResolvedValueOnce({
-      ok: true,
-      json: async () => [standingRequest],
-    } as Response);
+  const anytimeRequest = { ...mockRequests[0], id: '33333333-3333-4333-8333-333333333333', isStanding: true, expiresAt: null };
+  const oneTimeRequest = { ...mockRequests[0], id: '11111111-1111-4111-8111-111111111111' };
+  const today = format(new Date(), 'yyyy-MM-dd');
 
+  async function renderStrip(requests: object[]) {
+    vi.mocked(global.fetch).mockResolvedValue({ ok: true, json: async () => requests } as Response);
     render(
       <QueryClientProvider client={queryClient}>
         <PendingTasksBanner />
       </QueryClientProvider>
     );
-
-    // Wait for the query to resolve before asserting absence
     await waitFor(() => {
       expect(queryClient.getQueryState(['wellness-my-requests', mockUser.id])?.status).toBe('success');
     });
+  }
 
-    expect(screen.queryByTestId('pending-tasks-banner')).not.toBeInTheDocument();
+  it('shows a neutral, non-dismissible strip for an anytime request', async () => {
+    await renderStrip([anytimeRequest]);
+
+    const strip = screen.getByRole('region', { name: /wellness check-in/i });
+    expect(strip).toHaveTextContent('Best done on waking.');
+    expect(strip).not.toHaveTextContent(/needed/i);
+    expect(screen.getByRole('link', { name: /check in/i })).toHaveAttribute('href', '/wellness/my-requests');
+    expect(screen.queryByTestId('dismiss-banner')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows "Checked in today" and "Update" when every anytime request has an entry today', async () => {
+    await renderStrip([{ ...anytimeRequest, lastEntryDate: today }]);
+
+    expect(screen.getByTestId('pending-tasks-banner')).toHaveTextContent('Checked in today');
+    expect(screen.getByRole('link', { name: /update/i })).toBeInTheDocument();
+  });
+
+  it('drops "Checked in today" when the tab is resumed on a later day', async () => {
+    await renderStrip([{ ...anytimeRequest, lastEntryDate: today }]);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    expect(screen.getByTestId('pending-tasks-banner')).not.toHaveTextContent('Checked in today');
+    vi.useRealTimers();
+  });
+
+  it('drops "Checked in today" after midnight while the dashboard stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await renderStrip([{ ...anytimeRequest, lastEntryDate: format(new Date(), 'yyyy-MM-dd') }]);
+
+    await act(() => vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000));
+
+    expect(screen.getByTestId('pending-tasks-banner')).not.toHaveTextContent('Checked in today');
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['the entry is from an earlier day', [{ ...anytimeRequest, lastEntryDate: '2000-01-01' }]],
+    ['one of two anytime requests is still open', [
+      { ...anytimeRequest, lastEntryDate: format(new Date(), 'yyyy-MM-dd') },
+      { ...anytimeRequest, id: '44444444-4444-4444-8444-444444444444' },
+    ]],
+  ])('does not say checked in when %s', async (_label, requests) => {
+    await renderStrip(requests);
+
+    expect(screen.getByTestId('pending-tasks-banner')).not.toHaveTextContent('Checked in today');
+    expect(screen.getByRole('link', { name: /check in/i })).toBeInTheDocument();
+  });
+
+  it('falls back to the anytime strip when the one-time notice is dismissed', async () => {
+    const user = userEvent.setup();
+    await renderStrip([oneTimeRequest, anytimeRequest]);
+    expect(screen.getByTestId('pending-tasks-banner')).toHaveTextContent('You have 1 wellness questionnaire to complete');
+
+    await user.click(screen.getByTestId('dismiss-banner'));
+
+    expect(screen.getByTestId('pending-tasks-banner')).toHaveTextContent('Best done on waking.');
+    expect(JSON.parse(localStorage.getItem(DISMISS_KEY)!).requestIds).toEqual([oneTimeRequest.id]);
   });
 });

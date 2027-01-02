@@ -203,6 +203,10 @@ export default function MyDashboardPage() {
           lastMeasurementDate={null}
         />
 
+        <div className="mt-6">
+          <PendingTasksBanner />
+        </div>
+
         {/* Empty state message */}
         <div className="mt-8 text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
           <BarChart3 className="h-12 w-12 text-gray-300 mx-auto mb-4" />
@@ -249,15 +253,18 @@ export default function MyDashboardPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
-      {/* Coach form reviews: read-only, hides itself when the server says no */}
-      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
-
-      {/* Athlete Home Hero */}
+      {/* Welcome banner: always first (owner decision) */}
       <AthleteHomeHero
         athlete={heroAthlete}
         measurementCount={dashboardData.measurementsThisMonth}
         lastMeasurementDate={dashboardData.lastMeasurementDate}
       />
+
+      {/* Wellness check-ins: above the form reviews, so a review never pushes them further down */}
+      <PendingTasksBanner />
+
+      {/* Coach form reviews: read-only, hides itself when the server says no */}
+      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
 
       {/* Book Session CTA */}
       <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
@@ -266,9 +273,6 @@ export default function MyDashboardPage() {
           Contact {viewOrganization.organizationName ?? 'your coach'} to book your next training session.
         </p>
       </div>
-
-      {/* Pending Tasks Banner - shows wellness questionnaires to complete */}
-      {isWellnessEnabled && <PendingTasksBanner />}
 
       {/* Rolling 4-week recap */}
       <FourWeekRecapCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />

@@ -1,7 +1,8 @@
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
-import type { SiteSettings, Organization, UserOrganization } from "@shared/schema";
+import type { SiteSettings, Organization } from "@shared/schema";
+import type { UserOrganization } from "@/lib/types/user";
 import { useMyPendingInvitations } from "@/lib/events-api";
 import { useFamilySessionAccess } from "@/lib/family-sessions-api";
 import { useUnreadReportCount } from "@/hooks/use-my-reports";
@@ -110,6 +111,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
   athlete: (invitationBadge?: number, reportBadge?: number) => [
     { name: "My Profile", href: "/my-profile", icon: UsersRound, tourId: "my-profile" },
     { name: "Dashboard", href: "/my-dashboard", icon: LayoutDashboard, tourId: "my-dashboard" },
+    { name: "Wellness", href: "/wellness/my-requests", icon: Heart, tourId: "wellness" },
     { name: "My Measurements", href: "/my-measurements", icon: ClipboardList, tourId: "my-measurements" },
     { name: "My Reports", href: "/my-reports", icon: FileText, badge: reportBadge, tourId: "my-reports" },
     { name: "My Events", href: "/my-events", icon: Calendar, badge: invitationBadge, tourId: "my-events" },
@@ -264,7 +266,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Filter out Wellness link if wellness module is disabled
   const wellnessModuleEnabled = siteSettings?.wellnessModuleEnabled ?? true;
-  const orgWellnessEnabled = organization?.wellnessEnabled ?? true;
+  // An athlete of several organizations may have wellness on in another one than the first
+  const orgWellnessEnabled = userRole === 'athlete' && (userOrganizations?.length ?? 0) > 1
+    ? userOrganizations!.some(o => o.wellnessEnabled ?? true)
+    : organization?.wellnessEnabled ?? true;
   const isWellnessEnabled = wellnessModuleEnabled && orgWellnessEnabled;
 
   if (!isWellnessEnabled) {
