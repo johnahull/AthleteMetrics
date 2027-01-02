@@ -53,6 +53,9 @@ export function EnhancedLoginForm() {
         'user_not_found': 'User account not found. Please contact support.',
         'linking_failed': 'Account linking failed. Please try again.',
         'account_deactivated': 'This account has been deactivated. Please contact your administrator.',
+        'organizations_deactivated': 'All your organizations have been deactivated. Please contact your administrator.',
+        'coppa_pending_consent': 'Your account is awaiting parental consent. Please ask a parent or guardian to check their email and approve your account.',
+        'coppa_consent_revoked': 'Your account access has been restricted. Please have a parent or guardian contact support.',
       };
       setOauthMessage({
         type: 'error',

@@ -47,9 +47,10 @@ const consentProves = (athleteId: string, address: Address) =>
 
 /**
  * The address (a column of the outer query) is proven by the athlete's own account, the account of a linked parent, or a
- * confirmed consent or evaluation request of the athlete. Unlike parentOf below, the proof of an unrelated account does not count.
+ * confirmed consent or evaluation request of the athlete, on any of the athlete's accounts. Unlike parentOf below, the proof of
+ * an unrelated account does not count.
  */
-export const provenByFamilyOf = (athleteId: string, address: AnyColumn) => or(
+export const provenByFamilyOf = (athleteIds: string[], address: AnyColumn) => or(...athleteIds.map((athleteId) => or(
   exists(db.select({ id: users.id }).from(users).where(and(
     or(
       eq(users.id, athleteId),
@@ -60,7 +61,7 @@ export const provenByFamilyOf = (athleteId: string, address: AnyColumn) => or(
   ))),
   exists(db.select({ id: parentalConsents.id }).from(parentalConsents).where(consentProves(athleteId, address))),
   exists(db.select({ id: proof.id }).from(proof).where(requestProves(athleteId, address))),
-);
+)));
 
 /**
  * An account that can be the parent's proves the address. A teammate or sibling can share the family address, so never one

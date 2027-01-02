@@ -43,6 +43,7 @@ import { eventRegistrations, events } from '@shared/schema/tables/events';
 import { userOrganizations } from '@shared/schema/tables/membership';
 import { eq, like, and } from 'drizzle-orm';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
+import { exactlyAge } from '../shared/age-helpers';
 
 // ============================================================================
 // Mocks — must be declared before registerRoutes import
@@ -297,6 +298,30 @@ describe('POST /api/coppa/data-deletion/request', () => {
       .where(eq(dataDeletionRequests.id, res.body.requestId));
   });
 
+  // Athletes created by staff never get isMinor, so the birth date or year decides too
+  const year = new Date().getFullYear();
+  it.each([
+    ['a birth date under 18', { birthDate: exactlyAge(15) }, 201],
+    ['only a birth year that proves under 18', { birthDate: null, birthYear: year - 17 }, 201],
+    ['only a birth year that may be 18', { birthDate: null, birthYear: year - 18 }, 400],
+    ['a birth date of 18, whatever the year says', { birthDate: exactlyAge(18), birthYear: year - 17 }, 400],
+    ['no birth date or year', { birthDate: null, birthYear: null }, 400],
+  ])('isMinor not set, %s', async (_name, birth, status) => {
+    const username = `del-unflagged-${crypto.randomBytes(5).toString('hex')}`;
+    const [athlete] = await db.insert(users).values({
+      username, firstName: 'Un', lastName: 'Flagged', fullName: 'Un Flagged', emails: [`${username}@test.local`],
+      isMinor: false, ...birth,
+    }).returning({ id: users.id });
+    try {
+      const res = await request(app).post('/api/coppa/data-deletion/request').set('Cookie', siteAdminCookie)
+        .send({ athleteUserId: athlete.id, requestedByEmail: 'parent@test.local' });
+      expect(res.status, JSON.stringify(res.body)).toBe(status);
+    } finally {
+      await db.delete(dataDeletionRequests).where(eq(dataDeletionRequests.athleteUserId, athlete.id));
+      await db.delete(users).where(eq(users.id, athlete.id));
+    }
+  });
+
   it('unauthenticated request with valid token → 201', async () => {
     // The endpoint accepts public token-gated requests (parent email link)
     const { rawToken } = await insertConsentRecord({
@@ -344,12 +369,12 @@ describe('POST /api/coppa/data-deletion/request', () => {
     expect(res.status).toBe(400);
   });
 
-  it('missing requestedByEmail → 400', async () => {
+  it('consent token without requestedByEmail → 400', async () => {
     const res = await request(app)
       .post('/api/coppa/data-deletion/request')
-      .set('Cookie', siteAdminCookie)
       .send({
         athleteUserId: minorAthleteId,
+        consentToken: 'a'.repeat(64),
       });
 
     expect(res.status).toBe(400);

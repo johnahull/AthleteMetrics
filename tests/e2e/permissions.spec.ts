@@ -48,8 +48,8 @@ async function setUp(browser: Browser) {
   const url = process.env.DATABASE_URL!;
   const sql = postgres(url, { max: 1, ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : 'require' });
   await sql`UPDATE users SET birth_date = '1995-01-01' WHERE username = ${username('athlete')}`;
-  // The first-visit tour opens a moment after sign-in and covers the sign-out button
-  await sql`UPDATE users SET has_completed_onboarding = true WHERE username IN ${sql((['org_admin', 'coach', 'athlete'] as const).map(username))}`;
+  // The welcome tour of a new account would cover the page
+  await sql`UPDATE users SET has_completed_onboarding = true WHERE username IN ${sql([username('org_admin'), username('coach'), username('athlete')])}`;
   await sql.end();
 }
 

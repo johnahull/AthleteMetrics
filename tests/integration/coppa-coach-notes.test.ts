@@ -1,6 +1,6 @@
 /**
  * COPPA handling of coach notes on individual reports. The athlete is named only in config.athleteId (no FK).
- * Deletion clears notes and AI insights on EVERY individual report of the athlete (shared or not), export
+ * Deletion deletes EVERY individual report of the athlete with its notes and AI insights (shared or not), export
  * includes the notes (coach-authored data about the child), merge re-points noted reports to the target.
  */
 process.env.NODE_ENV = 'test';
@@ -15,6 +15,7 @@ import { CoppaExportService } from '../../packages/api/services/coppa-export-ser
 import {
   coppaAuditLog, dataDeletionRequests, organizations, reportShares, reportSnapshots, reports, userOrganizations, users,
 } from '@shared/schema';
+import { COPPA_ACTIONS } from '@shared/coppa-utils';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 
 vi.mock('../../packages/api/services/email-service', () => ({
@@ -62,6 +63,7 @@ describe('COPPA and coach notes', () => {
     await db.insert(userOrganizations).values([
       { userId: u.coach.id, organizationId: orgA, role: 'coach' },
       { userId: u.admin.id, organizationId: orgA, role: 'org_admin' },
+      { userId: u.admin.id, organizationId: orgB, role: 'org_admin' },
       { userId: u.x.id, organizationId: orgA, role: 'athlete' },
       { userId: u.y.id, organizationId: orgA, role: 'athlete' },
       { userId: u.m1.id, organizationId: orgA, role: 'athlete' },
@@ -126,13 +128,14 @@ describe('COPPA and coach notes', () => {
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.m2.id, requestedByEmail: `parent-m2-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
-    await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
-    expect((await row(mNoted)).coachNotes).toBeNull();
-    expect((await row(mOrgB)).coachNotes).toBeNull();
-    expect((await row(mOrgB)).coachingInsights).toBeNull();
+    await new CoppaDeletionService().processDeletion(req.id, u.coach.id, undefined, undefined, [u.m1.id, u.m2.id]);
+    for (const id of [mNoted, mOrgB, mPlain]) expect(await row(id)).toBeUndefined();
   });
 
-  it('deletion clears notes and insights on every individual report of the athlete, shared or not, and no one else', async () => {
+  it('deletion deletes every individual report of the athlete, shared or not, and none of another athlete', async () => {
+    // Older rows name their one athlete in a list; a row about several athletes is not about this one only
+    const xOld = await mkReport(orgA, u.x.id, null, { config: { athleteIds: [u.x.id] } });
+    const several = await mkReport(orgA, u.x.id, null, { config: { athleteIds: [u.x.id, u.y.id] } });
     const [req] = await db.insert(dataDeletionRequests).values({
       athleteUserId: u.x.id, requestedByEmail: `parent-${suffix}@test.local`, status: 'pending',
     } as any).returning({ id: dataDeletionRequests.id });
@@ -141,20 +144,16 @@ describe('COPPA and coach notes', () => {
     })) as any);
     const result = await new CoppaDeletionService().processDeletion(req.id, u.coach.id);
     expect(result.success).toBe(true);
-    expect(result.deletedCategories).toContain('coach_notes_cleared (3 reports)');
+    expect(result.deletedCategories).toContain('individual_reports (4)');
 
-    for (const id of [xShared, xUnshared, xOrgB]) {
-      const r = await row(id);
-      expect(r.coachNotes).toBeNull();
-      expect(r.resultNotes).toBeNull();
-      expect(r.coachingInsights).toBeNull();
-      expect(r.coachingInsightsModel).toBeNull();
-    }
+    for (const id of [xShared, xUnshared, xOrgB, xOld]) expect(await row(id)).toBeUndefined();
+    expect(await row(several)).toBeDefined();
+    const [entry] = await db.select().from(coppaAuditLog).where(and(eq(coppaAuditLog.athleteUserId, u.x.id), eq(coppaAuditLog.action, COPPA_ACTIONS.DATA_DELETION_COMPLETED)));
+    expect(JSON.parse(entry.details!).keptReportsAboutSeveralAthletes).toBe(1);
     const links = await db.select({ reportId: reportSnapshots.reportId }).from(reportSnapshots).where(inArray(reportSnapshots.reportId, [xUnshared, yReport]));
     expect(links).toEqual([{ reportId: yReport }]);
     const y = await row(yReport);
     expect(y.coachNotes).toEqual(notes('y'));
     expect(y.coachingInsights).toBe('AI text about the athlete');
-    expect((await db.select({ id: reports.id }).from(reports).where(inArray(reports.id, [xUnshared]))).length).toBe(1);
   });
 });

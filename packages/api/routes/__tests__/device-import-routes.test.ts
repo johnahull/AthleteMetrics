@@ -50,6 +50,12 @@ vi.mock('../../services/device-import-service', () => ({
   }; }),
 }));
 
+// The organization is active here; tests/integration/measurement-entry-organization.test.ts covers an inactive one
+vi.mock('../../services/measurement-create-auth', () => ({
+  assertOrganizationActive: vi.fn().mockResolvedValue(undefined),
+  MeasurementCreateDenied: class extends Error {},
+}));
+
 // Mock rate limiting to not interfere
 vi.mock('express-rate-limit', () => ({
   default: () => (_req: any, _res: any, next: any) => next(),

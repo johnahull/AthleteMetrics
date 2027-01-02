@@ -19,7 +19,7 @@
 
 import type { Express, Response } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { eq, and, inArray, gt } from "drizzle-orm";
+import { eq, and, inArray, isNull, gt, or } from "drizzle-orm";
 import { db } from "../db";
 import { requireAuth } from "../middleware";
 import { isSiteAdmin } from "@shared/auth-utils";
@@ -477,7 +477,12 @@ export function registerParentLinkRequestRoutes(app: Express) {
           athleteUserId: linkReq.athleteUserId,
           organizationId: linkReq.organizationId,
           isActive: true,
-        }).onConflictDoNothing();
+        }).onConflictDoUpdate({
+          // An ended link opens again, and one that waits for an account gets this one. Another account's link is not taken over.
+          target: [parentAthleteLinks.parentEmail, parentAthleteLinks.athleteUserId],
+          set: { parentUserId: linkReq.parentUserId, organizationId: linkReq.organizationId, isActive: true },
+          setWhere: or(isNull(parentAthleteLinks.parentUserId), eq(parentAthleteLinks.parentUserId, linkReq.parentUserId)),
+        });
       });
 
       // Fire-and-forget: notify parent

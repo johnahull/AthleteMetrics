@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import MyDashboardPage from '../my-dashboard';
+import { AthleteOrgContext } from '@/lib/athlete-org-context';
 
 const profile = vi.hoisted(() => ({ birthDate: null as string | null }));
 const standingHook = vi.hoisted(() => vi.fn());
@@ -13,13 +14,15 @@ const today = new Date().toISOString().slice(0, 10);
 const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
 const dash = vi.hoisted(() => ({ metrics: ['VERTICAL_JUMP'] as string[], dates: {} as Record<string, string> }));
 const metricsState = vi.hoisted(() => ({ metrics: [] as Array<{ code: string; label: string; unit: string; category?: string }>, isLoading: false }));
+const auth = vi.hoisted(() => ({ organizationContext: null as string | null }));
+const useQueryMock = vi.hoisted(() => vi.fn((_options: { queryKey: unknown[]; enabled?: boolean }): { data: unknown } => ({ data: undefined })));
 
 vi.mock('@tanstack/react-query', async (orig) => ({
   ...(await orig<typeof import('@tanstack/react-query')>()),
-  useQuery: () => ({ data: undefined }),
+  useQuery: useQueryMock,
 }));
 vi.mock('@/lib/auth', () => ({
-  useAuth: () => ({ user: { id: 'u1', athleteId: 'a1', firstName: 'A', lastName: 'B' }, isLoading: false, organizationContext: null }),
+  useAuth: () => ({ user: { id: 'u1', athleteId: 'a1', firstName: 'A', lastName: 'B' }, isLoading: false, organizationContext: auth.organizationContext }),
 }));
 vi.mock('@/hooks/useAthleteContext', () => ({ useAthleteContext: () => ({ athleteId: 'a1', isLoading: false }) }));
 vi.mock('@/hooks/useAthleteDashboardData', () => ({
@@ -53,10 +56,14 @@ vi.mock('@/components/athlete/AthleteHomeHero', () => ({ AthleteHomeHero: () => 
 vi.mock('@/components/athlete/FormReviewsCard', () => ({ FormReviewsCard: () => null }));
 vi.mock('@/components/athlete/LastSessionCard', () => ({ LastSessionCard: () => <div data-testid="last-session" /> }));
 vi.mock('@/components/athlete/FourWeekRecapCard', () => ({ FourWeekRecapCard: () => <div data-testid="four-week" /> }));
-vi.mock('@/components/athlete/WellnessStatusCard', () => ({ WellnessStatusCard: () => null }));
+vi.mock('@/components/athlete/WellnessStatusCard', () => ({
+  WellnessStatusCard: (p: { wellnessEnabled: boolean }) => <div data-testid="wellness">{String(p.wellnessEnabled)}</div>,
+}));
 vi.mock('@/components/athlete/PendingTasksBanner', () => ({ PendingTasksBanner: () => null }));
 vi.mock('@/components/athlete/SprintRunsCard', () => ({ SprintRunsCard: () => null }));
-vi.mock('@/components/athlete/AchievementsCard', () => ({ AchievementsCard: () => null }));
+vi.mock('@/components/athlete/AchievementsCard', () => ({
+  AchievementsCard: (p: { organizationId: string }) => <div data-testid="achievements">{p.organizationId}</div>,
+}));
 vi.mock('@/components/athlete/GoalProgressCard', () => ({ GoalProgressCard: () => null }));
 
 describe('MyDashboardPage insights', () => {
@@ -119,6 +126,51 @@ describe('MyDashboardPage insights', () => {
       expect(screen.queryByTestId('metric-group-speed')).not.toBeInTheDocument();
       expect(screen.getByTestId('card-DASH_40YD')).toBeInTheDocument();
       expect(screen.getByTestId('card-VERTICAL_JUMP')).toBeInTheDocument();
+    });
+  });
+
+  describe('organization the athlete looks at', () => {
+    const two = [{ id: 'org-1', name: 'Alpha Club' }, { id: 'org-2', name: 'Beta School' }];
+    const show = (filterMode: string, organizations = two, organizationContext: string | null = null) => {
+      auth.organizationContext = organizationContext;
+      profile.birthDate = '2008-01-01';
+      render(
+        <AthleteOrgContext.Provider value={{ filterMode, setFilterMode: () => {}, organizations }}>
+          <MyDashboardPage />
+        </AthleteOrgContext.Provider>,
+      );
+    };
+    beforeEach(() => {
+      auth.organizationContext = null;
+      useQueryMock.mockReset().mockReturnValue({ data: undefined });
+    });
+
+    it('shows the achievements of the chosen organization and names it as the contact', () => {
+      show('org-2');
+      expect(screen.getByTestId('achievements')).toHaveTextContent('org-2');
+      expect(screen.getByText(/Contact Beta School to book/)).toBeInTheDocument();
+      expect(screen.queryByText(/Choose an organization/)).not.toBeInTheDocument();
+    });
+
+    it.each(['all', 'personal'])('asks to choose an organization instead of the achievements under "%s"', (filterMode) => {
+      show(filterMode);
+      expect(screen.queryByTestId('achievements')).not.toBeInTheDocument();
+      expect(screen.getByText(/Choose an organization/)).toBeInTheDocument();
+      expect(screen.getByText(/Contact your coach to book/)).toBeInTheDocument();
+    });
+
+    it('a single-organization athlete on "Self-entered" keeps the card and the wellness setting', () => {
+      useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-1' ? { wellnessEnabled: false } : undefined }));
+      show('personal', [two[0]], 'org-1');
+      expect(screen.getByTestId('achievements')).toHaveTextContent('org-1');
+      expect(screen.getByTestId('wellness')).toHaveTextContent('false');
+      expect(screen.queryByText(/Choose an organization/)).not.toBeInTheDocument();
+    });
+
+    it('the chosen organization does not switch wellness off', () => {
+      useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-2' ? { wellnessEnabled: false } : undefined }));
+      show('org-2');
+      expect(screen.getByTestId('wellness')).toHaveTextContent('true');
     });
   });
 });

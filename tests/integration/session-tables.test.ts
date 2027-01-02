@@ -420,7 +420,7 @@ describe('COPPA export and deletion', () => {
       .returning({ id: dataDeletionRequests.id });
     const result = await new CoppaDeletionService().processDeletion(req.id, siteAdmin);
     expect(result.success).toBe(true);
-    for (const table of Object.keys(ATHLETE_TABLES)) expect(result.deletedCategories).toContain(`${table} (2)`);
+    for (const table of Object.keys(ATHLETE_TABLES)) expect(result.deletedCategories).toContain(`${table === 'waiver_records' ? 'coach_marks_that_a_waiver_was_signed' : table} (2)`);
     expect(await countAll(x)).toEqual(each(0));
     expect(await countAll(y)).toEqual(each(1));
     expect(await db.select().from(trainingSessions).where(eq(trainingSessions.id, session.id))).toHaveLength(1);
@@ -478,6 +478,30 @@ describe('evaluation requests from before the account (by proven contact email, 
     expect(await left(session.id)).toEqual(others);
   });
 
+  it('show the contact details to the parent who asked only', async () => {
+    const { child } = await seed();
+    const rows = async (email: string) => (await (new CoppaExportService() as any).buildExportBundle(child, [child], { email })).sessionData.evaluationRequests;
+    const contact = { parentFirstName: 'Pat', contactPhone: '555-0100', contactEmail: PARENT };
+    expect((await rows(PARENT)).filter((r: any) => r.contactEmail === PARENT)).toMatchObject([contact, contact]);
+    const others = await rows('other.parent@example.com');
+    expect(others).toHaveLength(3);
+    expect(JSON.stringify(others)).not.toMatch(new RegExp(`${PARENT}|Pat|555-0100`));
+    await processDeletion(child); // the next tests use the same family
+  });
+
+  it('are deleted when a merge left the proof on the old account and moved the membership to the other', async () => {
+    const { child, theirs, others, session } = await seed();
+    const survivor = await mkUser('evsurvivor', { firstName: 'Sam' });
+    await db.update(userOrganizations).set({ userId: survivor }).where(eq(userOrganizations.userId, child));
+    await db.update(users).set({ isActive: false }).where(eq(users.id, child));
+    const [audit] = await db.insert(auditLogs).values({ action: 'profile_merge', details: JSON.stringify({ sourceUserId: child, targetUserId: survivor }) }).returning();
+    const [req] = await db.insert(dataDeletionRequests).values({ athleteUserId: survivor, requestedByEmail: PARENT }).returning();
+    const result = await new CoppaDeletionService().processDeletion(req.id, siteAdmin, undefined, undefined, [child, survivor]);
+    expect(result.deletedCategories).toContain(`evaluation_requests (${theirs.length})`);
+    expect(await left(session.id)).toEqual(others);
+    await db.delete(auditLogs).where(eq(auditLogs.id, audit.id));
+  });
+
   it('an organization that makes a child with the address of a family gets nothing of that family, also when the family has a proven account', async () => {
     const victimEmail = `${PREFIX}victim_${uid()}@example.com`;
     const victim = await provenAccount('victim', victimEmail);
@@ -500,7 +524,7 @@ describe('evaluation requests from before the account (by proven contact email, 
     const theirs = [await note(orgA, PARENT), await note(orgB, PARENT)].sort();
     const others = [await note(orgA, 'someone.else@example.com'), await note(orgA, 'pending@example.com'), await note(orgA, 'invited@example.com')].sort();
     const all = async () => (await db.select().from(evaluationRefundChecks).where(inArray(evaluationRefundChecks.organizationId, [orgA, orgB]))).map((r) => r.id).sort();
-    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child);
+    const { sessionData } = await (new CoppaExportService() as any).buildExportBundle(child, [child], { email: PARENT });
     expect(sessionData.evaluationRefundChecks.map((r: any) => r.id).sort()).toEqual(theirs);
     expect(sessionData.evaluationRefundChecks[0]).toMatchObject({ contactEmail: PARENT, payment: 'paid', markedAt: expect.any(Date) });
     const sibling = await mkUser('evsibling', { parentEmail: PARENT });
@@ -587,7 +611,7 @@ describe('profile merge', () => {
       await book(orgA, session.id, dst, ofTarget);
       await merge();
       expect((await rows(sessionBookings, dst)).map((r) => r.reply)).toEqual([expected]);
-      expect((await exportAthleteSessionData(dst)).bookings).toMatchObject([expected ? { reply: expected, repliedAt: expect.any(Date), replyStartsAt: expect.any(Date) } : { reply: null, repliedAt: null, replyStartsAt: null }]);
+      expect((await exportAthleteSessionData([dst])).bookings).toMatchObject([expected ? { reply: expected, repliedAt: expect.any(Date), replyStartsAt: expect.any(Date) } : { reply: null, repliedAt: null, replyStartsAt: null }]);
     }
   });
 

@@ -693,6 +693,31 @@ describe('POST /api/coach/parent-link-requests/:id/approve', () => {
     }
   });
 
+  it.each([
+    ['ended (consent revoked or unlinked)', { isActive: false }, (): string | null => parentUser.id, true],
+    ['active but not attached to an account', { isActive: true }, () => null, true],
+    ['of another account with the same address', { isActive: true }, () => coachUser.id, false],
+  ])('approving when a link for the address exists: %s', async (_name, state, owner, opens) => {
+    const [link] = await db.insert(parentAthleteLinks).values({
+      parentEmail: parentUser.emails[0], parentUserId: owner(), athleteUserId: minorAthlete.id, ...state,
+    }).returning();
+    const [req1] = await db.insert(parentLinkRequests).values({
+      parentUserId: parentUser.id, athleteUserId: minorAthlete.id, organizationId: testOrg.id, expiresAt: new Date(Date.now() + 86400000),
+    }).returning();
+    try {
+      const res = await request(app).post(`/api/coach/parent-link-requests/${req1.id}/approve`).set('Cookie', await loginAs(app, coachUser));
+      expect(res.status).toBe(200);
+      const links = await db.select().from(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, minorAthlete.id));
+      expect(links).toHaveLength(1);
+      expect(links[0]).toMatchObject(opens
+        ? { id: link.id, isActive: true, parentUserId: parentUser.id, organizationId: testOrg.id }
+        : { id: link.id, isActive: true, parentUserId: coachUser.id });
+    } finally {
+      await db.delete(parentAthleteLinks).where(eq(parentAthleteLinks.athleteUserId, minorAthlete.id));
+      await db.delete(parentLinkRequests).where(eq(parentLinkRequests.id, req1.id));
+    }
+  });
+
   it('returns 403 for coach outside the requests org', async () => {
     const [req1] = await db.insert(parentLinkRequests).values({
       parentUserId: parentUser.id,

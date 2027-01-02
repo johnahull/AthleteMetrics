@@ -36,8 +36,9 @@ import { parentAthleteLinks } from "@shared/schema/tables/coppa";
 import { isMinorAge } from "@shared/coppa-utils";
 import { omitOrgAiTextUnless } from "./services/ai-style-example";
 import { deleteObjects, formReviewImageColumns, formReviewImageKeys } from "./services/media-storage";
-import { endFutureBookings, lockUsersAndMemberships } from "./services/session-booking-service";
-import { deleteEvaluationRequests, mergeAthleteSessionData } from "./services/athlete-session-data";
+import { endFutureBookings } from "./services/session-booking-service";
+import { deleteEvaluationRequests } from "./services/athlete-session-data";
+import { deleteAthleteIdentityData, evalReportsOf, globalAthleteIdsOf, individualReportsOf } from "./services/athlete-identity-data";
 import type { WellnessTrend } from "@shared/wellness-types";
 import type { RequestCompletionRate, RequestRecipient } from "@shared/wellness-compliance";
 import { assertFlyInDistanceOnUpdate } from "@shared/fly-run-in";
@@ -45,7 +46,7 @@ import { coppaStatusAllowsJoining } from "@shared/coppa-utils";
 import { db } from "./db";
 import { wellnessRepository, type WellnessTrend as RepoWellnessTrend } from "./repositories/wellness-repository";
 import { eq, desc, asc, and, gte, lte, gt, inArray, sql, arrayContains, or, isNull, isNotNull, exists, not, notExists, ne, SQL } from "drizzle-orm";
-import { joinTeam, lockUserForTeams, mergeTeamMemberships } from "./lib/team-membership";
+import { joinTeam, lockUserForTeams } from "./lib/team-membership";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { hashToken } from "./lib/token-hash";
@@ -141,9 +142,9 @@ export interface IStorage {
   updateUser(id: string, user: Partial<InsertUser>, executor?: any): Promise<User>;
   deleteUser(id: string): Promise<void>;
   hardDeleteUser(id: string): Promise<void>;
-  getUserOrganizations(userId: string): Promise<(UserOrganization & { organization: Organization })[]>;
+  getUserOrganizations(userId: string, executor?: any): Promise<(UserOrganization & { organization: Organization })[]>;
   getUnaffiliatedUsers(): Promise<UnaffiliatedUser[]>;
-  isParentAccount(userId: string): Promise<boolean>;
+  isParentAccount(userId: string, executor?: any): Promise<boolean>;
   markEmailVerified(userId: string, provenAddress: string | null, tx: any): Promise<void>;
   assignUnaffiliatedUser(userId: string, organizationId: string, role: string, auditLog: InsertAuditLog): Promise<UserOrganization | null>;
   getUserTeams(userId: string): Promise<(UserTeam & { team: Team & { organization: Organization } })[]>;
@@ -214,7 +215,7 @@ export interface IStorage {
   getMembershipRequest(id: string): Promise<MembershipRequest | undefined>;
   getMembershipRequestsByOrganization(organizationId: string, filters?: { status?: string }): Promise<(MembershipRequest & { user: User })[]>;
   getMembershipRequestsByUser(userId: string): Promise<(MembershipRequest & { organization: Organization })[]>;
-  approveMembershipRequest(id: string, processedBy: string): Promise<MembershipRequest>;
+  approveMembershipRequest(id: string, processedBy: string, linkToAthleteId?: string, context?: { ipAddress?: string; userAgent?: string }): Promise<MembershipRequest>;
   getPendingMembershipRequestsForOrganizations(orgIds: string[] | null): Promise<PendingMembershipRequest[]>;
   approvePendingAutoJoinRequests(userId: string): Promise<number>;
   rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest>;
@@ -791,7 +792,7 @@ export class DatabaseStorage implements IStorage {
       await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for("no key update");
 
       // They hold an injury answer. First, while the records that prove the address exist.
-      await deleteEvaluationRequests(tx, id);
+      await deleteEvaluationRequests(tx, [id]);
 
       // Revoke all active sessions for security (explicit revocation)
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
@@ -896,7 +897,7 @@ export class DatabaseStorage implements IStorage {
 
       const { sessions } = await import('@shared/schema');
 
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
+      await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
       // Delete all sessions
       await tx.delete(sessions).where(eq(sessions.userId, id));
@@ -964,20 +965,20 @@ export class DatabaseStorage implements IStorage {
    * Has an active link to a child, or is unverified and has one waiting for its address. This only decides what the
    * account is shown (parent pages, "verify your email"); access to a child needs an attached link.
    */
-  async isParentAccount(userId: string): Promise<boolean> {
-    const [link] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+  async isParentAccount(userId: string, executor: any = db): Promise<boolean> {
+    const [link] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(eq(parentAthleteLinks.parentUserId, userId), eq(parentAthleteLinks.isActive, true))).limit(1);
     if (link) return true;
-    const [user] = await db.select().from(users).where(eq(users.id, userId));
-    const addresses = (user?.emails ?? []).map((e) => e.toLowerCase());
+    const [user] = await executor.select().from(users).where(eq(users.id, userId));
+    const addresses = (user?.emails ?? []).map((e: string) => e.toLowerCase());
     if (!user || user.isEmailVerified || addresses.length === 0) return false;
-    const [waiting] = await db.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
+    const [waiting] = await executor.select({ id: parentAthleteLinks.id }).from(parentAthleteLinks)
       .where(and(
         isNull(parentAthleteLinks.parentUserId),
         eq(parentAthleteLinks.isActive, true),
         inArray(sql`lower(${parentAthleteLinks.parentEmail})`, addresses),
       )).limit(1);
-    return !!waiting && await this.canHoldParentLinks(user, db);
+    return !!waiting && await this.canHoldParentLinks(user, executor);
   }
 
   /** A child can share the family address, so proving it does not make every account a parent. Unknown age: no. */
@@ -1091,8 +1092,8 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async getUserOrganizations(userId: string): Promise<any[]> {
-    const result: any = await db.select()
+  async getUserOrganizations(userId: string, executor: any = db): Promise<any[]> {
+    const result: any = await executor.select()
       .from(userOrganizations)
       .innerJoin(organizations, eq(userOrganizations.organizationId, organizations.id))
       .where(eq(userOrganizations.userId, userId))
@@ -2420,19 +2421,22 @@ export class DatabaseStorage implements IStorage {
    * Approve a membership request, optionally linking to an existing athlete.
    *
    * When linkToAthleteId is provided:
-   * 1. Transfer measurements FROM existing athlete TO requester
-   * 2. Transfer team memberships FROM existing athlete TO requester
+   * 1. Everything a profile merge moves goes FROM existing athlete TO requester, under the same authority rule
+   * 2. The same as in a merge blocks it (child status, different accounts linked)
    * 3. Copy profile data FROM existing athlete TO requester (if requester is missing it)
    * 4. Deactivate the existing athlete (they no longer have login access)
    * 5. Add requester to organization as athlete
    *
    * This is consistent with how invitation acceptance works - the account with
    * login credentials becomes the surviving account.
+   *
+   * The audit entry is part of the approval: it is the only record of which account was linked, and accountCluster reads it.
    */
   async approveMembershipRequest(
     id: string,
     processedBy: string,
-    linkToAthleteId?: string
+    linkToAthleteId?: string,
+    context?: { ipAddress?: string; userAgent?: string }
   ): Promise<MembershipRequest> {
     const request = await this.getMembershipRequest(id);
     if (!request) {
@@ -2442,8 +2446,15 @@ export class DatabaseStorage implements IStorage {
       throw new Error('Only pending requests can be approved');
     }
 
+    let linked: Awaited<ReturnType<DatabaseStorage['linkAthleteAccounts']>> | undefined;
     // Use transaction to ensure atomicity of approval operations
-    return await db.transaction(async (tx: any) => {
+    const approved = await db.transaction(async (tx: any) => {
+      // Before the share lock below, which two approvals of one request could otherwise both hold and wait for each other
+      if (linkToAthleteId) {
+        const { profileMergeService } = await import('./services/profile-merge-service');
+        await profileMergeService.lockProfiles(tx, [linkToAthleteId, request.userId]);
+      }
+
       // The same rules the pending list applies, enforced here so a known request id cannot bypass them: an
       // inactive or deleted requester, one without parental consent, or an inactive organization cannot be
       // approved. Read INSIDE the transaction with a share lock: a deactivation committing at the same moment
@@ -2481,10 +2492,11 @@ export class DatabaseStorage implements IStorage {
       // If linking to existing athlete, perform the data transfer. Done only after winning the status flip
       // above, so a losing concurrent approval never moves any data (and a failure here rolls the flip back).
       if (linkToAthleteId) {
-        await this.linkAthleteAccounts(
+        linked = await this.linkAthleteAccounts(
           request.userId,        // requester (with login) - survives
           linkToAthleteId,       // existing athlete (no login) - gets data transferred
           request.organizationId,
+          processedBy,
           tx
         );
       }
@@ -2493,38 +2505,51 @@ export class DatabaseStorage implements IStorage {
       // commits or rolls back as one (a failure part-way no longer leaves moved data behind a pending request).
       await this.addUserToOrganization(request.userId, request.organizationId, 'athlete', tx);
 
+      await tx.insert(auditLogs).values({
+        userId: processedBy,
+        action: 'membership_request_approved',
+        resourceType: 'membership_request',
+        resourceId: id,
+        details: JSON.stringify({
+          requesterId: request.userId,
+          organizationId: request.organizationId,
+          linkedAthleteId: linkToAthleteId || null,
+          // As in the entry of a merge
+          ...(linked && { summary: linked.summary, childStatusTaken: Object.keys(linked.childStatus), aiRefused: linked.aiRefused }),
+        }),
+        ...context,
+      });
+
       return updated;
     });
+    await deleteObjects(linked?.droppedImageKeys ?? []);
+    return approved;
   }
 
   /**
    * Link an existing athlete's data to a new requester account.
-   * Transfers measurements, team memberships, and profile data from the
+   * Moves what a profile merge moves (linkProfiles) and copies profile data from the
    * existing athlete to the requester, then deactivates the existing athlete.
    *
    * @param requesterId - The user ID of the requester (with login credentials)
    * @param existingAthleteId - The user ID of the existing athlete (no login)
    * @param organizationId - The organization context for the linking
+   * @param processedBy - Who approves; needs the authority to merge the two accounts
    * @param executor - The transaction to run in, so the whole approval commits or rolls back together
+   * @returns what moved, and the stored images to delete after the commit
    */
   private async linkAthleteAccounts(
     requesterId: string,
     existingAthleteId: string,
     organizationId: string,
-    executor: any = db
-  ): Promise<void> {
-    await lockUsersAndMemberships(executor, [existingAthleteId, requesterId]); // AM-FEAT-038
+    processedBy: string,
+    executor: any
+  ) {
+    // 1. Everything a merge moves, memberships and child status included. Imported here: that service imports this file
+    const { profileMergeService } = await import('./services/profile-merge-service');
+    const moved = await profileMergeService.linkProfiles(executor, organizationId, existingAthleteId, requesterId, processedBy);
 
-    // 1. Transfer measurements from existing athlete to requester
-    await executor.update(measurements)
-      .set({ userId: requesterId })
-      .where(eq(measurements.userId, existingAthleteId));
-    await recalculateMeasurementAges(executor, eq(measurements.userId, requesterId), { keepWhenUnknown: true });
-
-    // 2. Transfer team memberships, past stints included
-    await mergeTeamMemberships(executor, existingAthleteId, requesterId);
-
-    // 3. Copy profile data from existing athlete to requester (if requester is missing it)
+    // 2. Copy profile data from existing athlete to requester (if requester is missing it)
     const [existingAthlete] = await executor.select()
       .from(users)
       .where(eq(users.id, existingAthleteId));
@@ -2537,9 +2562,6 @@ export class DatabaseStorage implements IStorage {
       const profileUpdates: Partial<typeof users.$inferInsert> = {};
 
       // Copy profile fields if requester is missing them
-      if (!requester.birthYear && existingAthlete.birthYear) {
-        profileUpdates.birthYear = existingAthlete.birthYear;
-      }
       if (!requester.school && existingAthlete.school) {
         profileUpdates.school = existingAthlete.school;
       }
@@ -2566,20 +2588,12 @@ export class DatabaseStorage implements IStorage {
       }
     }
 
-    // 4. Deactivate the existing athlete (they no longer need login access)
+    // 3. Deactivate the existing athlete (they no longer need login access)
     await executor.update(users)
       .set({ isActive: false })
       .where(eq(users.id, existingAthleteId));
 
-    // 5. Remove existing athlete from organization (requester will be added later)
-    await executor.delete(userOrganizations)
-      .where(and(
-        eq(userOrganizations.userId, existingAthleteId),
-        eq(userOrganizations.organizationId, organizationId)
-      ));
-
-    // 6. Bookings, attendance, waivers, pause and safety info of this organization go to the surviving account (AM-FEAT-038)
-    await mergeAthleteSessionData(executor, existingAthleteId, requesterId, organizationId);
+    return moved;
   }
 
   async rejectMembershipRequest(id: string, processedBy: string, reason?: string): Promise<MembershipRequest> {
@@ -3562,10 +3576,15 @@ export class DatabaseStorage implements IStorage {
       // Note: Schema has onDelete: 'set null', but explicit deletion is more secure
       await this.revokeAllUserSessions(id, { tx });
 
-      await deleteEvaluationRequests(tx, id); // first, see deleteUser
+      await deleteEvaluationRequests(tx, [id]); // first, see deleteUser
 
-      // Delete email verification tokens
-      await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, id));
+      // Identity, invitations for the athlete, sign-in tokens, sprint profiles and public team links, as in a privacy deletion
+      await deleteAthleteIdentityData(tx, [id], await globalAthleteIdsOf(tx, [id], { keepSameName: true }));
+
+      // These have no foreign key to users
+      await tx.delete(wellnessResponses).where(eq(wellnessResponses.userId, id));
+      await tx.delete(eventRegistrations).where(eq(eventRegistrations.userId, id));
+      await tx.delete(reports).where(or(individualReportsOf([id]), evalReportsOf([id])));
 
       // Delete athlete profiles
       await tx.delete(athleteProfiles).where(eq(athleteProfiles.userId, id));
@@ -3600,9 +3619,6 @@ export class DatabaseStorage implements IStorage {
 
       // Delete invitations created BY this user
       await tx.delete(invitations).where(eq(invitations.invitedBy, id));
-
-      // Delete invitations FOR this user (as athlete/playerId)
-      await tx.delete(invitations).where(eq(invitations.playerId, id));
 
       // Preserve audit logs for compliance (set userId to null)
       // Schema has onDelete: 'set null' - audit trail must be immutable

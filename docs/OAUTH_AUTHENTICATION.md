@@ -598,6 +598,8 @@ Handles Google OAuth callback
 **Error Responses**:
 - `307 /login?error=oauth_failed` - OAuth authentication failed
 - `307 /login?message=linking_email_sent` - Account linking email sent
+- `/login?error=organizations_deactivated` - Every organization of the user is deactivated
+- `/login?error=coppa_pending_consent`, `/login?error=coppa_consent_revoked` or `/coppa/collect-parent-email?token=...` - The account needs parental consent; no session, as with the password login
 
 ---
 
@@ -614,6 +616,8 @@ Handles Apple Sign In callback
 **Error Responses**:
 - `307 /login?error=oauth_failed` - OAuth authentication failed
 - `307 /login?message=linking_email_sent` - Account linking email sent
+- `/login?error=organizations_deactivated` - Every organization of the user is deactivated
+- `/login?error=coppa_pending_consent`, `/login?error=coppa_consent_revoked` or `/coppa/collect-parent-email?token=...` - The account needs parental consent; no session, as with the password login
 
 ---
 
