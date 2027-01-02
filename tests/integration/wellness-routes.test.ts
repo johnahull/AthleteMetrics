@@ -803,6 +803,22 @@ describe('Standing (anytime) Wellness Requests', () => {
     expect(ids).not.toContain(oneTime.id);
   });
 
+  // The dashboard strip relies on this: it does not check the switch itself
+  it('GET /api/wellness/my-requests - lists nothing while the organization has wellness off', async () => {
+    const standing = await createStanding();
+    const listed = async () => (await request(app).get('/api/wellness/my-requests').set('Cookie', athleteCookie)).body.map((r: any) => r.id);
+    const setWellness = (wellnessEnabled: boolean) =>
+      db.update(organizations).set({ wellnessEnabled }).where(eq(organizations.id, standing.organizationId));
+
+    expect(await listed()).toContain(standing.id);
+    await setWellness(false);
+    try {
+      expect(await listed()).toEqual([]);
+    } finally {
+      await setWellness(true);
+    }
+  });
+
   it('GET /api/wellness/my-requests - gives a standing request the date of the last live entry', async () => {
     const standing = await createStanding();
     const listed = async () => {
