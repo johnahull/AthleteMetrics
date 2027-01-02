@@ -68,7 +68,7 @@ export default function MyDashboardPage() {
   const isYouth = isUnderAgeOrUnknownDob(athlete?.birthDate, 14);
 
   // Fetch active goals count for summary card
-  const { data: activeGoals = [] } = useActiveGoals();
+  const { data: activeGoals = [], isSuccess: goalsLoaded } = useActiveGoals();
 
   // Fetch available metrics to get isDerived and dependentMetrics info
   const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics();
@@ -300,7 +300,7 @@ export default function MyDashboardPage() {
               />
             ))}
           </div>
-        ) : (
+        ) : goalsLoaded && (
           <Card>
             <CardContent className="flex items-center justify-between gap-3 px-4 py-3">
               <p className="text-sm text-gray-500">No active goals</p>

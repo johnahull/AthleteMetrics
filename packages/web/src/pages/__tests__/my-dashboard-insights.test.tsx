@@ -9,6 +9,7 @@ import MyDashboardPage from '../my-dashboard';
 import { AthleteOrgContext } from '@/lib/athlete-org-context';
 
 const profile = vi.hoisted(() => ({ birthDate: null as string | null }));
+const goalsState = vi.hoisted(() => ({ isSuccess: true }));
 const standingHook = vi.hoisted(() => vi.fn());
 const today = new Date().toISOString().slice(0, 10);
 const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
@@ -43,7 +44,7 @@ vi.mock('@/hooks/useAthleteProfile', () => ({
   useAthleteProfile: () => ({ data: { id: 'a1', firstName: 'A', lastName: 'B', fullName: 'A B', birthDate: profile.birthDate } }),
 }));
 vi.mock('@/hooks/useAthleteMetricStanding', () => ({ useAthleteMetricStanding: standingHook }));
-vi.mock('@/hooks/useGoals', () => ({ useActiveGoals: () => ({ data: [] }), GoalStatus: {}, GoalType: {} }));
+vi.mock('@/hooks/useGoals', () => ({ useActiveGoals: () => ({ data: goalsState.isSuccess ? [] : undefined, isSuccess: goalsState.isSuccess }), GoalStatus: {}, GoalType: {} }));
 vi.mock('@/hooks/use-available-metrics', () => ({ useAvailableMetrics: () => metricsState }));
 vi.mock('@/hooks/useAthleteMetricExplanations', () => ({ useAthleteMetricExplanations: () => ({ explanations: {} }) }));
 vi.mock('@/components/athlete/MetricProgressCard', () => ({
@@ -145,6 +146,14 @@ describe('MyDashboardPage insights', () => {
     sessions.available = false;
     render(<MyDashboardPage />);
     expect(screen.queryByText(/Ready for your next session/)).not.toBeInTheDocument();
+  });
+
+  it('does not claim there are no goals before they have loaded', () => {
+    profile.birthDate = '2008-01-01';
+    goalsState.isSuccess = false;
+    render(<MyDashboardPage />);
+    expect(screen.queryByText(/no active goals/i)).not.toBeInTheDocument();
+    goalsState.isSuccess = true;
   });
 
   it('shows the peer card at 14+', () => {
