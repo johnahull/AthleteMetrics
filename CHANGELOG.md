@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.0] - 2027-01-02
+
+### Added
+- Compare runs page: head-to-head split table, fly session board, speed by segment and gap charts, acceleration vs top speed scatter, ghost race and a seconds / mph switch. Coaches and org admins only (#1110, #1117).
+- The three 10/5 RSI results entered together are linked and shown per attempt (#1101).
+- Athletes get a Wellness sidebar link, and the dashboard check-in strip also shows for anytime requests (#1119).
+
+### Changed
+- Athlete dashboard is reordered, with new and earlier form reviews in separate cards (#1120).
+- Recorded results show the third decimal when stored; sprint and fly bests and gains compare at three decimals (#1102).
+- A profile merge, or linking a join request to an athlete, moves all athlete data and keeps the child status. An org admin must administer every organization involved (#1088, #1093).
+- Event entry, device import and an athlete's own team result are refused for inactive organizations (#1106).
+- Privacy deletion emails and screens name the records that are kept (#1095).
+- Each deploy takes a database volume backup before migrations (#1100).
+
+### Removed
+- The unused offline measurement queue (#1105).
+
+### Fixed
+- Privacy: deletion and export cover every place and every account that holds the athlete's data, including deletion of an athlete by staff (#1086, #1089, #1094, #1096, #1097).
+- Parents can again request their child's data export and deletion, revoke consent, and reopen an ended link (#1099, #1103, #1116).
+- A deletion request is accepted for a minor known only by birth date (#1108).
+- Google and Apple sign-in apply the same account status checks as password sign-in (#1104).
+- The impersonation banner and its stop button show again (#1118).
+- Athletes in several organizations keep their chosen organization (#1107).
+
 ## [0.52.0] - 2026-12-30
 
 ### Changed
