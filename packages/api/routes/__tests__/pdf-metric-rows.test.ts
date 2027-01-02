@@ -34,6 +34,13 @@ describe('buildMeasurementRows', () => {
     ]);
   });
 
+  it('prints a third decimal only when the result has one', () => {
+    const rows = buildMeasurementRows({
+      measurements: { DASH_10YD: 1.683, DASH_20YD: 2.9 }, percentiles: {}, labels, units, showPercentile: false, durationText,
+    });
+    expect(rows).toEqual([['10 yd', '1.683 s'], ['20 yd', '2.90 s']]);
+  });
+
   it('uses colSpan 2 without percentiles and skips groups with no data', () => {
     const rows = buildMeasurementRows({
       measurements: { JUMP_CMJ_HOH: 20 }, percentiles: {}, labels, units, showPercentile: false, durationText, metricGroups: groups,
@@ -143,6 +150,13 @@ describe('buildStatsRows', () => {
     ]);
   });
 
+  it('keeps average and median at 2 decimals; min and max are recorded results', () => {
+    const rows = buildStatsRows({
+      stats: [{ ...stat('DASH_10YD', 1.7), average: 1.7346, median: 1.7125, min: 1.683, max: 1.8 }], labels, durationText,
+    });
+    expect(rows).toEqual([['10 yd', '1.73', '1.71', '1.683', '1.80', 'Ann']]);
+  });
+
   it('prints durations via durationText and adds no headings without metricGroups', () => {
     const rows = buildStatsRows({
       stats: [stat('DASH_10YD', 402.5)], labels, durationText: (m, v) => (m === 'DASH_10YD' ? `${v}!` : null),
@@ -176,14 +190,14 @@ describe('groupLabelFor', () => {
 });
 
 describe('buildBenchmarkRows tier distance', () => {
-  it('rounds the distance to the next tier to 2 decimals, like the web caption', () => {
+  it('prints the distance to the next tier with its third decimal, like the web caption', () => {
     const { tierRows } = buildBenchmarkRows({
       benchmarkComparisons: {
         JUMP_CMJ_HOH: [{ tierName: 'JV', tierGroupName: 'CMJ', nextTierName: 'Varsity', distanceToNextTier: 1.234, athleteValue: 20 }],
       },
       labels, units, durationText,
     });
-    expect(tierRows[0][2]).toBe('JV (1.23 in to Varsity)');
+    expect(tierRows[0][2]).toBe('JV (1.234 in to Varsity)');
   });
 });
 

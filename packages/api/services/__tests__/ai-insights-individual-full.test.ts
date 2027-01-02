@@ -61,3 +61,14 @@ describe('buildPrompt — everything the individual report shows', () => {
     }
   });
 });
+
+describe('buildPrompt — recorded precision', () => {
+  it('keeps the third decimal of a single result and its history', () => {
+    const prompt = buildPrompt(individual({
+      metrics: [{ code: 'FLY10_TIME', label: '10-Yard Fly Time', values: [1.683], unit: 's', lowerIsBetter: true }],
+      history: [{ code: 'FLY10_TIME', label: '10-Yard Fly Time', points: [{ date: '2024-01-15', value: 1.701 }, { date: '2024-03-15', value: 1.683 }] }],
+    }));
+    expect(prompt).toContain('- 10-Yard Fly Time: 1.683 s (lower is better)');
+    expect(prompt).toContain('2024-01-15 1.701, 2024-03-15 1.683');
+  });
+});

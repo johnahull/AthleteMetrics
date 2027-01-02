@@ -81,7 +81,7 @@ describe('AthleteHomeHero', () => {
       expect(screen.getByTestId('streak-tracker')).toHaveTextContent('0 measurements this month');
     });
 
-    it('should show fire emoji for measurements', () => {
+    it('should have no emoji after the count', () => {
       render(
         <AthleteHomeHero
           athlete={mockAthlete}
@@ -90,7 +90,7 @@ describe('AthleteHomeHero', () => {
         />
       );
 
-      expect(screen.getByTestId('streak-tracker')).toHaveTextContent('🔥');
+      expect(screen.getByTestId('streak-tracker')).not.toHaveTextContent('🔥');
     });
   });
 
@@ -162,6 +162,16 @@ describe('AthleteHomeHero', () => {
 
       const heroElement = container.querySelector('[data-testid="athlete-home-hero"]');
       expect(heroElement).toBeInTheDocument();
+    });
+  });
+
+  describe('Compact banner', () => {
+    it('hides the slogan on mobile and keeps all small text full white', () => {
+      render(<AthleteHomeHero athlete={mockAthlete} measurementCount={5} lastMeasurementDate={null} />);
+
+      expect(screen.getByText(/Every rep tracked/)).toHaveClass('hidden', 'sm:block');
+      expect(screen.getByTestId('athlete-home-hero')).toHaveClass('p-4', 'sm:p-6');
+      expect(screen.getByTestId('athlete-home-hero').innerHTML).not.toMatch(/text-blue-|bg-white/);
     });
   });
 

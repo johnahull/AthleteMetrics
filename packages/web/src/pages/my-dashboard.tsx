@@ -2,39 +2,43 @@
  * My Dashboard Page
  *
  * Displays the athlete's dynamic performance data (verified results only):
- * - Welcome hero with streak tracking
- * - 4-week recap
- * - Last session in plain sentences
+ * In this order (owner decision):
+ * - Welcome hero with streak tracking, then the wellness check-in strip
+ * - Form reviews posted in the last 14 days
+ * - Last session in plain sentences, then the 4-week recap
+ * - Goal tracking
  * - Metric progress cards, most recently tested first; tests older than 180 days collapsed;
- *   each says where the best result stands (tier / peers at 14+, above or below average under 14)
- * - Goal tracking in main area
- * - Achievements, peer comparison (14+ only) and wellness status (compact row)
+ *   each says where the best result stands (tier / peers at 14+, above or below average under 14); run cards
+ * - Earlier form reviews
+ * - Peer comparison (14+ only) and achievements, then the book-a-session link (only when sessions are available)
+ *
+ * With no verified results: hero, wellness strip, new form reviews, the message, earlier reviews.
  *
  * This page is for athletes viewing their own performance data.
  * Static info (name, contact) is on /my-profile.
  */
 
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/lib/auth';
+import { useAthleteViewOrganization } from '@/lib/athlete-org-context';
 import { useAthleteContext } from '@/hooks/useAthleteContext';
 import { useAthleteDashboardData, type DashboardData } from '@/hooks/useAthleteDashboardData';
 import { useAthleteProfile } from '@/hooks/useAthleteProfile';
 import { useAthleteMetricStanding } from '@/hooks/useAthleteMetricStanding';
-import { useAthleteWellnessStatus } from '@/hooks/useAthleteWellnessStatus';
 import { useActiveGoals, GoalStatus, GoalType } from '@/hooks/useGoals';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
 import { useAthleteMetricExplanations } from '@/hooks/useAthleteMetricExplanations';
+import { useFamilySessionAccess } from '@/lib/family-sessions-api';
 import { AthleteHomeHero } from '@/components/athlete/AthleteHomeHero';
 import { FormReviewsCard } from '@/components/athlete/FormReviewsCard';
 import { LastSessionCard } from '@/components/athlete/LastSessionCard';
 import { FourWeekRecapCard } from '@/components/athlete/FourWeekRecapCard';
-import { WellnessStatusCard } from '@/components/athlete/WellnessStatusCard';
 import { PendingTasksBanner } from '@/components/athlete/PendingTasksBanner';
 import { MetricProgressCard } from '@/components/athlete/MetricProgressCard';
 import { AthleteRunCards } from '@/components/athlete/AthleteRunCards';
 import { MetricGroupGrid } from '@/components/athlete/MetricGroupGrid';
 import { AchievementsCard } from '@/components/athlete/AchievementsCard';
+import { ChooseOrganizationHint } from '@/components/athlete/ChooseOrganizationHint';
 import { GoalProgressCard } from '@/components/athlete/GoalProgressCard';
 import { PeerComparisonCard } from '@/components/athlete/PeerComparisonCard';
 import { Card, CardContent } from '@/components/ui/card';
@@ -44,10 +48,11 @@ import { Loader2, AlertCircle, BarChart3, Target, ArrowRight, ChevronDown } from
 import { orderMetricsByRecency } from '@/utils/athlete-dashboard-utils';
 import { isUnderAgeOrUnknownDob } from '@shared/coppa-utils';
 import { Redirect, Link } from 'wouter';
-import type { Goal, SiteSettings, Organization } from '@shared/schema';
+import type { Goal } from '@shared/schema';
 
 export default function MyDashboardPage() {
-  const { user, isLoading: authLoading, organizationContext } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  const viewOrganization = useAthleteViewOrganization();
   const { athleteId, isLoading: contextLoading } = useAthleteContext();
 
   // Verified results only: every comparison, PR, trend and recap uses coach-verified data.
@@ -63,7 +68,7 @@ export default function MyDashboardPage() {
   const isYouth = isUnderAgeOrUnknownDob(athlete?.birthDate, 14);
 
   // Fetch active goals count for summary card
-  const { data: activeGoals = [] } = useActiveGoals();
+  const { data: activeGoals = [], isSuccess: goalsLoaded } = useActiveGoals();
 
   // Fetch available metrics to get isDerived and dependentMetrics info
   const { metrics: availableMetrics, isLoading: metricsLoading } = useAvailableMetrics();
@@ -81,28 +86,6 @@ export default function MyDashboardPage() {
     () => Object.fromEntries(availableMetrics.map((m) => [m.code, m.label])),
     [availableMetrics],
   );
-
-  // Fetch site settings to check wellness module status (public endpoint for athletes)
-  const { data: siteSettings } = useQuery<SiteSettings>({
-    queryKey: ['/api/site-settings/public'],
-    enabled: !!user?.id,
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
-  });
-
-  // Fetch organization to check org-level wellness status
-  const { data: organization } = useQuery<Organization>({
-    queryKey: [`/api/organizations/${organizationContext}`],
-    enabled: !!organizationContext,
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
-  });
-
-  // Calculate wellness enabled status based on site and org settings
-  const wellnessModuleEnabled = siteSettings?.wellnessModuleEnabled ?? true;
-  const orgWellnessEnabled = organization?.wellnessEnabled ?? true;
-  const isWellnessEnabled = wellnessModuleEnabled && orgWellnessEnabled;
-
-  // Fetch athlete's wellness status for dashboard card
-  const { data: wellnessData } = useAthleteWellnessStatus(isWellnessEnabled && !!user?.id);
 
   // Note: Measurements are already grouped by useAthleteDashboardData hook internally
   // This local grouping is kept for the MetricProgressCard component which expects grouped data
@@ -137,6 +120,9 @@ export default function MyDashboardPage() {
     metrics: testedMetrics,
     birthDate: athlete?.birthDate,
   });
+
+  // Same signal as the sidebar's session links
+  const { data: familySessions } = useFamilySessionAccess(!!user?.id && !user.isSiteAdmin);
 
   // Redirect if not logged in
   if (!authLoading && !user) {
@@ -189,10 +175,15 @@ export default function MyDashboardPage() {
     fullName: user ? `${user.firstName} ${user.lastName}`.trim() : 'Athlete',
   };
 
+  const formReviews = (show: 'new' | 'older') =>
+    athleteId && (
+      <FormReviewsCard athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" show={show} className="bg-card" />
+    );
+
   // Empty state
   if (!dashboardData || dashboardData.measurements.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-6">
         {/* Hero */}
         <AthleteHomeHero
           athlete={heroAthlete}
@@ -200,8 +191,12 @@ export default function MyDashboardPage() {
           lastMeasurementDate={null}
         />
 
+        <PendingTasksBanner />
+
+        {formReviews('new')}
+
         {/* Empty state message */}
-        <div className="mt-8 text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
+        <div className="text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
           <BarChart3 className="h-12 w-12 text-gray-300 mx-auto mb-4" />
           <h2 className="text-xl font-semibold text-gray-900 mb-2">No verified results yet</h2>
           <p className="text-gray-500 max-w-md mx-auto">
@@ -216,9 +211,14 @@ export default function MyDashboardPage() {
             .
           </p>
         </div>
+
+        {formReviews('older')}
       </div>
     );
   }
+
+  const showPeers = !!user?.id && !!athleteId && !isYouth;
+  const showAchievements = !!user?.id && !!viewOrganization.organizationId;
 
   const renderMetricCard = (metric: string) => {
     const metricConfig = availableMetrics.find(m => m.code === metric);
@@ -246,59 +246,24 @@ export default function MyDashboardPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
-      {/* Coach form reviews: read-only, hides itself when the server says no */}
-      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
-
-      {/* Athlete Home Hero */}
+      {/* Welcome banner: always first (owner decision) */}
       <AthleteHomeHero
         athlete={heroAthlete}
         measurementCount={dashboardData.measurementsThisMonth}
         lastMeasurementDate={dashboardData.lastMeasurementDate}
       />
 
-      {/* Book Session CTA */}
-      <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
-        <p className="text-sm font-medium text-blue-900">Ready for your next session?</p>
-        <p className="text-xs text-blue-700">
-          Contact {organization?.name ?? 'your coach'} to book your next training session.
-        </p>
-      </div>
+      {/* Wellness check-ins: above the form reviews, so a review never pushes them further down */}
+      <PendingTasksBanner />
 
-      {/* Pending Tasks Banner - shows wellness questionnaires to complete */}
-      {isWellnessEnabled && <PendingTasksBanner />}
-
-      {/* Rolling 4-week recap */}
-      <FourWeekRecapCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
+      {/* Form reviews posted in the last 14 days: read-only, no card when there are none */}
+      {formReviews('new')}
 
       {/* Last session in plain sentences */}
       <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
 
-      {/* Performance Metrics (includes PRs): grouped by category, most recently tested first inside a group */}
-      <MetricGroupGrid
-        codes={metricOrder.recent}
-        categories={metricCategories}
-        loading={metricsLoading}
-        sortWithinGroup="input"
-        headingLevel={2}
-        renderCard={renderMetricCard}
-      />
-
-      {/* Tests with no result in the last 180 days */}
-      {metricOrder.older.length > 0 && (
-        <Collapsible data-testid="older-tests">
-          <CollapsibleTrigger className="group flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-gray-900">
-            <ChevronDown className="h-4 w-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
-            Older tests ({metricOrder.older.length})
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {metricOrder.older.map(renderMetricCard)}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-
-      <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} measurements={dashboardData.measurements} canAdd={false} />
+      {/* Rolling 4-week recap */}
+      <FourWeekRecapCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
 
       {/* Goals Section */}
       <div className="space-y-4">
@@ -335,45 +300,77 @@ export default function MyDashboardPage() {
               />
             ))}
           </div>
-        ) : (
-          <Card className="hover:shadow-md transition-shadow">
-            <CardContent className="p-6 text-center">
-              <Target className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-              <h3 className="font-medium text-gray-900 mb-1">No Active Goals</h3>
-              <p className="text-sm text-gray-500 mb-4">Set your first goal to track progress</p>
-              <Link href="/my-goals">
-                <Button variant="outline" size="sm">
-                  Set a Goal
-                </Button>
-              </Link>
+        ) : goalsLoaded && (
+          <Card>
+            <CardContent className="flex items-center justify-between gap-3 px-4 py-3">
+              <p className="text-sm text-gray-500">No active goals</p>
+              <Button asChild variant="outline" size="sm" className="min-h-11 shrink-0">
+                <Link href="/my-goals">Set a Goal</Link>
+              </Button>
             </CardContent>
           </Card>
         )}
       </div>
 
-      {/* Compact Cards Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Peer Comparison (How You Compare): never under 14 or without a birth date (server guard: #828) */}
-        {user?.id && athleteId && !isYouth && (
-          <PeerComparisonCard
-            userId={user.id}
-            athleteId={athleteId}
-            availableMetrics={testedMetrics}
-            compact
-          />
-        )}
+      {/* Performance Metrics (includes PRs): grouped by category, most recently tested first inside a group */}
+      <MetricGroupGrid
+        codes={metricOrder.recent}
+        categories={metricCategories}
+        loading={metricsLoading}
+        sortWithinGroup="input"
+        headingLevel={2}
+        renderCard={renderMetricCard}
+      />
 
-        {/* Achievements (compact) */}
-        {user?.id && organizationContext && (
-          <AchievementsCard userId={user.id} organizationId={organizationContext} compact />
-        )}
+      {/* Tests with no result in the last 180 days */}
+      {metricOrder.older.length > 0 && (
+        <Collapsible data-testid="older-tests">
+          <CollapsibleTrigger className="group flex items-center gap-2 text-sm font-medium text-gray-700 hover:text-gray-900">
+            <ChevronDown className="h-4 w-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
+            Older tests ({metricOrder.older.length})
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {metricOrder.older.map(renderMetricCard)}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
 
-        {/* Wellness Status */}
-        <WellnessStatusCard
-          wellnessEnabled={isWellnessEnabled}
-          wellnessData={wellnessData ?? null}
-        />
-      </div>
+      <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} measurements={dashboardData.measurements} canAdd={false} />
+
+      {/* Form reviews older than 14 days */}
+      {formReviews('older')}
+
+      {/* Compact Cards Row: no empty grid when there is nothing to put in it */}
+      {(showPeers || showAchievements || viewOrganization.needsChoice) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6" data-testid="compact-cards">
+          {/* Peer Comparison (How You Compare): never under 14 or without a birth date (server guard: #828) */}
+          {showPeers && (
+            <PeerComparisonCard
+              userId={user!.id}
+              athleteId={athleteId!}
+              availableMetrics={testedMetrics}
+              compact
+            />
+          )}
+
+          {/* Achievements (compact) */}
+          {showAchievements && (
+            <AchievementsCard userId={user!.id} organizationId={viewOrganization.organizationId!} compact />
+          )}
+          {viewOrganization.needsChoice && <ChooseOrganizationHint toSee="your achievements" />}
+        </div>
+      )}
+
+      {familySessions?.available && !user?.isSiteAdmin && (
+        <Link
+          href="/my-sessions"
+          className="flex min-h-11 items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm font-medium text-blue-900 hover:bg-blue-100"
+        >
+          Ready for your next session? <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Link>
+      )}
     </div>
   );
 }

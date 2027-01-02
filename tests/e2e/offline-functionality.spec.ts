@@ -7,7 +7,6 @@ test.describe('Offline Functionality', () => {
     await loginAsDefaultUser(page);
   });
 
-  // Queueing measurements is not tested here: no form uses the offline queue (useAddMeasurementOffline has no caller).
   test('the indicator follows the connection', async ({ page, context }) => {
     await page.goto('/data-entry');
     const indicator = page.getByTestId('offline-indicator');

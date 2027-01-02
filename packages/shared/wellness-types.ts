@@ -203,6 +203,8 @@ export interface WellnessRequest {
   /** Set by GET /api/wellness/my-requests for the request card */
   templateDescription?: string;
   templateQuestionCount?: number;
+  /** Set by GET /api/wellness/my-requests on anytime requests: the date of the athlete's latest live entry */
+  lastEntryDate?: string;
 }
 
 /**

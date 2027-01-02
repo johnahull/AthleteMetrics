@@ -20,7 +20,7 @@ import { db } from '../../packages/api/db';
 import { storage } from '../../packages/api/storage';
 import { users, organizations, teams } from '@shared/schema/tables/core';
 import { userOrganizations } from '@shared/schema/tables/membership';
-import { parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
+import { dataDeletionRequests, dataExportRequests, parentAthleteLinks, parentalConsents } from '@shared/schema/tables/coppa';
 import { invitations, reports, reportShares, userTeams } from '@shared/schema';
 import { BCRYPT_SALT_ROUNDS } from '@shared/constants';
 
@@ -49,6 +49,8 @@ import { registerRoutes } from '../../packages/api/routes';
 import { linkedChildAmong, linkedChildren } from '../../packages/api/permissions/parent-middleware';
 import { purgeTestRows } from '../helpers/purge-test-rows';
 import { exactlyAge } from '../shared/age-helpers';
+import { coppaAuditLog } from '@shared/schema/tables/coppa';
+import { COPPA_ACTIONS } from '@shared/coppa-utils';
 
 const PREFIX = 'plink_test_';
 const PASSWORD = 'TestPassword1!';
@@ -399,6 +401,17 @@ describe('parent rights come from an active link, whatever role the account hold
     }
   });
 
+  it.each(['export', 'deletion'])('the parent page sends only the athlete for the data %s, and the request is for the address of the parent', async (kind) => {
+    const kid = await makeUser({ role: 'athlete', birthDate: exactlyAge(14) });
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    const res = await (await signedIn(parent)).post(`/api/coppa/data-${kind}/request`).send({ athleteUserId: kid.id });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    const table = kind === 'export' ? dataExportRequests : dataDeletionRequests;
+    const rows = await db.select({ email: table.requestedByEmail }).from(table).where(eq(table.athleteUserId, kid.id));
+    expect(rows).toEqual([{ email: parent.emails[0] }]);
+  });
+
   it('a linked coach may open a report shared with their child, and an unlinked coach may not', async () => {
     const [report] = await db.insert(reports).values({
       name: `${PREFIX}report`, reportType: 'individual', organizationId: orgId, createdBy: orgAdmin.id,
@@ -604,5 +617,108 @@ describe('a parent link is attached to an account only by proof of the linked ad
     await db.update(users).set({ parentEmail: onFile.toUpperCase() }).where(eq(users.id, kid.id));
     expect((await initiate(onFile)).status).toBe(200);
     expect((await initiate(` ${onFile.toUpperCase()} `)).status).toBe(200);
+  });
+});
+
+describe('a parent revokes the consent for their own child', () => {
+  /** A consented child under 13 who is also a member of the organization, with a stored session */
+  const consentedChild = async (role = 'athlete') => {
+    const kid = await makeUser({ role, birthDate: exactlyAge(11) });
+    await db.update(users).set({ coppaStatus: 'consented' }).where(eq(users.id, kid.id));
+    await db.insert(parentalConsents).values({
+      athleteUserId: kid.id, parentEmail: `${PREFIX}${id()}@example.com`, tokenHash: hashToken(id()), status: 'confirmed',
+      aiConsentGranted: true, confirmedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    return kid;
+  };
+  const revoke = async (user: { username: string }, body: object) =>
+    (await signedIn(user)).post('/api/coppa/consent/revoke').send(body);
+  const consentOf = async (kidId: string) => (await db.select().from(parentalConsents).where(eq(parentalConsents.athleteUserId, kidId)))[0];
+  const auditOf = (kidId: string) => db.select({ action: coppaAuditLog.action, actorUserId: coppaAuditLog.actorUserId })
+    .from(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, kidId));
+  const expectUntouched = async (kidId: string) => {
+    expect(await consentOf(kidId)).toMatchObject({ status: 'confirmed', aiConsentGranted: true });
+    expect((await reload(kidId)).coppaStatus).toBe('consented');
+  };
+
+  it.each([['no other role', {}], ['a coach elsewhere', { role: 'coach' }]])('everything, with the body the parent page sends (%s)', async (_name, opts) => {
+    const kid = await consentedChild();
+    const parent = await makeUser({ ...opts, org: otherOrgId });
+    await link(parent.id, kid.id);
+    const kidAgent = await signedIn(kid);
+    expect((await kidAgent.get('/api/auth/me')).status).toBe(200);
+
+    const res = await revoke(parent, { athleteUserId: kid.id });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await consentOf(kid.id)).status).toBe('revoked');
+    expect((await reload(kid.id)).coppaStatus).toBe('consent_revoked');
+    expect((await linksOf(kid.id)).map((l) => l.isActive)).toEqual([false]);
+    expect([401, 403]).toContain((await kidAgent.get('/api/auth/me')).status);
+    expect(await auditOf(kid.id)).toContainEqual({ action: COPPA_ACTIONS.CONSENT_REVOKED, actorUserId: parent.id });
+  });
+
+  it('the AI part only, which leaves the account and the link active', async () => {
+    const kid = await consentedChild();
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+
+    expect((await revoke(parent, { athleteUserId: kid.id, revokeAiOnly: true })).status).toBe(200);
+
+    expect(await consentOf(kid.id)).toMatchObject({ status: 'confirmed', aiConsentGranted: false });
+    expect((await reload(kid.id)).coppaStatus).toBe('consented');
+    expect((await linksOf(kid.id))[0].isActive).toBe(true);
+    expect(await auditOf(kid.id)).toContainEqual({ action: COPPA_ACTIONS.AI_CONSENT_DENIED, actorUserId: parent.id });
+  });
+
+  it.each([true, false])('names the site admin who does it while impersonating the parent (AI only: %s)', async (revokeAiOnly) => {
+    const kid = await consentedChild();
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    const siteAdmin = await makeUser();
+    await db.update(users).set({ isSiteAdmin: true }).where(eq(users.id, siteAdmin.id));
+    const agent = await signedIn(siteAdmin);
+    expect((await agent.post(`/api/admin/impersonate/${parent.id}`)).status).toBe(200);
+
+    expect((await agent.post('/api/coppa/consent/revoke').send({ athleteUserId: kid.id, revokeAiOnly })).status).toBe(200);
+
+    const [row] = await db.select().from(coppaAuditLog).where(eq(coppaAuditLog.athleteUserId, kid.id));
+    expect(row.actorUserId).toBe(parent.id);
+    expect(JSON.parse(row.details!)).toEqual({ revokeAiOnly, impersonatedBy: siteAdmin.id });
+  });
+
+  it.each(['false', 1, null])('refuses revokeAiOnly: %j instead of guessing which part is meant', async (revokeAiOnly) => {
+    const kid = await consentedChild();
+    const parent = await makeUser();
+    await link(parent.id, kid.id);
+    expect((await revoke(parent, { athleteUserId: kid.id, revokeAiOnly })).status).toBe(400);
+    await expectUntouched(kid.id);
+  });
+
+  it.each([false, true])('not for another child, over an ended link, or with an unverified email (AI only: %s)', async (revokeAiOnly) => {
+    const kid = await consentedChild();
+    const otherParent = await makeUser();
+    await link(otherParent.id, child.id);
+    const ended = await makeUser();
+    await link(ended.id, kid.id, { isActive: false });
+    const unverified = await makeUser({ verified: false });
+    await link(unverified.id, kid.id);
+    const emailOnly = await makeUser();
+    await link(null, kid.id, { parentEmail: emailOnly.emails[0] });
+
+    for (const user of [otherParent, ended, unverified, emailOnly]) {
+      expect((await revoke(user, { athleteUserId: kid.id, revokeAiOnly })).status).toBe(403);
+    }
+    await expectUntouched(kid.id);
+  });
+
+  it.each(['athlete', 'org_admin'])('never by the child on themself (%s), even with a link that names them', async (role) => {
+    const kid = await consentedChild(role);
+    await link(kid.id, kid.id);
+
+    for (const revokeAiOnly of [false, true]) {
+      expect((await revoke(kid, { athleteUserId: kid.id, revokeAiOnly })).status).toBe(403);
+    }
+    await expectUntouched(kid.id);
   });
 });

@@ -1,12 +1,26 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api, createWorld, type World } from './helpers/world';
+import { connect } from './helpers/organization';
 
 /** Coach data entry: one measurement (then edited and deleted on the profile) and the batch grid with its wizard. */
 
 let world: World;
 
 test.beforeAll(async () => {
-  world = await createWorld('Entry', { athletes: 3, measurements: false });
+  world = await createWorld('Entry', { athletes: 4, measurements: false });
+  // A CI database has no 10/5 metrics; an existing row is left as it is
+  const sql = connect();
+  await sql`
+    INSERT INTO site_metrics (code, label, category, unit, metric_type, is_system_default, is_active, display_order, decimal_precision)
+    VALUES ('RSI_105', 'RSI 10/5', 'Power', 'ratio', 'higher_is_better', false, true, 910, 2),
+      ('RSI_105_HEIGHT', 'RSI 10/5 height', 'Power', 'in', 'higher_is_better', false, true, 911, 1),
+      ('RSI_105_GCT', 'RSI 10/5 contact', 'Power', 's', 'lower_is_better', false, true, 912, 3)
+    ON CONFLICT (code) DO NOTHING`;
+  await sql`
+    INSERT INTO organization_metrics (organization_id, metric_code)
+    VALUES (${world.org.id}, 'RSI_105'), (${world.org.id}, 'RSI_105_HEIGHT'), (${world.org.id}, 'RSI_105_GCT')
+    ON CONFLICT DO NOTHING`;
+  await sql.end();
 });
 
 test.afterAll(async () => {
@@ -59,6 +73,47 @@ test('single entry is saved, then edited and deleted on the athlete profile', as
   await page.getByRole('alertdialog').getByRole('button', { name: /delete/i }).click();
   await expect(page.getByTestId(`button-delete-measurement-${row.id}`)).toHaveCount(0);
   expect(await stored(page, 0)).toEqual([]);
+});
+
+test('a 10/5 set is saved together and shown together in the history panel', async ({ page }) => {
+  await page.goto('/data-entry');
+  await page.getByTestId('athlete-select').click();
+  await page.getByTestId(`athlete-select-option-${world.athletes[3].id}`).click();
+  await page.getByTestId('metric-select').click();
+  await page.getByRole('option', { name: /^RSI.*(10\/5 Repeat Hop\)|10\/5)$/ }).first().click();
+  await page.getByTestId('measurement-value').fill('1.74');
+  await page.getByTestId('hop-height').fill('15.4');
+  await page.getByTestId('hop-contactTime').fill('0.22');
+  await page.getByTestId('submit-measurement').click();
+  await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('hop-height')).toHaveValue('');
+
+  const rows = await api<Array<{ metric: string; calculationMetadata: { runId?: string } }>>(
+    page, 'get', `/api/measurements?athleteId=${world.athletes[3].id}&organizationId=${world.org.id}`);
+  expect(rows.map((r) => r.metric).sort()).toEqual(['RSI_105', 'RSI_105_GCT', 'RSI_105_HEIGHT']);
+  expect(new Set(rows.map((r) => r.calculationMetadata.runId)).size).toBe(1);
+
+  await page.goto(`/athletes/${world.athletes[3].id}`);
+  await page.getByRole('button', { name: /^View RSI.*history$/ }).first().click();
+  await expect(page.getByRole('list', { name: 'Attempts' })).toContainText(/1\.74.*(height|contact|RSI)/);
+});
+
+test('a third decimal is saved and shown', async ({ page }) => {
+  for (const [metric, value] of [['10-Yard Fly, 20 yd run-in', '0.183'], ['Vertical Jump', '28.125']]) {
+    await page.goto('/data-entry');
+    await page.getByTestId('athlete-select').click();
+    await page.getByTestId(`athlete-select-option-${world.athletes[2].id}`).click();
+    await page.getByTestId('metric-select').click();
+    await page.getByRole('option', { name: metric, exact: true }).click();
+    await page.getByTestId('measurement-value').fill(value);
+    await page.getByTestId('submit-measurement').click();
+    await expect(page.getByText('Measurement added successfully', { exact: true })).toBeVisible();
+  }
+  expect((await stored(page, 2)).map((m) => Number(m.value)).sort()).toEqual([0.183, 28.125]);
+
+  await page.goto(`/athletes/${world.athletes[2].id}`);
+  await expect(page.getByText(/0\.183/).first()).toBeVisible();
+  await expect(page.getByText(/28\.125/).first()).toBeVisible();
 });
 
 test('batch grid adds, copies, deletes and saves rows', async ({ page }) => {

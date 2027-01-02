@@ -2,7 +2,7 @@
 import { Badge } from '@/components/ui/badge';
 import type { BenchmarkOverlay } from '@shared/report-trends-types';
 import { formatDelta, formatChange, currentTierName } from '@/components/charts/trend-utils';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 
 /** The subset of a trend (individual or team) the at-a-glance cards need. */
 interface TrendCardData {
@@ -18,13 +18,15 @@ interface Props {
   metricUnits?: Record<string, string>;
   /** Duration (mm:ss) metrics only; others keep their unit display */
   metricFormats?: Record<string, MeasurementFormat>;
+  /** The values are team averages, not one athlete's results: at most two decimals */
+  averages?: boolean;
 }
 
 /**
  * The "at-a-glance" metric cards atop both TrendSection and TeamTrendSection —
  * shared so a future fix to this layout/logic only needs to happen once.
  */
-export function TrendAtAGlanceCards({ entries, metricLabels = {}, metricUnits = {}, metricFormats = {} }: Props) {
+export function TrendAtAGlanceCards({ entries, metricLabels = {}, metricUnits = {}, metricFormats = {}, averages = false }: Props) {
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
       {entries.map(([code, trend]) => {
@@ -36,11 +38,11 @@ export function TrendAtAGlanceCards({ entries, metricLabels = {}, metricUnits = 
           <div key={code} className="border rounded-lg p-3">
             <div className="text-xs text-muted-foreground">{label}</div>
             <div className="text-xl font-bold">
-              {metricFormats[code] ? formatMeasurement(trend.delta.to, metricFormats[code]) : `${Math.round(trend.delta.to * 100) / 100}${unit ? ` ${unit}` : ''}`}
+              {metricFormats[code] ? formatMeasurement(trend.delta.to, metricFormats[code]) : `${averages ? Math.round(trend.delta.to * 100) / 100 : formatRecorded(trend.delta.to, 0)}${unit ? ` ${unit}` : ''}`}
             </div>
             <div className="flex flex-wrap gap-1 mt-1">
               {trend.direction === 'none'
-                ? <Badge variant="secondary">{formatChange(trend.delta, unit, metricFormats[code])}</Badge>
+                ? <Badge variant="secondary">{formatChange(trend.delta, unit, metricFormats[code], averages)}</Badge>
                 : <Badge variant={improving ? 'default' : 'secondary'}>{formatDelta(trend.delta)}</Badge>}
               {tier && <Badge variant="outline">{tier}</Badge>}
             </div>

@@ -233,7 +233,7 @@ export default function AthleteMeasurementForm({ athleteId, athleteName, onSucce
                         <Input
                           {...field}
                           type="number"
-                          step="0.01"
+                          step="0.001"
                           placeholder="Enter value"
                           disabled={createMeasurementMutation.isPending}
                           className={units ? "rounded-r-none" : ""}

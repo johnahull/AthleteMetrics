@@ -1,4 +1,4 @@
-/** Who may merge profiles that hold a staff role in any organization: site admins only. */
+/** Who may merge: an org admin of every organization involved, and only a site admin when a profile is staff anywhere. */
 process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = 'test-secret-key-for-integration-tests-only-at-least-32-characters-long';
 process.env.ADMIN_USER = process.env.ADMIN_USER || 'admin';
@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import express, { type Express } from 'express';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../packages/api/db';
-import { userOrganizations, users } from '@shared/schema';
+import { measurements, userOrganizations, users } from '@shared/schema';
 import { ProfileMergeService } from '../../packages/api/services/profile-merge-service';
 import { testFixtures } from '../helpers/fixtures';
 
@@ -119,13 +119,31 @@ describe('merging a profile with a staff role in another organization', () => {
     expect(await memberships(target)).toHaveLength(2);
   });
 
-  it('lets an org admin merge profiles that are athletes everywhere', async () => {
+  it('lets an org admin merge only with authority over every organization of both profiles', async () => {
     const source = await fx.mkUser('source', { [orgA]: 'athlete', [orgB]: 'athlete' });
     const target = await fx.mkUser('target', { [orgA]: 'athlete' });
+    const adminOfBoth = await fx.mkUser('adminofboth', { [orgA]: 'org_admin', [orgB]: 'org_admin' });
 
-    expect((await merge(orgAdmin, source, target, '/preview')).status).toBe(200);
-    expect((await merge(orgAdmin, source, target)).status).toBe(200);
+    for (const [from, to] of [[source, target], [target, source]]) {
+      expect((await merge(orgAdmin, from, to, '/preview')).status).toBe(403);
+      expect((await merge(orgAdmin, from, to)).status).toBe(403);
+    }
+    expect((await merge(adminOfBoth, source, target, '/preview')).status).toBe(200);
+    expect((await merge(adminOfBoth, source, target)).status).toBe(200);
     expect(await memberships(source)).toEqual([]);
     expect(await memberships(target)).toHaveLength(2);
+  });
+
+  it('refuses an org admin when a row that moves belongs to another organization, and allows one without an organization', async () => {
+    const source = await fx.mkUser('source', { [orgA]: 'athlete' });
+    const target = await fx.mkUser('target', { [orgA]: 'athlete' });
+    const [row] = await db.insert(measurements).values({
+      userId: source.id, submittedBy: siteAdmin.id, organizationId: orgB, metric: 'VERTICAL_JUMP', value: '20', units: 'in', date: '2026-05-01', age: 0,
+    } as any).returning({ id: measurements.id });
+
+    expect((await merge(orgAdmin, source, target, '/preview')).status).toBe(403);
+    expect((await merge(orgAdmin, source, target)).status).toBe(403);
+    await db.update(measurements).set({ organizationId: null }).where(eq(measurements.id, row.id));
+    expect((await merge(orgAdmin, source, target)).status).toBe(200);
   });
 });

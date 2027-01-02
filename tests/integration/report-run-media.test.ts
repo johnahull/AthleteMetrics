@@ -259,6 +259,7 @@ describe('public snapshots carry video links, never kinograms', () => {
   });
 
   it('merging an open link into a flagged minor makes it sign-in only', async () => {
+    await db.update(users).set({ birthDate: null, birthYear: null }).where(eq(users.id, testAthlete.id)); // an adult cannot be merged into a minor
     await review();
     const { snapshot } = await publicRunMedia();
     const stamp = `${Date.now()}`;

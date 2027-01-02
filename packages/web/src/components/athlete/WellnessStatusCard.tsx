@@ -110,17 +110,15 @@ export function WellnessStatusCard({
         {!wellnessData ? (
           <div className="space-y-4">
             <p className="text-gray-600">
-              No wellness submissions yet. Submit your first wellness check to get
-              started!
+              No check-ins yet
             </p>
             <Button
               asChild
               className="w-full"
               data-testid="wellness-link"
-              aria-label="Submit your first wellness check"
             >
               <Link href="/wellness/my-requests">
-                Submit Wellness
+                View check-ins
                 <ArrowRight className="h-4 w-4 ml-2" />
               </Link>
             </Button>
@@ -178,7 +176,7 @@ export function WellnessStatusCard({
               data-testid="wellness-link"
               aria-label="View wellness submission history"
             >
-              <Link href="/wellness/my-requests">
+              <Link href="/wellness/history">
                 View History
                 <ArrowRight className="h-4 w-4 ml-2" />
               </Link>

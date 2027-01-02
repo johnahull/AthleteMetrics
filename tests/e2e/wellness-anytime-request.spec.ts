@@ -4,7 +4,7 @@ import { createWorld, api, WORLD_PASSWORD, type World, type WorldRole } from './
 /**
  * Anytime (standing) wellness requests (AM-FEAT-027): a coach sends one, the athlete answers it
  * from "Anytime check-ins" as often as they like (a same-day resubmit replaces the day's entry),
- * it never raises the dashboard pending-tasks banner, the coach sees day compliance, and a
+ * the dashboard strip offers it without calling it due and says when today's entry is in, the coach sees day compliance, and a
  * signed-out visit to its link asks to sign in.
  */
 
@@ -116,16 +116,14 @@ test.describe.serial('Wellness Anytime requests', () => {
     await page.context().close();
   });
 
-  test('athlete answers it from Anytime check-ins, twice the same day, with no dashboard banner', async ({ browser }) => {
+  test('athlete answers it from Anytime check-ins, twice the same day, from the dashboard strip', async ({ browser }) => {
     const page = await newSignedInPage(browser, 'athlete');
 
-    // An optional, never-due request must not raise the pending-tasks banner
-    const myRequests = page.waitForResponse(r => r.url().includes('/api/wellness/my-requests'));
+    // Optional and never due: a neutral strip with no dismiss button
     await page.goto('/my-dashboard');
-    // The banner only mounts in the full (non-empty) dashboard; prove that layout rendered
-    await expect(page.getByText('Ready for your next session?')).toBeVisible();
-    await myRequests;
-    await expect(page.getByTestId('pending-tasks-banner')).toHaveCount(0);
+    const strip = page.getByTestId('pending-tasks-banner');
+    await expect(strip).toContainText('Best done on waking.');
+    await expect(strip.getByTestId('dismiss-banner')).toHaveCount(0);
 
     await page.goto(`/wellness/my-requests`);
     const anytime = page.getByTestId('anytime-requests-section');
@@ -147,6 +145,10 @@ test.describe.serial('Wellness Anytime requests', () => {
     // A second check-in the same day succeeds and replaces today's entry
     await page.goto(`/wellness/submit/${publicToken}`);
     expect(await submitCheckIn(page)).toBe(true);
+
+    await page.goto('/my-dashboard');
+    await expect(page.getByTestId('pending-tasks-banner')).toContainText('Checked in today');
+    await expect(page.getByTestId('pending-tasks-banner').getByRole('link', { name: 'Update' })).toBeVisible();
 
     // Only the live entry is listed: the first one is superseded
     const mine = await (await page.request.get(`/api/wellness/my-responses`)).json();

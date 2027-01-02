@@ -12,6 +12,7 @@ import {
   Legend,
 } from "chart.js";
 import { formatFly10Dual } from "@/utils/fly10-conversion";
+import { formatRecorded } from "@shared/duration-format";
 
 
 interface DistributionChartProps {
@@ -37,8 +38,8 @@ export default function DistributionChart({ data, title, metric }: DistributionC
       
       if (metric === "FLY10_TIME") {
         // Show dual format for FLY10_TIME ranges
-        const startFormatted = formatFly10Dual(start, 'time-first');
-        const endFormatted = formatFly10Dual(end, 'time-first');
+        const startFormatted = formatFly10Dual(start, 'time-first', true);
+        const endFormatted = formatFly10Dual(end, 'time-first', true);
         labels.push(`${startFormatted} to ${endFormatted}`);
       } else {
         labels.push(`${Math.round(start)}-${Math.round(end)}`);
@@ -132,11 +133,11 @@ export default function DistributionChart({ data, title, metric }: DistributionC
               <span>
                 Range: {metric === "FLY10_TIME"
                   ? `${formatFly10Dual(stats.min, 'time-first')} - ${formatFly10Dual(stats.max, 'time-first')}`
-                  : `${stats.min.toFixed(1)}in - ${stats.max.toFixed(1)}in`}
+                  : `${formatRecorded(stats.min, 1)}in - ${formatRecorded(stats.max, 1)}in`}
               </span>
               <span>
                 Mean: {metric === "FLY10_TIME"
-                  ? formatFly10Dual(stats.mean, 'time-first')
+                  ? formatFly10Dual(stats.mean, 'time-first', true)
                   : `${stats.mean.toFixed(1)}in`}
               </span>
             </div>

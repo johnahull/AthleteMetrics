@@ -71,7 +71,7 @@ test.describe('Sprint form reviews', () => {
       const rows = card(page).getByTestId('form-review');
       await expect(rows).toHaveCount(1);
       await expect(rows.first()).toContainText('30m acceleration, rep 3');
-      await expect(rows.first().getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      await expect(rows.first().getByRole('link', { name: /^Watch on YouTube: / })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
 
       // The same video cannot be added twice
       await page.getByTestId('add-form-review-button').click();

@@ -186,7 +186,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
         impersonating: req.session.isImpersonating ? {
           userId: req.session.user!.id,
           username: req.session.user!.username,
-          startedAt: req.session.impersonationStartTime?.toISOString(),
+          startedAt: req.session.impersonationStartTime,
           startedBy: req.session.originalUser?.id
         } : null
       });
@@ -221,6 +221,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
             organizationId: org.organizationId,
             organizationName: org.organization.name,
             role: org.role,
+            wellnessEnabled: org.organization.wellnessEnabled,
             createdAt: org.createdAt,
           };
         });
@@ -296,7 +297,7 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
       };
 
       req.session.isImpersonating = true;
-      req.session.impersonationStartTime = new Date();
+      req.session.impersonationStartTime = new Date().toISOString();
 
       // Get user organizations for context
       const organizations = await authService.getUserOrganizations(targetUser.id);
@@ -371,10 +372,11 @@ export function registerAuthRoutes(app: Express, options: AuthRoutesOptions = {}
       impersonating: req.session.isImpersonating ? {
         userId: req.session.user!.id,
         username: req.session.user!.username,
-        startedAt: req.session.impersonationStartTime?.toISOString(),
+        startedAt: req.session.impersonationStartTime,
         startedBy: req.session.originalUser?.id
       } : null,
-      originalUser: req.session.originalUser || null
+      originalUser: req.session.originalUser || null,
+      targetUser: req.session.isImpersonating ? req.session.user : null
     });
   });
 

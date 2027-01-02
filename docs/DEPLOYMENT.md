@@ -590,6 +590,73 @@ railway run --service athletemetrics-production pg_dump $DATABASE_URL > backup-$
 railway run --service athletemetrics-production psql $DATABASE_URL < backup-20251009.sql
 ```
 
+**After any restore, run the privacy deletions again.** A restore brings back the data of athletes whose privacy deletion was
+completed after the backup was made. Before you restore, save the athlete ids and dates of the completed requests:
+
+```sql
+SELECT id, athlete_user_id, requested_by_email, processed_at FROM data_deletion_requests
+WHERE status = 'completed' AND processed_at > '<time of the backup>';
+```
+
+After the restore, make a new request for each athlete and process it as a site admin. If the database cannot be read before the
+restore, use the completion emails that were sent since the backup.
+
+### Privacy deletion of an athlete with several accounts
+
+A profile merge, or a join request that was linked to an existing athlete, joins two accounts. A privacy deletion covers both.
+`GET /api/coppa/data-deletion/:requestId` shows the accounts, and `accountIds` in the process call must name all of them. An
+account with `missing: true` was permanently deleted, but data that names its id can be left; the deletion removes it.
+
+The deletion stops when a joined account is staff, a site admin or a parent, when an account that was merged away is active again,
+or when the record of the join cannot be read. First find the record of the join:
+
+```sql
+SELECT id, action, details, created_at FROM audit_logs
+WHERE action IN ('profile_merge', 'membership_request_approved', 'user_deleted') AND strpos(details, '<account id>') > 0;
+```
+
+- **It is one person** (for example an athlete who also coaches): remove the staff role, the site admin right or the parent link of
+  that account, or deactivate the account that was merged away. Then process the request.
+- **They are two people:** the join was wrong. Take a backup of the database first. Move back what the merge moved to the wrong account
+  (compare with an older backup), because the deletion removes everything on the accounts that remain. Then take **every** record
+  that joins the two accounts out of the joins: run the query above for both account ids, and the statement below once for each
+  record. It keeps what the record said. It must report `UPDATE 1`; if it does not, enter `ROLLBACK;` in place of `COMMIT;`.
+
+```sql
+BEGIN;
+UPDATE audit_logs SET action = 'user_updated',
+  details = json_build_object('wrongJoin', true, 'correctedBy', '<your user id>', 'originalAction', action, 'originalDetails', details)::text
+WHERE id = '<audit record id>';
+-- UPDATE 1? Then:
+COMMIT;
+```
+
+- **The record cannot be read:** find out from a backup which accounts it joined and correct its `details`, or use the statement
+  above if it joined none.
+
+Before you process the request, get it again with `GET /api/coppa/data-deletion/:requestId`. It must show no `accountsError`, and after
+a wrong join only the accounts of the right athlete. If another account is still there, a record that joins it is left.
+
+**Export.** A data export also covers all accounts, and stops for the same reasons. It also stops when the joined accounts have
+different birth dates or years, names that do not match (also when one was permanently deleted), or different parents and none in
+common. The parent then gets a message to contact support. Known limit: twins with the same last name and birth date are not
+noticed, unless their parents differ. Make the request as a site admin
+(`POST /api/coppa/data-export/request` with `athleteUserId`): the answer names the accounts. If they are one
+person, send the same request with these ids as `accountIds`. The download link goes to your own address. The file has none of the
+parents' addresses, because it is made for you. If they are two people, correct the join as above.
+
+An organization admin of the athlete can also make the request, but never gets the link, also when they are a parent of the athlete.
+It goes to a parent with a verified address: an active parent link or a confirmed consent, and proof that the parent controls the
+mailbox. The address on the athlete's profile comes first. Every other verified parent gets a notice
+without the link. If there is no verified parent, the request is refused (409) and nothing is sent. Then check who the parent is, and
+make the request as a site admin.
+
+### Checking privacy deletions of older versions
+
+Older versions did not delete everything, and not on every account. `scripts/recheck-past-privacy-deletions.ts` checks the completed
+requests; it changes nothing unless you pass `--apply=<host:port>/<database name>`. The top of the file says what it finds, what it cannot find,
+and how to run it.
+
 ### Monitoring Checklist
 
 **Daily:**

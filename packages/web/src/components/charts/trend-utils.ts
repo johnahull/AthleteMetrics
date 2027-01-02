@@ -45,9 +45,11 @@ export function formatDelta(delta: { pct: number }): string {
 /**
  * Neutral change for a tracking metric (height, weight): the signed value change, with no
  * improvement/decline wording. A duration (mm:ss) metric shows the change as mm:ss too.
+ * `averages`: the values are team averages, so the change keeps two decimals.
  */
-export function formatChange(delta: { from: number; to: number }, unit?: string, format?: MeasurementFormat): string {
-  const diff = Math.round((delta.to - delta.from) * 100) / 100;
+export function formatChange(delta: { from: number; to: number }, unit?: string, format?: MeasurementFormat, averages = false): string {
+  const scale = averages || format?.displayFormat === 'duration' ? 100 : 1000;
+  const diff = Math.round((delta.to - delta.from) * scale) / scale;
   if (diff === 0) return 'No change';
   if (format?.displayFormat === 'duration') return `${diff > 0 ? '+' : '-'}${formatMeasurement(Math.abs(diff), format)}`;
   return `${diff > 0 ? '+' : ''}${diff}${unit ? ` ${unit}` : ''}`;

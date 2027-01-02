@@ -29,6 +29,7 @@ vi.mock('../db', () => ({
     update: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
     delete: vi.fn().mockReturnThis(),
+    execute: vi.fn().mockResolvedValue([]), // raw SQL of rowsToMove
     insert: vi.fn().mockReturnThis(),
     values: vi.fn().mockReturnThis(),
     returning: vi.fn().mockResolvedValue([{ id: 'audit-123' }]),
@@ -51,10 +52,11 @@ vi.mock('../db', () => ({
       };
 
       const tx: any = {
+        selectDistinctOn: vi.fn().mockImplementation(() => createChainableMock([])),
         select: vi.fn().mockImplementation(() => {
           selectCallCount++;
-          // First call locks and re-reads both users
-          if (selectCallCount === 1) {
+          // The first call locks the consents, the second locks and re-reads both users
+          if (selectCallCount === 2) {
             return createChainableMock([
               { id: 'source-user-123', deletedAt: null, emails: ['source@example.com'] },
               { id: 'target-user-123', deletedAt: null, emails: ['target@example.com'] },
@@ -86,6 +88,7 @@ vi.mock('../storage', () => ({
   storage: {
     getUser: vi.fn(),
     getUserOrganizations: vi.fn(),
+    isParentAccount: vi.fn().mockResolvedValue(false),
     createAuditLog: vi.fn(),
     revokeAllUserSessions: vi.fn().mockResolvedValue(0),
   },
@@ -301,7 +304,6 @@ describe('ProfileMergeService', () => {
       const conflicts = await (profileMergeService as any).detectConflicts(
         sourceUserId,
         targetUserId,
-        orgId,
         sourceWithGoogle as User,
         targetWithGoogle as User
       );
@@ -321,7 +323,6 @@ describe('ProfileMergeService', () => {
       const conflicts = await (profileMergeService as any).detectConflicts(
         sourceUserId,
         targetUserId,
-        orgId,
         sourceWithGoogle as User,
         targetWithGoogle as User
       );
@@ -336,7 +337,6 @@ describe('ProfileMergeService', () => {
       const conflicts = await (profileMergeService as any).detectConflicts(
         sourceUserId,
         targetUserId,
-        orgId,
         sourceWithGoogle as User,
         targetNoOAuth as User
       );

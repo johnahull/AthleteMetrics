@@ -321,8 +321,10 @@ export function PendingMembershipRequests() {
                 Link to Existing Athlete
               </DialogTitle>
               <DialogDescription>
-                Select an existing athlete profile to link with this membership request. The requester's account will
-                inherit the existing athlete's data (measurements, team memberships).
+                Select an existing athlete profile to link with this membership request. That athlete's
+                data moves to the requester's account, in every organization: results, teams, goals, reports, notes,
+                sessions, wellness answers, and parent links and consents. The existing profile is then deactivated. You
+                cannot undo this, so check that both are the same person.
               </DialogDescription>
             </DialogHeader>
 

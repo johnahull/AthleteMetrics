@@ -43,6 +43,9 @@ export function consentJoinEffect({ organizationName, autoApprove }: ConsentJoin
     : `Granting permission sends ${organizationName} a request for your child to join. The organization decides.`;
 }
 
+/** What a privacy deletion keeps, for the texts a parent reads. Not complete, so it says "for example". The email after the deletion has more detail. */
+export const KEPT_AFTER_PRIVACY_DELETION = 'Some records are kept, for example parental consent records and logs of privacy requests and account activity (with IP address and browser details), signed waivers, and invitations or import previews that are not linked to the account. Videos that a coach posted on YouTube stay online.';
+
 /** 30-day consent token expiry per FTC guidance */
 export const CONSENT_TOKEN_EXPIRY_DAYS = 30;
 
@@ -308,6 +311,16 @@ export function isMinorAge(birthDate: Date | string): boolean {
 export function isTeenMinor(birthDate: Date | string): boolean {
   const age = calculateAge(birthDate);
   return age >= COPPA_AGE_THRESHOLD && age < MINOR_AGE_THRESHOLD;
+}
+
+/**
+ * True when the account is flagged as a minor's, or its birth date (else a birth year that proves it) is under 18.
+ * Athletes created by staff can lack the flag. An unusable birth date counts as a minor's.
+ */
+export function isMinorOnRecord(user: { isMinor?: boolean | null; birthDate?: string | null; birthYear?: number | null }): boolean {
+  if (user.isMinor) return true;
+  if (user.birthDate) return isUnderAgeOrUnknownDob(user.birthDate, MINOR_AGE_THRESHOLD);
+  return user.birthYear != null && new Date().getFullYear() - user.birthYear < MINOR_AGE_THRESHOLD;
 }
 
 export const OWN_BIRTH_DATE_LOCKED_MESSAGE =

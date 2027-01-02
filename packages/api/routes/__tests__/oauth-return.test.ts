@@ -22,7 +22,7 @@ vi.mock('../../services/oauth-service', () => ({
   OAuthService: vi.fn().mockImplementation(function () { return { getUserById: vi.fn().mockResolvedValue({ id: 'u1', username: 'u1', firstName: 'U', lastName: 'One', emails: ['u1@example.com'], isActive: true }) }; }),
 }));
 vi.mock('../../services/auth-service', () => ({
-  AuthService: vi.fn().mockImplementation(function () { return { determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'parent' }) }; }),
+  AuthService: vi.fn().mockImplementation(function () { return { allOrganizationsDeactivated: vi.fn().mockResolvedValue(false), determineUserRoleAndContext: vi.fn().mockResolvedValue({ role: 'parent' }) }; }),
 }));
 vi.mock('../../storage', () => ({ storage: { createAuditLog: vi.fn().mockResolvedValue(undefined) } }));
 

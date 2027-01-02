@@ -466,7 +466,7 @@ describe('mark paid', () => {
       await complete(r);
       return (await row(r)).athleteId!;
     };
-    const exported = async (id: string) => (await exportAthleteSessionData(id)).evaluationRequests.map((r) => r.id).sort();
+    const exported = async (id: string) => (await exportAthleteSessionData([id])).evaluationRequests.map((r) => r.id).sort();
     const earlier = await ask(await mkSlot(), { status: 'declined', closedAt: new Date() });
     const child = await own({});
     expect(await exported(child)).toEqual([earlier.id, (await db.select().from(evaluationRequests).where(eq(evaluationRequests.athleteId, child)))[0].id].sort());

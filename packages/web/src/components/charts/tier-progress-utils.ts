@@ -1,5 +1,5 @@
 import type { BenchmarkComparison, TierInfo } from '@shared/benchmark-types';
-import { formatMeasurement, type MeasurementFormat } from '@shared/duration-format';
+import { formatMeasurement, formatRecorded, type MeasurementFormat } from '@shared/duration-format';
 import { nextTierBoundary } from '@shared/benchmark-utils';
 
 /** Tiers ordered worst->best (descending tierOrder) for left->right bars. */
@@ -112,21 +112,24 @@ export function benchmarkBetterDirection(cmp: BenchmarkComparison): 'higher' | '
   return 'none';
 }
 
+/** A gap from an average is a statistic: its third decimal is not a recorded digit. */
+const gapText = (gap: number, averages: boolean) => (averages ? `${Math.round(gap * 100) / 100}` : formatRecorded(gap, 0));
+
 /** "✓ Meets (by 0.03 s)" / "✗ Misses by 0.03 s" with absolute difference; m:ss when a duration `format` is given. */
-export function benchmarkStandingCaption(cmp: BenchmarkComparison, unit?: string, format?: MeasurementFormat): string {
+export function benchmarkStandingCaption(cmp: BenchmarkComparison, unit?: string, format?: MeasurementFormat, averages = false): string {
   const u = unit ? ` ${unit}` : '';
   const absDiff = Math.abs(cmp.athleteValue - cmp.benchmarkValue);
-  const diff = format?.displayFormat === 'duration' ? formatMeasurement(absDiff, format) : `${Math.round(absDiff * 100) / 100}${u}`;
+  const diff = format?.displayFormat === 'duration' ? formatMeasurement(absDiff, format) : `${gapText(absDiff, averages)}${u}`;
   return cmp.meetsOrExceeds ? `✓ Meets (by ${diff})` : `✗ Misses by ${diff}`;
 }
 
 /** "2.5 in to Elite" / "Top tier ✓"; m:ss when a duration `format` is given. */
-export function nextTierCaption(cmp: BenchmarkComparison, unit?: string, format?: MeasurementFormat): string {
+export function nextTierCaption(cmp: BenchmarkComparison, unit?: string, format?: MeasurementFormat, averages = false): string {
   if (cmp.isBestTier || !cmp.nextTierName || cmp.distanceToNextTier == null) return 'Top tier ✓';
   const u = unit ? ` ${unit}` : '';
   const distance = format?.displayFormat === 'duration'
     ? formatMeasurement(cmp.distanceToNextTier, format)
-    : `${Math.round(cmp.distanceToNextTier * 100) / 100}${u}`;
+    : `${gapText(cmp.distanceToNextTier, averages)}${u}`;
   return `${distance} to ${cmp.nextTierName}`;
 }
 
@@ -200,7 +203,7 @@ export function evaluateTierStanding(
       // Direction-aware boundary (shared with the server's dashboard standing).
       // Matches evaluateTierBenchmark's distanceToNextTier logic.
       const boundary = nextTierBoundary(sorted, matched.tierOrder, lowerIsBetter);
-      if (boundary != null) distanceToNextTier = Math.round(Math.abs(boundary - value) * 100) / 100;
+      if (boundary != null) distanceToNextTier = Math.round(Math.abs(boundary - value) * 1000) / 1000;
     }
   }
 

@@ -1,7 +1,8 @@
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
-import type { SiteSettings, Organization, UserOrganization } from "@shared/schema";
+import type { SiteSettings, Organization } from "@shared/schema";
+import type { UserOrganization } from "@/lib/types/user";
 import { useMyPendingInvitations } from "@/lib/events-api";
 import { useFamilySessionAccess } from "@/lib/family-sessions-api";
 import { useUnreadReportCount } from "@/hooks/use-my-reports";
@@ -28,7 +29,7 @@ import {
   Calendar,
   CalendarClock,
   Ruler,
-  Zap,
+  Zap, Timer,
   Bot,
 } from "lucide-react";
 import { NavigationMenu } from "./navigation-menu";
@@ -64,6 +65,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
       { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
       { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
       { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+      { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
       { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
       { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
 
@@ -80,6 +82,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+    { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
     { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
     { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
     { name: "Pending AI Entries", href: "/pending-ai-entries", icon: Bot, tourId: "pending-ai-entries" },
@@ -98,6 +101,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
     { name: "Wellness", href: "/wellness", icon: Heart, tourId: "wellness" },
     { name: "Coach Analytics", href: "/coach-analytics", icon: TrendingUp, tourId: "coach-analytics" },
     { name: "Sprint F-V", href: "/sprint-fv", icon: Zap, tourId: "sprint-fv" },
+    { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" },
     { name: "Reports", href: "/reports", icon: ClipboardList, tourId: "reports" },
     { name: "Measurements", href: "/publish", icon: FileCheck, tourId: "measurements" },
     { name: "Pending AI Entries", href: "/pending-ai-entries", icon: Bot, tourId: "pending-ai-entries" },
@@ -107,6 +111,7 @@ const getNavigationConfigs = (teamLabel: string, athletesLabel: string) => ({
   athlete: (invitationBadge?: number, reportBadge?: number) => [
     { name: "My Profile", href: "/my-profile", icon: UsersRound, tourId: "my-profile" },
     { name: "Dashboard", href: "/my-dashboard", icon: LayoutDashboard, tourId: "my-dashboard" },
+    { name: "Wellness", href: "/wellness/my-requests", icon: Heart, tourId: "wellness" },
     { name: "My Measurements", href: "/my-measurements", icon: ClipboardList, tourId: "my-measurements" },
     { name: "My Reports", href: "/my-reports", icon: FileText, badge: reportBadge, tourId: "my-reports" },
     { name: "My Events", href: "/my-events", icon: Calendar, badge: invitationBadge, tourId: "my-events" },
@@ -261,7 +266,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Filter out Wellness link if wellness module is disabled
   const wellnessModuleEnabled = siteSettings?.wellnessModuleEnabled ?? true;
-  const orgWellnessEnabled = organization?.wellnessEnabled ?? true;
+  // An athlete of several organizations may have wellness on in another one than the first
+  const orgWellnessEnabled = userRole === 'athlete' && (userOrganizations?.length ?? 0) > 1
+    ? userOrganizations!.some(o => o.wellnessEnabled ?? true)
+    : organization?.wellnessEnabled ?? true;
   const isWellnessEnabled = wellnessModuleEnabled && orgWellnessEnabled;
 
   if (!isWellnessEnabled) {
@@ -271,6 +279,12 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   // The AI review queue only matters once the organization has turned AI agent access on
   if (organization?.mcpEnabled !== true) {
     navigation = navigation.filter(item => item.name !== "Pending AI Entries");
+  }
+
+  // The role above is the first organization's; a coach elsewhere still needs Compare Runs (the page checks per organization)
+  if (!isSiteAdmin && !navigation.some(item => item.href === "/compare-runs")
+    && userOrganizations?.some(o => o.role === "coach" || o.role === "org_admin")) {
+    navigation = [...navigation, { name: "Compare Runs", href: "/compare-runs", icon: Timer, tourId: "compare-runs" }];
   }
 
   // The family's own sessions, whatever the role: a coach may be a parent. Before the Events filter, which removes My Events.

@@ -1294,6 +1294,10 @@ export function registerWellnessRoutes(app: Express) {
           const template = templateOf(r);
           return {
             ...r,
+            // userResponses holds live (not superseded) entries only; `date` is the athlete's calendar day
+            lastEntryDate: r.isStanding
+              ? userResponses.filter(u => u.requestId === r.id).map(u => u.date).sort().pop()
+              : undefined,
             templateName: template?.name,
             templateDescription: template?.description ?? undefined,
             templateQuestionCount: (template?.config as WellnessTemplateConfig | undefined)?.questions.length,
