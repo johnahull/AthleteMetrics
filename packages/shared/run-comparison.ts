@@ -31,6 +31,51 @@ export interface ComparisonAthlete {
   cappedFrom?: string;
 }
 
+export const flyBoardQuerySchema = z.object({
+  teamId: z.string().max(36).optional(),
+  date: z.iso.date().optional(),
+  unit: z.enum(['YD', 'M']).default('YD'),
+});
+
+/** The two run-ins long enough for a top speed (TOP_SPEED_FLY_CODES) */
+export const scatterQuerySchema = z.object({
+  teamId: z.string().max(36).optional(),
+  runIn: z.enum(['20', '30']).default('20').transform(Number),
+});
+
+/** The dash and fly of a scatter point are at most this many days apart */
+export const SCATTER_MAX_DAYS_APART = 30;
+
+export interface ScatterPoint {
+  id: string;
+  name: string;
+  gender: string | null;
+  /** Age at the dash test */
+  age: number;
+  /** 0–10 yd seconds */
+  ten: number;
+  tenDate: string;
+  /** 10 yd fly seconds */
+  fly: number;
+  flyDate: string;
+  /** Either time was not recorded by a timing device */
+  typed: boolean;
+}
+
+export interface ScatterResponse {
+  points: ScatterPoint[];
+  /** Athletes of the choice with no point, and why */
+  missing: { name: string; reason: 'no 0–10' | 'no fly' | 'no 0–10 or fly' | 'tests more than 30 days apart' }[];
+}
+
+export interface FlyBoardResponse {
+  /** Days with a fly in the last 12 months, newest first */
+  dates: string[];
+  /** The day shown; null when there is none */
+  date: string | null;
+  athletes: ComparisonAthlete[];
+}
+
 export interface HeadToHeadResponse {
   athletes: ComparisonAthlete[];
 }

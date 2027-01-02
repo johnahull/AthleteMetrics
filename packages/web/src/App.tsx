@@ -71,6 +71,7 @@ const ParentChildDetail = React.lazy(() => import("./pages/parent-child-detail")
 const ParentLinkChild = React.lazy(() => import("./pages/parent-link-child"));
 
 // Lazy load sprint F-V pages
+const CompareRuns = React.lazy(() => import("./pages/compare-runs"));
 const SprintFv = React.lazy(() => import("./pages/sprint-fv"));
 const SprintFvProfileDetail = React.lazy(() => import("./pages/sprint-fv-profile-detail"));
 
@@ -434,6 +435,11 @@ function Router() {
       <Route path="/athlete-analytics">
         <RouteWrapper loadingText="Loading Athlete Analytics...">
           <AthleteAnalytics />
+        </RouteWrapper>
+      </Route>
+      <Route path="/compare-runs">
+        <RouteWrapper loadingText="Loading Compare Runs...">
+          <CompareRuns />
         </RouteWrapper>
       </Route>
       <Route path="/sprint-fv/:id">

@@ -4,9 +4,10 @@ import { cn } from "@/lib/utils"
 
 const Table = React.forwardRef<
   HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement>
->(({ className, ...props }, ref) => (
-  <div className="relative w-full overflow-auto">
+  // scrollLabel makes the scrolling wrapper a named, focusable region, so it can be scrolled by keyboard
+  React.HTMLAttributes<HTMLTableElement> & { scrollLabel?: string }
+>(({ className, scrollLabel, ...props }, ref) => (
+  <div className="relative w-full overflow-auto" {...(scrollLabel ? { role: "region", "aria-label": scrollLabel, tabIndex: 0 } : {})}>
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-sm", className)}

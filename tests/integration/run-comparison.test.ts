@@ -14,7 +14,7 @@ process.env.BYPASS_GENERAL_RATE_LIMIT = 'true';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import express, { type Express } from 'express';
 import { db } from '../../packages/api/db';
-import { measurements } from '@shared/schema';
+import { measurements, teams, userTeams } from '@shared/schema';
 import { testFixtures } from '../helpers/fixtures';
 import { registerRoutes } from '../../packages/api/routes';
 
@@ -145,5 +145,72 @@ describe('GET /api/organizations/:organizationId/run-comparison', () => {
     const athlete = (await get(u.coach, orgA, [bulk.id])).body.athletes[0];
     expect(athlete.rows).toHaveLength(1998);
     expect(athlete.cappedFrom).toBe(today);
+  });
+});
+
+describe('GET /api/organizations/:organizationId/run-comparison/fly', () => {
+  const fly = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/fly${query}`);
+
+  it('refuses athletes and coaches of another organization', async () => {
+    for (const who of [u.one, u.coachB, u.mixed, u.parent]) expect((await fly(who)).status).toBe(403);
+  });
+
+  it('shows one day of measured flies of current athletes', async () => {
+    const res = await fly(u.coach);
+    expect(res.status).toBe(200);
+    expect(res.body.date).toBe(today);
+    expect(res.body.athletes.map((a: any) => [a.id, a.rows.map((r: any) => r.value)])).toEqual([[u.one.id, ['1.020']]]);
+  });
+
+  it('answers 400 for a date that is not on the calendar, not another day', async () => {
+    expect((await fly(u.coach, '?date=2026-02-31')).status).toBe(400);
+  });
+
+  it('lists only the days of the unit asked for', async () => {
+    expect((await fly(u.coach, '?unit=M')).body).toEqual({ dates: [], date: null, athletes: [] });
+    expect((await fly(u.coach, '?unit=furlong')).status).toBe(400);
+  });
+
+  it('keeps to a team, and a team of nobody shows nothing', async () => {
+    const [team] = await db.insert(teams).values({ name: `${PREFIX}team`, organizationId: orgA } as any).returning();
+    expect((await fly(u.coach, `?teamId=${team.id}`)).body).toEqual({ dates: [], date: null, athletes: [] });
+    await db.insert(userTeams).values({ userId: u.one.id, teamId: team.id } as any);
+    expect((await fly(u.coach, `?teamId=${team.id}`)).body.athletes.map((a: any) => a.id)).toEqual([u.one.id]);
+  });
+});
+
+describe('GET /api/organizations/:organizationId/run-comparison/scatter', () => {
+  it('keeps only the picked team', async () => {
+    const [team] = await db.insert(teams).values({ name: `${fx.PREFIX ?? 'rc'}-scatter-${Date.now()}`, organizationId: orgA } as any).returning();
+    const res = await fx.send(u.coach, 'get', `/api/organizations/${orgA}/run-comparison/scatter?teamId=${team.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body.points).toEqual([]);
+  });
+
+  const scatter = (who: any, query = '') => fx.send(who, 'get', `/api/organizations/${orgA}/run-comparison/scatter${query}`);
+
+  it('does not name a player who has left the team', async () => {
+    const [team] = await db.insert(teams).values({ name: `${PREFIX}left`, organizationId: orgA } as any).returning();
+    await db.insert(userTeams).values({ userId: u.two.id, teamId: team.id, leftAt: new Date(Date.now() - 86400000) } as any);
+    expect((await scatter(u.coach, `?teamId=${team.id}`)).body.missing).toEqual([]);
+  });
+
+  it('refuses athletes and coaches of another organization', async () => {
+    for (const who of [u.one, u.coachB, u.mixed, u.parent]) expect((await scatter(who)).status).toBe(403);
+  });
+
+  it('pairs a 0–10 with a fly within 30 days and says who has neither', async () => {
+    const late = await fx.mkUser('late', { [orgA]: 'athlete' });
+    const old = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+    await addRow(late, orgA, 'DASH_10YD', '1.700', { date: old });
+    await addRow(late, orgA, 'FLY10_TIME', '1.000');
+    const res = await scatter(u.coach);
+    expect(res.status).toBe(200);
+    // u.one: a timed 0–10 and an agent-entered fly, today
+    expect(res.body.points).toEqual([expect.objectContaining({ id: u.one.id, ten: 1.78, fly: 1.02, typed: true })]);
+    expect(res.body.missing).toContainEqual({ name: late.fullName, reason: 'tests more than 30 days apart' });
+    expect(res.body.missing).toContainEqual({ name: u.two.fullName, reason: 'no 0–10 or fly' });
+    expect(res.body.missing.map((m: any) => m.name)).not.toContain(u.departed.fullName);
+    expect((await scatter(u.coach, '?runIn=10')).status).toBe(400);
   });
 });
