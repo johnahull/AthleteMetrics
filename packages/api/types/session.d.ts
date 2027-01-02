@@ -34,7 +34,7 @@ declare module "express-session" {
     isImpersonating?: boolean;
     /** Cache of a positive profile-completion check (see middleware/profile-completion-gate.ts) */
     profileCheck?: { userId: string; missing: string[] };
-    impersonationStartTime?: Date;
+    impersonationStartTime?: string; // ISO; the session store keeps JSON
     /**
      * Tracks whether the session's userId column in the database has been synced.
      * Set to true after the first successful sync to prevent redundant database queries
