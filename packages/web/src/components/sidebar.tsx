@@ -1,7 +1,8 @@
 import { useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
-import type { SiteSettings, Organization, UserOrganization } from "@shared/schema";
+import type { SiteSettings, Organization } from "@shared/schema";
+import type { UserOrganization } from "@/lib/types/user";
 import { useMyPendingInvitations } from "@/lib/events-api";
 import { useFamilySessionAccess } from "@/lib/family-sessions-api";
 import { useUnreadReportCount } from "@/hooks/use-my-reports";
@@ -262,9 +263,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
   // Filter out Wellness link if wellness module is disabled
   const wellnessModuleEnabled = siteSettings?.wellnessModuleEnabled ?? true;
-  // An athlete of several organizations may have wellness on in another one than the first; the page itself filters
-  const orgWellnessEnabled = (userRole === 'athlete' && (userOrganizations?.length ?? 0) > 1)
-    || (organization?.wellnessEnabled ?? true);
+  // An athlete of several organizations may have wellness on in another one than the first
+  const orgWellnessEnabled = userRole === 'athlete' && (userOrganizations?.length ?? 0) > 1
+    ? userOrganizations!.some(o => o.wellnessEnabled ?? true)
+    : organization?.wellnessEnabled ?? true;
   const isWellnessEnabled = wellnessModuleEnabled && orgWellnessEnabled;
 
   if (!isWellnessEnabled) {

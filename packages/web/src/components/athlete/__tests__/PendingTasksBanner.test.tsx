@@ -386,6 +386,16 @@ describe('PendingTasksBanner', () => {
     vi.useRealTimers();
   });
 
+  it('drops "Checked in today" after midnight while the dashboard stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await renderStrip([{ ...anytimeRequest, lastEntryDate: format(new Date(), 'yyyy-MM-dd') }]);
+
+    await act(() => vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000));
+
+    expect(screen.getByTestId('pending-tasks-banner')).not.toHaveTextContent('Checked in today');
+    vi.useRealTimers();
+  });
+
   it.each([
     ['the entry is from an earlier day', [{ ...anytimeRequest, lastEntryDate: '2000-01-01' }]],
     ['one of two anytime requests is still open', [

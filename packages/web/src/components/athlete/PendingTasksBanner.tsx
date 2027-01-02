@@ -46,11 +46,15 @@ export function PendingTasksBanner() {
   // Same local calendar day that wellness-submit.tsx sends as the entry date
   const [today, setToday] = useState(localToday);
 
-  // A tab left open overnight does not re-render by itself when the athlete comes back to it
+  // Nothing re-renders at midnight by itself; timers are throttled in a hidden tab, so also check on return
   useEffect(() => {
     const update = () => setToday(localToday());
     document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
+    const timer = setInterval(update, 60 * 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', update);
+      clearInterval(timer);
+    };
   }, []);
 
   // Fetch pending requests using React Query
@@ -64,6 +68,7 @@ export function PendingTasksBanner() {
     },
     enabled: !!user,
     staleTime: 30 * 1000, // Consider stale after 30 seconds
+    refetchOnWindowFocus: 'always', // off app-wide; a check-in made in another tab must show on return
   });
 
   // Filter to only active, non-expired requests (memoized to prevent re-render loops)

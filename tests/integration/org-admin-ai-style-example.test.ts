@@ -250,6 +250,11 @@ describe('aiStyleExample read exposure', () => {
     }
   });
 
+  it('the membership list says whether the organization has wellness on', async () => {
+    const res = await request(app).get('/api/auth/me/organizations').set('Cookie', cookies.athlete);
+    expect(res.body[0].wellnessEnabled).toBe(true);
+  });
+
   it('login response for a coach or athlete does not contain it', async () => {
     for (const key of ['coach', 'athlete']) {
       const res = await request(app).post('/api/auth/login').send({ username: `style-${key}-${ts}`, password: PASSWORD });

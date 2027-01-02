@@ -203,11 +203,9 @@ export default function MyDashboardPage() {
           lastMeasurementDate={null}
         />
 
-        {isWellnessEnabled && (
-          <div className="mt-6">
-            <PendingTasksBanner />
-          </div>
-        )}
+        <div className="mt-6">
+          <PendingTasksBanner />
+        </div>
 
         {/* Empty state message */}
         <div className="mt-8 text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
@@ -256,7 +254,7 @@ export default function MyDashboardPage() {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
       {/* Wellness check-ins: first, so a form review never pushes it off a phone screen */}
-      {isWellnessEnabled && <PendingTasksBanner />}
+      <PendingTasksBanner />
 
       {/* Coach form reviews: read-only, hides itself when the server says no */}
       {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}

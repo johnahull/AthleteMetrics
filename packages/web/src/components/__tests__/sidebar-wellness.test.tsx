@@ -12,9 +12,9 @@ vi.mock("../user-profile-display", () => ({ UserProfileDisplay: () => null }));
 vi.mock("../organization-display", () => ({ OrganizationDisplay: () => null }));
 vi.mock("../athlete/OrgSwitcher", () => ({ OrgSwitcher: () => null }));
 
-const renderSidebar = (organizationIds: string[], { site = true, org = true } = {}) => {
+const renderSidebar = (organizationIds: string[], { site = true, org = true, others = true } = {}) => {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-  client.setQueryData(["/api/auth/me/organizations"], organizationIds.map((organizationId) => ({ organizationId })));
+  client.setQueryData(["/api/auth/me/organizations"], organizationIds.map((organizationId, i) => ({ organizationId, wellnessEnabled: i === 0 ? org : others })));
   client.setQueryData(["/api/site-settings/public"], { wellnessModuleEnabled: site });
   client.setQueryData(["family-session-access"], { available: false });
   client.setQueryData(["/api/organizations/o1"], { wellnessEnabled: org });
@@ -35,6 +35,10 @@ describe("Wellness in the athlete menu", () => {
 
   it("is not there when the site turned wellness off", () => {
     expect(renderSidebar(["o1", "o2"], { site: false })).not.toContain("Wellness");
+  });
+
+  it("is not there when every organization of the athlete turned wellness off", () => {
+    expect(renderSidebar(["o1", "o2"], { org: false, others: false })).not.toContain("Wellness");
   });
 
   it("stays for an athlete of several organizations when only the first one turned it off", () => {

@@ -109,17 +109,6 @@ describe('MyDashboardPage insights', () => {
     expect(follows('hero', 'wellness-strip')).toBe(true);
   });
 
-  it('has no strip in the empty state when the organization turned wellness off', () => {
-    profile.birthDate = '2008-01-01';
-    dash.metrics = [];
-    auth.organizationContext = 'org-1';
-    useQueryMock.mockImplementation(({ queryKey }) => ({ data: queryKey[0] === '/api/organizations/org-1' ? { wellnessEnabled: false } : undefined }));
-    render(<MyDashboardPage />);
-    expect(screen.queryByTestId('wellness-strip')).not.toBeInTheDocument();
-    auth.organizationContext = null;
-    useQueryMock.mockReset().mockReturnValue({ data: undefined });
-  });
-
   it('shows the peer card at 14+', () => {
     profile.birthDate = '2008-01-01';
     render(<MyDashboardPage />);

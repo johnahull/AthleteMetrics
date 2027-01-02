@@ -18,6 +18,7 @@ export interface UserOrganization {
   organizationId: string;
   organizationName: string;
   role: 'org_admin' | 'coach' | 'athlete' | 'parent' | 'guest';
+  wellnessEnabled?: boolean;
   createdAt: string;
 }
 
