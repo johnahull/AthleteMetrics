@@ -253,18 +253,18 @@ export default function MyDashboardPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
-      {/* Wellness check-ins: first, so a form review never pushes it off a phone screen */}
-      <PendingTasksBanner />
-
-      {/* Coach form reviews: read-only, hides itself when the server says no */}
-      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
-
-      {/* Athlete Home Hero */}
+      {/* Welcome banner: always first (owner decision) */}
       <AthleteHomeHero
         athlete={heroAthlete}
         measurementCount={dashboardData.measurementsThisMonth}
         lastMeasurementDate={dashboardData.lastMeasurementDate}
       />
+
+      {/* Wellness check-ins: above the form reviews, so a review never pushes them further down */}
+      <PendingTasksBanner />
+
+      {/* Coach form reviews: read-only, hides itself when the server says no */}
+      {athleteId && <FormReviewsCard key={athleteId} athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" className="bg-card" />}
 
       {/* Book Session CTA */}
       <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">

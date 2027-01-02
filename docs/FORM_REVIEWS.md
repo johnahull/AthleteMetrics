@@ -58,7 +58,7 @@ A review may carry a kinogram (a sequence photo of one sprint) instead of, or as
 
 ## Web
 
-`FormReviewsCard` (`mode="coach"` on the athlete profile, `mode="athlete"` first on `/my-dashboard`) and `AddFormReviewDialog`. The athlete card shows a "New" dot on rows created after the last visit (kept in `localStorage` key `form-reviews-seen:<athleteId>`, optional: the card works if storage throws) and hides itself on error.
+`FormReviewsCard` (`mode="coach"` on the athlete profile, `mode="athlete"` on `/my-dashboard`, below the welcome banner and the wellness strip) and `AddFormReviewDialog`. The athlete card shows a "New" dot on rows created after the last visit (kept in `localStorage` key `form-reviews-seen:<athleteId>`, optional: the card works if storage throws) and hides itself on error.
 
 ### Kinograms in the web app (AM-FEAT-035)
 

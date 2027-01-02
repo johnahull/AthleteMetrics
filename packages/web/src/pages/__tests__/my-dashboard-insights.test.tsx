@@ -93,12 +93,11 @@ describe('MyDashboardPage insights', () => {
   const follows = (a: string, b: string) =>
     screen.getByTestId(a).compareDocumentPosition(screen.getByTestId(b)) === Node.DOCUMENT_POSITION_FOLLOWING;
 
-  // Below the form reviews it is off screen on a phone
-  it('puts the wellness strip first, above the form reviews and the hero', () => {
+  it('puts the welcome banner first, then the wellness strip, then the form reviews', () => {
     profile.birthDate = '2008-01-01';
     render(<MyDashboardPage />);
+    expect(follows('hero', 'wellness-strip')).toBe(true);
     expect(follows('wellness-strip', 'form-reviews')).toBe(true);
-    expect(follows('form-reviews', 'hero')).toBe(true);
   });
 
   it('shows the wellness strip in the empty state', () => {
