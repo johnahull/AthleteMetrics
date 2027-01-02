@@ -58,7 +58,7 @@ A review may carry a kinogram (a sequence photo of one sprint) instead of, or as
 
 ## Web
 
-`FormReviewsCard` (`mode="coach"` on the athlete profile, `mode="athlete"` on `/my-dashboard`) and `AddFormReviewDialog`. `/my-dashboard` splits the reviews into two cards that share one query: `show="new"` (posted, i.e. `createdAt`, within the last 7 days; each row has a "New" dot) sits below the welcome banner and the wellness strip, and `show="older"` (titled "Earlier Form Reviews") sits below the test results. Neither card renders when it has no rows, and both hide on error.
+`FormReviewsCard` (`mode="coach"` on the athlete profile, `mode="athlete"` on `/my-dashboard`) and `AddFormReviewDialog`. `/my-dashboard` splits the reviews into two cards that share one query: `show="new"` (posted, i.e. `createdAt`, within the last 14 days; each row has a "New" dot) sits below the welcome banner and the wellness strip, and `show="older"` (titled "Earlier Form Reviews") sits below the test results. With no verified results yet, the new card sits above the "No verified results yet" message and the earlier card below it. Neither card renders when it has no rows, and both hide on error.
 
 ### Kinograms in the web app (AM-FEAT-035)
 

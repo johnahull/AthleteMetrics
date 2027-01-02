@@ -15,6 +15,7 @@ const addDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86400
 const dash = vi.hoisted(() => ({ metrics: ['VERTICAL_JUMP'] as string[], dates: {} as Record<string, string> }));
 const metricsState = vi.hoisted(() => ({ metrics: [] as Array<{ code: string; label: string; unit: string; category?: string }>, isLoading: false }));
 const auth = vi.hoisted(() => ({ organizationContext: null as string | null }));
+const sessions = vi.hoisted(() => ({ available: true }));
 
 vi.mock('@tanstack/react-query', async (orig) => ({
   ...(await orig<typeof import('@tanstack/react-query')>()),
@@ -23,6 +24,7 @@ vi.mock('@tanstack/react-query', async (orig) => ({
 vi.mock('@/lib/auth', () => ({
   useAuth: () => ({ user: { id: 'u1', athleteId: 'a1', firstName: 'A', lastName: 'B' }, isLoading: false, organizationContext: auth.organizationContext }),
 }));
+vi.mock('@/lib/family-sessions-api', () => ({ useFamilySessionAccess: () => ({ data: { available: sessions.available } }) }));
 vi.mock('@/hooks/useAthleteContext', () => ({ useAthleteContext: () => ({ athleteId: 'a1', isLoading: false }) }));
 vi.mock('@/hooks/useAthleteDashboardData', () => ({
   useAthleteDashboardData: () => ({
@@ -67,6 +69,8 @@ describe('MyDashboardPage insights', () => {
     dash.metrics = ['VERTICAL_JUMP'];
     dash.dates = {};
     metricsState.metrics = [];
+    sessions.available = true;
+    auth.organizationContext = null;
     metricsState.isLoading = false;
     standingHook.mockReturnValue({ standings: { VERTICAL_JUMP: { kind: 'tier' } }, isYouth: false });
   });
@@ -83,6 +87,9 @@ describe('MyDashboardPage insights', () => {
 
   it('orders the dashboard blocks', () => {
     profile.birthDate = '2008-01-01';
+    auth.organizationContext = 'org-1';
+    dash.metrics = ['VERTICAL_JUMP', 'DASH_40YD'];
+    dash.dates = { DASH_40YD: addDays(today, -200) };
     render(<MyDashboardPage />);
     const order = [
       screen.getByTestId('hero'),
@@ -92,9 +99,11 @@ describe('MyDashboardPage insights', () => {
       screen.getByTestId('four-week'),
       screen.getByRole('heading', { name: 'My Goals' }),
       screen.getByTestId('card-VERTICAL_JUMP'),
+      screen.getByTestId('older-tests'),
       screen.getByTestId('runs'),
       screen.getByTestId('form-reviews-older'),
       screen.getByTestId('peer-card'),
+      screen.getByTestId('achievements'),
       screen.getByText('Ready for your next session?'),
     ];
     order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el)).toBe(Node.DOCUMENT_POSITION_FOLLOWING));
@@ -105,7 +114,37 @@ describe('MyDashboardPage insights', () => {
     dash.metrics = [];
     render(<MyDashboardPage />);
     expect(screen.getByText('No verified results yet')).toBeInTheDocument();
-    expect(follows('hero', 'wellness-strip')).toBe(true);
+    const order = [
+      screen.getByTestId('hero'),
+      screen.getByTestId('wellness-strip'),
+      screen.getByTestId('form-reviews-new'),
+      screen.getByText('No verified results yet'),
+      screen.getByTestId('form-reviews-older'),
+    ];
+    order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+  });
+
+  it('shows no goals as one row with a Set a Goal link', () => {
+    profile.birthDate = '2008-01-01';
+    render(<MyDashboardPage />);
+    expect(screen.getByRole('link', { name: 'Set a Goal' })).toHaveAttribute('href', '/my-goals');
+    expect(screen.queryByText('Set your first goal to track progress')).not.toBeInTheDocument();
+  });
+
+  it('renders no compact row when there is neither a peer card nor achievements', () => {
+    profile.birthDate = '2015-01-01';
+    render(<MyDashboardPage />);
+    expect(screen.queryByTestId('compact-cards')).not.toBeInTheDocument();
+  });
+
+  it('links the session box to My sessions only when sessions are available', () => {
+    profile.birthDate = '2008-01-01';
+    const { unmount } = render(<MyDashboardPage />);
+    expect(screen.getByRole('link', { name: /Ready for your next session/ })).toHaveAttribute('href', '/my-sessions');
+    unmount();
+    sessions.available = false;
+    render(<MyDashboardPage />);
+    expect(screen.queryByText(/Ready for your next session/)).not.toBeInTheDocument();
   });
 
   it('shows the peer card at 14+', () => {
@@ -162,10 +201,9 @@ describe('MyDashboardPage insights', () => {
       auth.organizationContext = null;
     });
 
-    it('shows the achievements of the chosen organization and names it as the contact', () => {
+    it('shows the achievements of the chosen organization', () => {
       show('org-2');
       expect(screen.getByTestId('achievements')).toHaveTextContent('org-2');
-      expect(screen.getByText(/Contact Beta School to book/)).toBeInTheDocument();
       expect(screen.queryByText(/Choose an organization/)).not.toBeInTheDocument();
     });
 
@@ -173,7 +211,6 @@ describe('MyDashboardPage insights', () => {
       show(filterMode);
       expect(screen.queryByTestId('achievements')).not.toBeInTheDocument();
       expect(screen.getByText(/Choose an organization/)).toBeInTheDocument();
-      expect(screen.getByText(/Contact your coach to book/)).toBeInTheDocument();
     });
 
     it('a single-organization athlete on "Self-entered" keeps the achievements', () => {

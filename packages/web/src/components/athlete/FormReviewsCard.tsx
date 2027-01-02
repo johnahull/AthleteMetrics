@@ -18,12 +18,12 @@ interface Props {
   athleteName: string;
   /** coach: Add / edit / delete. athlete: read-only. */
   mode: "coach" | "athlete";
-  /** athlete mode: only the reviews posted in the last 7 days ("new", with a dot) or only the rest; none = no card */
+  /** athlete mode: only the reviews posted in the last 14 days ("new", with a dot) or only the rest; none = no card */
   show?: "new" | "older";
   className?: string;
 }
 
-const NEW_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+const NEW_FOR_MS = 14 * 24 * 60 * 60 * 1000;
 const isRecent = (r: FormReviewRow) => Date.now() - Date.parse(r.createdAt) < NEW_FOR_MS;
 
 function Thumbnail({ review }: { review: FormReviewRow }) {
@@ -35,7 +35,7 @@ function Thumbnail({ review }: { review: FormReviewRow }) {
       rel="noopener noreferrer"
       tabIndex={-1}
       aria-hidden="true"
-      className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted sm:w-44"
+      className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted sm:w-44 sm:self-start"
     >
       {failed ? (
         <span className="flex h-full w-full items-center justify-center text-muted-foreground" data-testid="thumb-fallback">
@@ -70,6 +70,7 @@ function ReviewRow({
   const isAuthor = !!user && review.authorId === user.id;
   const canDelete = isAuthor || role === "org_admin" || role === "site_admin";
   const date = toCalendarDate(review.reviewedOn);
+  const Title = mode === "athlete" ? "h3" : "h4";
   return (
     <li className="flex flex-col gap-3 py-4 sm:flex-row" data-testid="form-review">
       {review.videoId && <Thumbnail review={review} />}
@@ -78,7 +79,7 @@ function ReviewRow({
           id={review.id}
           title={review.title}
           updatedAt={review.updatedAt}
-          className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-44"
+          className="block aspect-video w-full shrink-0 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-44 sm:self-start"
         >
           <img src={formReviewImageUrl(review.id, review.updatedAt)} alt="" loading="lazy" className="h-full w-full object-contain" />
         </KinogramButton>
@@ -90,7 +91,7 @@ function ReviewRow({
               <span className="h-2 w-2 rounded-full bg-primary" aria-hidden /> New
             </span>
           )}
-          <h4 className="font-medium">{review.title}</h4>
+          <Title className="font-medium">{review.title}</Title>
           {review.sprintPhase && <Badge variant="secondary">{PHASE_LABEL[review.sprintPhase]}</Badge>}
           {mode === "coach" && (
             <span className="ml-auto flex gap-1">
@@ -128,6 +129,7 @@ function ReviewRow({
             href={review.videoUrl}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label={`Watch on YouTube: ${review.title}`}
             className="inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline"
           >
             Watch on YouTube <ExternalLink className="h-3.5 w-3.5" aria-hidden />
@@ -173,7 +175,11 @@ export function FormReviewsCard({ athleteId, athleteName, mode, show, className 
     <Card className={className ?? "bg-card mb-8"} data-testid="form-reviews-card">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
-          <CardTitle>{show === "older" ? "Earlier Form Reviews" : "Form Reviews"}</CardTitle>
+          {athleteMode ? (
+            <h2 className="text-lg font-semibold">{show === "older" ? "Earlier Form Reviews" : "Form Reviews"}</h2>
+          ) : (
+            <CardTitle>Form Reviews</CardTitle>
+          )}
           {mode === "coach" && writableOrganizations.length > 0 && (
             <Button size="sm" className="min-h-11" onClick={() => setAdding(true)} data-testid="add-form-review-button">
               <Plus className="mr-1 h-4 w-4" /> Add review

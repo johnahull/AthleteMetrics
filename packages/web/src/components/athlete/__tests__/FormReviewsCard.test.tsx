@@ -155,7 +155,7 @@ describe("FormReviewsCard", () => {
       expect(l).toHaveAttribute("target", "_blank");
       expect(l).toHaveAttribute("rel", "noopener noreferrer");
     });
-    expect(screen.getByRole("link", { name: "Watch on YouTube" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Watch on YouTube: / })).toBeInTheDocument();
   });
 
   it("swaps the thumbnail for a fallback tile when it fails to load", () => {
@@ -164,7 +164,7 @@ describe("FormReviewsCard", () => {
     fireEvent.error(screen.getByRole("img", { name: /30m acceleration/, hidden: true }));
     expect(screen.queryByRole("img", { name: /30m acceleration/, hidden: true })).toBeNull();
     expect(screen.getByTestId("thumb-fallback")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Watch on YouTube" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^Watch on YouTube: / })).toBeInTheDocument();
   });
 
   it("omits optional parts that are empty", () => {
@@ -246,13 +246,13 @@ describe("FormReviewsCard", () => {
   });
 
   describe("new and older reviews (athlete mode)", () => {
-    // A review is new for 7 days after it was posted (createdAt), whatever its review date says
+    // A review is new for 14 days after it was posted (createdAt), whatever its review date says
     const both = () => [
-      review({ id: "new", title: "Fresh", createdAt: daysAgo(6) }),
-      review({ id: "old", title: "Stale", videoId: "ccccccccccc", createdAt: daysAgo(8) }),
+      review({ id: "new", title: "Fresh", createdAt: daysAgo(13) }),
+      review({ id: "old", title: "Stale", videoId: "ccccccccccc", createdAt: daysAgo(15) }),
     ];
 
-    it("the new card lists only reviews posted in the last 7 days, with a New dot", () => {
+    it("the new card lists only reviews posted in the last 14 days, with a New dot", () => {
       query = { isSuccess: true, data: both() };
       renderCard("athlete", "new");
       const row = screen.getByTestId("form-review");
@@ -267,6 +267,30 @@ describe("FormReviewsCard", () => {
       expect(screen.getByTestId("form-review")).toHaveTextContent("Stale");
       expect(screen.queryByTestId("form-review-new")).toBeNull();
       expect(screen.getByText("Earlier Form Reviews")).toBeInTheDocument();
+    });
+
+    it.each([["new", 15], ["older", 13]] as const)("renders nothing for the %s card when the only review is %i days old", (show, days) => {
+      query = { isSuccess: true, data: [review({ createdAt: daysAgo(days) })] };
+      const { container } = renderCard("athlete", show);
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it("athlete mode: h2 card heading, h3 review titles; coach mode keeps h4", () => {
+      query = { isSuccess: true, data: both() };
+      const { unmount } = renderCard("athlete", "new");
+      expect(screen.getByRole("heading", { level: 2, name: "Form Reviews" })).toHaveClass("text-lg", "font-semibold");
+      expect(screen.getByRole("heading", { level: 3, name: "Fresh" })).toBeInTheDocument();
+      unmount();
+      renderCard("coach");
+      expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+      expect(screen.getByRole("heading", { level: 4, name: "Fresh" })).toBeInTheDocument();
+    });
+
+    it("names the YouTube link after the review and keeps the thumbnail 16:9", () => {
+      query = { isSuccess: true, data: both() };
+      renderCard("athlete", "new");
+      expect(screen.getByRole("link", { name: "Watch on YouTube: Fresh" })).toBeInTheDocument();
+      expect(screen.getByAltText("Thumbnail for Fresh").closest("a")).toHaveClass("aspect-video", "sm:self-start");
     });
 
     it("coach mode lists everything without a dot", () => {

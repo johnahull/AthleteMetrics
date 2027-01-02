@@ -4,13 +4,15 @@
  * Displays the athlete's dynamic performance data (verified results only):
  * In this order (owner decision):
  * - Welcome hero with streak tracking, then the wellness check-in strip
- * - Form reviews posted in the last 7 days
+ * - Form reviews posted in the last 14 days
  * - Last session in plain sentences, then the 4-week recap
  * - Goal tracking
  * - Metric progress cards, most recently tested first; tests older than 180 days collapsed;
  *   each says where the best result stands (tier / peers at 14+, above or below average under 14); run cards
  * - Earlier form reviews
- * - Peer comparison (14+ only) and achievements, then the book-a-session box
+ * - Peer comparison (14+ only) and achievements, then the book-a-session link (only when sessions are available)
+ *
+ * With no verified results: hero, wellness strip, new form reviews, the message, earlier reviews.
  *
  * This page is for athletes viewing their own performance data.
  * Static info (name, contact) is on /my-profile.
@@ -26,6 +28,7 @@ import { useAthleteMetricStanding } from '@/hooks/useAthleteMetricStanding';
 import { useActiveGoals, GoalStatus, GoalType } from '@/hooks/useGoals';
 import { useAvailableMetrics } from '@/hooks/use-available-metrics';
 import { useAthleteMetricExplanations } from '@/hooks/useAthleteMetricExplanations';
+import { useFamilySessionAccess } from '@/lib/family-sessions-api';
 import { AthleteHomeHero } from '@/components/athlete/AthleteHomeHero';
 import { FormReviewsCard } from '@/components/athlete/FormReviewsCard';
 import { LastSessionCard } from '@/components/athlete/LastSessionCard';
@@ -118,6 +121,9 @@ export default function MyDashboardPage() {
     birthDate: athlete?.birthDate,
   });
 
+  // Same signal as the sidebar's session links
+  const { data: familySessions } = useFamilySessionAccess(!!user?.id && !user.isSiteAdmin);
+
   // Redirect if not logged in
   if (!authLoading && !user) {
     return <Redirect to="/login" />;
@@ -169,10 +175,15 @@ export default function MyDashboardPage() {
     fullName: user ? `${user.firstName} ${user.lastName}`.trim() : 'Athlete',
   };
 
+  const formReviews = (show: 'new' | 'older') =>
+    athleteId && (
+      <FormReviewsCard athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" show={show} className="bg-card" />
+    );
+
   // Empty state
   if (!dashboardData || dashboardData.measurements.length === 0) {
     return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 space-y-6">
         {/* Hero */}
         <AthleteHomeHero
           athlete={heroAthlete}
@@ -180,12 +191,12 @@ export default function MyDashboardPage() {
           lastMeasurementDate={null}
         />
 
-        <div className="mt-6">
-          <PendingTasksBanner />
-        </div>
+        <PendingTasksBanner />
+
+        {formReviews('new')}
 
         {/* Empty state message */}
-        <div className="mt-8 text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
+        <div className="text-center py-12 bg-white rounded-lg shadow-sm border border-gray-200">
           <BarChart3 className="h-12 w-12 text-gray-300 mx-auto mb-4" />
           <h2 className="text-xl font-semibold text-gray-900 mb-2">No verified results yet</h2>
           <p className="text-gray-500 max-w-md mx-auto">
@@ -200,9 +211,14 @@ export default function MyDashboardPage() {
             .
           </p>
         </div>
+
+        {formReviews('older')}
       </div>
     );
   }
+
+  const showPeers = !!user?.id && !!athleteId && !isYouth;
+  const showAchievements = !!user?.id && !!viewOrganization.organizationId;
 
   const renderMetricCard = (metric: string) => {
     const metricConfig = availableMetrics.find(m => m.code === metric);
@@ -240,8 +256,8 @@ export default function MyDashboardPage() {
       {/* Wellness check-ins: above the form reviews, so a review never pushes them further down */}
       <PendingTasksBanner />
 
-      {/* Form reviews posted in the last 7 days: read-only, no card when there are none */}
-      {athleteId && <FormReviewsCard athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" show="new" className="bg-card" />}
+      {/* Form reviews posted in the last 14 days: read-only, no card when there are none */}
+      {formReviews('new')}
 
       {/* Last session in plain sentences */}
       <LastSessionCard measurements={dashboardData.measurements} isYouth={isYouth} ageConfirmed={!!athlete} />
@@ -285,16 +301,12 @@ export default function MyDashboardPage() {
             ))}
           </div>
         ) : (
-          <Card className="hover:shadow-md transition-shadow">
-            <CardContent className="p-6 text-center">
-              <Target className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-              <h3 className="font-medium text-gray-900 mb-1">No Active Goals</h3>
-              <p className="text-sm text-gray-500 mb-4">Set your first goal to track progress</p>
-              <Link href="/my-goals">
-                <Button variant="outline" size="sm">
-                  Set a Goal
-                </Button>
-              </Link>
+          <Card>
+            <CardContent className="flex items-center justify-between gap-3 px-4 py-3">
+              <p className="text-sm text-gray-500">No active goals</p>
+              <Button asChild variant="outline" size="sm" className="min-h-11 shrink-0">
+                <Link href="/my-goals">Set a Goal</Link>
+              </Button>
             </CardContent>
           </Card>
         )}
@@ -327,35 +339,38 @@ export default function MyDashboardPage() {
 
       <AthleteRunCards athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} measurements={dashboardData.measurements} canAdd={false} />
 
-      {/* Form reviews older than 7 days */}
-      {athleteId && <FormReviewsCard athleteId={athleteId} athleteName={athlete?.fullName ?? 'you'} mode="athlete" show="older" className="bg-card" />}
+      {/* Form reviews older than 14 days */}
+      {formReviews('older')}
 
-      {/* Compact Cards Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Peer Comparison (How You Compare): never under 14 or without a birth date (server guard: #828) */}
-        {user?.id && athleteId && !isYouth && (
-          <PeerComparisonCard
-            userId={user.id}
-            athleteId={athleteId}
-            availableMetrics={testedMetrics}
-            compact
-          />
-        )}
+      {/* Compact Cards Row: no empty grid when there is nothing to put in it */}
+      {(showPeers || showAchievements || viewOrganization.needsChoice) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6" data-testid="compact-cards">
+          {/* Peer Comparison (How You Compare): never under 14 or without a birth date (server guard: #828) */}
+          {showPeers && (
+            <PeerComparisonCard
+              userId={user!.id}
+              athleteId={athleteId!}
+              availableMetrics={testedMetrics}
+              compact
+            />
+          )}
 
-        {/* Achievements (compact) */}
-        {user?.id && viewOrganization.organizationId && (
-          <AchievementsCard userId={user.id} organizationId={viewOrganization.organizationId} compact />
-        )}
-        {viewOrganization.needsChoice && <ChooseOrganizationHint toSee="your achievements" />}
-      </div>
+          {/* Achievements (compact) */}
+          {showAchievements && (
+            <AchievementsCard userId={user!.id} organizationId={viewOrganization.organizationId!} compact />
+          )}
+          {viewOrganization.needsChoice && <ChooseOrganizationHint toSee="your achievements" />}
+        </div>
+      )}
 
-      {/* Book Session CTA */}
-      <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
-        <p className="text-sm font-medium text-blue-900">Ready for your next session?</p>
-        <p className="text-xs text-blue-700">
-          Contact {viewOrganization.organizationName ?? 'your coach'} to book your next training session.
-        </p>
-      </div>
+      {familySessions?.available && !user?.isSiteAdmin && (
+        <Link
+          href="/my-sessions"
+          className="flex min-h-11 items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm font-medium text-blue-900 hover:bg-blue-100"
+        >
+          Ready for your next session? <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Link>
+      )}
     </div>
   );
 }
